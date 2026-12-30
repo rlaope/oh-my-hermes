@@ -12,7 +12,7 @@ from ..runtime.context_budget_plan import (
 
 from ..context import build_context_brief
 from ..workflows.hermes_achievements import observe_achievements
-from .common import _action_label, _paths, _print_json, _wants_json
+from .common import _action_label, _paths, _print_json, _wants_json, add_command, add_flag, add_group
 
 
 def cmd_context_brief(args: argparse.Namespace) -> int:
@@ -145,27 +145,21 @@ def _print_must_keep_delta(delta: object) -> None:
 
 
 def _add_context_commands(sub) -> None:
-    context = sub.add_parser("context", help="Build compact Hermes-facing OMH context for wrappers or plugin hosts.")
-    context_sub = context.add_subparsers(dest="context_command", required=True)
+    context_sub = add_group(sub, "context", help="Build compact Hermes-facing OMH context for wrappers or plugin hosts.")
 
-    brief = context_sub.add_parser("brief", help="Show the OMH mental model and optional message route hint.")
+    brief = add_command(context_sub, "brief", cmd_context_brief, "Show the OMH mental model and optional message route hint.")
     brief.add_argument("message", nargs="*", help="Optional current user request to route without echoing raw prompt text.")
     brief.add_argument("--source", default="generic", help="Host or wrapper source label.")
     brief.add_argument("--limit", type=int, default=2, help="Maximum message-specific route hints.")
-    brief.add_argument(
-        "--prompt-context",
-        action="store_true",
-        help="Include compact prompt-context text for a Hermes hook or wrapper injection.",
-    )
-    brief.add_argument("--json", action="store_true", help="Print machine-readable context payload.")
-    brief.set_defaults(func=cmd_context_brief)
+    add_flag(brief, "--prompt-context", "Include compact prompt-context text for a Hermes hook or wrapper injection.")
+    add_flag(brief, "--json", "Print machine-readable context payload.")
 
     budget = context_sub.add_parser("budget-plan", help="Agent/operator route-bound context plan publication and status.")
     operations = budget.add_subparsers(dest="budget_operation", required=True)
     for operation in ("prepare", "rebind", "status"):
         parser = operations.add_parser(operation)
         parser.add_argument("--session-ref", required=True)
-        parser.add_argument("--json", action="store_true")
+        add_flag(parser, "--json")
         if operation != "status":
             parser.add_argument("--executor-profile", required=True)
             parser.add_argument("--provider", default="", help="Explicit provider identity; absent stays unknown.")

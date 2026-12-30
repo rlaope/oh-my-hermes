@@ -43,6 +43,14 @@ adb install src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-univ
 `adb install` needs USB debugging on the phone. You can also copy the APK to
 the phone and open it there.
 
+**A debug build does not protect the phone's key.** Anyone who holds the
+unlocked phone and can connect it over USB with USB debugging on can copy the
+key out of the app. The copied key opens a terminal on your computer from any
+machine that can reach it, until you unpair the phone. A computer the phone
+already trusts for USB debugging can do the same. Turn USB debugging off after
+the install, and if the phone is lost or was out of your hands, run
+`omh mobile unpair --all` on the computer.
+
 ### 2. Pair the phone with the computer
 
 **Only pair a phone you trust with your computer account.** Anyone with
@@ -66,8 +74,11 @@ tmux can launch other programs with your account's permissions.
    The app never asks for a password.
 
 `omh mobile unpair --all` removes all tagged phone keys from
-`authorized_keys`. This prevents new logins with those entries. End existing
-SSH connections separately if you need to revoke access immediately.
+`authorized_keys`, which prevents new logins with those entries, and ends the
+phone connections that are open. It lists what it could not end or could not
+recognize, so read its output. Programs started in the phone's terminal keep
+running in tmux: `tmux kill-session -t omh-mobile` ends them (and
+`-t hermes-mobile` for the Hermes one).
 
 ### 3. Open a session
 
@@ -248,7 +259,22 @@ and options produced by this interpreter and the supplied home and scope
 flags. A match says nothing about which programs can run inside the terminal.
 `omh mobile unpair '<key line or SHA256:fingerprint>'` or `omh mobile unpair --all`
 removes tagged lines only (`omh_mobile_unpair/v1`), with the same `--dry-run`
-and `--json` options.
+and `--json` options. It then reads the process list once (`ps`) and ends this
+account's SSH connections that run the forced command, and reports them under
+`connections`:
+
+- `ended`: connections it ended (with `--dry-run`, would end). SSH does not
+  say which key opened a connection, so this covers every phone; one that is
+  still paired can connect again.
+- `still_open`: phone connections it could not end (`could_not_end`), or the
+  one this command itself runs in (`runs_this_command`).
+- `others`: this account's other SSH connections. A phone connection that runs
+  nothing at that moment looks the same as one of your own, so it is listed
+  here and left open. `kill <pid>` ends it.
+- `checked` is false when the process list could not be read.
+
+`connections` is null when the named key was not paired and another phone still
+is: nothing was looked at. `paired` is the number of phone keys left.
 
 A coding agent following the `omh-mobile-pair` skill explains the account's
 interactive access and waits for the person's explicit approval for the

@@ -6,9 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import (  # noqa: E402
     category_protocol,
@@ -51,7 +49,8 @@ class CategoryProtocolCatalogTests(unittest.TestCase):
             "gemini-4-neon",
             "grok-4.7",
             "kimi-k3.1-pro",
-            "glm-5.3-flash",
+            "glm-5.3",
+            "deepseek-flash",
             "unknown-model-x",
         )
         for (cat, _fam), hint in category_protocol.CATEGORY_FAMILY_HINTS.items():
@@ -82,6 +81,24 @@ class CategoryProtocolCatalogTests(unittest.TestCase):
         self.assertIn("never infer a bug or path from memory", gemini_rev)
         self.assertIn("drop hypothetical edge cases", claude_rev)
         self.assertEqual(glm_rev, category_protocol.CATEGORY_PROTOCOLS["review-deep"])
+
+
+def _subagent_context(omh_home, session_id, model):
+    return {"platform": "subagent", "session_id": session_id, "model": model, "omh_home": str(omh_home)}
+
+
+def _observe_start(omh_home, hermes_home, *, parent, child, agent, goal, now):
+    return delegation_ledger.observe_subagent_start(
+        {
+            "omh_home": str(omh_home),
+            "hermes_home": str(hermes_home),
+            "parent_session_id": parent,
+            "child_session_id": child,
+            "child_subagent_id": agent,
+            "child_goal": goal,
+        },
+        now=now,
+    )
 
 
 class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
@@ -130,25 +147,13 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
                 omh_home=omh_home,
             )
             self.assertEqual(written, "recorded")
-            ok = delegation_ledger.observe_subagent_start(
-                {
-                    "omh_home": str(omh_home),
-                    "hermes_home": str(hermes_home),
-                    "parent_session_id": "parent-sess-1",
-                    "child_session_id": "child-sess-forensics",
-                    "child_subagent_id": "sub-1",
-                    "child_goal": "Investigate pool timeout",
-                },
-                now=1_700_000_010.0,
+            ok = _observe_start(
+                omh_home, hermes_home, parent="parent-sess-1", child="child-sess-forensics",
+                agent="sub-1", goal="Investigate pool timeout", now=1_700_000_010.0,
             )
             self.assertTrue(ok)
             rendered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-sess-forensics",
-                    "model": "gemini-4-neon",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-sess-forensics", "gemini-4-neon")
             )
             self.assertIn("Category protocol (forensics):", rendered)
             self.assertIn("never infer a root cause from memory", rendered)
@@ -156,12 +161,7 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             # Simulate process restart: clear in-memory cache; disk ledger fallback still recovers it.
             delegation_ledger._child_categories.clear()
             recovered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-sess-forensics",
-                    "model": "gemini-4-neon",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-sess-forensics", "gemini-4-neon")
             )
             self.assertEqual(recovered, rendered)
 
@@ -210,24 +210,12 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             dag_run.write_run(record_path, record)
 
             # model_map DAG dispatch: no route_provenance file at all, only `[dag:feat/rev]`.
-            delegation_ledger.observe_subagent_start(
-                {
-                    "omh_home": str(omh_home),
-                    "hermes_home": str(hermes_home),
-                    "parent_session_id": "parent-dag",
-                    "child_session_id": "child-dag-rev",
-                    "child_subagent_id": "sub-rev",
-                    "child_goal": "Review diff [dag:feat/rev]",
-                },
-                now=1_700_000_010.0,
+            _observe_start(
+                omh_home, hermes_home, parent="parent-dag", child="child-dag-rev", agent="sub-rev",
+                goal="Review diff [dag:feat/rev]", now=1_700_000_010.0,
             )
             rendered = category_protocol.category_protocol_section(
-                {
-                    "platform": "subagent",
-                    "session_id": "child-dag-rev",
-                    "model": "claude-opus-5-5",
-                    "omh_home": str(omh_home),
-                }
+                _subagent_context(omh_home, "child-dag-rev", "claude-opus-5-5")
             )
             self.assertIn("Category protocol (review-wide):", rendered)
             self.assertIn("concrete contract breaks", rendered)
@@ -236,36 +224,19 @@ class CategoryProtocolSectionDeliveryTests(unittest.TestCase):
             delegation_ledger._child_categories.clear()
             self.assertEqual(
                 category_protocol.category_protocol_section(
-                    {
-                        "platform": "subagent",
-                        "session_id": "child-dag-rev",
-                        "model": "claude-opus-5-5",
-                        "omh_home": str(omh_home),
-                    }
+                    _subagent_context(omh_home, "child-dag-rev", "claude-opus-5-5")
                 ),
                 rendered,
             )
 
             # Custom identity node keeps its own identity prompt; category protocol stays empty.
-            delegation_ledger.observe_subagent_start(
-                {
-                    "omh_home": str(omh_home),
-                    "hermes_home": str(hermes_home),
-                    "parent_session_id": "parent-dag",
-                    "child_session_id": "child-dag-custom",
-                    "child_subagent_id": "sub-custom",
-                    "child_goal": "Custom persona [dag:feat/custom]",
-                },
-                now=1_700_000_011.0,
+            _observe_start(
+                omh_home, hermes_home, parent="parent-dag", child="child-dag-custom", agent="sub-custom",
+                goal="Custom persona [dag:feat/custom]", now=1_700_000_011.0,
             )
             self.assertEqual(
                 category_protocol.category_protocol_section(
-                    {
-                        "platform": "subagent",
-                        "session_id": "child-dag-custom",
-                        "model": "claude-opus-5-5",
-                        "omh_home": str(omh_home),
-                    }
+                    _subagent_context(omh_home, "child-dag-custom", "claude-opus-5-5")
                 ),
                 "",
             )

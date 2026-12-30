@@ -18,10 +18,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _test_temp_root import temporary_path, temporary_root
+from _cli_harness import cli_homes, run_cli
 
 from omh.config_adapter import configured_provider_ids as core_configured_provider_ids  # noqa: E402
 from omh.plugin_bundle.omh import provider_detection as detection  # noqa: E402
@@ -139,8 +137,7 @@ class TableTests(unittest.TestCase):
         # which serves every alias: shaping would fall back to the shipped
         # order and a key-holder's working category routes would refuse.
         for name, provider_id in self.ROUTE_ONLY_RELAYS:
-            with self.subTest(name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name), temporary_root() as root:
                 without, with_key = root / "without" / "hermes", root / "with" / "hermes"
                 _write(without / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
                 _write(with_key / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n{name}={KEY_VALUE}\n")
@@ -163,8 +160,7 @@ class TableTests(unittest.TestCase):
                 ("active provider", {"active_provider": provider_id}),
                 ("provider state", {"providers": {provider_id: {"token_type": "key"}}}),
             ):
-                with self.subTest(provider_id, store=label), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(provider_id, store=label), temporary_root() as root:
                     without, held = root / "without" / "hermes", root / "held" / "hermes"
                     _write(without / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
                     _write(held / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
@@ -184,8 +180,7 @@ class TableTests(unittest.TestCase):
                 f"providers:\n  {provider_id}:\n    base_url: https://relay.example/v1\n",
                 f"model:\n  provider: {provider_id}\n",
             ):
-                with self.subTest(provider_id, config=config), TemporaryDirectory() as tmp:
-                    home = Path(tmp) / "hermes"
+                with self.subTest(provider_id, config=config), temporary_path("hermes") as home:
                     _write(home / "config.yaml", config)
                     self.assertEqual(
                         detection.detect_linked_providers(home),
@@ -209,8 +204,7 @@ class TableTests(unittest.TestCase):
                 ("no key", "", False, False),
                 ("excluded", f"{name}={KEY_VALUE}\n", True, False),
             ):
-                with self.subTest(provider_id, case=label), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(provider_id, case=label), temporary_root() as root:
                     hermes, omh = root / "hermes", root / "omh"
                     _write(hermes / ".env", f"ANTHROPIC_API_KEY={KEY_VALUE}\n{env}")
                     if excluded:
@@ -365,8 +359,7 @@ class DetectionTests(unittest.TestCase):
             self.assertNotIn(absent, serialized)
 
     def test_auto_is_a_mode_not_a_provider_and_a_caller_may_supply_the_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / "config.yaml", "model:\n  provider: auto\n")
             _write(home / ".env", f"OPENAI_API_KEY={KEY_VALUE}\n")
             self.assertEqual(
@@ -382,8 +375,7 @@ class DetectionTests(unittest.TestCase):
             )
 
     def test_names_come_from_the_file_and_only_from_the_environment_when_handed_in(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"export GLM_API_KEY={KEY_VALUE}\nXAI_API_KEY = {KEY_VALUE}\n# GEMINI_API_KEY=commented\nNOT_A_KEY\n")
             with patch.dict(os.environ, {"DEEPSEEK_API_KEY": KEY_VALUE}, clear=True):
                 self.assertEqual(detection.env_key_names(home), ["GLM_API_KEY", "XAI_API_KEY"])
@@ -393,8 +385,7 @@ class DetectionTests(unittest.TestCase):
     def test_an_empty_line_is_not_a_key_and_the_last_line_decides(self) -> None:
         empty = ("X=", "X=   ", 'X=""', "X=''", 'X="  "', 'X="" # none yet', "X='' # none yet", "export X=")
         filled = (f"X={KEY_VALUE}", f'X="{KEY_VALUE}"', "X=# note", 'X="', '""x', 'X="" tail')
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             for line in empty:
                 with self.subTest(empty=line):
                     _write(home / ".env", line.replace("X", "DEEPSEEK_API_KEY") + "\n")
@@ -411,8 +402,7 @@ class DetectionTests(unittest.TestCase):
             self.assertEqual(detection.env_key_names(home), ["DEEPSEEK_API_KEY"])
 
     def test_an_empty_line_stops_counting_for_every_reader_of_the_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / "hermes"
             _write(home / ".env", f"ANTHROPIC_API_KEY=\nXAI_API_KEY={KEY_VALUE}\nTYPESAFE_API_KEY=\nOMH_HOME=\n")
             self.assertEqual([row["id"] for row in detection.detect_linked_providers(home)], ["xai"])
@@ -423,8 +413,7 @@ class DetectionTests(unittest.TestCase):
             self.assertEqual(detection.auth_store_provider_ids(store, detection.env_key_names(home)), [])
 
     def test_a_filled_line_returns_the_name_and_never_the_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
             self.assertNotIn(KEY_VALUE, repr(detection.env_key_names(home)))
             self.assertNotIn(KEY_VALUE, repr(detection.detect_linked_providers(home)))
@@ -450,9 +439,7 @@ class ProviderPluginTests(unittest.TestCase):
     def setUp(self) -> None:
         # Hermes' managed config layer is read for `plugins.disabled`; keep
         # this machine's `/etc/hermes` out of the tests.
-        managed = TemporaryDirectory()
-        self.addCleanup(managed.cleanup)
-        self.managed_dir = Path(managed.name)
+        self.managed_dir = Path(self.enterContext(TemporaryDirectory()))
         env = patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(self.managed_dir)})
         env.start()
         self.addCleanup(env.stop)
@@ -478,8 +465,7 @@ class ProviderPluginTests(unittest.TestCase):
         )
 
     def test_the_model_providers_layout_is_read_too_and_the_name_falls_back_to_the_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             # Under `model-providers/` Hermes imports a plugin without checking
             # its manifest kind; with no manifest the directory names it.
             _write(home / "plugins" / "model-providers" / DIRECTSDK / "__init__.py", "")
@@ -488,8 +474,7 @@ class ProviderPluginTests(unittest.TestCase):
             )
 
     def test_a_yml_manifest_is_read_and_a_quoted_name_unquoted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk", name=f'"{DIRECTSDK}"', kind="'model-provider'  # flat", manifest="plugin.yml")
             self.assertEqual(self._rows(home), [(DIRECTSDK, "anthropic", "plugin", "plugins/dsdk")])
 
@@ -503,8 +488,7 @@ class ProviderPluginTests(unittest.TestCase):
             "flow list closing on its own line": "plugins:\n  disabled: [\n    dsdk\n  ]\n",
             "quoted block item with a comment": "plugins:\n  disabled:\n    - \"dsdk\"  # off\n",
         }
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk")
             for label, config in configs.items():
                 with self.subTest(case=label):
@@ -522,8 +506,7 @@ class ProviderPluginTests(unittest.TestCase):
                     self.assertEqual(self._rows(home), [(DIRECTSDK, "anthropic", "plugin", "plugins/dsdk")])
 
     def test_plugins_disabled_in_the_managed_config_removes_it_too(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk")
             _write(home / "config.yaml", "plugins:\n  disabled: [other]\n")
             _write(self.managed_dir / "config.yaml", "plugins:\n  enabled: [dsdk]\n")
@@ -619,6 +602,12 @@ class ProviderPluginTests(unittest.TestCase):
             )
 
 
+def _assert_ultra_provider(case, providers, provider_id, source, evidence):
+    return case.assertEqual(
+        providers, ({"id": provider_id, "kind": "google-ai-ultra", "source": source, "evidence": evidence},)
+    )
+
+
 class LinkedEntitlementTests(unittest.TestCase):
     """`effective_provider_entitlements`: detection is the baseline, the record wins."""
 
@@ -644,10 +633,11 @@ class LinkedEntitlementTests(unittest.TestCase):
                 providers, ({"id": "openai-codex", "kind": "openai-codex", "source": "login", "evidence": "auth.json"},)
             )
             chains = effective_mixture_category_chains(omh_home, hermes_home)
-        quick = HERMES_MIXTURE_CATEGORY_CHAINS["quick"]
-        self.assertNotEqual(quick[0][0], "gpt-6-luna")
-        self.assertEqual(chains["quick"][0][0], "gpt-6-luna")
-        self.assertEqual(sorted(chains["quick"]), sorted(quick))
+        swarm = HERMES_MIXTURE_CATEGORY_CHAINS["swarm"]
+        self.assertNotEqual(swarm[0][0], "gpt-6-luna")
+        self.assertEqual(chains["swarm"][0], ("gpt-6-luna", "low"))
+        self.assertEqual(sorted(chains["swarm"]), sorted(swarm))
+        self.assertEqual(chains["quick"], HERMES_MIXTURE_CATEGORY_CHAINS["quick"])
 
     def test_an_installed_provider_plugin_counts_without_an_interview_and_reorders_the_chains(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -668,11 +658,11 @@ class LinkedEntitlementTests(unittest.TestCase):
         self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-6")
         self.assertEqual(sorted(chains["review-deep"]), sorted(review))
 
-    def test_a_google_ai_ultra_sign_in_places_the_plan_models_but_not_argon(self) -> None:
+    def test_a_google_ai_ultra_sign_in_only_promotes_plan_models(self) -> None:
         # Hermes' official Google plugin stores a "Sign in with Google (AI
         # Ultra)" login as a `credential_pool["google-ai-ultra"]` row with a
         # `manual:loopback_pkce` source. The plan serves only its own models,
-        # so Gemini 4 Argon (API key only) stays unserved.
+        # so Gemini 4 Argon and Gemini Helium still require an API key.
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             omh_home = Path(tmp) / "omh"
             hermes_home = Path(tmp) / "hermes"
@@ -685,33 +675,33 @@ class LinkedEntitlementTests(unittest.TestCase):
             entitlements, _status, providers = effective_provider_entitlements(omh_home, hermes_home)
             chains = effective_mixture_category_chains(omh_home, hermes_home)
         self.assertEqual(entitlements, {"providers": {"google-ai-ultra": "google-ai-ultra"}, "subscription_clis": []})
-        self.assertEqual(
-            providers,
-            ({"id": "google-ai-ultra", "kind": "google-ai-ultra", "source": "login", "evidence": "auth.json"},),
-        )
+        _assert_ultra_provider(self, providers, "google-ai-ultra", "login", "auth.json")
         for alias in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"):
             self.assertTrue(alias_is_served(alias, entitlements), alias)
         self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
+        self.assertFalse(alias_is_served("gemini-helium", entitlements))
         self.assertFalse(alias_is_served("claude-opus-5-5", entitlements))
         self.assertEqual(chains["deep"][:2], (("gemini-4-neon", "high"), ("gemini-4-carbon", "high")))
         self.assertEqual(chains["capable"][0], ("gemini-4-hydrogen", "medium"))
-        self.assertEqual(chains["quick"][0], ("gemini-3.5-flash-lite", "low"))
+        self.assertEqual(chains["simple-work"][0], ("gemini-3.5-flash-lite", "low"))
+        self.assertEqual(chains["visual-engineering"][0], ("gemini-4-neon", "high"))
         self.assertEqual(chains["architect"][0], ("gemini-4-carbon", "high"))
-        # No plan model in google-search or swarm: nothing there is served by
-        # the plan, so both keep their shipped order.
-        for category in ("google-search", "swarm"):
+        # The plan serves no model in these categories. Keep their original order.
+        for category in ("google-search", "quick", "swarm"):
             self.assertEqual(chains[category], HERMES_MIXTURE_CATEGORY_CHAINS[category])
         self.assertNotIn(TOKEN, json.dumps(providers))
         self.assertNotIn("someone@example.com", json.dumps(providers))
 
-    def test_a_gemini_api_key_serves_argon_and_the_plan_models_alike(self) -> None:
+    def test_a_gemini_api_key_serves_helium_argon_and_the_plan_models_alike(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             omh_home = Path(tmp) / "omh"
             hermes_home = Path(tmp) / "hermes"
             _write(hermes_home / ".env", f"GEMINI_API_KEY={KEY_VALUE}\n")
             entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
+            chains = effective_mixture_category_chains(omh_home, hermes_home)
         self.assertEqual(entitlements["providers"], {"gemini": "gemini"})
-        for alias in ("gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.5-flash-lite"):
+        self.assertEqual(chains["quick"][0], ("gemini-helium", "low"))
+        for alias in ("gemini-helium", "gemini-4-argon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.5-flash-lite"):
             self.assertTrue(alias_is_served(alias, entitlements), alias)
 
     def test_a_plugin_row_sorts_between_config_and_env(self) -> None:
@@ -831,11 +821,12 @@ class SurfaceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(providers={"openai-codex": {"access_token": TOKEN}}))
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("Linked Hermes providers: openai-codex (login)", text)
-            self.assertIn("quick: gpt-6-luna:low", text)
+            self.assertIn("swarm: gpt-6-luna:low, deepseek-flash:low", text)
+            self.assertIn("quick: deepseek-flash:low, claude-sonnet-5-6:low, gemini-helium:low", text)
             self.assertIn("(reordered by this machine's providers)", text)
             self.assertNotIn(TOKEN, text)
             _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
@@ -848,7 +839,7 @@ class SurfaceTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _provider_plugin(root / "hermes" / "plugins" / "dsdk")
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertEqual(status, 0)
         self.assertIn(f"Linked Hermes providers: {DIRECTSDK} (plugin)", text)
@@ -865,22 +856,14 @@ class SurfaceTests(unittest.TestCase):
             )
             entitlements, _status, providers = effective_provider_entitlements(omh_home, hermes_home)
             self.assertEqual(entitlements, {"providers": {"antigravity-acp": "google-ai-ultra"}, "subscription_clis": []})
-            self.assertEqual(
-                providers,
-                (
-                    {
-                        "id": "antigravity-acp",
-                        "kind": "google-ai-ultra",
-                        "source": "plugin",
-                        "evidence": "plugins/model-providers/antigravity-acp",
-                    },
-                ),
+            _assert_ultra_provider(
+                self, providers, "antigravity-acp", "plugin", "plugins/model-providers/antigravity-acp",
             )
             self.assertTrue(alias_is_served("gemini-4-neon", entitlements))
             self.assertTrue(alias_is_served("gemini-4-carbon", entitlements))
             self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
             self.assertFalse(alias_is_served("claude-opus-5-5", entitlements))
-            homes = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            homes = cli_homes(omh_home, hermes_home)
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("Linked Hermes providers: antigravity-acp (plugin)", text)
@@ -928,6 +911,13 @@ def _plan_store(path: Path, grant_end: int) -> None:
     )
 
 
+def _gemini_entitlements(**options):
+    return {
+        "schema_version": "provider_entitlements/v1", "providers": {"gemini": "gemini"},
+        "subscription_clis": [], **options,
+    }
+
+
 class GoogleAiUltraTests(unittest.TestCase):
     def test_the_plugins_legacy_aliases_are_the_plan_not_a_gateway(self) -> None:
         for alias in ("google-account", "solstice", "solstice-oauth"):
@@ -938,8 +928,7 @@ class GoogleAiUltraTests(unittest.TestCase):
                 self.assertEqual(rows, [{"id": alias, "kind": "google-ai-ultra", "source": "config", "evidence": "config.yaml"}])
 
     def test_the_grant_end_is_read_without_the_secrets(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
             _plan_store(home / "credentials" / "google_accounts.json", 1_900_000_000)
             self.assertEqual(detection.google_ai_ultra_grant_expiry(home), 1_900_000_000)
@@ -961,7 +950,7 @@ class GoogleAiUltraTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertEqual(status, 0)
             self.assertIn("the sign-in lasts 7 days and does not renew on its own", text)
@@ -984,7 +973,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             root = Path(tmp)
             _write(root / "hermes" / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
             _write(root / "hermes" / ".env", "GEMINI_API_KEY=abc\n")
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertIn("Both Google routes are linked", text)
             _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
@@ -1014,12 +1003,7 @@ class GoogleAiUltraTests(unittest.TestCase):
     def test_a_bad_route_value_counts_as_unset_and_keeps_the_rest_of_the_document(self) -> None:
         from omh.plugin_bundle.omh.hermes_delegation import GEMINI_ROUTE_IGNORED_STATUS, parse_provider_entitlements
 
-        base = {
-            "schema_version": "provider_entitlements/v1",
-            "providers": {"gemini": "gemini"},
-            "subscription_clis": [],
-            "excluded_providers": ["google-ai-ultra"],
-        }
+        base = _gemini_entitlements(excluded_providers=["google-ai-ultra"])
         for written, expected in (("api_key", "api_key"), ("api-key", "api_key"), ("API_KEY", "api_key"), (" Plan ", "plan")):
             with self.subTest(written=written):
                 parsed, status = parse_provider_entitlements({**base, "gemini_route": written})
@@ -1043,18 +1027,12 @@ class GoogleAiUltraTests(unittest.TestCase):
             _write(
                 document_path,
                 json.dumps(
-                    {
-                        "schema_version": "provider_entitlements/v1",
-                        "providers": {"gemini": "gemini"},
-                        "subscription_clis": [],
-                        "excluded_providers": ["google-ai-ultra"],
-                        "gemini_route": "apikey",
-                    }
+                    _gemini_entitlements(excluded_providers=["google-ai-ultra"], gemini_route="apikey")
                 ),
             )
             entitlements, _status, _rows = effective_provider_entitlements(root / "omh", root / "hermes")
             self.assertEqual(entitlements["providers"], {"gemini": "gemini"})
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+            homes = cli_homes(root / "omh", root / "hermes")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
             self.assertIn("gemini_route ignored: 'apikey'", text)
             status, _text, _stderr = run_cli([*homes, "model-chains", "provider", "gemini-route", "clear"], output_json=False)
@@ -1070,14 +1048,9 @@ class GoogleAiUltraTests(unittest.TestCase):
             root = Path(tmp)
             _write(
                 root / "omh" / "routing" / "providers.json",
-                json.dumps({
-                    "schema_version": "provider_entitlements/v1",
-                    "providers": {"gemini": "gemini"},
-                    "subscription_clis": [],
-                    "gemini_route": None,
-                }),
+                json.dumps(_gemini_entitlements(gemini_route=None)),
             )
-            homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "nowhere")]
+            homes = cli_homes(root / "omh", root / "nowhere")
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertIn("gemini_route ignored: None", text)
         self.assertIn("gemini-route plan|api-key|antigravity-acp|clear", text)
@@ -1095,8 +1068,7 @@ class GoogleAiUltraTests(unittest.TestCase):
     def test_the_grant_end_is_found_where_the_plugin_falls_back(self) -> None:
         import hashlib
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             user_home = root / "user"
             with patch.object(Path, "home", return_value=user_home):
                 # A home inside a git repository: the plugin writes under

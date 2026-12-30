@@ -3,49 +3,14 @@
 // and "All" shows every plan with an origin chip. A helper whose log went quiet reads grey "Last log 23m ago", never
 // failed. The CLI agents' list is read again while one of its runs is live, and not while none is.
 import { expect, test, type Page } from "@playwright/test";
-import { dockPanel } from "./panel-dock";
+import { mockReply, mockPort, mockResetHook, trackRequests, rewriteReply as rewrite } from "./bridge-client";
+import { dockPanel, showRunList as showList } from "./panel-dock";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "o1", "result");
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
 const DEDUP = "dag:20261028_093610_1b12a114/route-hint-dedup";
 const DAP = "dag:20261026_134438_3ae70257/omh-dap";
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "o1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "o1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
-
-/** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
-async function rewrite(page: Page, fix: (op: string, result: any) => void) {
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
-    server.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      const op = ops.get(msg.id);
-      if (msg.ok && op) fix(op, msg.result);
-      ws.send(JSON.stringify(msg));
-    });
-  });
-}
 
 const ORIGINS: Record<string, unknown> = {
   [LIVE]: { session: "main-1", kind: "main" },
@@ -72,16 +37,7 @@ async function openRuns(page: Page) {
   await page.getByTestId("panel-tab-runs").click();
 }
 
-async function showList(page: Page) {
-  const t = page.getByTestId("run-list-toggle");
-  await expect(t).toBeVisible();
-  if ((await t.getAttribute("aria-expanded")) === "false") await t.click();
-  await expect(page.getByTestId("run-list")).toBeVisible();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("This chat shows the main chat's plans; All shows every plan with where it started", async ({ page }) => {
   await rewrite(page, withOrigins);
@@ -93,8 +49,7 @@ test("This chat shows the main chat's plans; All shows every plan with where it 
   // This chat: only the run started from the main chat, no chip (every row would say the same), no CLI list
   await expect(page.getByTestId("run-row")).toHaveCount(1);
   await expect(page.getByTestId("run-row").first()).toHaveAttribute("title", /Codex coexistence \(live\)/);
-  await expect(page.getByTestId("run-origin")).toHaveCount(0);
-  await expect(page.getByTestId("cli-run-list")).toHaveCount(0);
+  for (const id of ["run-origin", "cli-run-list"]) await expect(page.getByTestId(id)).toHaveCount(0);
   // All: every plan, each with its origin
   await scope.getByTestId("run-scope-all").click();
   await expect(scope.getByTestId("run-scope-all")).toHaveAttribute("aria-checked", "true");
@@ -103,6 +58,41 @@ test("This chat shows the main chat's plans; All shows every plan with where it 
   expect(chips.sort()).toEqual(["cron:Automation", "main:Main chat", "other:Discord", "thread:Fix the login page"]);
   await expect(page.locator('[data-testid="run-origin"][data-kind="thread"]')).toHaveAttribute("title", "Started from Fix the login page");
   await expect(page.getByTestId("cli-run-list")).toBeVisible();
+});
+
+test("a plan named in this chat opens this chat's, asks when only another has the name, and says when none does", async ({ page }) => {
+  await rewrite(page, withOrigins);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.emit", {
+    events: [
+      { event: "turn.start", bot: "kami" },
+      {
+        event: "tool.start", bot: "kami", tool_id: "d1", name: "delegate_task", detail: "Three parts",
+        dag: ["codex-coexist-live", "codex-coexist", "not-listed"].map((run) => ({ run, node: "t1" })),
+      },
+    ],
+  });
+  await page.getByTestId("activity").last().getByTestId("activity-toggle").click();
+  const links = page.getByTestId("activity-dag-open");
+  const box = page.getByTestId("run-graph-box");
+  await links.nth(0).click();
+  await expect(box).toHaveAttribute("data-run", LIVE);
+  // only a thread has a plan of this name: offered with its chat and start, not opened
+  await links.nth(1).click();
+  await expect(page.getByTestId("run-which")).toHaveText("No single plan named codex-coexist in this chat. Choose the one you mean.");
+  await expect(box).toHaveCount(0);
+  const match = page.getByTestId("run-match");
+  await expect(match).toHaveCount(1);
+  await expect(match.getByTestId("run-origin")).toHaveText("Fix the login page");
+  await expect(match.getByTestId("run-row-started")).toHaveText(/\d{2}:\d{2}:\d{2}$/);
+  if (process.env.OMHER_SHOTS) await page.screenshot({ path: `${process.env.OMHER_SHOTS}/run-which.png` });
+  await links.nth(2).click();
+  await expect(page.getByTestId("run-missing")).toBeVisible();
+  await expect(box).toHaveCount(0);
+  await links.nth(1).click();
+  await match.click();
+  await expect(box).toHaveAttribute("data-run", FAN);
 });
 
 test("a bridge that names no origin shows every plan, with no switch", async ({ page }) => {
@@ -165,13 +155,7 @@ test("a CLI list answer slower than the poll still lands, and a finished run end
   // runs.cli answers 4 s late (a cold read of every transcript); from the second read on, the live run has finished
   let reads = 0;
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) !== "runs.cli" || !msg.ok) return ws.send(JSON.stringify(msg));

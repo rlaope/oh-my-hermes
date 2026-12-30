@@ -35,9 +35,10 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
 from omh.commands import bare_launch as bare_launch_module
@@ -105,46 +106,38 @@ def _refusing_curl():
 
 class UpdateCheckCliTests(unittest.TestCase):
     def test_status_reports_the_shipped_default(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "status"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
-            self.assertIn("Update-check mode: off", stdout)
-            self.assertIn("Last checked: never", stdout)
+            assert_contains(self, stdout, "Update-check mode: off", "Last checked: never")
 
     def test_set_writes_the_policy_and_status_reflects_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(
                 _base(root) + ["update-check", "set", "--mode", "notify", "--interval-hours", "6"],
                 output_json=False,
             )
             self.assertEqual((status, stderr), (0, ""))
-            self.assertIn("Update-check mode: notify", stdout)
-            self.assertIn("Interval: every 6.0 hour(s)", stdout)
+            assert_contains(self, stdout, "Update-check mode: notify", "Interval: every 6.0 hour(s)")
 
             status, stdout, _ = run_cli(_base(root) + ["update-check", "status"], output_json=False)
             self.assertEqual(status, 0)
-            self.assertIn("Update-check mode: notify", stdout)
-            self.assertIn("Interval: every 6.0 hour(s)", stdout)
+            assert_contains(self, stdout, "Update-check mode: notify", "Interval: every 6.0 hour(s)")
 
     def test_set_without_arguments_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, _, stderr = run_cli(_base(root) + ["update-check", "set"], output_json=False)
             self.assertEqual(status, 2)
             self.assertIn("--mode", stderr)
 
     def test_set_rejects_an_unknown_mode(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             with self.assertRaises(SystemExit) as raised:
                 run_cli(_base(root) + ["update-check", "set", "--mode", "always"], output_json=False)
             self.assertEqual(raised.exception.code, 2)
 
     def test_status_json_reports_the_schema(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "status", "--json"])
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
@@ -157,16 +150,14 @@ class InstallRecordsRemoteIdentityTests(unittest.TestCase):
         return read_json_object(_paths(root).runtime_state_path) or {}
 
     def test_default_off_mode_never_touches_the_network_on_update(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             with patch(_RUN_CURL_TARGET, _refusing_curl()):
                 status, _, stderr = run_cli(_base(root) + ["update", "--yes", "--no-interactive"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             self.assertNotIn("release_source_commit", self._state(root))
 
     def test_notify_mode_records_the_remote_commit_on_the_preview_channel(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(_base(root) + ["update-check", "set", "--mode", "notify"], output_json=False)
             with patch(_RUN_CURL_TARGET, _fake_curl("c" * 40)):
                 status, _, stderr = run_cli(_base(root) + ["update", "--yes", "--no-interactive"], output_json=False)
@@ -174,8 +165,7 @@ class InstallRecordsRemoteIdentityTests(unittest.TestCase):
             self.assertEqual(self._state(root)["release_source_commit"], "c" * 40)
 
     def test_local_channel_never_records_a_main_commit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             local_source = root / "local-skills"
             local_source.mkdir()
             run_cli(_base(root) + ["update-check", "set", "--mode", "auto"], output_json=False)
@@ -188,8 +178,7 @@ class InstallRecordsRemoteIdentityTests(unittest.TestCase):
             self.assertNotIn("release_source_commit", self._state(root))
 
     def test_a_failed_probe_never_regresses_a_previously_recorded_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             run_cli(_base(root) + ["update-check", "set", "--mode", "notify"], output_json=False)
             with patch(_RUN_CURL_TARGET, _fake_curl("d" * 40)):
                 run_cli(_base(root) + ["update", "--yes", "--no-interactive"], output_json=False)
@@ -209,8 +198,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
         return argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
 
     def test_off_mode_prints_nothing_and_touches_no_network(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             args = self._args(root)
             buffer = io.StringIO()
             with patch(_RUN_CURL_TARGET, _refusing_curl()), contextlib.redirect_stdout(buffer):
@@ -223,8 +211,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
         # and `main.py`'s launch door only caught `OSError` -- a user who
         # never opted into this check got a launch traceback from a file this
         # check does not even own. Off mode must stay a silent launch.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             paths.omh_home.mkdir(parents=True, exist_ok=True)
             paths.setup_profile_path.write_text("{not valid json", encoding="utf-8")
@@ -239,8 +226,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
         # is a JSON array (not an object) used to raise inside
         # `local_installed_commit`. It must read as "no comparable local
         # identity" -- inconclusive -- never a raised exception.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="notify")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -252,8 +238,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             self.assertIn("inconclusive", buffer.getvalue())
 
     def test_notify_mode_prints_the_one_line_notice_when_behind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="notify")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -263,8 +248,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             with patch(_RUN_CURL_TARGET, _fake_curl("b" * 40)), contextlib.redirect_stdout(buffer):
                 main_module._run_startup_update_check(args)
             output = buffer.getvalue()
-            self.assertIn("OMH update available:", output)
-            self.assertIn("omh update", output)
+            assert_contains(self, output, "OMH update available:", "omh update")
             # `notify` reports; only `auto` updates, and only `auto` says so.
             self.assertNotIn("Auto Update", output)
 
@@ -276,8 +260,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
         # launch argv, empty -- instead of the synthesized `update ...` argv,
         # and exited 2 before the post-update half ever ran. Spawning a real
         # subprocess gives that re-entry a correct `sys.argv` of its own.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="auto")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -315,8 +298,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             self.assertEqual(spawned_argv[0], sys.executable)
             # `-P` keeps a source checkout at the launch cwd from shadowing the package.
             self.assertEqual(spawned_argv[1:4], ["-P", "-m", "omh.cli"])
-            self.assertIn("update", spawned_argv)
-            self.assertIn("--no-interactive", spawned_argv)
+            assert_contains(self, spawned_argv, "update", "--no-interactive")
             # The synthesized argv (after the interpreter/module prefix) must
             # be a valid CLI invocation, not just plausible-looking strings.
             main_module.build_parser().parse_args(spawned_argv[4:])
@@ -338,8 +320,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             self.assertNotIn("9.9.8", output)
 
     def test_auto_mode_reports_a_failed_subprocess_without_crashing_the_launch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="auto")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -368,8 +349,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             self.assertNotEqual(cache.get("outcome"), "up_to_date")
 
     def test_auto_mode_skips_silently_when_another_launch_holds_the_lock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="auto")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -388,8 +368,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
     def test_notify_prints_the_rewrite_line_even_when_no_update_qualifies(self) -> None:
         # Issue #1282: an unreachable cursor must surface the classification
         # and the open gap -- silence never means complete coverage.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="notify")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -400,13 +379,11 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
                 main_module._run_startup_update_check(args)
             output = buffer.getvalue()
             self.assertIn("rlaope/oh-my-hermes@main history rewritten", output)
-            self.assertIn("cursor_unreachable", output)
-            self.assertIn("coverage gap", output)
+            assert_contains(self, output, "cursor_unreachable", "coverage gap")
             self.assertNotIn("OMH update available", output)
 
     def test_auto_mode_never_auto_updates_across_unverified_ancestry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             write_update_check_policy(paths, mode="auto")
             paths.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -425,8 +402,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             self.assertEqual(state.get("release_source_commit"), "a" * 40)
 
     def test_cache_path_matches_the_documented_runtime_location(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             self.assertEqual(update_check_cache_path(paths), paths.omh_home / "runtime" / "update-check.json")
 
@@ -444,8 +420,7 @@ class WatchRecoveryCliTests(unittest.TestCase):
             main_module._run_startup_update_check(args)
 
     def test_status_json_exposes_ancestry_generation_and_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._prime_open_gap(root)
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "status", "--json"])
             self.assertEqual((status, stderr), (0, ""))
@@ -454,25 +429,19 @@ class WatchRecoveryCliTests(unittest.TestCase):
             last_check = payload["last_check"]
             self.assertEqual(last_check["schema_version"], "omh_update_check_cache/v2")
             self.assertEqual(last_check["ancestry"], "cursor_unreachable")
-            self.assertEqual(last_check["watched_branch"], "main")
-            self.assertEqual(last_check["branch_generation"], 0)
-            self.assertEqual(last_check["gap"]["status"], "open")
-            self.assertTrue(last_check["gap"]["since"])
+            assert_fields(self, last_check, watched_branch="main", branch_generation=0)
+            assert_field_checks(self, last_check, "gap", status="open", since=TRUTHY)
             self.assertTrue(last_check["recovery_attempts"])
 
     def test_status_human_output_names_the_open_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._prime_open_gap(root)
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "status"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
-            self.assertIn("Ancestry: cursor_unreachable", stdout)
-            self.assertIn("Coverage gap: open", stdout)
-            self.assertIn("accept-gap", stdout)
+            assert_contains(self, stdout, "Ancestry: cursor_unreachable", "Coverage gap: open", "accept-gap")
 
     def test_status_never_prints_a_malformed_cached_commit_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             unsafe = "\x1b]8;;file:///Users/alice/.ssh/id_rsa\x07"
             update_check_cache_path(paths).parent.mkdir(parents=True)
@@ -489,13 +458,10 @@ class WatchRecoveryCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "status"], output_json=False)
 
             self.assertEqual((status, stderr), (0, ""))
-            self.assertNotIn("\x1b", stdout)
-            self.assertNotIn("/Users/alice", stdout)
-            self.assertNotIn("Remote main:", stdout)
+            assert_excludes(self, stdout, "\x1b", "/Users/alice", "Remote main:")
 
     def test_accept_gap_marks_policy_acceptance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._prime_open_gap(root)
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "accept-gap"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
@@ -508,14 +474,12 @@ class WatchRecoveryCliTests(unittest.TestCase):
             self.assertIn("No open coverage gap", stdout)
 
     def test_accept_gap_json_reports_the_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._prime_open_gap(root)
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "accept-gap", "--json"])
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "omh_update_check_status/v1")
-            self.assertTrue(payload["accepted"])
+            assert_field_checks(self, payload, schema_version="omh_update_check_status/v1", accepted=TRUTHY)
             self.assertEqual(payload["gap"]["status"], "accepted")
 
 

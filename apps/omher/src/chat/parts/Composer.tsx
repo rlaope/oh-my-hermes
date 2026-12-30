@@ -3,6 +3,7 @@ import type { Bot, Skill, VoiceSendOptions, WorkspaceFileEntry } from "../../lib
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
+import { ReplyTag } from "./MessageReply";
 import { ComposerAura } from "./ComposerAura";
 import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone } from "./Attach";
 import "./attach.css";
@@ -16,6 +17,7 @@ import { getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { useNarrow, usePhone } from "../../app/narrow";
+import { phonePage } from "../../app/remote";
 import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
@@ -88,12 +90,14 @@ export function Composer({
   offline,
   onSend,
   onDirectSend,
+  onHandover,
   onQueue,
   onSendFiles,
   onStop,
   reply,
   onClearReply,
   offlineText,
+  mayType = false,
   skills: skillsOn = false,
   skillsOf,
   plugins: pluginsOn = false,
@@ -118,15 +122,17 @@ export function Composer({
   transferKey,
   terminalDraft,
   onVoiceSend,
+  messageReply,
 }: {
   bot: Bot;
   running: boolean;
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
   /** An open card waits on the person; `secure`: one that asks for something that must not be typed here. */
-  asking?: boolean | "secure";
+  asking?: boolean | "secure" | "kept";
   offline: boolean;
   onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
+  onHandover?: ((text: string) => boolean) | null;
   onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
   onQueue?: (text: string) => void;
@@ -135,6 +141,8 @@ export function Composer({
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
+  /** While `offline`: the box takes text all the same, and only the sending waits (a thread still being created). */
+  mayType?: boolean;
   /** Placeholder while `offline` (default: "<bot> is offline"). */
   offlineText?: string;
   /** Offer the bot's skills on `$` and Hermes' commands on `/` (a bot's main chat or one of its threads). */
@@ -185,6 +193,8 @@ export function Composer({
   terminalDraft?: string;
   /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
   onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
+  /** Allow same-chat single-answer message reply targeting (BOUNDARY rule 130). */
+  messageReply?: boolean;
 }) {
   const phone = usePhone();
   const narrow = useNarrow();
@@ -192,6 +202,7 @@ export function Composer({
   const [text, setText] = useState(() => getDraft(bot.name));
   // A restored draft, suggestion, transcript or app-provided draft cannot enable a loop by itself.
   const prefilledText = useRef(text);
+  const direct = useRef("");
   const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   useEffect(
@@ -200,6 +211,7 @@ export function Composer({
         const external = getDraft(bot.name);
         if (recall.current?.draft === external) return;
         recall.current = null;
+        if (external !== direct.current) direct.current = "";
         setText(external);
       }),
     [bot.name],
@@ -218,6 +230,16 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
+  const target = (messageReply ?? Boolean(onClearReply)) ? store.chats[bot.name]?.target : undefined;
+  const clearTarget = () => {
+    store.targetReply(bot.name);
+    ref.current?.focus();
+  };
+  const prevTargetReq = useRef(target?.request);
+  useLayoutEffect(() => {
+    if (target && target.request !== prevTargetReq.current) ref.current?.focus();
+    prevTargetReq.current = target?.request;
+  }, [target]);
   const tooLong = text.length > MAX_LEN;
   const blocked = tooLong ? t("cmp.draftTooLong") : good.length > 0 && !onSendFiles ? t("cmp.filesUnavailable") : null;
   const textOnly = !sending && !chips.length && !designElements.length && !tooLong;
@@ -244,7 +266,8 @@ export function Composer({
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
-  const edit = (next: string) => {
+  const edit = (next: string, human = false) => {
+    direct.current = human ? next : "";
     textRevision.current++;
     recall.current = null;
     setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
@@ -271,7 +294,7 @@ export function Composer({
   const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
   const fileCwd = fileTarget?.cwd;
   const mentionQuery = useMemo(() => {
-    if (!narrow || !focused || caret === null || (!fileBot && !fileCwd)) return null;
+    if (!narrow || phonePage() || !focused || caret === null || (!fileBot && !fileCwd)) return null;
     const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, caret));
     if (!match) return null;
     return { start: caret - match[1].length - 1, end: caret, params: { bot: fileBot, cwd: fileCwd, query: match[1], limit: 8 } };
@@ -310,7 +333,7 @@ export function Composer({
   };
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
-  const placeCaret = useRef<number | null>(null);
+  const placeCaret = useRef<number | null>(phonePage() ? null : text.length || null); // a kept draft goes on at its end
   const skillBot = skillsOf ?? bot.name;
   const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
   const loadSkills = store.skills;
@@ -363,9 +386,13 @@ export function Composer({
   const localChat = !!onDirectSend;
   const menu = useMemo(() => {
     if (commands) return commands;
+    if (onHandover) {
+      const local: AgentCommand = { name: "handover", kind: "command", description: t("handoff.menu"), hint: "", prefix: "/" };
+      return [local, ...(slash ?? []).filter((cmd) => cmd.name !== local.name)];
+    }
     if (localChat && slash) return workflowMenu(slash, names, store.ui.lang);
     return slash?.length ? slash : undefined;
-  }, [commands, localChat, slash, names, store.ui.lang]);
+  }, [commands, localChat, slash, names, store.ui.lang, onHandover]);
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
   const cq = menu?.length ? commandQuery(text) : null;
@@ -390,7 +417,7 @@ export function Composer({
     }
     const next = pickText(c);
     placeCaret.current = next.length;
-    edit(next);
+    edit(next, c.name === "handover");
     setCmdDismissed(`${c.prefix}${c.name} `);
   };
 
@@ -398,6 +425,7 @@ export function Composer({
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
     textRevision.current++;
+    direct.current = "";
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -434,7 +462,7 @@ export function Composer({
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror]);
+  }, [text, tokens, syncMirror, asking]); // the hint of an open question can take two lines on a phone
 
   useEffect(() => {
     const el = ref.current;
@@ -474,6 +502,8 @@ export function Composer({
   useLayoutEffect(() => {
     // The bot list can arrive after the person has already started a sidebar search.
     if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
+    if (phonePage() && !reply) return; // opening a chat to read it does not raise a phone's keyboard
+    if (store.uninvited && !reply) return; // the rest of what was typed for another chat, and its Enter, go nowhere
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 
@@ -496,6 +526,10 @@ export function Composer({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || appliedDrafts.has(draft)) return;
     appliedDrafts.add(draft);
+    if (draft.files?.length) {
+      const restored = draft.files.map(file => ({ ...file, id: crypto.randomUUID(), reason: null }));
+      setChips(current => [...current, ...restored]);
+    }
     prefilledText.current = draft.text;
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
@@ -567,6 +601,7 @@ export function Composer({
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
     prefilledText.current = put.text;
+    direct.current = "";
     if (el && !el.readOnly) {
       el.focus();
       el.setSelectionRange(start, end);
@@ -606,9 +641,21 @@ export function Composer({
   }, []);
   useEffect(() => () => { if (sparkTimer.current) clearTimeout(sparkTimer.current); }, []);
 
+  // a link that is back within a second moves nothing on the page
+  const [awayLong, setAwayLong] = useState(false);
+  useEffect(() => {
+    if (!offline) return;
+    const timer = setTimeout(() => setAwayLong(true), 1000);
+    return () => {
+      clearTimeout(timer);
+      setAwayLong(false);
+    };
+  }, [offline]);
+  const notSending = offlineText ?? t("cmp.offline", { bot: bot.display_name });
+
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
-  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !target && !running && !asking && !offline && !mic.busy
     ? suggestion
     : "";
   // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)
@@ -624,6 +671,27 @@ export function Composer({
 
   const send = async (forceQueue = false) => {
     if (!has || blocked || offline || sending || transfer.pending) return;
+    if (target) {
+      if (!text.trim() || text.trimStart().startsWith("/") || tokens.length || reply || designElements.length) return setErr(t("mr.invalid"));
+      try {
+        triggerSpark();
+        store.sendReply(bot.name, target, text.trim(), good);
+        setChips((cur) => cur.filter((c) => Boolean(c.reason)));
+        setErr(null);
+        edit("");
+      } catch {
+        setErr(t("mr.invalid"));
+      }
+      return;
+    }
+    if (onHandover !== undefined && /^\s*\/handover(?:\s|$)/.test(text)) {
+      if (!onHandover) return setErr(t("handoff.session"));
+      if (!/^\/handover\s+\S/.test(text) || direct.current !== text || forceQueue || reply || chips.length || designElements.length || recall.current) {
+        return setErr(t("handoff.direct"));
+      }
+      if (onHandover(text)) edit("");
+      return;
+    }
     const btwQuestion = onBtw && good.length === 0 ? parseBtwCommand(text) : null;
     if (btwQuestion !== null && onBtw) {
       edit(recall.current?.draft ?? "");
@@ -748,6 +816,11 @@ export function Composer({
           if (mic.busy) mic.cancel();
           else if (call.active) call.end();
           else call.closeCard();
+        } else if (target && e.key === "Escape" && !e.defaultPrevented) {
+          if (imeComposing(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) clearTarget();
         }
       }}
     >
@@ -775,6 +848,7 @@ export function Composer({
           />
         )}
         <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
+        {target && <ReplyTag bot={bot.name} target={target} clear={clearTarget} />}
         {call.strip}
         {mic.line}
         <Chips chips={chips} onRemove={remove} onPasteAsText={pasteChipAsText} />
@@ -881,19 +955,19 @@ export function Composer({
               rows={1}
               value={text}
               // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
-              readOnly={offline}
-              aria-disabled={offline || undefined}
+              readOnly={offline && !mayType}
+              aria-disabled={(offline && !mayType) || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
                 ghost
                   ? "" // the mirror draws the suggestion in the placeholder's place
                   : offline
-                    ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
+                    ? notSending
                     : reply
                       ? t("cmp.replyThere", { bot: bot.display_name })
                       : asking
-                        ? t(asking === "secure" ? "cmp.askingSecure" : "cmp.asking")
+                        ? t(asking === "secure" ? "cmp.askingSecure" : asking === "kept" ? "cmp.askingKept" : "cmp.asking")
                         : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}
@@ -902,7 +976,7 @@ export function Composer({
               data-testid="composer"
               onChange={(e) => {
                 if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion
-                edit(e.target.value);
+                edit(e.target.value, e.nativeEvent.isTrusted && e.target.value !== prefilledText.current && (!text || direct.current === text));
                 trackCaret(e.target);
                 setTypePulse((n) => n + 1);
               }}
@@ -927,8 +1001,13 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
-                if (offline) return;
                 const composing = imeComposing(e);
+                if (e.repeat && e.key === "Enter" && !e.shiftKey && !composing && !phone) { e.preventDefault(); return; }
+                if (offline) {
+                  // nothing to send to yet: Enter does nothing, not even a line break
+                  if (mayType && e.key === "Enter" && !e.shiftKey && !composing && !phone) e.preventDefault();
+                  return;
+                }
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
@@ -1042,6 +1121,9 @@ export function Composer({
                 } else if (e.key === "Enter" && !e.shiftKey && !composing && !phone) {
                   e.preventDefault();
                   void send();
+                } else if (target && e.key === "Backspace" && !e.currentTarget.value && !composing && !e.repeat && !mic.busy && !call.active) {
+                  e.preventDefault();
+                  clearTarget();
                 } else if (e.key === "Backspace" && !text && designElements.length > 0) {
                   e.preventDefault();
                   removeDesignElement(bot.name, designElements[designElements.length - 1].selector);
@@ -1111,6 +1193,11 @@ export function Composer({
         </div>
       </div>
       </div>
+      {offline && awayLong && text && !heldNote && (
+        <div className="composer-away" role="status" data-testid="composer-away">
+          {notSending /* the words typed meanwhile stand where the placeholder said it */}
+        </div>
+      )}
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">
           {heldNote}

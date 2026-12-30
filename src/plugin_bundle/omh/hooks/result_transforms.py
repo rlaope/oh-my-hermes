@@ -92,14 +92,14 @@ ones that only add a key or reformat text.
 from __future__ import annotations
 
 from collections import Counter
+import json
 from typing import Any
 
-from ..card_contract import annotate_created
 from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import main_session, runtime_paths
+from .. import change_checks, main_session, run_reliability, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -109,11 +109,12 @@ from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
-from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
+from ..persistent_worker import _inside_execute_code_sandbox
+from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output, silence_token
 from ..syntax_check import annotate_edit_syntax_error
 from ..truncated_read_recovery import annotate_truncated_read_recovery
 from .diff_presentation import transform_tool_result as _pad_diff_result
-from .verify_hooks import annotate_shell_round_end, restore_round_end_answer
+from .verify_hooks import _CODE_SUFFIXES, annotate_shell_round_end, restore_round_end_answer
 
 # Failures of the delegation snapshot by exception type; a block that failed is a reply without one.
 snapshot_failures: Counter[str] = Counter()
@@ -142,7 +143,24 @@ def transform_tool_result(**kwargs: Any) -> str | None:
         record_local_tool_outcome(
             session_id, name, args, raw_result if isinstance(raw_result, str) else "", is_error=failed,
         )
+    # Observe before presentation passes can compact a runner's summary.
+    edit_note = change_checks.observe(
+        session_id, str(kwargs.get("turn_id") or ""), str(kwargs.get("tool_name") or ""),
+        kwargs.get("args"), kwargs.get("result"), kwargs.get("status"), _CODE_SUFFIXES,
+    )
     out = _transform_tool_result(**kwargs)
+    if session_id and kwargs.get("tool_name") not in KANBAN_READBACK_TOOLS and not _inside_execute_code_sandbox():
+        note = "\n".join(filter(None, (edit_note, run_reliability.tool_feedback(**kwargs))))
+        original = out if out is not None else kwargs.get("result")
+        if note and isinstance(original, str):
+            try:
+                obj = json.loads(original)
+            except (ValueError, RecursionError):
+                out = f"{original}\n\n{note}"
+            else:
+                if isinstance(obj, dict) and "omh_run_check" not in obj:
+                    obj["omh_run_check"] = note
+                    out = json.dumps(obj, ensure_ascii=False)
     if not local:
         return out
     # Last: the recovery appendix is plain text after the host JSON, so every JSON-parsing pass runs first.
@@ -229,10 +247,6 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     if bounded is not None:
         annotated = bounded
         kwargs = {**kwargs, "result": bounded}
-    hinted = annotate_created(kwargs.get("tool_name"), raw_args, kwargs.get("result"), kwargs.get("hermes_home"))
-    if hinted is not None:
-        annotated = hinted
-        kwargs = {**kwargs, "result": hinted}
     noted = main_session.result_note(kwargs)
     if noted is not None:
         annotated = noted
@@ -279,7 +293,8 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
         kwargs = {**kwargs, "result": syntax_checked}
     # After remote-wait and shell round-end passes so both read untouched host fields and
     # any `omh_*` annotation keys survive alongside compacted `output`.
-    compacted = compact_large_tool_output(
+    # Not for a call of a script: code counts and parses that output, and a shortened one gives a wrong answer without an error.
+    compacted = None if _inside_execute_code_sandbox() else compact_large_tool_output(
         tool_name=kwargs.get("tool_name"),
         result=kwargs.get("result"),
         session_id=session_id,
@@ -411,6 +426,10 @@ def _transform_reply(**kwargs: Any) -> str | None:
 def _delegation_snapshot(kwargs: dict[str, Any], reply: str) -> str:
     """The delegation post for ``reply``, or "": a failure in it must not take the honest stop above down with it."""
     try:
+        # An unjudged notification can also be silent. A suffix defeats Hermes' whole-reply
+        # filter; even building the snapshot would mark an unseen update as posted.
+        if silence_token(reply):
+            return ""
         return messenger_snapshot(
             session_id=kwargs.get("session_id"), platform=kwargs.get("platform"), model=kwargs.get("model"),
             reply=reply,

@@ -6,10 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import TRUTHY, assert_field_checks, assert_fields
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
 from omh.maintenance.prompt_cache_route import (  # noqa: E402
@@ -71,8 +69,7 @@ class PromptCacheRouteReportTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config = _PROXY_ROUTE + "prompt_caching:\n  cache_ttl: auto\n  route_ttl_ceilings:\n    claude-proxy: 1h\n"
             report = prompt_cache_route_report(_home(Path(tmp), config), now=NOW)
-            self.assertEqual(report["findings"], [])
-            self.assertEqual(report["route_ttl_ceiling"], "1h")
+            assert_fields(self, report, findings=[], route_ttl_ceiling="1h")
             self.assertIn("cache TTL matches what the route keeps", report["lines"])
 
     def test_5m_with_1h_ceiling_still_warns_with_only_the_ttl_fix(self) -> None:
@@ -115,9 +112,7 @@ class PromptCacheRouteReportTests(unittest.TestCase):
                         "  base_url: https://api.anthropic.com\n"
                     )
                 report = prompt_cache_route_report(_home(Path(tmp), route + "prompt_caching:\n  cache_ttl: 5m\n"), now=NOW)
-                self.assertEqual(report["findings"], [])
-                self.assertEqual(report["fixes"], [])
-                self.assertEqual(report["one_hour_proxy"], "")
+                assert_fields(self, report, findings=[], fixes=[], one_hour_proxy="")
 
     def test_local_host_without_claude_or_remote_host_is_not_a_proxy(self) -> None:
         cases = (
@@ -177,20 +172,18 @@ class PromptCacheRouteReportTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config = _PROXY_ROUTE + "prompt_caching:\n  route_ttl_ceilings:\n    claude-proxy: 1h\n"
             report = prompt_cache_route_report(_home(Path(tmp), config), now=NOW)
-            self.assertEqual(report["findings"], [])
-            self.assertEqual(report["cache_ttl"], "auto (default)")
+            assert_fields(self, report, findings=[], cache_ttl="auto (default)")
 
     def test_warmer_stop_reasons_are_counted_over_the_last_24h_with_explanations(self) -> None:
         with TemporaryDirectory() as tmp:
             home = _home(Path(tmp), _PROXY_ROUTE, _LOG)
             report = prompt_cache_route_report(home, now=NOW)
             warmer = report["warmer"]
-            self.assertTrue(warmer["read"])
-            self.assertEqual(
-                warmer["counts"],
-                {"cache economics unavailable": 2, "the parent agent keeps this prefix warm": 1},
+            assert_field_checks(self, warmer,
+                read=TRUTHY,
+                counts={"cache economics unavailable": 2, "the parent agent keeps this prefix warm": 1},
+                latest="cache economics unavailable",
             )
-            self.assertEqual(warmer["latest"], "cache economics unavailable")
             text = "\n".join(report["lines"])
             self.assertIn("2x cache economics unavailable -- the route has no cache prices", text)
             self.assertIn("no quota is spent", text)
@@ -251,8 +244,7 @@ class PromptCacheDoctorTests(unittest.TestCase):
             paths = self._paths(Path(tmp))
             _home(Path(tmp).resolve(), _PROXY_ROUTE + "prompt_caching:\n  cache_ttl: 5m\n")
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
-            status, stdout, stderr = run_cli(base + ["model-chains", "show"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["model-chains", "show"], output_json=False))
             self.assertIn("fix: hermes config set prompt_caching.cache_ttl auto", stdout)
 
 

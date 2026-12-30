@@ -1,0 +1,358 @@
+name: OMH Desktop release
+
+# Pull requests and manual previews only build artifacts. The rolling release
+# is independent of omher and does not change the repository's latest release.
+on:
+  pull_request:
+    paths:
+      - "apps/omh-desktop/**"
+      - "apps/omher/scripts/linux-build-deps.sh"
+      - "src/install/desktop_app.py"
+      - "tests/test_desktop_install.py"
+      - ".github/workflows/omh-desktop-release.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish all installers from main (Mac notarization by default)
+        required: true
+        type: boolean
+        default: false
+
+      notarize_only:
+        description: Sign and notarize on main without publishing (leave publish off)
+        required: false
+        type: boolean
+        default: false
+
+      adhoc_macos:
+        description: Publish 0.1.25 with ad hoc Mac signatures and no Apple notarization
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omh-desktop-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app
+            platform: macos
+            arch: arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app
+            platform: macos
+            arch: x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            platform: windows
+            arch: x86_64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+            platform: linux
+            arch: x86_64
+    # If hosted ARM capacity is exhausted, a rerun can cross-compile on Intel.
+    # The requested Rust target and lipo check stay the same on either host.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt > 1 && 'macos-15-intel' || matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_TARGET: ${{ matrix.target }}
+      BUILD_PLATFORM: ${{ matrix.platform }}
+      BUILD_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Prepare build tools
+        run: |
+          npm install --global pnpm@11
+          rustup target add "$BUILD_TARGET"
+      - name: Install WebKitGTK and AppImage prerequisites
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        run: |
+          bash apps/omher/scripts/linux-build-deps.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libssl-dev libgtk-3-dev file xvfb xauth xdotool
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "apps/omh-desktop/src-tauri -> target"
+          key: omh-desktop-${{ matrix.target }}
+      - name: Install desktop dependencies
+        working-directory: apps/omh-desktop
+        run: pnpm install --frozen-lockfile
+      - name: Test the UI and release contract
+        if: matrix.platform == 'macos' && matrix.arch == 'arm64'
+        working-directory: apps/omh-desktop
+        run: |
+          pnpm test
+          python -m unittest discover -s tests -p test_update_check.py
+          python -m unittest discover -s tests -p test_notarize.py
+      - name: Build native packages
+        working-directory: apps/omh-desktop
+        run: pnpm tauri build --target "$BUILD_TARGET" --bundles "${{ matrix.bundles }}"
+      - name: Inspect each package and its bundled Hermes adapter
+        run: |
+          bundle="apps/omh-desktop/src-tauri/target/$BUILD_TARGET/release/bundle"
+          if [ "$BUILD_PLATFORM" = macos ]; then
+            python apps/omh-desktop/scripts/release.py prepare --app "$bundle/macos/Oh-My-Hermes.app" \
+              --arch "$BUILD_ARCH" --commit "$GITHUB_SHA" --output release-artifacts
+          else
+            options=()
+            if [ "$BUILD_PLATFORM" = windows ]; then
+              options+=(--windows-install "$RUNNER_TEMP/desktop-smoke/app")
+            fi
+            python apps/omh-desktop/scripts/release.py collect --bundle "$bundle" \
+              --platform "$BUILD_PLATFORM" --commit "$GITHUB_SHA" --output release-artifacts "${options[@]}"
+          fi
+      - name: Launch the inspected NSIS installation with the local OMH package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'desktop-smoke'
+          $env:USERPROFILE = $env:HOME = Join-Path $root 'home'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+          $env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'webview'
+          $env:OMH_DESKTOP_UPDATE_CHECK = '0'
+          $env:OMH_HOME = $env:HERMES_HOME = $env:OMH_DESKTOP_PYTHON = $null
+          $env:OMH_VENV_DIR = $env:XDG_DATA_HOME = $null
+          $venv = Join-Path $env:LOCALAPPDATA 'omh\venv'
+          python -m venv $venv
+          if ($LASTEXITCODE) { throw 'Could not prepare the local OMH environment' }
+          & "$venv\Scripts\python.exe" -m pip install --no-deps .
+          if ($LASTEXITCODE) { throw 'Could not install the local OMH package' }
+          $bridge = Join-Path $root 'app\adapter\bridge.py'
+          $app = Start-Process "$root\app\omh-desktop.exe" -WorkingDirectory $env:USERPROFILE -PassThru
+          try {
+            function Test-Desktop {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Desktop exited with code $($app.ExitCode)" }
+              if ($app.MainWindowHandle -eq [IntPtr]::Zero -or $app.MainWindowTitle -ne 'Oh-My-Hermes') { return $false }
+              $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='python.exe'"
+              foreach ($child in $children) {
+                if ($child.CommandLine.Replace('/', '\').Contains($bridge, [StringComparison]::OrdinalIgnoreCase)) {
+                  return $true
+                }
+              }
+              return $false
+            }
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            while (!(Test-Desktop)) {
+              if ([DateTime]::UtcNow -ge $deadline) { throw 'Desktop window or bundled bridge did not start' }
+              Start-Sleep -Seconds 1
+            }
+            Start-Sleep -Seconds 5
+            if (!(Test-Desktop)) { throw 'Desktop window or bundled bridge stopped' }
+            Write-Host 'NSIS window and bundled OMH bridge stayed up'
+          } finally {
+            if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
+            $app.Dispose()
+          }
+      - name: Launch the AppImage and Debian payloads with a clean home and the local OMH package
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          export APPIMAGE="$PWD/release-artifacts/Oh-My-Hermes-linux-x86_64.AppImage"
+          export HOME="$RUNNER_TEMP/desktop-smoke"
+          unset OMH_HOME HERMES_HOME OMH_DESKTOP_PYTHON XDG_DATA_HOME
+          python -m venv "$HOME/.local/share/omh/venv"
+          "$HOME/.local/share/omh/venv/bin/python" -m pip install --no-deps .
+          dpkg-deb -x release-artifacts/Oh-My-Hermes-linux-x86_64.deb "$HOME/debian"
+          cd "$HOME"
+          "$APPIMAGE" --appimage-extract >/dev/null
+          export WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+          export OMH_DESKTOP_UPDATE_CHECK=0
+          for package in AppImage Debian; do
+            xvfb-run -a -s '-screen 0 1600x900x24' bash -s "$package" <<'SMOKE'
+          set -eu
+          if [ "$1" = AppImage ]; then
+            export APPDIR="$HOME/squashfs-root"
+            cd "$APPDIR"
+            setsid ./AppRun &
+          else
+            unset APPIMAGE APPDIR
+            cd "$HOME/debian"
+            setsid ./usr/bin/omh-desktop &
+          fi
+          pid=$!
+          trap 'kill -TERM -- "-$pid" 2>/dev/null || true' EXIT
+          # A static window alone can mask a failure to start the bundled Python bridge.
+          healthy() {
+            kill -0 "$pid" &&
+            xdotool search --onlyvisible --name '^Oh-My-Hermes$' >/dev/null &&
+            pgrep -f "$PWD/usr/lib/[^/]+/adapter/bridge[.]py" >/dev/null
+          }
+          for _ in {1..40}; do
+            if healthy; then
+              sleep 5
+              healthy || exit 1
+              echo "$1 window and bundled OMH bridge stayed up"
+              exit 0
+            fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          echo "$1 did not open a visible window and a live bridge" >&2
+          exit 1
+          SMOKE
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omh-desktop-native-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: omh-desktop-native-*
+          path: release-artifacts
+          merge-multiple: true
+      - name: Verify all five packages and create the release manifest
+        run: python3 apps/omh-desktop/scripts/release.py manifest --commit "$GITHUB_SHA" --output release-artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omh-desktop-verified
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # Separate runner. No Apple credentials in dependency installs, PR builds,
+  # previews, caches, Windows/Linux jobs or the job with release write access.
+  notarize:
+    if: github.event_name == 'workflow_dispatch' && (inputs.notarize_only || (inputs.publish && !inputs.adhoc_macos)) && github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes'
+    needs: verify
+    environment: omh-desktop-apple
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: omh-desktop-verified
+          path: release-artifacts
+      - name: Sign, submit to Apple and validate both stapled Mac ZIPs
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: python3 apps/omh-desktop/scripts/notarize.py --commit "$GITHUB_SHA" --output release-artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omh-desktop-notarized
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  publish:
+    # A skipped dependency normally skips this job. Only the explicit 0.1.25
+    # dispatch can consume the verified archives directly, never a failed signing run.
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      inputs.publish && !inputs.notarize_only &&
+      github.ref == 'refs/heads/main' && github.repository == 'rlaope/oh-my-hermes' &&
+      needs.verify.result == 'success' &&
+      ((inputs.adhoc_macos && needs.notarize.result == 'skipped') ||
+       (!inputs.adhoc_macos && needs.notarize.result == 'success'))
+    needs: [verify, notarize]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.adhoc_macos && 'omh-desktop-verified' || 'omh-desktop-notarized' }}
+          path: release-artifacts
+      - name: Recheck the five packages and restrict ad hoc publishing to 0.1.25
+        if: inputs.adhoc_macos
+        run: |
+          set -euo pipefail
+          python3 apps/omh-desktop/scripts/release.py manifest --commit "$GITHUB_SHA" --output release-artifacts
+          jq -e '.version == "0.1.25"' release-artifacts/desktop-latest.json
+      - name: Recheck the exact build before publishing
+        if: ${{ !inputs.adhoc_macos }}
+        run: python3 apps/omh-desktop/scripts/release.py manifest --require-notarized --commit "$GITHUB_SHA" --output release-artifacts
+      - name: Publish the installers and verify the downloaded bytes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ADHOC_MACOS: ${{ inputs.adhoc_macos }}
+        run: |
+          set -euo pipefail
+          tag=omh-desktop-latest
+          if [[ "$ADHOC_MACOS" == true ]]; then
+            mac="Both Mac apps are ad hoc signed and have not been notarized by Apple. macOS may prevent them from opening."
+          else
+            mac="Both Mac apps are signed with Developer ID and notarized by Apple."
+          fi
+          notes="OMH Desktop for macOS (Apple Silicon and Intel), Windows x64 and Linux x64. $mac Windows installers are unsigned. On Linux, make the AppImage executable or install the Debian package."
+          manifest=release-artifacts/desktop-latest.json
+          mkdir previous readback
+          assets=()
+          while IFS= read -r file; do
+            assets+=("release-artifacts/$file" "release-artifacts/$file.sha256")
+          done < <(jq -r '.assets[].name' "$manifest")
+          test "${#assets[@]}" -eq 10
+          if gh release view "$tag" --json tagName > previous/release.json 2> previous/error.log; then
+            gh release download "$tag" --pattern desktop-latest.json --dir previous
+            python3 apps/omh-desktop/scripts/release.py guard \
+              --current previous/desktop-latest.json --candidate "$manifest"
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release upload "$tag" "$manifest" --clobber
+          elif grep -qiE 'release not found|HTTP 404' previous/error.log; then
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Oh-My-Hermes Desktop" --notes "$notes" \
+              "${assets[@]}" "$manifest"
+          else
+            cat previous/error.log >&2
+            exit 1
+          fi
+          gh release download "$tag" --pattern desktop-latest.json --pattern 'Oh-My-Hermes-*' --dir readback
+          for file in "${assets[@]}" "$manifest"; do
+            cmp "$file" "readback/${file##*/}"
+          done
+          (cd readback && sha256sum --check --strict ./*.sha256)
+          gh release edit "$tag" --notes "$notes"

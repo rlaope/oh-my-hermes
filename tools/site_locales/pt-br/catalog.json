@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "pt-br",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
   "common": {
     "home_label": "Início",
     "docs_label": "Documentação",
@@ -28,20 +28,21 @@
     "FAQ": "Perguntas frequentes",
     "Open OMH on GitHub": "Abrir o OMH no GitHub",
     "GitHub repository": "Repositório no GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "O Oh My Hermes é um projeto independente e não oficial que amplia os recursos do Hermes Agent e usa a licença MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "O Oh My Hermes é um projeto independente e não oficial que amplia os recursos do Hermes Agent e usa a licença MIT.",
+    "Download": "Baixar"
   },
   "i18n_overrides": {},
   "pages": {
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
-        "title": "Perguntas frequentes sobre o Oh My Hermes e o omher",
-        "description": "Veja como começar a usar o Oh My Hermes, instalar o plugin, retomar tarefas no omher e resolver problemas. Tire suas dúvidas sobre custos dos modelos, privacidade e suporte.",
+        "title": "Perguntas frequentes sobre o Oh-My-Hermes e o omher",
+        "description": "Veja como começar a usar o Oh-My-Hermes, instalar o plugin, retomar tarefas no omher e resolver problemas. Tire suas dúvidas sobre custos dos modelos, privacidade e suporte.",
         "breadcrumb_name": "Perguntas frequentes",
-        "image_alt": "Oh My Hermes e omher, o aplicativo para usar seus bots do Hermes no computador",
+        "image_alt": "Oh-My-Hermes: aplicativos e habilidades para o Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

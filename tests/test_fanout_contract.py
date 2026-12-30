@@ -6,12 +6,15 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
+import os
+import sys
 
-from _local_package import load_local_package
+from _fixture_files import write_json_fixture
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _test_temp_root import temporary_root
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
 
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
     build_executor_capability_snapshot,
@@ -67,14 +70,31 @@ def _wide_units(count: int = FANOUT_SPAWN_PLAN_THRESHOLD + 1) -> list[dict[str, 
     ]
 
 
+def _dispatch_from_file(base, fanout_id, goal, root):
+    return run_cli(base + [
+        "coding", "fanout", "dispatch", fanout_id, "--goal-file", str(goal), "--repo-root", str(root),
+    ])
+
+
+def _migrate_recorded_fanout(paths, recorded):
+    return run_cli([*cli_homes(paths.omh_home, paths.hermes_home), *_migrate_legacy_args(str(recorded["fanout_id"]))])
+
+
+def _migrate_legacy_args(fanout_id: str, *options: str) -> list[str]:
+    return ["coding", "fanout", "migrate-legacy", fanout_id, *options]
+
+
+def _prepare_fanout_args(*options: str) -> list[str]:
+    return ["coding", "fanout", "prepare", "--goal", *options]
+
+
 class FanoutEngineTests(unittest.TestCase):
     def test_contract_is_deterministic_and_prepared_only(self) -> None:
         first = build_fanout_contract("refactor auth and cover it", _UNITS, source="discord")
         second = build_fanout_contract("refactor auth and cover it", _UNITS, source="discord")
 
         self.assertEqual(first, second)
-        self.assertEqual(first["schema_version"], "fanout_contract/v2")
-        self.assertEqual(first["status"], "prepared_not_observed")
+        assert_fields(self, first, schema_version="fanout_contract/v2", status="prepared_not_observed")
         self.assertEqual(first["merge_plan"]["merge_order"], ["core", "docs", "tests"])
         self.assertNotIn("refactor auth and cover it", json.dumps(first))
         self.assertFalse(first["goal"]["raw_prompt_stored"])
@@ -90,8 +110,7 @@ class FanoutEngineTests(unittest.TestCase):
         self.assertEqual(units["docs"]["handoff"]["executor_target"], "choose")
         self.assertIsNone(units["docs"]["owner"])
         for unit in contract["units"]:
-            self.assertEqual(unit["handoff"]["dispatch_policy"], "prepare_only")
-            self.assertEqual(unit["handoff"]["status"], "prepared_not_observed")
+            assert_fields(self, unit, "handoff", dispatch_policy="prepare_only", status="prepared_not_observed")
             self.assertEqual(unit["status"], "prepared")
 
     def test_overlap_without_dependency_is_rejected(self) -> None:
@@ -115,8 +134,7 @@ class FanoutEngineTests(unittest.TestCase):
         notes = contract["merge_plan"]["conflict_risk_notes"]
 
         self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]["units"], ["a", "b"])
-        self.assertEqual(notes[0]["shared_files"], ["src/shared.py"])
+        assert_fields(self, notes, 0, units=["a", "b"], shared_files=["src/shared.py"])
         self.assertEqual(contract["merge_plan"]["merge_order"], ["a", "b"])
 
     def test_dependency_cycle_is_rejected(self) -> None:
@@ -154,8 +172,7 @@ class FanoutEngineTests(unittest.TestCase):
         self.assertTrue(is_degenerate_single_unit(units))
         redirect = single_unit_redirect(units)
         self.assertEqual(redirect["schema_version"], "fanout_redirect/v1")
-        self.assertEqual(redirect["status"], "redirect_to_run")
-        self.assertEqual(redirect["next_command"], "omh coding run")
+        assert_fields(self, redirect, status="redirect_to_run", next_command="omh coding run")
 
     def test_single_unit_is_no_longer_a_hard_validation_floor(self) -> None:
         """`validate_fanout_units` accepts one unit; only `fanout prepare` redirects it.
@@ -314,10 +331,8 @@ class FanoutSpawnPlanTests(unittest.TestCase):
             build_fanout_contract("split work five ways", units, spawn_plan=partial)
 
         message = str(caught.exception)
-        self.assertIn("independence", message)
-        self.assertIn("expected_evidence_shape", message)
-        self.assertNotIn("why_parallel", message)
-        self.assertNotIn("why_not_single_unit", message)
+        assert_contains(self, message, "independence", "expected_evidence_shape")
+        assert_excludes(self, message, "why_parallel", "why_not_single_unit")
 
     def test_a_non_string_answer_is_refused_rather_than_frozen_as_its_repr(self) -> None:
         # `str(value)` would accept any of these and freeze a Python repr into
@@ -412,10 +427,28 @@ class FanoutArtifactTests(unittest.TestCase):
                 write_fanout_contract(paths, contract)
 
 
+def _run_dry_args(owner: str, repo: Path, goal: tuple[str, ...], *options: str) -> list[str]:
+    return ["coding", "run", "--owner", owner, "--goal", *goal, "--repo-root", str(repo), *options, "--dry-run"]
+
+
+def _forbid_git_resolution():
+    return mock.patch("subprocess.run", side_effect=AssertionError("git resolution ran"))
+
+
 class FanoutCliTests(unittest.TestCase):
+    def _record_split(self, base: list[str], root: Path) -> str:
+        result = run_cli(
+            base + _prepare_fanout_args("split", "work", "--units", str(self._units_file(root)), "--record"),
+        )
+        return assert_cli_json(self, result)["fanout_id"]
+
+    def _recorded_contract(self, base: list[str], root: Path):
+        fanout_id = self._record_split(base, root)
+        path = root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
+        return fanout_id, path, json.loads(path.read_text(encoding="utf-8"))
+
     def test_prepare_freezes_recorded_and_prepared_owner_snapshots(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             recorded = build_executor_capability_snapshot(
                 executor="codex",
@@ -437,41 +470,26 @@ class FanoutCliTests(unittest.TestCase):
                 recorded,
             )
             units_path = root / "units.json"
-            units_path.write_text(
-                json.dumps(
-                    [
-                        {
-                            "unit_id": "code",
-                            "title": "Code",
-                            "owner": "codex",
-                            "file_scope": ["src/"],
-                        },
-                        {
-                            "unit_id": "docs",
-                            "title": "Docs",
-                            "owner": "claude-code",
-                            "file_scope": ["docs/"],
-                        },
-                    ]
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(units_path, [
+                {
+                    "unit_id": "code",
+                    "title": "Code",
+                    "owner": "codex",
+                    "file_scope": ["src/"],
+                },
+                {
+                    "unit_id": "docs",
+                    "title": "Docs",
+                    "owner": "claude-code",
+                    "file_scope": ["docs/"],
+                },
+            ])
 
             code, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(root / ".hermes"),
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(units_path),
-                ]
+                [*cli_homes(omh_home, root / ".hermes"), *_prepare_fanout_args(
+                    "split", "work",
+                    "--units", str(units_path),
+                )],
             )
 
         self.assertEqual(code, 0, stderr)
@@ -491,34 +509,22 @@ class FanoutCliTests(unittest.TestCase):
 
     def _units_file(self, root: Path) -> Path:
         units_path = root / "units.json"
-        units_path.write_text(json.dumps(_UNITS), encoding="utf-8")
+        write_json_fixture(units_path, _UNITS)
         return units_path
 
     def test_fanout_prepare_records_contract_and_never_dispatches(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "refactor",
-                    "auth",
-                    "safely",
-                    "--units",
-                    str(self._units_file(root)),
+            stdout = assert_cli_ok(self, run_cli(
+                base + _prepare_fanout_args(
+                    "refactor", "auth", "safely",
+                    "--units", str(self._units_file(root)),
                     "--record",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+                ),
+            ))
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "fanout_contract/v2")
-            self.assertEqual(payload["status"], "prepared_not_observed")
+            assert_fields(self, payload, schema_version="fanout_contract/v2", status="prepared_not_observed")
             for unit in payload["units"]:
                 self.assertEqual(unit["handoff"]["dispatch_policy"], "prepare_only")
                 if unit["owner"] is not None:
@@ -535,46 +541,16 @@ class FanoutCliTests(unittest.TestCase):
             self.assertTrue((root / ".omh" / "coding" / "fanout" / payload["fanout_id"] / "fanout_contract.json").is_file())
 
     def test_fanout_brief_omits_non_scalar_model_route_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root
-                / ".omh"
-                / "coding"
-                / "fanout"
-                / fanout_id
-                / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["handoff"]["model_route"] = {
                 "schema_version": "coding_model_route/v2",
                 "selected_model": {"INVALID_DICT_SENTINEL": "secret"},
                 "selected_reasoning_effort": ["xhigh"],
                 "chain": [],
             }
-            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            write_json_fixture(contract_path, contract)
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "fanout", "brief", fanout_id, "--json"]
@@ -583,132 +559,45 @@ class FanoutCliTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertNotIn("INVALID_DICT_SENTINEL", stdout)
         unit = json.loads(stdout)["units"][0]
-        self.assertEqual(unit["model"], "executor_default")
-        self.assertEqual(unit["reasoning_effort"], "")
+        assert_fields(self, unit, model="executor_default", reasoning_effort="")
 
     def test_fanout_dispatch_refuses_invalid_evidence_before_git_resolution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root
-                / ".omh"
-                / "coding"
-                / "fanout"
-                / fanout_id
-                / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["handoff"]["executor_capability_snapshot"] = "invalid"
-            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            write_json_fixture(contract_path, contract)
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "coding",
-                        "fanout",
-                        "dispatch",
-                        fanout_id,
-                        "--goal-file",
-                        str(goal),
-                        "--repo-root",
-                        str(root),
-                    ]
-                )
+            with _forbid_git_resolution():
+                status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("provenance digest does not match", stderr)
 
     def test_recorded_v2_cannot_be_relabelled_as_legacy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["schema_version"] = "fanout_contract/v1"
             for unit in contract["units"]:
                 unit["handoff"].pop("executor_capability_snapshot", None)
                 unit["handoff"].pop("executor_capability_snapshot_policy", None)
-            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            write_json_fixture(contract_path, contract)
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "coding",
-                        "fanout",
-                        "dispatch",
-                        fanout_id,
-                        "--goal-file",
-                        str(goal),
-                        "--repo-root",
-                        str(root),
-                    ]
-                )
+            with _forbid_git_resolution():
+                status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("schema provenance", stderr)
 
     def test_legacy_contract_requires_migration_before_dispatch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract = build_fanout_contract("split work", _UNITS)
             contract["schema_version"] = "fanout_contract/v1"
@@ -722,32 +611,13 @@ class FanoutCliTests(unittest.TestCase):
                 / fanout_id
                 / "contract_provenance.json"
             ).unlink()
-            base = [
-                "--omh-home",
-                str(paths.omh_home),
-                "--hermes-home",
-                str(paths.hermes_home),
-            ]
+            base = cli_homes(paths.omh_home, paths.hermes_home)
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "migrate-legacy", fanout_id]
-            )
-            self.assertEqual(status, 0, stderr)
-            preview = json.loads(stdout)
+            preview = assert_cli_json(self, run_cli(base + _migrate_legacy_args(fanout_id)))
             self.assertEqual(preview["status"], "confirmation_required")
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
-                    fanout_id,
-                    "--confirm-contract-sha256",
-                    preview["contract_sha256"],
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            migrated = json.loads(stdout)
+            migrated = assert_cli_json(self, run_cli(
+                base + _migrate_legacy_args(fanout_id, "--confirm-contract-sha256", preview["contract_sha256"]),
+            ))
             self.assertEqual(migrated["schema_version"], "fanout_contract/v2")
             for unit in migrated["units"]:
                 if unit["owner"] is not None:
@@ -756,16 +626,13 @@ class FanoutCliTests(unittest.TestCase):
                         "frozen_required",
                     )
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "migrate-legacy", fanout_id]
-            )
+            status, stdout, stderr = run_cli(base + _migrate_legacy_args(fanout_id))
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("already uses fanout_contract/v2", stderr)
 
     def test_legacy_migration_refuses_drifted_existing_provenance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract = build_fanout_contract("split work", _UNITS)
             contract["schema_version"] = "fanout_contract/v1"
@@ -776,28 +643,16 @@ class FanoutCliTests(unittest.TestCase):
             contract_path = Path(recorded["artifacts"]["contract_path"])
             tampered = json.loads(contract_path.read_text(encoding="utf-8"))
             tampered["units"][0]["boundary"]["file_scope"] = ["tampered/"]
-            contract_path.write_text(json.dumps(tampered), encoding="utf-8")
+            write_json_fixture(contract_path, tampered)
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
-                    str(recorded["fanout_id"]),
-                ]
-            )
+            status, stdout, stderr = _migrate_recorded_fanout(paths, recorded)
 
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("provenance is invalid", stderr)
 
     def test_legacy_migration_normalizes_unsafe_owner_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract = build_fanout_contract("split work", _UNITS)
             contract["schema_version"] = "fanout_contract/v1"
@@ -814,32 +669,13 @@ class FanoutCliTests(unittest.TestCase):
             )
             provenance_path.unlink()
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
-                    str(recorded["fanout_id"]),
-                ]
-            )
+            status, stdout, stderr = _migrate_recorded_fanout(paths, recorded)
             digest = json.loads(stdout)["contract_sha256"]
             status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(paths.omh_home),
-                    "--hermes-home",
-                    str(paths.hermes_home),
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
+                [*cli_homes(paths.omh_home, paths.hermes_home), *_migrate_legacy_args(
                     str(recorded["fanout_id"]),
-                    "--confirm-contract-sha256",
-                    digest,
-                ]
+                    "--confirm-contract-sha256", digest,
+                )],
             )
 
         self.assertEqual(status, 2)
@@ -857,18 +693,7 @@ class FanoutCliTests(unittest.TestCase):
                 contract["units"] = units
                 recorded = write_fanout_contract(paths, contract)
 
-                status, stdout, stderr = run_cli(
-                    [
-                        "--omh-home",
-                        str(paths.omh_home),
-                        "--hermes-home",
-                        str(paths.hermes_home),
-                        "coding",
-                        "fanout",
-                        "migrate-legacy",
-                        str(recorded["fanout_id"]),
-                    ]
-                )
+                status, stdout, stderr = _migrate_recorded_fanout(paths, recorded)
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
@@ -894,18 +719,7 @@ class FanoutCliTests(unittest.TestCase):
                 mutate(contract["units"])
                 recorded = write_fanout_contract(paths, contract)
 
-                status, stdout, stderr = run_cli(
-                    [
-                        "--omh-home",
-                        str(paths.omh_home),
-                        "--hermes-home",
-                        str(paths.hermes_home),
-                        "coding",
-                        "fanout",
-                        "migrate-legacy",
-                        str(recorded["fanout_id"]),
-                    ]
-                )
+                status, stdout, stderr = _migrate_recorded_fanout(paths, recorded)
 
                 persisted = read_fanout_contract(paths, str(recorded["fanout_id"]))
 
@@ -915,86 +729,25 @@ class FanoutCliTests(unittest.TestCase):
             self.assertEqual(persisted["schema_version"], "fanout_contract/v1")
 
     def test_goal_mismatch_refuses_before_git_resolution(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id = self._record_split(base, root)
             goal = root / "goal.txt"
             goal.write_text("different goal", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "coding",
-                        "fanout",
-                        "dispatch",
-                        fanout_id,
-                        "--goal-file",
-                        str(goal),
-                        "--repo-root",
-                        str(root),
-                    ]
-                )
+            with _forbid_git_resolution():
+                status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("goal text does not match", stderr)
 
     def test_fanout_brief_bounds_invalid_owner_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             contract["units"][0]["owner"] = "x" * 100_000
-            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            write_json_fixture(contract_path, contract)
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "fanout", "brief", fanout_id, "--json"]
@@ -1005,34 +758,9 @@ class FanoutCliTests(unittest.TestCase):
         self.assertEqual(json.loads(stdout)["units"][0]["owner"], "choose")
 
     def test_fanout_brief_bounds_oversized_model_metadata(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
-            contract_path = (
-                root / ".omh" / "coding" / "fanout" / fanout_id / "fanout_contract.json"
-            )
-            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id, contract_path, contract = self._recorded_contract(base, root)
             oversized = "SENTINEL-" + ("x" * 100_000)
             contract["units"][0]["handoff"]["model_route"] = {
                 "schema_version": oversized,
@@ -1040,7 +768,7 @@ class FanoutCliTests(unittest.TestCase):
                 "selected_reasoning_effort": oversized,
                 "chain": [{}, {"model_id": oversized}],
             }
-            contract_path.write_text(json.dumps(contract), encoding="utf-8")
+            write_json_fixture(contract_path, contract)
 
             status, stdout, stderr = run_cli(
                 base + ["coding", "fanout", "brief", fanout_id, "--json"]
@@ -1059,76 +787,34 @@ class FanoutCliTests(unittest.TestCase):
             self.assertLessEqual(len(unit[field]), 200)
 
     def test_fanout_dispatch_rejects_open_provenance_schema(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
-            ]
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(self._units_file(root)),
-                    "--record",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            fanout_id = json.loads(stdout)["fanout_id"]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
+            fanout_id = self._record_split(base, root)
             provenance_path = (
                 root / ".omh" / "coding" / "fanout" / fanout_id / "contract_provenance.json"
             )
             provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
             provenance["unexpected"] = {"nested": "value"}
             provenance["privacy"] = "public"
-            provenance_path.write_text(json.dumps(provenance), encoding="utf-8")
+            write_json_fixture(provenance_path, provenance)
             goal = root / "goal.txt"
             goal.write_text("split work", encoding="utf-8")
 
-            with mock.patch(
-                "subprocess.run",
-                side_effect=AssertionError("git resolution ran"),
-            ):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "coding",
-                        "fanout",
-                        "dispatch",
-                        fanout_id,
-                        "--goal-file",
-                        str(goal),
-                        "--repo-root",
-                        str(root),
-                    ]
-                )
+            with _forbid_git_resolution():
+                status, stdout, stderr = _dispatch_from_file(base, fanout_id, goal, root)
 
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("provenance", stderr)
 
     def test_fanout_validate_reports_errors_without_writing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             bad = root / "bad.json"
-            bad.write_text(
-                json.dumps(
-                    [
-                        {"unit_id": "a", "file_scope": ["src/f.py"]},
-                        {"unit_id": "b", "file_scope": ["src/f.py"]},
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            write_json_fixture(bad, [
+                {"unit_id": "a", "file_scope": ["src/f.py"]},
+                {"unit_id": "b", "file_scope": ["src/f.py"]},
+            ])
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "validate", "--units", str(bad)])
 
@@ -1139,15 +825,13 @@ class FanoutCliTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "coding").exists())
 
     def test_fanout_prepare_refuses_a_wide_split_without_a_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             wide = root / "wide.json"
             wide.write_text(json.dumps(_wide_units()), encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "split", "five", "ways", "--units", str(wide), "--record"]
+                base + _prepare_fanout_args("split", "five", "ways", "--units", str(wide), "--record"),
             )
 
             # `prepare` reports contract errors the way every other one is
@@ -1159,22 +843,14 @@ class FanoutCliTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "coding").exists())
 
     def test_fanout_prepare_accepts_a_plan_carried_in_the_units_payload(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             wide = root / "wide.json"
-            wide.write_text(
-                json.dumps({"units": _wide_units(), "spawn_plan": _SPAWN_PLAN}),
-                encoding="utf-8",
-            )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            write_json_fixture(wide, {"units": _wide_units(), "spawn_plan": _SPAWN_PLAN})
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "split", "five", "ways", "--units", str(wide), "--record"]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(
+                base + _prepare_fanout_args("split", "five", "ways", "--units", str(wide), "--record"),
+            ))
             self.assertEqual(payload["spawn_plan"]["unit_count"], FANOUT_SPAWN_PLAN_THRESHOLD + 1)
             stored = read_fanout_contract(
                 OmhPaths(root / ".omh", root / ".hermes"), payload["fanout_id"]
@@ -1186,20 +862,14 @@ class FanoutCliTests(unittest.TestCase):
         # indistinguishable from "nothing sent": under the threshold the plan
         # vanished silently, and over it the operator was told to add a plan
         # they had already added.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             for name, units in (("narrow", _UNITS), ("wide", _wide_units())):
                 path = root / f"{name}.json"
-                path.write_text(
-                    json.dumps({"units": units, "spawn_plan": "why_parallel: disjoint subsystems"}),
-                    encoding="utf-8",
-                )
+                write_json_fixture(path, {"units": units, "spawn_plan": "why_parallel: disjoint subsystems"})
                 with self.subTest(payload=name):
-                    status, _, stderr = run_cli(
-                        base + ["coding", "fanout", "prepare", "--goal", "split", "it", "--units", str(path)]
-                    )
+                    status, _, stderr = run_cli(base + _prepare_fanout_args("split", "it", "--units", str(path)))
                     self.assertEqual(status, 2)
                     self.assertIn("spawn_plan must be an object", stderr)
 
@@ -1211,11 +881,10 @@ class FanoutCliTests(unittest.TestCase):
         # `_normalized_unit` used to run outside the try, so this escaped as a
         # traceback with an empty stdout while still exiting 1 -- the same code
         # as the documented invalid-payload path, so a wrapper parsed "".
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             bad = root / "bad.json"
-            bad.write_text(json.dumps({"units": ["oops", "also-oops"]}), encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            write_json_fixture(bad, {"units": ["oops", "also-oops"]})
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, _ = run_cli(base + ["coding", "fanout", "validate", "--units", str(bad)])
 
@@ -1228,27 +897,23 @@ class FanoutCliTests(unittest.TestCase):
             self.assertFalse(payload["spawn_plan_required"])
 
     def test_a_misspelled_spawn_plan_key_is_named_rather_than_dropped(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             for spelling in ("spawnPlan", "spawn-plan", "SPAWN_PLAN"):
                 path = root / f"{spelling}.json"
-                path.write_text(json.dumps({"units": _UNITS, spelling: _SPAWN_PLAN}), encoding="utf-8")
+                write_json_fixture(path, {"units": _UNITS, spelling: _SPAWN_PLAN})
                 with self.subTest(spelling=spelling):
-                    status, _, stderr = run_cli(
-                        base + ["coding", "fanout", "prepare", "--goal", "split", "it", "--units", str(path)]
-                    )
+                    status, _, stderr = run_cli(base + _prepare_fanout_args("split", "it", "--units", str(path)))
                     self.assertEqual(status, 2)
                     self.assertIn(spelling, stderr)
                     self.assertIn("did you mean", stderr)
 
     def test_fanout_validate_reports_the_requirement_before_prepare_refuses(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             narrow = root / "narrow.json"
-            narrow.write_text(json.dumps(_UNITS), encoding="utf-8")
+            write_json_fixture(narrow, _UNITS)
             status, stdout, stderr = run_cli(base + ["coding", "fanout", "validate", "--units", str(narrow)])
             self.assertEqual(status, 0, stderr)
             self.assertFalse(json.loads(stdout)["spawn_plan_required"])
@@ -1265,52 +930,40 @@ class FanoutCliTests(unittest.TestCase):
             self.assertEqual(refused["unit_count"], FANOUT_SPAWN_PLAN_THRESHOLD + 1)
 
             planned = root / "planned.json"
-            planned.write_text(json.dumps({"units": _wide_units(), "spawn_plan": _SPAWN_PLAN}), encoding="utf-8")
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "validate", "--units", str(planned)])
-            self.assertEqual(status, 0, stderr)
+            write_json_fixture(planned, {"units": _wide_units(), "spawn_plan": _SPAWN_PLAN})
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "validate", "--units", str(planned)]))
             self.assertTrue(json.loads(stdout)["spawn_plan_required"])
 
     def test_fanout_show_projects_not_observed_units(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, _ = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(self._units_file(root)), "--record"]
+                base + _prepare_fanout_args("g", "--units", str(self._units_file(root)), "--record"),
             )
             self.assertEqual(status, 0)
             fanout_id = json.loads(stdout)["fanout_id"]
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id])
-
-            self.assertEqual(status, 0, stderr)
-            board = json.loads(stdout)
-            self.assertEqual(board["schema_version"], "fanout_board/v1")
-            self.assertEqual(board["merge_order"], ["core", "docs", "tests"])
+            board = assert_cli_json(self, run_cli(base + ["coding", "fanout", "show", fanout_id]))
+            assert_fields(self, board, schema_version="fanout_board/v1", merge_order=["core", "docs", "tests"])
             for unit in board["units"].values():
                 self.assertEqual(unit["observed_run_status"], "not_observed")
             self.assertEqual(board["context_budget"]["history_limit"], 20)
-            self.assertEqual(board["context_budget"]["watched_run_count"], 0)
-            self.assertEqual(board["context_budget"]["budget_exhausted_units"], [])
+            assert_fields(self, board, "context_budget", watched_run_count=0, budget_exhausted_units=[])
             self.assertEqual(board["context_budget"]["next_action"], "wait_for_executor_evidence")
 
     def test_fanout_show_history_limit_is_bounded_and_validated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, _ = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(self._units_file(root)), "--record"]
+                base + _prepare_fanout_args("g", "--units", str(self._units_file(root)), "--record"),
             )
             self.assertEqual(status, 0)
             fanout_id = json.loads(stdout)["fanout_id"]
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--full"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", fanout_id, "--full"]))
             self.assertIsNone(json.loads(stdout)["context_budget"]["history_limit"])
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "5"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "5"]))
             self.assertEqual(json.loads(stdout)["context_budget"]["history_limit"], 5)
 
             status, _, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "0"])
@@ -1318,20 +971,13 @@ class FanoutCliTests(unittest.TestCase):
             self.assertIn("--limit must be at least 1", stderr)
 
     def test_fanout_single_unit_redirects_to_run(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             single = root / "single.json"
-            single.write_text(json.dumps([_UNITS[0]]), encoding="utf-8")
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            write_json_fixture(single, [_UNITS[0]])
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(single)]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "fanout_redirect/v1")
-            self.assertEqual(payload["next_command"], "omh coding run")
+            payload = assert_cli_json(self, run_cli(base + _prepare_fanout_args("g", "--units", str(single))))
+            assert_fields(self, payload, schema_version="fanout_redirect/v1", next_command="omh coding run")
 
     def test_coding_run_builds_and_dispatches_one_unit_through_the_fanout_bridge(self) -> None:
         """`omh coding run` is the redirect's actual destination: a single CLI
@@ -1341,11 +987,7 @@ class FanoutCliTests(unittest.TestCase):
         without spawning a real agent CLI. The readiness probe resolves the
         owner binary live, so the test ships its own `claude` shim on PATH
         instead of assuming the machine has one (the CI runners do not)."""
-        import os
-        import sys
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
             if sys.platform == "win32":
@@ -1368,47 +1010,26 @@ class FanoutCliTests(unittest.TestCase):
                 cwd=str(repo),
                 check=True,
             )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "claude-code",
-                    "--goal",
-                    "Research",
-                    "pricing",
-                    "approaches",
-                    "and",
-                    "write",
-                    "a",
-                    "summary.",
-                    "--repo-root",
-                    str(repo),
-                    "--dry-run",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(
+                base + _run_dry_args(
+                    "claude-code", repo, ("Research", "pricing", "approaches", "and", "write", "a", "summary."),
+                )
+            ))
             self.assertEqual(payload["schema_version"], "coding_run/v1")
-            self.assertEqual(payload["owner"], "claude-code")
-            self.assertEqual(payload["isolation"], "isolated_worktree")
+            assert_fields(self, payload, owner="claude-code", isolation="isolated_worktree")
             dispatch = payload["dispatch"]
             self.assertTrue(dispatch["dry_run"])
             self.assertEqual(len(dispatch["units"]), 1)
             unit_result = dispatch["units"][0]
-            self.assertEqual(unit_result["unit_id"], "run")
-            self.assertEqual(unit_result["owner"], "claude-code")
+            assert_fields(self, unit_result, unit_id="run", owner="claude-code")
             self.assertIn("claude", unit_result["planned_argv"])
 
             # `omh coding fanout show` proves the contract was recorded, not
             # just held in memory for the one call -- the same observability
             # every multi-unit fanout gets.
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", payload["fanout_id"]])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", payload["fanout_id"]]))
             self.assertEqual(json.loads(stdout)["fanout_id"], payload["fanout_id"])
 
     def test_coding_run_model_flag_beats_the_dispatch_model_preference(self) -> None:
@@ -1420,14 +1041,10 @@ class FanoutCliTests(unittest.TestCase):
         flag left, never overrides it -- same claude shim pattern as
         `test_coding_run_builds_and_dispatches_one_unit_through_the_fanout_bridge`,
         the CLI path hits the live readiness probe even under `--dry-run`."""
-        import os
-        import sys
-
         from omh.coding.fanout_dispatch import dispatch_model_preferences_path
         from omh.system.local_store import atomic_write_json
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
             if sys.platform == "win32":
@@ -1458,36 +1075,17 @@ class FanoutCliTests(unittest.TestCase):
                     "profiles": {"claude-code": "preference-model-should-lose"},
                 },
             )
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(omh_home, root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "claude-code",
-                    "--goal",
-                    "Summarize",
-                    "pricing",
-                    "notes.",
-                    "--repo-root",
-                    str(repo),
-                    "--model",
-                    "opus",
-                    "--effort",
-                    "high",
-                    "--dry-run",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(
+                base + _run_dry_args(
+                    "claude-code", repo, ("Summarize", "pricing", "notes."),
+                    "--model", "opus", "--effort", "high",
+                )
+            ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "opus")
-            self.assertIn("--model", unit_result["planned_argv"])
-            self.assertIn("opus", unit_result["planned_argv"])
-            self.assertIn("--effort", unit_result["planned_argv"])
-            self.assertIn("high", unit_result["planned_argv"])
+            assert_contains_at(self, unit_result, ("planned_argv",), "--model", "opus", "--effort", "high")
             self.assertNotIn("preference-model-should-lose", unit_result["planned_argv"])
 
     def test_coding_run_model_flag_reaches_codex_argv(self) -> None:
@@ -1496,11 +1094,7 @@ class FanoutCliTests(unittest.TestCase):
         before the prompt) -- the run CLI test path hits the live readiness
         probe, so this ships its own `codex` shim on PATH rather than
         assuming the machine has one."""
-        import os
-        import sys
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
             if sys.platform == "win32":
@@ -1521,30 +1115,14 @@ class FanoutCliTests(unittest.TestCase):
                 cwd=str(repo),
                 check=True,
             )
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "run",
-                    "--owner",
-                    "codex",
-                    "--goal",
-                    "Summarize",
-                    "pricing",
-                    "notes.",
-                    "--repo-root",
-                    str(repo),
-                    "--model",
-                    "gpt-codex-max",
-                    "--effort",
-                    "high",
-                    "--dry-run",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(
+                base + _run_dry_args(
+                    "codex", repo, ("Summarize", "pricing", "notes."),
+                    "--model", "gpt-codex-max", "--effort", "high",
+                )
+            ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "gpt-codex-max")
             self.assertEqual(
@@ -1561,9 +1139,8 @@ class FanoutCliTests(unittest.TestCase):
             )
 
     def test_coding_run_requires_a_goal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with temporary_root() as root:
+            base = cli_homes(root / ".omh", root / ".hermes")
 
             # `--goal`/`--goal-file` is an argparse-required mutually exclusive
             # group, so the parser itself exits 2 before `cmd_coding_run` runs.
@@ -1572,34 +1149,18 @@ class FanoutCliTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
 
     def test_fanout_prepare_normalizes_an_unsafe_owner_error(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             units = root / "unsafe.json"
-            units.write_text(
-                json.dumps(
-                    [
-                        {"unit_id": "core", "owner": "../codex", "file_scope": ["src/"]},
-                        {"unit_id": "tests", "owner": "codex", "file_scope": ["tests/"]},
-                    ]
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(units, [
+                {"unit_id": "core", "owner": "../codex", "file_scope": ["src/"]},
+                {"unit_id": "tests", "owner": "codex", "file_scope": ["tests/"]},
+            ])
 
             status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(units),
-                ]
+                [*cli_homes(root / ".omh", root / ".hermes"), *_prepare_fanout_args(
+                    "split", "work",
+                    "--units", str(units),
+                )],
             )
 
         self.assertEqual(status, 2)
@@ -1768,18 +1329,14 @@ class FanoutVerificationChecksContractTests(unittest.TestCase):
             ["python -m unittest", "python -m compileall src"],
         )
         checks = units["core"]["verification_checks"]
-        self.assertEqual(checks[0]["id"], "red")
-        self.assertEqual(checks[0]["safety"], "read_only")
-        self.assertEqual(checks[0]["tier"], "unit")
-        self.assertEqual(checks[0]["resource_class"], "local_cpu")
-        self.assertEqual(checks[0]["claim_scope"], "unit_verification")
-        self.assertEqual(checks[0]["depends_on"], [])
-        self.assertEqual(checks[1]["id"], "check-1")
-        self.assertEqual(checks[1]["tier"], "integration")
-        self.assertEqual(checks[1]["resource_class"], "local_cpu")
-        self.assertEqual(checks[1]["claim_scope"], "integrated_verification")
-        self.assertEqual(checks[1]["safety"], "stateful")
-        self.assertEqual(checks[1]["depends_on"], ["red"])
+        assert_fields(self, checks, 0,
+            id="red", safety="read_only", tier="unit", resource_class="local_cpu",
+            claim_scope="unit_verification", depends_on=[],
+        )
+        assert_fields(self, checks, 1,
+            id="check-1", tier="integration", resource_class="local_cpu",
+            claim_scope="integrated_verification", safety="stateful", depends_on=["red"],
+        )
         self.assertGreater(checks[1]["timeout"], 0)
         self.assertNotIn("verification_checks", units["tests"])
 

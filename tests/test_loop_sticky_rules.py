@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+from _test_temp_root import temporary_project_from_name
+import _load_local_omh  # noqa: F401
 
 from omh.goal_ledger import create_goal_ledger  # noqa: E402
 from omh.goal_loop import (  # noqa: E402
@@ -43,8 +42,7 @@ def _cycle(paths, **overrides):
 
 class StickyRuleDeclarationTests(unittest.TestCase):
     def test_declare_creates_a_zero_state_rule(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             declared = declare_sticky_rule(
                 paths,
@@ -56,8 +54,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
         self.assertEqual(len(declared["sticky_rules"]), 1)
         rule = declared["sticky_rules"][0]
         self.assertEqual(rule["schema_version"], LOOP_STICKY_RULE_SCHEMA)
-        self.assertEqual(rule["rule_id"], "never-claim-without-evidence")
-        self.assertEqual(rule["repeat_mode"], "after_gap")
+        assert_fields(self, rule, rule_id="never-claim-without-evidence", repeat_mode="after_gap")
         self.assertEqual(rule["repeat_gap"], LOOP_STICKY_RULE_DEFAULT_GAP)
         self.assertEqual(rule["max_repeats"], LOOP_STICKY_RULE_DEFAULT_MAX_REPEATS)
         self.assertEqual(rule["injected_count"], 0)
@@ -65,8 +62,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
         self.assertEqual(validate_loop_cycle(declared), {"ok": True, "errors": []})
 
     def test_declare_rejects_bad_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
 
@@ -82,8 +78,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
                 declare_sticky_rule(paths, loop_id, rule_id="r1", text="x", max_repeats=10_000)
 
     def test_once_mode_forces_a_max_repeat_budget_of_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             declared = declare_sticky_rule(
                 paths,
@@ -98,8 +93,7 @@ class StickyRuleDeclarationTests(unittest.TestCase):
         self.assertEqual(declared["sticky_rules"][0]["max_repeats"], LOOP_STICKY_RULE_ONCE_MAX_REPEATS)
 
     def test_redeclaring_the_same_rule_id_dedups_and_preserves_injection_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(paths, loop_id, rule_id="r1", text="Original text.", repeat_gap=1)
@@ -109,16 +103,13 @@ class StickyRuleDeclarationTests(unittest.TestCase):
 
         self.assertEqual(len(redeclared["sticky_rules"]), 1)
         rule = redeclared["sticky_rules"][0]
-        self.assertEqual(rule["text"], "Updated text.")
-        self.assertEqual(rule["repeat_gap"], 5)
-        self.assertEqual(rule["injected_count"], 1)
+        assert_fields(self, rule, text="Updated text.", repeat_gap=5, injected_count=1)
         self.assertIsNotNone(rule["last_injected_heartbeat"])
 
 
 class StickyRuleAttachmentPolicyTests(unittest.TestCase):
     def test_once_mode_attaches_on_the_first_tick_then_never_again(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(paths, loop_id, rule_id="r1", text="Stated once.", repeat_mode="once")
@@ -132,8 +123,7 @@ class StickyRuleAttachmentPolicyTests(unittest.TestCase):
         self.assertEqual(attachments[0]["rules"][0]["injected_count"], 1)
 
     def test_after_gap_mode_honors_the_interval_and_the_max_repeats_cap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(
@@ -155,8 +145,7 @@ class StickyRuleAttachmentPolicyTests(unittest.TestCase):
         self.assertEqual(attachments[7]["rules"], [])
 
     def test_multiple_rules_are_deduped_by_id_and_emitted_in_sorted_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(paths, loop_id, rule_id="zzz-rule", text="Second rule.", repeat_gap=1)
@@ -167,8 +156,7 @@ class StickyRuleAttachmentPolicyTests(unittest.TestCase):
         self.assertEqual([rule["rule_id"] for rule in attachment["rules"]], ["aaa-rule", "zzz-rule"])
 
     def test_status_card_reads_do_not_advance_the_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(paths, loop_id, rule_id="r1", text="Stable across reads.", repeat_gap=3)
@@ -183,8 +171,7 @@ class StickyRuleAttachmentPolicyTests(unittest.TestCase):
         self.assertEqual(reads[0]["heartbeat_count"], 1)
 
     def test_a_stopped_tick_does_not_advance_sticky_rule_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             goal = create_goal_ledger(paths, "Objective with no recorded progress", ["Criterion"])
             cycle = _cycle(paths, linked_goal_id=goal["goal_id"])
             loop_id = cycle["loop_id"]
@@ -206,8 +193,7 @@ class StickyRuleAttachmentPolicyTests(unittest.TestCase):
 
 class StickyRuleAttachmentSchemaTests(unittest.TestCase):
     def test_empty_attachment_on_a_freshly_started_loop_is_schema_valid(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             card = build_loop_status_card(paths, cycle["loop_id"])
 
@@ -217,8 +203,7 @@ class StickyRuleAttachmentSchemaTests(unittest.TestCase):
         self.assertEqual(validate_loop_sticky_rule_attachment(attachment), [])
 
     def test_populated_attachment_round_trips_through_the_validator(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             cycle = _cycle(paths)
             loop_id = cycle["loop_id"]
             declare_sticky_rule(paths, loop_id, rule_id="r1", text="Schema-checked rule.", repeat_gap=1)

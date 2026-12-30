@@ -4,6 +4,7 @@
 import type { ITheme } from "@xterm/xterm";
 import { readTermSettings, TERM_FONT_SIZE, TERM_LINE_HEIGHT, TERM_PADDING, writeTermSettings, type TermCustomTheme, type TermSettings } from "./settings";
 import { editThemeFile, themeFile, type FileBackground, type FileLook, type FileTheme, type ThemeFile } from "./theme-files";
+import { withAnsiPalette } from "./ansiPalette";
 import { ORCA_TERM_THEMES } from "./themes-orca";
 import { pagePalette } from "../../theme/pagePalette";
 
@@ -18,156 +19,84 @@ export interface TermTheme {
 }
 
 // Matched to omher's deep neutral charcoal tokens (--bg, --body, --ink, --line-strong, --ansi-*) so the terminal feels native.
-const OMHER_DARK: ITheme = {
-  background: "#0d0e11",
-  foreground: "#d6d9e0",
-  cursor: "#f3f4f6",
-  cursorAccent: "#0d0e11",
-  selectionBackground: "#3e424e66",
-  selectionInactiveBackground: "#3e424e44",
-  black: "#191b20",
-  red: "#f28286",
-  green: "#5ed49b",
-  yellow: "#e6bc5c",
-  blue: "#7eaaf8",
-  magenta: "#d28ce8",
-  cyan: "#67cfd8",
-  white: "#d6d9e0",
-  brightBlack: "#767b87",
-  brightRed: "#ff9d9f",
-  brightGreen: "#8ee6b7",
-  brightYellow: "#f2d27d",
-  brightBlue: "#9ec2ff",
-  brightMagenta: "#e4aaf5",
-  brightCyan: "#8ce2e8",
-  brightWhite: "#f3f4f6",
-};
-const OMHER_LIGHT: ITheme = {
-  background: "#ffffff",
-  foreground: "#272b35",
-  cursor: "#111318",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#c0c5d088",
-  selectionInactiveBackground: "#c0c5d055",
-  black: "#111318",
-  red: "#b52b22",
-  green: "#126d3e",
-  yellow: "#705200",
-  blue: "#1d52bd",
-  magenta: "#8d2c8d",
-  cyan: "#096772",
-  white: "#e4e7ec",
-  brightBlack: "#656b78",
-  brightRed: "#cf3f36",
-  brightGreen: "#1d8a52",
-  brightYellow: "#916b08",
-  brightBlue: "#3468d6",
-  brightMagenta: "#b32872",
-  brightCyan: "#15828e",
-  brightWhite: "#ffffff",
-};
+const OMHER_DARK: ITheme = withAnsiPalette(
+  {
+    background: "#0d0e11",
+    foreground: "#d6d9e0",
+    cursor: "#f3f4f6",
+    cursorAccent: "#0d0e11",
+    selectionBackground: "#3e424e66",
+    selectionInactiveBackground: "#3e424e44",
+  },
+  ["#191b20", "#f28286", "#5ed49b", "#e6bc5c", "#7eaaf8", "#d28ce8", "#67cfd8", "#d6d9e0"],
+  ["#767b87", "#ff9d9f", "#8ee6b7", "#f2d27d", "#9ec2ff", "#e4aaf5", "#8ce2e8", "#f3f4f6"],
+);
+const OMHER_LIGHT: ITheme = withAnsiPalette(
+  {
+    background: "#ffffff",
+    foreground: "#272b35",
+    cursor: "#111318",
+    cursorAccent: "#ffffff",
+    selectionBackground: "#c0c5d088",
+    selectionInactiveBackground: "#c0c5d055",
+  },
+  ["#111318", "#b52b22", "#126d3e", "#705200", "#1d52bd", "#8d2c8d", "#096772", "#e4e7ec"],
+  ["#656b78", "#cf3f36", "#1d8a52", "#916b08", "#3468d6", "#b32872", "#15828e", "#ffffff"],
+);
 
 // omher's own two under the Hermes colour set (theme/tokens.css "hermes"), matched to its tokens the same way: the
 // stage's navy and the page's white, its ink, its status colours and the inks Hermes gives its accents.
-const HERMES_DARK: ITheme = {
-  background: "#0e0e23",
-  foreground: "#dcdce0",
-  cursor: "#f2f2f2",
-  cursorAccent: "#0e0e23",
-  selectionBackground: "#4d4dff66",
-  selectionInactiveBackground: "#4d4dff3a",
-  black: "#171635",
-  red: "#ff7373",
-  green: "#3fd68a",
-  yellow: "#f2c230",
-  blue: "#8585ff",
-  magenta: "#ff80b0",
-  cyan: "#4fd8e0",
-  white: "#dcdce0",
-  brightBlack: "#7c7c8c",
-  brightRed: "#ff9a9a",
-  brightGreen: "#6fe6a8",
-  brightYellow: "#f7d766",
-  brightBlue: "#a8a8ff",
-  brightMagenta: "#ffa6c8",
-  brightCyan: "#7fe9ee",
-  brightWhite: "#f2f2f2",
-};
-const HERMES_LIGHT: ITheme = {
-  background: "#ffffff",
-  foreground: "#303037",
-  cursor: "#171719",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#0000f233",
-  selectionInactiveBackground: "#0000f21f",
-  black: "#171719",
-  red: "#b3293d",
-  green: "#0f6d4a",
-  yellow: "#8a4b00",
-  blue: "#0000f2",
-  magenta: "#b0124f",
-  cyan: "#00696b",
-  white: "#e5e5e5",
-  brightBlack: "#6a6a74",
-  brightRed: "#d0384d",
-  brightGreen: "#16855b",
-  brightYellow: "#a86a00",
-  brightBlue: "#2b2bff",
-  brightMagenta: "#c9306a",
-  brightCyan: "#0b858a",
-  brightWhite: "#ffffff",
-};
+const HERMES_DARK: ITheme = withAnsiPalette(
+  {
+    background: "#0e0e23",
+    foreground: "#dcdce0",
+    cursor: "#f2f2f2",
+    cursorAccent: "#0e0e23",
+    selectionBackground: "#4d4dff66",
+    selectionInactiveBackground: "#4d4dff3a",
+  },
+  ["#171635", "#ff7373", "#3fd68a", "#f2c230", "#8585ff", "#ff80b0", "#4fd8e0", "#dcdce0"],
+  ["#7c7c8c", "#ff9a9a", "#6fe6a8", "#f7d766", "#a8a8ff", "#ffa6c8", "#7fe9ee", "#f2f2f2"],
+);
+const HERMES_LIGHT: ITheme = withAnsiPalette(
+  {
+    background: "#ffffff",
+    foreground: "#303037",
+    cursor: "#171719",
+    cursorAccent: "#ffffff",
+    selectionBackground: "#0000f233",
+    selectionInactiveBackground: "#0000f21f",
+  },
+  ["#171719", "#b3293d", "#0f6d4a", "#8a4b00", "#0000f2", "#b0124f", "#00696b", "#e5e5e5"],
+  ["#6a6a74", "#d0384d", "#16855b", "#a86a00", "#2b2bff", "#c9306a", "#0b858a", "#ffffff"],
+);
 
 // omher's own two under the Amethyst colour set (theme/tokens.css "amethyst"): obsidian void dark and crisp white
 // light, aligned with its ink, amethyst cursor/magenta, warm gold yellow and WCAG AA ANSI ladder.
-const AMETHYST_DARK: ITheme = {
-  background: "#08070d",
-  foreground: "#ddd7e9",
-  cursor: "#b9a3e9",
-  cursorAccent: "#08070d",
-  selectionBackground: "#6c48b555",
-  selectionInactiveBackground: "#6c48b533",
-  black: "#13111a",
-  red: "#ee868e",
-  green: "#6fd1a0",
-  yellow: "#eaaf55",
-  blue: "#8db4f5",
-  magenta: "#c696e8",
-  cyan: "#70ced6",
-  white: "#ddd7e9",
-  brightBlack: "#7a708c",
-  brightRed: "#f7a4ab",
-  brightGreen: "#95e2ba",
-  brightYellow: "#f4ca82",
-  brightBlue: "#aecbff",
-  brightMagenta: "#dcb8f5",
-  brightCyan: "#96e0e6",
-  brightWhite: "#f5f2f8",
-};
-const AMETHYST_LIGHT: ITheme = {
-  background: "#ffffff",
-  foreground: "#27222e",
-  cursor: "#6a48b0",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#6441ab33",
-  selectionInactiveBackground: "#6441ab1f",
-  black: "#13111a",
-  red: "#bf3844",
-  green: "#166c44",
-  yellow: "#8b5808",
-  blue: "#2e54b5",
-  magenta: "#883f80",
-  cyan: "#0d6b75",
-  white: "#e5dfee",
-  brightBlack: "#685e7a",
-  brightRed: "#d8525e",
-  brightGreen: "#228558",
-  brightYellow: "#a66c12",
-  brightBlue: "#456cd1",
-  brightMagenta: "#a4549c",
-  brightCyan: "#188590",
-  brightWhite: "#ffffff",
-};
+const AMETHYST_DARK: ITheme = withAnsiPalette(
+  {
+    background: "#08070d",
+    foreground: "#ddd7e9",
+    cursor: "#b9a3e9",
+    cursorAccent: "#08070d",
+    selectionBackground: "#6c48b555",
+    selectionInactiveBackground: "#6c48b533",
+  },
+  ["#13111a", "#ee868e", "#6fd1a0", "#eaaf55", "#8db4f5", "#c696e8", "#70ced6", "#ddd7e9"],
+  ["#7a708c", "#f7a4ab", "#95e2ba", "#f4ca82", "#aecbff", "#dcb8f5", "#96e0e6", "#f5f2f8"],
+);
+const AMETHYST_LIGHT: ITheme = withAnsiPalette(
+  {
+    background: "#ffffff",
+    foreground: "#27222e",
+    cursor: "#6a48b0",
+    cursorAccent: "#ffffff",
+    selectionBackground: "#6441ab33",
+    selectionInactiveBackground: "#6441ab1f",
+  },
+  ["#13111a", "#bf3844", "#166c44", "#8b5808", "#2e54b5", "#883f80", "#0d6b75", "#e5dfee"],
+  ["#685e7a", "#d8525e", "#228558", "#a66c12", "#456cd1", "#a4549c", "#188590", "#ffffff"],
+);
 
 /** Every theme a person can pick. omher's own two come first and are the defaults. */
 export const TERM_THEMES: readonly TermTheme[] = [
@@ -258,6 +187,9 @@ export function themeForFile(mode: "dark" | "light", t: TermTheme, s: TermSettin
   }
   if (t.id === CUSTOM_THEME_ID) return { name: t.name, kind: t.kind, colors: { ...s.custom?.colors } };
   if (t.id === "omher-dark" || t.id === "omher-light") return { name: t.name, kind: t.kind, colors: {} };
+  // what its file says: as drawn it has omher's colours and a fainter selection too, which a file has no field for
+  const file = t.id.startsWith(FILE_PREFIX) ? themeFile(t.id.slice(FILE_PREFIX.length))?.theme : undefined;
+  if (file) return { name: t.name, kind: t.kind, colors: { ...file.colors } };
   return { name: t.name, kind: t.kind, colors: { ...(t.theme as NonNullable<FileTheme["colors"]>) } };
 }
 

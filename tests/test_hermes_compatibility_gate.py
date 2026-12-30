@@ -19,9 +19,7 @@ import sys
 import textwrap
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[1]
 HELPER = REPO / "tools" / "check_hermes_compatibility.py"

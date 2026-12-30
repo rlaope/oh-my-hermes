@@ -6,9 +6,8 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_each_field, assert_excludes_at, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.coding.model_recommendations import (  # noqa: E402
     MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION,
@@ -231,9 +230,16 @@ class RecommendationCatalogTests(unittest.TestCase):
         installation = Path("docs/INSTALLATION.md").read_text(encoding="utf-8")
         with self.subTest(surface="installation", contract="chains-file-example"):
             self.assertIn(seeded_cat_block, installation)
-            self.assertIn('"claude-fable-5-2", "reasoning_effort": "xhigh"', installation)
-            self.assertIn('"gpt-6.2-sol", "reasoning_effort": "xhigh"', installation)
-            self.assertIn('"deepseek-v4.1-flash-ultrafast", "reasoning_effort": "low"', installation)
+            example = installation.split(seeded_cat_block, 1)[1].split("```json\n", 1)[1].split("\n```", 1)[0]
+            categories = json.loads(example)["categories"]
+            self.assertEqual(categories["architect"], [
+                {"model": "claude-fable-5-2", "reasoning_effort": "xhigh"},
+                {"model": "gpt-6.2-sol", "reasoning_effort": "xhigh"},
+            ])
+            self.assertEqual(categories["quick"], [
+                {"model": item["model_alias"], "reasoning_effort": item["reasoning_effort"]}
+                for item in SHIPPED_MODEL_RECOMMENDATIONS["categories"]["quick"]
+            ])
             self.assertIn("omh model-chains show", installation)
         self.assertIn('data-i18n="route.state.owner_default"', surfaces["site"])
         translations = Path("site/i18n.js").read_text(encoding="utf-8")
@@ -276,8 +282,7 @@ class RecommendationCatalogTests(unittest.TestCase):
         self.assertEqual(MODEL_ROLES, (
             "brain", "implementation", "design_visual", "review", "docs", "research",
         ))
-        self.assertNotIn("main", catalog["categories"])
-        self.assertNotIn("x_platform_data", catalog["categories"])
+        assert_excludes_at(self, catalog, ("categories",), "main", "x_platform_data")
         self.assertEqual(set(catalog["role_suggestions"]), {"main"})
         self.assertEqual(set(catalog["domain_affinities"]), {"x_platform_data"})
 
@@ -290,15 +295,8 @@ class RecommendationCatalogTests(unittest.TestCase):
         def efforts(section: str, name: str) -> list[str]:
             return [entry["reasoning_effort"] for entry in catalog[section][name]]
 
-        # The 2026-10-13 table (owner decision). Superseded generations left
-        # every shipped chain (owner decision, 2026-09-11) and keep leaving
-        # it: that day Claude Haiku 4.5 behind Haiku 5.5, and the 2025
-        # Qwen3-Coder with no Qwen successor. A chain names the current
-        # generation of each line; an older id lives on only in a
-        # machine-level override. Inside a chain Claude Opus 5.6 comes before
-        # Claude Fable (owner decision, 2026-10-13, reversing 2026-09-06),
-        # except for ultrabrain and visual-engineering, which Fable heads.
-        # Fable 5.2 took every Fable 5.1 slot on 2026-11-10 (owner decision).
+        # Pin the published alias order and each model's effort independently
+        # of provider availability and machine-level overrides.
         self.assertEqual(aliases("role_suggestions", "main"), [
             "gpt-6.2-sol", "claude-opus-5-6", "claude-fable-5-2", "gpt-6.3-astra", "kimi-k3.1-pro",
         ])
@@ -310,13 +308,9 @@ class RecommendationCatalogTests(unittest.TestCase):
         # an entry with none leaves the level to the executor CLI's default.
         self.assertEqual(catalog["last_resort"]["any"][0]["reasoning_effort"], "medium")
         expected = {
-            # Fable heads ultrabrain ahead of Astra (owner decision,
-            # 2026-11-09; Fable 5.2 since 2026-11-10); Astra alone left a user
-            # without OpenAI access no fallback before the parent model. The
-            # Google AI Ultra plan models sit at the owner's positions
-            # (2026-12-10); Carbon runs `high`, its top rung.
+            # Carbon's top supported effort is high.
             "ultrabrain": (
-                ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-carbon", "claude-opus-5-6"],
+                ["gpt-6.3-astra", "claude-fable-5-2", "gemini-4-carbon", "claude-opus-5-6"],
                 ["xhigh", "xhigh", "high", "xhigh"],
             ),
             # DeepSeek V4.1 Flash left `deep`: a Flash budget model does not
@@ -341,13 +335,9 @@ class RecommendationCatalogTests(unittest.TestCase):
             "unspecified-low": (
                 ["glm-5.3", "gemini-3.5-flash-lite", "deepseek-flash", "gpt-6.2-sol", "claude-sonnet-5-6"], "low",
             ),
-            # Fable left the tail of `quick` for the same reason.
-            "quick": (
-                ["glm-5.3-flash", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro"], "low",
-            ),
-            "writing": (["claude-opus-5-6", "claude-sonnet-5-6", "kimi-k3.1-pro", "gemini-4-argon"], "medium"),
-            # Fable 5.2 heads visual-engineering (owner decision, 2026-11-10).
-            "visual-engineering": (["claude-fable-5-2", "gemini-4-hydrogen", "claude-opus-5-6", "kimi-k3.1-pro"], "high"),
+            "quick": (["deepseek-flash", "claude-sonnet-5-6", "gemini-helium"], "low"),
+            "writing": (["gemini-4-neon", "claude-opus-5-6", "kimi-k3.1-pro"], "medium"),
+            "visual-engineering": (["claude-opus-5-6", "gemini-4-neon", "gpt-6.3-astra"], "high"),
             "artistry": (["gemini-4-neon", "claude-opus-5-6", "claude-fable-5-2", "kimi-k3.1-pro"], "high"),
             "capable": (
                 ["claude-opus-5-6", "gemini-4-hydrogen", "gpt-6.2-sol", "claude-fable-5-2", "kimi-k3.1-pro"],
@@ -368,7 +358,7 @@ class RecommendationCatalogTests(unittest.TestCase):
             # `review` split in two (owner decision, 2026-12-10): review-deep
             # breaks the diff, review-wide reads the code around it.
             "review-deep": (["gpt-6.2-sol", "claude-opus-5-6"], "xhigh"),
-            "swarm": (["deepseek-flash", "glm-5.3-flash", "gpt-6-luna"], "low"),
+            "swarm": (["deepseek-flash", "gpt-6-luna"], "low"),
             "forensics": (["gpt-6.3-astra", "claude-opus-5-6", "kimi-k3.1-pro"], "xhigh"),
             # Gemini closes synthesize at `high`, the rung it carries at depth
             # elsewhere; Carbon sits second at its top rung `high`.
@@ -391,8 +381,7 @@ class RecommendationCatalogTests(unittest.TestCase):
             for chain in catalog[section].values():
                 for candidate in chain:
                     self.assertTrue(candidate["model_family"])
-                    self.assertTrue(candidate["preferred_provider_families"])
-                    self.assertTrue(candidate["reasoning"])
+                    assert_each_field(self.assertTrue, candidate, "preferred_provider_families", "reasoning")
                     self.assertEqual(candidate["recommendation_source"], "shipped_editorial")
 
     def test_google_ai_ultra_plan_models_never_close_a_chain(self) -> None:
@@ -400,8 +389,8 @@ class RecommendationCatalogTests(unittest.TestCase):
         # allowance, and its HTTP 429 pauses every one of them on the account
         # with no retry, so a chain whose remaining entries are all Google
         # could be exhausted by the pool: every plan model needs a non-Google
-        # entry somewhere behind it. Gemini 4 Argon is not a plan model (API
-        # key only) and is not Google-free either.
+        # entry somewhere behind it. Gemini 4 Argon and Gemini Helium use the
+        # API key and count as Google entries without sharing the plan pool.
         plan_models = {"gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"}
         google_families = {"google", "gemini", "google-ai-ultra"}
         catalog = SHIPPED_MODEL_RECOMMENDATIONS
@@ -422,7 +411,7 @@ class RecommendationCatalogTests(unittest.TestCase):
         self.assertEqual(placed, plan_models)
         for chain in catalog["categories"].values():
             for entry in chain:
-                if entry["model_alias"] == "gemini-4-argon":
+                if entry["model_alias"] in {"gemini-4-argon", "gemini-helium"}:
                     self.assertNotIn("google-ai-ultra", entry["preferred_provider_families"])
         # The plan has no Google Search grounding, and a swarm's parallel
         # workers would hit its per-minute limit and pooled 429 together, so
@@ -490,11 +479,20 @@ class RecommendationCatalogTests(unittest.TestCase):
                     load_recommendation_overrides(payload)
 
 
+def _gemini_pro_recommendation(reasoning):
+    return {
+        "model_alias": "gemini-3.1-pro", "model_family": "gemini",
+        "preferred_provider_families": ["google"], "reasoning": reasoning,
+    }
+
+
+def _maestro_high_recommendation(**options):
+    return resolve_model_recommendation(owner="maestro", category="unspecified-high", **options)
+
+
 class RecommendationResolverTests(unittest.TestCase):
     def test_recommended_head_and_missing_head_resolution_are_deterministic(self) -> None:
-        all_active = resolve_model_recommendation(
-            owner="maestro", category="unspecified-high", active_models=reversed(_ALL_ACTIVE)
-        )
+        all_active = _maestro_high_recommendation(active_models=reversed(_ALL_ACTIVE))
         self.assertEqual(all_active["status"], "resolved")
         # The shipped head (GPT-6.2 Sol) is not in this active set, so the
         # chain falls through to its next two entries in order.
@@ -504,9 +502,7 @@ class RecommendationResolverTests(unittest.TestCase):
             ["claude-opus-5-6", "kimi-k3.1-pro"],
         )
 
-        only_next = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
+        only_next = _maestro_high_recommendation(
             active_models=[_active("kimi-k3.1-pro", provider="apitopia", family="kimi")],
         )
         self.assertEqual(only_next["selected"]["model_alias"], "kimi-k3.1-pro")
@@ -514,25 +510,13 @@ class RecommendationResolverTests(unittest.TestCase):
         self.assertEqual(only_next["inactive_candidates"], ["gpt-6.2-sol", "gemini-4-hydrogen", "claude-opus-5-6"])
 
     def test_explicit_unavailable_freezes_as_choice_required_without_substitution(self) -> None:
-        route = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
-            explicit_model="grok-build-0.1",
-            active_models=_ALL_ACTIVE[:-2],
-        )
-        self.assertEqual(route["status"], "choice_required")
-        self.assertEqual(route["requested_model"], "grok-build-0.1")
-        self.assertIsNone(route["selected"])
-        self.assertIsNone(route["projection"])
+        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE[:-2])
+        assert_fields(self, route, status="choice_required", requested_model="grok-build-0.1")
+        assert_each_field(self.assertIsNone, route, "selected", "projection")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6", "kimi-k3.1-pro"])
 
     def test_explicit_active_model_wins_over_editorial_chain(self) -> None:
-        route = resolve_model_recommendation(
-            owner="maestro",
-            category="unspecified-high",
-            explicit_model="grok-build-0.1",
-            active_models=_ALL_ACTIVE,
-        )
+        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE)
         self.assertEqual(route["status"], "resolved")
         self.assertEqual(route["selected"]["model_alias"], "grok-build-0.1")
         self.assertEqual(route["source"], "explicit_model")
@@ -557,13 +541,10 @@ class RecommendationResolverTests(unittest.TestCase):
                         route["schema_version"],
                         MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
                     )
-                    self.assertEqual(route["status"], "owner_default")
-                    self.assertEqual(route["source"], "owner_default")
+                    assert_fields(self, route, status="owner_default", source="owner_default")
                     self.assertIn(route["status"], MODEL_RECOMMENDATION_STATUSES)
-                    self.assertIsNone(route["selected"])
-                    self.assertIsNone(route["projection"])
-                    self.assertTrue(route["setup_can_continue"])
-                    self.assertTrue(route["inactive_candidates"])
+                    assert_each_field(self.assertIsNone, route, "selected", "projection")
+                    assert_each_field(self.assertTrue, route, "setup_can_continue", "inactive_candidates")
 
     def test_only_confirmed_active_owner_compatible_models_are_eligible(self) -> None:
         models = (
@@ -578,13 +559,10 @@ class RecommendationResolverTests(unittest.TestCase):
             owner="hermes", role_slot="main", active_models=reversed(_ALL_ACTIVE)
         )
         projection = route["projection"]
-        self.assertEqual(projection["kind"], "hermes_native_binding")
-        self.assertEqual(projection["alias"], "main")
+        assert_fields(self, projection, kind="hermes_native_binding", alias="main")
         # `main` leads with GPT-6.2 Sol, absent here; Opus 5.6 is next.
-        self.assertEqual(projection["provider"], "ccapi")
-        self.assertEqual(projection["model_id"], "claude-opus-5-6")
-        self.assertEqual(projection["binding"], "ccapi/claude-opus-5-6")
-        self.assertEqual(projection["apply_state"], "approval_required")
+        assert_fields(self, projection, provider="ccapi", model_id="claude-opus-5-6")
+        assert_fields(self, projection, binding="ccapi/claude-opus-5-6", apply_state="approval_required")
         self.assertNotIn("providers", projection)
         self.assertNotIn("credentials", serialize_recommendation_payload(route).casefold())
 
@@ -633,8 +611,7 @@ class RecommendationResolverTests(unittest.TestCase):
             active_models=[_active("qwen3-coder", provider="qwen-oauth", family="qwen")],
             overrides=override,
         )
-        self.assertEqual(route["selected"]["model_alias"], "qwen3-coder")
-        self.assertEqual(route["selected"]["recommendation_source"], "user_override")
+        assert_fields(self, route, "selected", model_alias="qwen3-coder", recommendation_source="user_override")
         self.assertEqual(SHIPPED_MODEL_RECOMMENDATIONS["categories"]["deep"][0]["model_alias"], "gemini-4-neon")
 
     def test_resolution_serialization_is_stable_across_active_input_order(self) -> None:
@@ -660,12 +637,7 @@ class LastResortFallbackTests(unittest.TestCase):
 
         legacy = load_recommendation_overrides({
             "schema_version": "model_recommendation_overrides/v1",
-            "categories": {"quick": [{
-                "model_alias": "gemini-3.1-pro",
-                "model_family": "gemini",
-                "preferred_provider_families": ["google"],
-                "reasoning": "Legacy category override.",
-            }]},
+            "categories": {"quick": [_gemini_pro_recommendation("Legacy category override.")]},
         })
         self.assertEqual(legacy["schema_version"], "model_recommendation_overrides/v1")
         self.assertNotIn("last_resort", legacy)
@@ -700,19 +672,15 @@ class LastResortFallbackTests(unittest.TestCase):
             active_models=self._OPUS_ONLY,
             catalog=legacy_catalog,
         )
-        self.assertEqual(route["status"], "owner_default")
-        self.assertEqual(route["source"], "owner_default")
+        assert_fields(self, route, status="owner_default", source="owner_default")
 
         v2_category_only = merge_recommendation_catalog(
             legacy_catalog,
             load_recommendation_overrides({
                 "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
-                "categories": {"quick": [{
-                    "model_alias": "gemini-3.1-pro",
-                    "model_family": "gemini",
-                    "preferred_provider_families": ["google"],
-                    "reasoning": "Version 2 override using only a legacy-compatible section.",
-                }]},
+                "categories": {"quick": [_gemini_pro_recommendation(
+                    "Version 2 override using only a legacy-compatible section.",
+                )]},
             }),
         )
         self.assertEqual(v2_category_only["schema_version"], "model_recommendation_catalog/v1")
@@ -737,16 +705,14 @@ class LastResortFallbackTests(unittest.TestCase):
         route = resolve_model_recommendation(
             owner="hermes", category="quick", active_models=self._OPUS_ONLY
         )
-        self.assertEqual(route["status"], "resolved")
-        self.assertEqual(route["source"], "last_resort_chain")
+        assert_fields(self, route, status="resolved", source="last_resort_chain")
         self.assertEqual(route["selected"]["model_alias"], "claude-opus-5-6")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6"])
         self.assertEqual(
             route["inactive_candidates"],
-            ["glm-5.3-flash", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-haiku-5-5", "kimi-k3.1-pro", "gpt-6.2-sol"],
+            ["deepseek-flash", "claude-sonnet-5-6", "gemini-helium", "gpt-6.2-sol"],
         )
-        self.assertEqual(route["projection"]["kind"], "hermes_native_binding")
-        self.assertEqual(route["projection"]["apply_state"], "approval_required")
+        assert_fields(self, route, "projection", kind="hermes_native_binding", apply_state="approval_required")
 
     def test_last_resort_never_outranks_an_eligible_selected_chain_candidate(self) -> None:
         route = resolve_model_recommendation(
@@ -755,12 +721,12 @@ class LastResortFallbackTests(unittest.TestCase):
             active_models=(
                 # The tail of `quick`, not the head: a non-head chain
                 # candidate still outranks the shared last resort.
-                _active("kimi-k3.1-pro", provider="apitopia", family="kimi"),
+                _active("gemini-helium", provider="google", family="gemini"),
                 *self._OPUS_ONLY,
             ),
         )
         self.assertEqual(route["source"], "recommendation_chain")
-        self.assertEqual(route["selected"]["model_alias"], "kimi-k3.1-pro")
+        self.assertEqual(route["selected"]["model_alias"], "gemini-helium")
 
     def test_last_resort_also_serves_role_slot_and_domain_selectors(self) -> None:
         route = resolve_model_recommendation(
@@ -789,11 +755,9 @@ class LastResortFallbackTests(unittest.TestCase):
         self.assertEqual(
             route["inactive_candidates"],
             [
-                "glm-5.3-flash",
-                "gemini-3.5-flash-lite",
-                "gpt-6-luna",
-                "claude-haiku-5-5",
-                "kimi-k3.1-pro",
+                "deepseek-flash",
+                "claude-sonnet-5-6",
+                "gemini-helium",
                 "claude-opus-5-6",
                 "gpt-6.2-sol",
             ],
@@ -813,12 +777,7 @@ class LastResortFallbackTests(unittest.TestCase):
     def test_last_resort_chain_is_user_overridable_through_the_same_closed_surface(self) -> None:
         override = load_recommendation_overrides({
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
-            "last_resort": {"any": [{
-                "model_alias": "gemini-3.1-pro",
-                "model_family": "gemini",
-                "preferred_provider_families": ["google"],
-                "reasoning": "Operator-selected final attempt.",
-            }]},
+            "last_resort": {"any": [_gemini_pro_recommendation("Operator-selected final attempt.")]},
         })
         route = resolve_model_recommendation(
             owner="hermes",
@@ -827,8 +786,7 @@ class LastResortFallbackTests(unittest.TestCase):
             overrides=override,
         )
         self.assertEqual(route["source"], "last_resort_chain")
-        self.assertEqual(route["selected"]["model_alias"], "gemini-3.1-pro")
-        self.assertEqual(route["selected"]["recommendation_source"], "user_override")
+        assert_fields(self, route, "selected", model_alias="gemini-3.1-pro", recommendation_source="user_override")
         self.assertEqual(
             SHIPPED_MODEL_RECOMMENDATIONS["last_resort"]["any"][0]["model_alias"],
             "claude-opus-5-6",

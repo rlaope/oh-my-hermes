@@ -137,6 +137,7 @@ CSI_BYTE = ord("[")
 SS3_BYTE = ord("O")
 OSC_BYTE = ord("]")
 DCS_BYTE = ord("P")
+APC_BYTE = ord("_")  # `ESC _ G` opens a kitty graphics answer
 # `ESC P >` opens the XTVERSION answer (`ESC P > | name ST`, `Terminal.query_background` asks some terminals for it):
 # a DCS string, read as an OSC string is. `ESC P` followed by anything else is Alt+P.
 DCS_ANSWER_BYTE = ord(">")
@@ -623,6 +624,10 @@ def _decode_escape(data: bytes, start: int, final: bool) -> tuple[Key | Mouse | 
         return None, start  # the next byte decides: the XTVERSION answer's `>`, or anything else after Alt+P
     if second == DCS_BYTE and data[start + 2 : start + 3] == bytes((DCS_ANSWER_BYTE,)):
         return _decode_osc(data, start, final)  # the XTVERSION answer, a string to its ST like an OSC one
+    if second == APC_BYTE and len(data) == start + 2 and not final:
+        return None, start  # the next byte decides: a graphics answer's `G`, or anything else after Alt+_
+    if second == APC_BYTE and data[start + 2 : start + 3] == b"G":
+        return _decode_osc(data, start, final)  # a late kitty graphics answer, a string to its ST
     if second == SS3_BYTE:
         return _decode_ss3(data, start, final)
     if second == ESC_BYTE:
@@ -682,6 +687,8 @@ def _continues_escape(data: bytes) -> bool:
         return data[1] in _SS3_FINALS
     if len(data) > 1 and data[0] == DCS_BYTE:
         return data[1] == DCS_ANSWER_BYTE
+    if len(data) > 1 and data[0] == APC_BYTE:
+        return data[1:2] == b"G"
     return len(data) > 1 and data[0] == OSC_BYTE and data[1:2].isdigit()
 
 

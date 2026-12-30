@@ -26,9 +26,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.hermes_delegation import (  # noqa: E402
     provider_block_name,
@@ -56,7 +54,7 @@ CLIPROXY_SESSION = (
     "  opengateway:\n"
     "    api: https://apis.opengateway.ai/v1\n"
     "    key_env: OPENGATEWAY_API_KEY\n"
-    "    default_model: z-ai/glm-5.3-flash-ultrafast\n"
+    "    default_model: deepseek/deepseek-flash\n"
     "    transport: chat_completions\n"
 )
 
@@ -115,9 +113,7 @@ class ProviderSpellingTests(unittest.TestCase):
 
 class InheritedProviderRouteTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name).resolve()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.hermes_home = root / "hermes"
         self.omh_home = root / "omh"
         self.hermes_home.mkdir()

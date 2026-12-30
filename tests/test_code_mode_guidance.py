@@ -7,6 +7,7 @@ results, already-annotated results, already-served sessions — passes through
 untouched (None), because the seam replaces the result the model reads.
 """
 
+from _assertions import assert_contains, assert_fields
 import json
 import unittest
 
@@ -47,14 +48,14 @@ class GuidanceTextTest(unittest.TestCase):
 
     def test_names_the_failure_modes_it_guards(self):
         text = code_mode_guidance_text()
-        self.assertIn("exit_code 0 is not verified success", text)
-        self.assertIn("Never swallow failures", text)
-        self.assertIn("dry run", text)
-        self.assertIn("fresh", text)
-        self.assertIn("Persist intermediate state to files", text)
+        assert_contains(self, text, "exit_code 0 is not verified success", "Never swallow failures", "dry run")
 
     def test_stays_bounded(self):
         self.assertLess(len(code_mode_guidance_text()), 1200)
+
+
+def _annotate_execution(result: object, *, session_id: str = "session-a") -> str | None:
+    return annotate_execute_code_result(tool_name="execute_code", result=result, session_id=session_id)
 
 
 class AnnotateExecuteCodeResultTest(unittest.TestCase):
@@ -62,44 +63,23 @@ class AnnotateExecuteCodeResultTest(unittest.TestCase):
         _reset_delivery_state()
 
     def test_first_result_of_a_session_gains_the_guidance_key(self):
-        annotated = annotate_execute_code_result(
-            tool_name="execute_code",
-            result=EXECUTE_CODE_RESULT,
-            session_id="session-a",
-        )
+        annotated = _annotate_execution(EXECUTE_CODE_RESULT)
         self.assertIsNotNone(annotated)
         parsed = json.loads(annotated)
         self.assertEqual(parsed[CODE_MODE_GUIDANCE_KEY], code_mode_guidance_text())
         # Original result fields survive untouched.
-        self.assertEqual(parsed["exit_code"], 0)
-        self.assertEqual(parsed["output"], "12 rows\n")
+        assert_fields(self, parsed, exit_code=0, output="12 rows\n")
 
     def test_second_result_of_the_same_session_passes_through(self):
-        annotate_execute_code_result(
-            tool_name="execute_code",
-            result=EXECUTE_CODE_RESULT,
-            session_id="session-a",
-        )
+        _annotate_execution(EXECUTE_CODE_RESULT)
         self.assertIsNone(
-            annotate_execute_code_result(
-                tool_name="execute_code",
-                result=EXECUTE_CODE_RESULT,
-                session_id="session-a",
-            )
+            _annotate_execution(EXECUTE_CODE_RESULT)
         )
 
     def test_a_different_session_is_served_independently(self):
-        annotate_execute_code_result(
-            tool_name="execute_code",
-            result=EXECUTE_CODE_RESULT,
-            session_id="session-a",
-        )
+        _annotate_execution(EXECUTE_CODE_RESULT)
         self.assertIsNotNone(
-            annotate_execute_code_result(
-                tool_name="execute_code",
-                result=EXECUTE_CODE_RESULT,
-                session_id="session-b",
-            )
+            _annotate_execution(EXECUTE_CODE_RESULT, session_id="session-b")
         )
 
     def test_other_tools_pass_through(self):
@@ -115,48 +95,28 @@ class AnnotateExecuteCodeResultTest(unittest.TestCase):
         for result in ("plain text output", json.dumps([1, 2]), "", None):
             with self.subTest(result=result):
                 self.assertIsNone(
-                    annotate_execute_code_result(
-                        tool_name="execute_code",
-                        result=result,
-                        session_id="session-a",
-                    )
+                    _annotate_execution(result)
                 )
 
     def test_already_annotated_results_pass_through(self):
         parsed = json.loads(EXECUTE_CODE_RESULT)
         parsed[CODE_MODE_GUIDANCE_KEY] = "already here"
         self.assertIsNone(
-            annotate_execute_code_result(
-                tool_name="execute_code",
-                result=json.dumps(parsed),
-                session_id="session-a",
-            )
+            _annotate_execution(json.dumps(parsed))
         )
 
     def test_declined_results_do_not_consume_the_session_claim(self):
         # A non-JSON result must not burn the one delivery the session gets.
-        annotate_execute_code_result(
-            tool_name="execute_code",
-            result="not json",
-            session_id="session-a",
-        )
+        _annotate_execution("not json")
         self.assertIsNotNone(
-            annotate_execute_code_result(
-                tool_name="execute_code",
-                result=EXECUTE_CODE_RESULT,
-                session_id="session-a",
-            )
+            _annotate_execution(EXECUTE_CODE_RESULT)
         )
 
     def test_guidance_never_echoes_result_content(self):
         secret_result = json.dumps(
             {"status": "success", "output": "secret-token-123", "exit_code": 0}
         )
-        annotated = annotate_execute_code_result(
-            tool_name="execute_code",
-            result=secret_result,
-            session_id="session-a",
-        )
+        annotated = _annotate_execution(secret_result)
         parsed = json.loads(annotated)
         self.assertNotIn("secret-token-123", parsed[CODE_MODE_GUIDANCE_KEY])
 

@@ -2,7 +2,7 @@
 // the bot runs things, omher shows what it ran and what it changed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, DiffExtMode, ExtendedDiffFile, ExtendedDiffResult, GitLogCommit, Routine, TerminalRun, Worktree, WorktreeDiff } from "../lib/protocol";
-import { getStore, useStore } from "../state/store";
+import { getStore, useBridgeConnection, useStore } from "../state/store";
 import { shortTime } from "../app/time";
 import { t, tx, type Key } from "../i18n";
 import { SourceIcon, Spinner } from "../ui";
@@ -21,7 +21,7 @@ import { useServerMode } from "../app/remote";
 import { useLongPress } from "../lib/longPress";
 import { termActs } from "../sessions/termActivity";
 import { getTermShare } from "../sessions/termShare";
-import { parseDiff } from "./diffHunks";
+import { parseDiff, type DiffRow } from "./diffHunks";
 import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffStamp, removeComment, syncComments, useCommentsVersion } from "./diffComments";
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import { DiffShip } from "./DiffShip";
@@ -30,6 +30,7 @@ import { diffLangForPath, isFileViewed, isTestPath, pruneStaleViewed, useFocusDi
 import { DiffExtToolbar, DiffFileToc, FileViewedToggle, SplitFilePatch, SyntaxLine } from "./DiffExtControls";
 import "./panel.css";
 import "./diffPr.css";
+import { guardedButton } from "../ui/actionButton";
 
 export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
 
@@ -340,14 +341,21 @@ export function onPanelRowDoubleClick(e: { target: EventTarget | null; currentTa
   togglePanelMax();
 }
 
-/** Load once per (bot, tab open); `reload` re-reads. */
-function useLoad<T>(key: string, load: () => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
+/** Load once per (bot, tab open); `reload` re-reads, and a bridge reconnect re-reads automatically. */
+function useLoad<T>(key: string, load: (reconnected: boolean) => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
+  const connection = useBridgeConnection();
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
   const [n, setN] = useState(0);
+  const seenOpen = useRef(false);
+  const prevConn = useRef(connection);
   useEffect(() => {
+    const reconnected = connection !== null && prevConn.current !== connection;
+    prevConn.current = connection;
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     let live = true;
-    setState((s) => (s.key === key ? s : { key, data: null, error: null }));
-    load().then(
+    setState((s) => (s.key === key ? { key, data: s.data, error: null } : { key, data: null, error: null }));
+    load(reconnected).then(
       (data) => live && setState({ key, data, error: null }),
       (e) => live && setState({ key, data: null, error: String(e?.message ?? e) }),
     );
@@ -355,14 +363,21 @@ function useLoad<T>(key: string, load: () => Promise<T>): { data: T | null; erro
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, n]);
+  }, [key, n, connection]);
   return { data: state.key === key ? state.data : null, error: state.key === key ? state.error : null, reload: () => setN((x) => x + 1) };
 }
 
 const act = () => getStore().actions;
 
-function Loading({ error, empty }: { error: string | null; empty?: string }) {
-  if (error) return <div className="pn-empty bad">{error}</div>;
+function Loading({ error, empty, onRetry }: { error: string | null; empty?: string; onRetry?: () => void }) {
+  if (error) {
+    return (
+      <div className="pn-empty bad">
+        <span>{error}</span>
+        {onRetry && <Refresh onClick={onRetry} />}
+      </div>
+    );
+  }
   if (empty) return <div className="pn-empty">{empty}</div>;
   return (
     <div className="pn-empty">
@@ -443,7 +458,7 @@ export function TerminalTab(props: PanelTarget) {
   }, [running]);
   const [open, setOpen] = useState<string | null>(null);
   if (!target) return <Loading error={null} />;
-  if (!data) return <Loading error={error} />;
+  if (!data) return <Loading error={error} onRetry={reload} />;
   const runs: TerminalRun[] = data.runs;
   return (
     <div className="pn-body" data-testid="panel-terminal">
@@ -572,12 +587,16 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
   const sessState = useSessions();
   const fresh = useRef(false); // Refresh reads again; opening the tab reuses the shared list
   const loadKey = !target ? "w:none" : target.kind === "session" ? `ws:${target.session.cwd}` : `w:${target.bot.name}`;
-  const { data, error, reload } = useLoad(loadKey, () => {
-    const f = fresh.current;
+  const { data, error, reload } = useLoad(loadKey, (reconnected) => {
+    const f = fresh.current || reconnected;
     fresh.current = false;
     if (!target) return Promise.resolve({ worktrees: [] as Worktree[] });
     return target.kind === "session" ? loadSessionTrees(target.session.cwd, f) : loadTrees(target.bot.name, f);
   });
+  const refresh = () => {
+    fresh.current = true;
+    reload();
+  };
   // right-click a row: its menu ("Hand to <bot>"), then the handover card at the same place
   const [menu, setMenu] = useState<{ x: number; y: number; w: Worktree } | null>(null);
   const [hand, setHand] = useState<{ at: { x: number; y: number }; from: HandoverFrom } | null>(null);
@@ -608,7 +627,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
     (el) => !el.closest('[data-testid="panel-tree"]'),
     !!data,
   );
-  if (!data) return <Loading error={error} />;
+  if (!data) return <Loading error={error} onRetry={refresh} />;
   const baseList: Worktree[] = data.worktrees;
   const seenPaths = new Set(baseList.map((w) => w.path));
   const list: Worktree[] = [...addedTrees.filter((w) => !seenPaths.has(w.path)), ...baseList].filter((w) => !removedPaths.includes(w.path));
@@ -725,12 +744,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
             + {t("wt.new")}
           </button>
         )}
-        <Refresh
-          onClick={() => {
-            fresh.current = true;
-            reload();
-          }}
-        />
+        <Refresh onClick={refresh} />
       </div>
       {wtMsg && (
         <div className={`wt-msg ${wtMsg.kind}`} role="status" data-testid="worktree-feedback">
@@ -817,32 +831,24 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
               </button>
               {confirmation === identity(w) ? (
                 <>
-                  <button
-                    type="button"
-                    className="wt-tap pn-btn-danger"
-                    disabled={wtBusy}
-                    onClick={() => void onConfirmRemove(w)}
-                    data-testid="worktree-remove-confirm"
-                  >
-                    {wtBusy ? t("wt.removing") : t("wt.confirmRemove")}
-                  </button>
+                  {guardedButton(
+                    "wt-tap pn-btn-danger", wtBusy,
+                    () => void onConfirmRemove(w),
+                    "worktree-remove-confirm", wtBusy ? t("wt.removing") : t("wt.confirmRemove"),
+                  )}
                   <button type="button" className="wt-tap" disabled={wtBusy} onClick={() => setConfirmation(null)} data-testid="worktree-remove-cancel">
                     {t("wt.cancel")}
                   </button>
                 </>
               ) : (
-                <button
-                  type="button"
-                  className="wt-tap pn-btn-danger"
-                  disabled={wtBusy}
-                  onClick={() => {
+                guardedButton(
+                  "wt-tap pn-btn-danger", wtBusy,
+                  () => {
                     setWtMsg(null);
                     setConfirmation(identity(w));
-                  }}
-                  data-testid="worktree-remove-btn"
-                >
-                  {t("wt.remove")}
-                </button>
+                  },
+                  "worktree-remove-btn", t("wt.remove"),
+                )
               )}
             </div>
           )}
@@ -872,15 +878,86 @@ export function DiffTab(props: PanelTarget & { path: string | null; onPick: (p: 
   return <DesktopDiffTab bot={targetObj.bot} path={props.path} onPick={props.onPick} />;
 }
 
+function useDiffReview(ckey: string, diff: { data: WorktreeDiff | ExtendedDiffResult | null }) {
+  const stamp = diffStamp(diff.data);
+  useEffect(() => {
+    if (diff.data) syncComments(ckey, stamp);
+  }, [ckey, stamp, diff.data]);
+  const comments = diff.data ? commentsOf(ckey, stamp) : [];
+  const [boxAt, setBoxAt] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
+  const sess = useSessions();
+  useEffect(() => {
+    setBoxAt(null);
+    setMenuOpen(false);
+    setNote(null);
+  }, [ckey, stamp]);
+
+  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
+  const commentBox = (i: number, row: Extract<DiffRow, { kind: "line" }>, where: string) => (
+    <CommentBox
+      where={where}
+      onCancel={() => {
+        setBoxAt(null);
+        lineEl(i)?.focus();
+      }}
+      onSave={(body) => {
+        addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
+        setBoxAt(null);
+        setNote(null);
+        lineEl(i)?.focus();
+      }}
+    />
+  );
+
+  const toTerm = async (x: TermTarget, ref: string) => {
+    setMenuOpen(false);
+    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
+    const line = placedLine(x.title, st);
+    setNote(line);
+    if (line.placed) clearComments(ckey);
+  };
+
+  return { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm };
+}
+
+function untrackedFiles(fresh: WorktreeDiff["files"]) {
+  return (
+    <div className="pn-new" data-testid="panel-diff-untracked">
+      <div className="df-f">
+        {t("pn.untracked")}
+        <span>{fresh.length}</span>
+      </div>
+      {fresh.map((f) => (
+        <div key={f.path} className="df-l a mono">
+          {f.path}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarget; path: string | null; onPick: (p: string) => void }) {
   const narrow = useNarrow();
   const bot = targetObj.kind === "bot" ? targetObj.bot : undefined;
   const owner = targetObj.kind === "session" ? `session:${targetObj.session.id}` : targetObj.bot.name;
   const label = targetObj.kind === "session" ? targetObj.session.label : targetObj.bot.display_name;
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
+  const treesFresh = useRef(false);
   const trees = useLoad(
     targetObj.kind === "session" ? `ws:${targetObj.session.cwd}` : `w:${targetObj.bot.name}`,
-    () => (targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd) : loadTrees(targetObj.bot.name)),
+    (reconnected) => {
+      const f = treesFresh.current || reconnected;
+      treesFresh.current = false;
+      return targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd, f) : loadTrees(targetObj.bot.name, f);
+    },
   );
+  const reloadTrees = () => {
+    treesFresh.current = true;
+    trees.reload();
+  };
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
 
   const [mode, setMode] = useState<DiffExtMode>("working");
@@ -902,6 +979,8 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   }, [target]);
 
   useEffect(() => {
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     if (mode !== "commit" || !target) return;
     let live = true;
     const req =
@@ -921,7 +1000,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
     return () => {
       live = false;
     };
-  }, [mode, target, targetObj.kind, targetObj.kind === "bot" ? targetObj.bot.name : targetObj.session.cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, target, targetObj.kind, targetObj.kind === "bot" ? targetObj.bot.name : targetObj.session.cwd, connection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const diffKey =
     targetObj.kind === "session"
@@ -1008,28 +1087,14 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   }, [focusReq, diff.data]);
 
   useCommentsVersion();
-  const stamp = diffStamp(diff.data);
-  useEffect(() => {
-    if (diff.data) syncComments(ckey, stamp);
-  }, [ckey, stamp, diff.data]);
-  const comments = diff.data ? commentsOf(ckey, stamp) : [];
-  const [boxAt, setBoxAt] = useState<number | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
-  const sess = useSessions();
-  useEffect(() => {
-    setBoxAt(null);
-    setMenuOpen(false);
-    setNote(null);
-  }, [ckey, stamp]);
+  const { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm } = useDiffReview(ckey, diff);
 
-  if (!trees.data) return <Loading error={trees.error} />;
+  if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: label })}</div>;
   const d = diff.data;
   const tree = trees.data.worktrees.find((w) => w.path === target);
   const ref = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
   const terms = bot?.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
-  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
   const toBot = async () => {
     setMenuOpen(false);
     if (!bot) return;
@@ -1042,13 +1107,6 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
     const added = appendTextToDraft(targetObj.session.draftKey, diffBundle(ref, comments)) !== null;
     if (added) clearComments(ckey);
     setNote({ placed: added, text: t(added ? "diff.draftInserted" : "diff.reviewFull") });
-  };
-  const toTerm = async (x: TermTarget) => {
-    setMenuOpen(false);
-    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
-    const line = placedLine(x.title, st);
-    setNote(line);
-    if (line.placed) clearComments(ckey);
   };
   const jumpToFile = (fp: string) => {
     requestAnimationFrame(() => {
@@ -1102,19 +1160,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
       ) : (
         <>
           {shownFileCount === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
-          {!extData && fresh.length > 0 && (
-            <div className="pn-new" data-testid="panel-diff-untracked">
-              <div className="df-f">
-                {t("pn.untracked")}
-                <span>{fresh.length}</span>
-              </div>
-              {fresh.map((f) => (
-                <div key={f.path} className="df-l a mono">
-                  {f.path}
-                </div>
-              ))}
-            </div>
-          )}
+          {!extData && fresh.length > 0 && untrackedFiles(fresh)}
           {comments.length > 0 && (
             <DiffNoteBar
               n={comments.length}
@@ -1132,7 +1178,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
                   terms={terms}
                   onBot={bot ? () => void toBot() : undefined}
                   onSessionDraft={targetObj.kind === "session" ? toSessionDraft : undefined}
-                  onTerm={(x) => void toTerm(x)}
+                  onTerm={(x) => void toTerm(x, ref)}
                   onClose={() => setMenuOpen(false)}
                 />
               }
@@ -1202,21 +1248,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
                       {mine.map((c) => (
                         <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
                       ))}
-                      {boxAt === i && (
-                        <CommentBox
-                          where={where}
-                          onCancel={() => {
-                            setBoxAt(null);
-                            lineEl(i)?.focus();
-                          }}
-                          onSave={(body) => {
-                            addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
-                            setBoxAt(null);
-                            setNote(null);
-                            lineEl(i)?.focus();
-                          }}
-                        />
-                      )}
+                      {boxAt === i && commentBox(i, row, where)}
                     </div>
                   );
                 }
@@ -1258,7 +1290,16 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
 }
 
 function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
-  const trees = useLoad(`w:${bot.name}`, () => loadTrees(bot.name));
+  const treesFresh = useRef(false);
+  const trees = useLoad(`w:${bot.name}`, (reconnected) => {
+    const f = treesFresh.current || reconnected;
+    treesFresh.current = false;
+    return loadTrees(bot.name, f);
+  });
+  const reloadTrees = () => {
+    treesFresh.current = true;
+    trees.reload();
+  };
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
   const [scope, setScope] = useState<"uncommitted" | "branch">("uncommitted");
   const scopeTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -1271,21 +1312,8 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
   // review comments (diffComments.ts, BOUNDARY.md rule 81): this bot's, on this worktree, on this very diff
   useCommentsVersion();
   const ckey = commentsKey(bot.name, target ?? "");
-  const stamp = diffStamp(diff.data);
-  useEffect(() => {
-    if (diff.data) syncComments(ckey, stamp);
-  }, [ckey, stamp, diff.data]);
-  const comments = diff.data ? commentsOf(ckey, stamp) : [];
-  const [boxAt, setBoxAt] = useState<number | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
-  const sess = useSessions();
-  useEffect(() => {
-    setBoxAt(null);
-    setMenuOpen(false);
-    setNote(null);
-  }, [ckey, stamp]);
-  if (!trees.data) return <Loading error={trees.error} />;
+  const { comments, boxAt, setBoxAt, menuOpen, setMenuOpen, note, setNote, sess, commentBox, toTerm } = useDiffReview(ckey, diff);
+  if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>;
   const d = diff.data;
   const tree = trees.data.worktrees.find((w) => w.path === target);
@@ -1293,18 +1321,10 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
   const ref = d?.scope === "branch" && d.base && d.head ? `${baseRef || d.head.slice(0, 7)} (${d.base.slice(0, 7)}..${d.head.slice(0, 7)})` : baseRef;
   // a bot on another computer lists folders there: no terminal of this computer is in them
   const terms = bot.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
-  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
   const toBot = async () => {
     setMenuOpen(false);
     await act().draftTo(bot.name, diffBundle(ref, comments));
     clearComments(ckey);
-  };
-  const toTerm = async (x: TermTarget) => {
-    setMenuOpen(false);
-    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
-    const line = placedLine(x.title, st);
-    setNote(line);
-    if (line.placed) clearComments(ckey);
   };
   const scopeItems: readonly { id: "uncommitted" | "branch"; label: Key; testId: string }[] = [
     { id: "uncommitted", label: "pn.scopeUncommitted", testId: "panel-diff-scope-uncommitted" },
@@ -1399,19 +1419,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
           )}
           {uncommittedNotice}
           {d.files.length === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
-          {fresh.length > 0 && (
-            <div className="pn-new" data-testid="panel-diff-untracked">
-              <div className="df-f">
-                {t("pn.untracked")}
-                <span>{fresh.length}</span>
-              </div>
-              {fresh.map((f) => (
-                <div key={f.path} className="df-l a mono">
-                  {f.path}
-                </div>
-              ))}
-            </div>
-          )}
+          {fresh.length > 0 && untrackedFiles(fresh)}
           {comments.length > 0 && (
             <DiffNoteBar
               n={comments.length}
@@ -1422,7 +1430,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
                 setNote(null);
                 clearComments(ckey);
               }}
-              menu={<DiffSendMenu botName={bot.display_name} terms={terms} onBot={() => void toBot()} onTerm={(x) => void toTerm(x)} onClose={() => setMenuOpen(false)} />}
+              menu={<DiffSendMenu botName={bot.display_name} terms={terms} onBot={() => void toBot()} onTerm={(x) => void toTerm(x, ref)} onClose={() => setMenuOpen(false)} />}
             />
           )}
           {note && (
@@ -1470,21 +1478,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
                     {mine.map((c) => (
                       <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
                     ))}
-                    {boxAt === i && (
-                      <CommentBox
-                        where={where}
-                        onCancel={() => {
-                          setBoxAt(null);
-                          lineEl(i)?.focus();
-                        }}
-                        onSave={(body) => {
-                          addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
-                          setBoxAt(null);
-                          setNote(null);
-                          lineEl(i)?.focus();
-                        }}
-                      />
-                    )}
+                    {boxAt === i && commentBox(i, row, where)}
                   </div>
                 );
               }

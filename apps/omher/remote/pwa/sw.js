@@ -38,7 +38,6 @@ navigator.serviceWorker.addEventListener("message", ({ data }) => {
 
 self.addEventListener("fetch", (e) => {
   if (e.request.mode !== "navigate") return;
-  if (e.request.url && new URL(e.request.url).pathname.startsWith("/preview/")) return;
   // Pass navigate Request untouched (no non-empty RequestInit) so browsers never throw TypeError
   // and Cloudflare Access 302 redirects stay intact; server sends Cache-Control: no-store.
   e.respondWith(
@@ -126,7 +125,8 @@ const safeTargetUrl = (raw) => {
 // A click on a push or page notification: an open omher page is brought forward and, for one of the page's own
 // (src/lib/notifyClick.ts `phoneNoteData`), told which it was, so it opens what that notification is about (the
 // bot's chat, or whatever the page attached to it). With none open, a page opens at the validated same-origin
-// `data.url`, which names the bot or terminal session. Action button taps answer via `/api/push/answer` directly.
+// `data.url`, which names the bot. (A notice an older omher showed
+// about a terminal still names one: the page then opens on the bot list.) Action button taps answer via `/api/push/answer` directly.
 self.addEventListener("notificationclick", (e) => {
   e.notification?.close();
   const data = e.notification?.data || {};

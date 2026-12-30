@@ -1,7 +1,8 @@
 // The reads behind Settings › Connections. Every source of every bot is asked by itself and at once, so one that fails
 // or hangs holds back its own rows only; what was read stays, with its time, while a new read runs and when the page is
 // opened again. Reading starts with the page and with Check again, never by itself.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { BridgeClient } from "../lib/bridge";
 import { reloadLogins } from "../settings/accounts/useAccounts";
@@ -37,10 +38,10 @@ async function readBot(link: Promise<BridgeClient>, bot: string, source: Connect
 }
 
 /** All the asks of one check go over one connection (a browser opens sockets one after another), each answered alone. */
-async function readBots(bots: readonly string[], fresh: boolean, again: boolean): Promise<void> {
+async function readBots(bots: readonly string[], fresh: boolean, again: boolean, sources = SOURCES): Promise<void> {
   const running = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.busy;
   const read = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.answer;
-  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => again || !running(a))
+  const asks = bots.flatMap((bot) => sources.map((source) => ({ bot, source }))).filter((a) => again || !running(a))
     // models: Hermes may borrow a sign-in from the keychain, which leaves no file the bridge could see change
     .map((a) => ({ ...a, fresh: fresh || running(a) || (again && a.source === "models" && read(a)) }));
   if (!asks.length) return;
@@ -74,6 +75,15 @@ export function readConnections(bots: readonly string[], fresh: boolean, back = 
   void readCode("gitlab", async () => taskHost().status("gitlab", anew));
 }
 
+/** A password manager of `bot` was turned on or off, unlocked or locked: its rows are read again, nothing else is. */
+export const rereadManagers = (bot: string) => readBots([bot], true, true, ["managers"]);
+
+/** A model key of `bot` was saved or removed. */
+export const rereadModels = (bot: string) => void readBots([bot], true, true, ["models"]);
+
+/** An app of `bot` was added or got a key. */
+export const rereadApps = (bot: string) => void readBots([bot], true, true, ["apps"]);
+
 export function useConnections(bots: readonly string[]): Reads {
   const names = bots.join("\n");
   const opened = useRef(false);
@@ -81,12 +91,5 @@ export function useConnections(bots: readonly string[]): Reads {
     readConnections(names ? names.split("\n") : [], false, !opened.current);
     opened.current = true;
   }, [names]);
-  return useSyncExternalStore(
-    (f) => {
-      fns.add(f);
-      return () => fns.delete(f);
-    },
-    () => snap,
-    () => snap,
-  );
+  return useListenerSnapshot(fns, () => snap);
 }

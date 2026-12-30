@@ -13,6 +13,7 @@ import { addsOf } from "./Plugins";
 import { ClockIcon, PlugIcon } from "./icons";
 import { errorLine, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";
+import { phonePage } from "../app/remote";
 
 export function RoutineAddedCard({ bot: key, item }: { bot: string; item: RoutineAddedItem }) {
   const s = useStore();
@@ -122,7 +123,8 @@ export function PluginAddedCard({ bot: key, item }: { bot: string; item: PluginA
       </div>
       {adds.length > 0 && <p className="mk-line">{t("card.plugAdds", { what: adds.join(" · ") })}</p>}
       {err && <p className="pg-err">{err}</p>}
-      <div className="pg-btns">
+      {/* plugins are managed on the computer */}
+      {!phonePage() && <div className="pg-btns">
         <button type="button" className="pg-btn" onClick={() => s.openPlugins(bot)} data-testid="card-open-plug">
           {t("card.openPlug")}
         </button>
@@ -131,7 +133,7 @@ export function PluginAddedCard({ bot: key, item }: { bot: string; item: PluginA
             {t("card.turnOff")}
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

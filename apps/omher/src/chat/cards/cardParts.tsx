@@ -1,6 +1,6 @@
 // What the approval, question and secure cards share: the folded line, the word for a card that closed without an answer,
 // and the focus the Needs-you strip asks for.
-import { useEffect, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useStore, type AskExpiry } from "../../state/store";
 import type { Key } from "../../i18n";
 
@@ -37,3 +37,18 @@ export function Line({ icon, text, detail, testid }: { icon: string; text: strin
     </div>
   );
 }
+
+/** Whole seconds Hermes still waits, for the eye only: the card closes when the bridge says so, since this page's clock can
+ *  jump (sleep, a corrected time). Undefined when the bridge does not know. */
+export function useLeft(until: number | undefined, open: boolean): number | undefined {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (until === undefined || !open) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [until, open]);
+  return until === undefined ? undefined : Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

@@ -84,7 +84,7 @@ def _coerce_display_identity(value: object) -> bytes | str | None:
 
 
 def _project_db_row(
-    row: tuple[Any, ...],
+    row: Sequence[Any],
     *,
     truncated: bool = False,
 ) -> ProjectedRow | None:
@@ -144,8 +144,8 @@ def _homes(environ: Mapping[str, str]) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def _store(home: Path) -> Iterator[tuple[sqlite3.Connection, tuple[int, int]]]:
-    path = home / "state.db"
+def _store(home: Path, *, filename: str = "state.db") -> Iterator[tuple[sqlite3.Connection, tuple[int, int]]]:
+    path = home / filename
     info = path.lstat()
     if home.is_symlink() or not stat.S_ISREG(info.st_mode):
         raise OSError("not a regular session store")
@@ -448,24 +448,14 @@ def _mark_unseen_rows(
             if not tip_rows:
                 break
             found_unseen = False
-            for (msg_id, role, content, display_kind, display_metadata,
-                 compressed_summary, active, compacted, raw_identity) in tip_rows:
-                projected = project_stock_row(
-                    int(msg_id),
-                    role,
-                    content,
-                    display_kind=display_kind,
-                    display_metadata=display_metadata,
-                    compressed_summary=compressed_summary,
-                    active=active,
-                    compacted=compacted,
-                )
+            for *message, raw_identity in tip_rows:
+                projected = _project_db_row(message)
                 if projected is None:
                     continue
                 msg_identity = _coerce_display_identity(raw_identity)
                 if msg_identity is None:
                     continue
-                first_id = _first_id_for_identity(db, lineage_json, msg_identity, int(msg_id))
+                first_id = _first_id_for_identity(db, lineage_json, msg_identity, projected.row_id)
                 if first_id > receipt.first_id:
                     rows[idx] = (replace(row, unseen=True), sid)
                     found_unseen = True
@@ -580,18 +570,19 @@ def ack_rendered_rows(
                     return False
                 proved_by_id: dict[int, SeenWatermark] = {}
                 proved_identities: set[tuple[int, type[bytes] | type[str], bytes | str]] = set()
-                for (msg_id, role, content, display_kind, display_metadata,
-                     compressed_summary, active, compacted, raw_identity, message_uid) in candidates:
-                    projected = project_stock_row(
-                        int(msg_id),
-                        role,
-                        content,
-                        display_kind=display_kind,
-                        display_metadata=display_metadata,
-                        compressed_summary=compressed_summary,
-                        active=active,
-                        compacted=compacted,
+
+                def record_proof(row_id: int, msg_identity: bytes | str, message_uid: str) -> None:
+                    first_id = _first_id_for_identity(db, lineage_json, msg_identity, row_id)
+                    proved_by_id[row_id] = SeenWatermark(
+                        row_id=row_id,
+                        first_id=first_id,
+                        message_uid=message_uid,
+                        display_identity=msg_identity,
                     )
+                    proved_identities.add((first_id, type(msg_identity), msg_identity))
+
+                for *message, raw_identity, message_uid in candidates:
+                    projected = _project_db_row(message)
                     if projected is None:
                         continue
                     msg_identity = _coerce_display_identity(raw_identity)
@@ -604,18 +595,10 @@ def ack_rendered_rows(
                             return False
                         continue
                     if proof_by_id is not None:
-                        proof = proof_by_id.get(int(msg_id))
+                        proof = proof_by_id.get(projected.row_id)
                         if proof is None or not proof_matches_projected_row(proof, projected):
                             return False
-                    first_id = _first_id_for_identity(db, lineage_json, msg_identity, int(msg_id))
-                    candidate = SeenWatermark(
-                        row_id=int(msg_id),
-                        first_id=first_id,
-                        message_uid=message_uid,
-                        display_identity=msg_identity,
-                    )
-                    proved_by_id[int(msg_id)] = candidate
-                    proved_identities.add((first_id, type(msg_identity), msg_identity))
+                    record_proof(projected.row_id, msg_identity, message_uid)
                 if not proved_by_id:
                     return False
 
@@ -637,18 +620,8 @@ def ack_rendered_rows(
                             (session_id, json.dumps(clean_mid)),
                         ).fetchall()
                         proof_idx = 0
-                        for (msg_id, role, content, display_kind, display_metadata,
-                             compressed_summary, active, compacted, raw_identity, message_uid) in mid_rows:
-                            projected = project_stock_row(
-                                int(msg_id),
-                                role,
-                                content,
-                                display_kind=display_kind,
-                                display_metadata=display_metadata,
-                                compressed_summary=compressed_summary,
-                                active=active,
-                                compacted=compacted,
-                            )
+                        for *message, raw_identity, message_uid in mid_rows:
+                            projected = _project_db_row(message)
                             if projected is None:
                                 continue
                             msg_identity = _coerce_display_identity(raw_identity)
@@ -659,15 +632,7 @@ def ack_rendered_rows(
                             if proof_idx >= len(mid_proofs):
                                 break
                             proof_idx += 1
-                            first_id = _first_id_for_identity(db, lineage_json, msg_identity, int(msg_id))
-                            candidate = SeenWatermark(
-                                row_id=int(msg_id),
-                                first_id=first_id,
-                                message_uid=message_uid,
-                                display_identity=msg_identity,
-                            )
-                            proved_by_id[int(msg_id)] = candidate
-                            proved_identities.add((first_id, type(msg_identity), msg_identity))
+                            record_proof(projected.row_id, msg_identity, message_uid)
 
                 scope = SeenScope(
                     os_user=current_os_user(environ),
@@ -713,30 +678,19 @@ def ack_rendered_rows(
                     ).fetchall()
                     if not batch:
                         break
-                    for (msg_id, role, content, display_kind, display_metadata,
-                         compressed_summary, active, compacted, raw_identity, message_uid) in batch:
-                        row_int_id = int(msg_id)
-                        projected = project_stock_row(
-                            row_int_id,
-                            role,
-                            content,
-                            display_kind=display_kind,
-                            display_metadata=display_metadata,
-                            compressed_summary=compressed_summary,
-                            active=active,
-                            compacted=compacted,
-                        )
+                    for *message, raw_identity, message_uid in batch:
+                        projected = _project_db_row(message)
                         if projected is None:
                             continue
                         msg_identity = _coerce_display_identity(raw_identity)
                         if msg_identity is None or not isinstance(message_uid, str) or not message_uid.strip():
                             hit_gap = True
                             break
-                        first_id = _first_id_for_identity(db, lineage_json, msg_identity, row_int_id)
+                        first_id = _first_id_for_identity(db, lineage_json, msg_identity, projected.row_id)
                         if first_id <= prior_first_id:
                             continue
-                        if row_int_id in proved_by_id:
-                            candidate = proved_by_id[row_int_id]
+                        if projected.row_id in proved_by_id:
+                            candidate = proved_by_id[projected.row_id]
                             if chosen is None or (candidate.first_id, candidate.row_id) > (chosen.first_id, chosen.row_id):
                                 chosen = candidate
                         elif (first_id, type(msg_identity), msg_identity) in proved_identities:

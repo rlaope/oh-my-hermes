@@ -9,7 +9,7 @@ from threading import Lock
 import time
 from typing import Final, TypeGuard
 
-from .. import cache_breaks, persistent_worker, runtime_paths
+from .. import cache_breaks, change_checks, persistent_worker, run_reliability, runtime_paths, test_run_evidence
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
@@ -41,7 +41,10 @@ _DEPENDENCY_FILES: Final = frozenset(
         "yarn.lock",
     }
 )
-_OBSERVATION_KEYS: Final = ("host", "source", "evidence_ref", "evidence_refs", "omh_home", "hermes_home")
+_OBSERVATION_KEYS: Final = (
+    "host", "source", "evidence_ref", "evidence_refs", "omh_home", "hermes_home",
+    "observation", "omh_observation", "task_id",
+)
 # Source files whose edit earns the round-end checklist. Deliberately partial:
 # common source languages only. Docs, data, lock files and anything unlisted get
 # no checklist, which is the cheap direction to be wrong in.
@@ -188,6 +191,15 @@ def pre_verify(
     caller_message = (caller_note(session_id, turn_root(session_id), f"{impact_message}\n{export_message}")
                       if attempt_value == 0 else "")
     surface_message = checklist_message = plan_message = local_message = ""
+    feedback = ""
+    if attempt_value == 0 and str(platform) not in _NO_CHECKLIST_PLATFORMS and not _kwargs.get("parent_session_id"):
+        # The host's coding posture can be false for a single-query job.
+        # A successful mutation observed in this turn is independent evidence.
+        feedback = "\n".join(filter(None, (
+            run_reliability.pending_feedback(session_id, model),
+            change_checks.coverage_note(session_id),
+            test_run_evidence.test_run_verification_note(session_id),
+        )))
     open_items = 0
     if valid_coding:
         plan_message, stamp, open_items = _session_plan_reading(_kwargs, session_id)
@@ -228,7 +240,7 @@ def pre_verify(
                 # Beside a request to run or re-check something, the check must
                 # not say "do not re-run": that request stands.
                 checklist_message = (ROUND_END_CHECKLIST_BESIDE_A_RECHECK
-                                     if surface_message or impact_message or test_message or local_message
+                                     if surface_message or impact_message or test_message or local_message or feedback
                                      else ROUND_END_CHECKLIST)
     if attempt_value == 0:
         # The turn's snapshots are spent at its first stop, read or not.
@@ -242,17 +254,17 @@ def pre_verify(
     # is no final answer to ask for yet.
     closing = ""
     if (impact_message or export_message or test_message or caller_message or checklist_message
-            or local_message) and not (plan_message or dag_message):
+            or local_message or feedback) and not (plan_message or dag_message):
         # A delegated child's reply is its parent's tool result: it returns
         # its full answer, never a sentinel, so nothing is stashed for it.
         # A broken call is a change the turn still has to make, so no
         # "nothing more changed" line is offered beside the caller note.
-        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message \
+        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message or feedback \
                 or not _stash_answer(session_id, final_response):
             closing = ROUND_END_CLOSING_UNSTASHED
         else:
             closing = ROUND_END_CLOSING
-    messages = [text for text in (local_message, surface_message, impact_message, export_message, test_message, caller_message,
+    messages = [text for text in (feedback, local_message, surface_message, impact_message, export_message, test_message, caller_message,
                                   checklist_message, plan_message, dag_message, closing) if text]
     if not messages:
         return None
@@ -363,13 +375,20 @@ def annotate_shell_round_end(*, tool_name: object, result: object, session_id: o
 
 def pre_api_request(**kwargs: object) -> None:
     """Observe pre-request prompt/tool/model metadata for interactive cache-break detection. An observer: returns nothing."""
+    run_reliability.observe_request(**kwargs)
     cache_breaks.observe_pre_api_request(**kwargs)
+
+
+def api_request_error(**kwargs: object) -> None:
+    """Remember a failure category without dispatching or replaying a request."""
+    run_reliability.observe_error(**kwargs)
 
 
 def post_api_request(session_id: object = "", response: object = None, **_kwargs: object) -> None:
     """Keep the model message's tool-call ids and observe interactive cache-read drops. An observer: returns nothing."""
     message = response.get("assistant_message") if isinstance(response, dict) else None
     note_tool_batch(session_id, message.get("tool_calls") if isinstance(message, dict) else None)
+    run_reliability.observe_response(session_id=session_id, response=response, **_kwargs)
     cache_breaks.observe_post_api_request(session_id=session_id, response=response, **_kwargs)
 
 
@@ -380,6 +399,7 @@ def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: obje
     if not paths or not isinstance(session_id, str):
         return ""
     root = turn_root(session_id)
+    edit_note = change_checks.shell_edit(session_id, turn_id, paths)
     spent = shell_spent_kinds(session_id)
     export_message = (
         export_note(session_id, list(paths), "", root, removed_symbols=turn_removed_symbols(session_id))
@@ -393,7 +413,7 @@ def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: obje
     spoke = {kind for kind, text in (("export", export_message), ("test", test_message), ("caller", caller_message))
              if text}
     spend_shell_round_end(session_id, spoke)
-    return "\n".join(text for text in (export_message, test_message, caller_message) if text)
+    return "\n".join(text for text in (export_message, test_message, caller_message, edit_note) if text)
 
 
 def _settlement_message(kwargs: dict[str, object], session_id: str) -> str:

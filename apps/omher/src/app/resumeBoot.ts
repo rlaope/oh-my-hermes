@@ -6,9 +6,9 @@
 // own save request and an explicit save (Restart again's) write: the debounce and the unload listeners keep the
 // snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
 // TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
-import { getStore, heldDrafts, readSavedHeldQueues, stripSavedHeldFromDrafts, type AppState } from "../state/store";
+import { getStore, heldDrafts, readSavedHeldQueues, stripSavedHeldFromDrafts, type AppState, type SavedHeldItem, type Store } from "../state/store";
 import { flushScroll } from "../chat/parts/scrollMemory";
-import { getSessions } from "../sessions/sessions";
+import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
 import { allDrafts, draftText, loadDrafts, onDraftChange } from "./drafts";
@@ -21,10 +21,22 @@ import { isKept } from "../sessions/kept";
 
 const DEBOUNCE_MS = 400;
 
+export interface ResumeBootDeps {
+  store?: Store;
+  sessions?: SessionsStore;
+  readSavedHeld?: () => Record<string, SavedHeldItem[]>;
+}
+
 let booted = false;
 let live = false;
+let bootGen = 0;
 let previous: ResumeSnap | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let activeDeps: ResumeBootDeps | undefined;
+let cleanups: (() => void)[] = [];
+
+const activeStore = () => activeDeps?.store ?? getStore();
+const activeSessions = () => activeDeps?.sessions ?? getSessions();
 
 function read(): ResumeSnap | null {
   try {
@@ -43,8 +55,9 @@ function readAsk() {
 }
 
 function snapshot(): ResumeSnap {
-  const st: AppState = getStore().getState();
-  const ss = getSessions();
+  const store = activeStore();
+  const st: AppState = store.getState();
+  const ss = activeSessions();
   const list = ss.getState().list;
   const snap = buildResume(
     {
@@ -52,13 +65,14 @@ function snapshot(): ResumeSnap {
       bots: st.bots.map((b) => b.name),
       view: st.ui.view,
       session: st.ui.session,
-      thread: st.ui.thread,
+      thread: st.ui.thread ?? store.pendingThread?.() ?? null,
       panelOpen: st.ui.panelOpen && !st.ui.chatPreview,
       panelTab: st.ui.panelTab,
       runsFull: st.ui.panelMax && !st.ui.chatPreview, // the maximised panel (the key predates it)
       runId: st.ui.runId,
+      runLink: st.ui.runLink,
       // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
-      drafts: heldDrafts(st, allDrafts()),
+      drafts: heldDrafts(st, allDrafts(), store.pendingHeld?.() ?? {}),
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
@@ -116,8 +130,8 @@ function snapshot(): ResumeSnap {
   if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
-    const { bot, thread, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    const { bot, thread, panelOpen, panelTab, runsFull, runId, runLink } = previous;
+    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, runLink, drafts: { ...previous.drafts, ...snap.drafts } };
   }
   return snap;
 }
@@ -154,36 +168,71 @@ function schedule(): void {
 }
 
 /** Once per page load, before the app renders. */
-export function bootResume(): void {
+export function bootResume(deps?: ResumeBootDeps): void {
   if (booted) return;
   booted = true;
+  activeDeps = deps;
+  const gen = ++bootGen;
   previous = read();
+  let draftsReady: Promise<void> = Promise.resolve();
   if (previous) {
     const drafts = previous.drafts;
     const flatDrafts = Object.fromEntries(Object.entries(drafts).map(([k, v]) => [k, draftText(v)]));
-    const restoreDrafts = () => loadDrafts(stripSavedHeldFromDrafts(flatDrafts, readSavedHeldQueues()));
+    const readHeld = deps?.readSavedHeld ?? readSavedHeldQueues;
+    const restoreDrafts = () => loadDrafts(stripSavedHeldFromDrafts(flatDrafts, readHeld()));
     if (modeIsKnown()) restoreDrafts();
-    else void modeKnown().then(restoreDrafts);
+    else draftsReady = modeKnown().then(restoreDrafts);
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
     const ask = askAtBoot(readLastEnd(), readAsk());
     // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start
     // a row whose program kept running across Restart to update (rule 69) is attached, never asked about
     const held = ask ? startAsk(ask, previous.sessions.filter((s) => !isKept(s.linkId))) : null;
-    getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
+    if (deps?.sessions) deps.sessions.restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
+    else getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
   } else {
-    getSessions().restore([]);
+    activeSessions().restore([]);
   }
-  void getStore().resumed.then(() => {
+  const store = activeStore();
+  const ss = activeSessions();
+  void Promise.all([store.resumed, draftsReady]).then(() => {
+    if (gen !== bootGen) return;
     live = true;
-    getStore().subscribe(schedule);
-    getSessions().subscribe(schedule);
-    onAskChange(schedule);
-    onDraftChange(schedule);
-    window.addEventListener("beforeunload", autosave);
-    window.addEventListener("pagehide", autosave);
-    window.addEventListener("blur", flushScroll);
-    document.addEventListener("scrollend", flushScroll, true);
-    onEndSave(saveResumeNow);
+    cleanups.push(
+      store.subscribe(schedule),
+      ss.subscribe(schedule),
+      onAskChange(schedule),
+      onDraftChange(schedule),
+      onEndSave(saveResumeNow),
+    );
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", autosave);
+      window.addEventListener("pagehide", autosave);
+      window.addEventListener("blur", flushScroll);
+      cleanups.push(() => {
+        window.removeEventListener("beforeunload", autosave);
+        window.removeEventListener("pagehide", autosave);
+        window.removeEventListener("blur", flushScroll);
+      });
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("scrollend", flushScroll, true);
+      cleanups.push(() => document.removeEventListener("scrollend", flushScroll, true));
+    }
     autosave();
   });
+}
+
+/** Tests only. */
+export function resetResumeBootForTest(): void {
+  bootGen += 1;
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  for (const stop of cleanups) stop();
+  cleanups = [];
+  booted = false;
+  live = false;
+  previous = null;
+  activeDeps = undefined;
 }

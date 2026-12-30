@@ -8,9 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_provider  # noqa: E402
 from omh.plugin_bundle.omh.memory_prefetch_receipt import build_prefetch_receipt, mark_prefetch_receipt_returned, validate_prefetch_receipt  # noqa: E402
 from omh.plugin_bundle.omh.memory_records import prepare_prefetch_records, read_record_store_snapshot  # noqa: E402

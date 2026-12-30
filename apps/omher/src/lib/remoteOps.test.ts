@@ -77,7 +77,7 @@ describe("the page's one outgoing filter (rule 47)", () => {
     noteServerMode({ mode: "remote", host: "demo@vps" });
     const { b, sock } = await client();
     const partial = ops.filter(([, r]) => r.send === "without");
-    expect(partial.map(([op]) => op).sort()).toEqual(["bots.set_avatar", "runs.cli", "thread.create"]);
+    expect(partial.map(([op]) => op).sort()).toEqual(["bots.set_avatar", "runs.cli", "thread.create", "thread.project"]);
     for (const [op, rule] of partial) {
       if (rule.send !== "without") continue;
       const { [rule.field]: _dropped, ...rest } = { bot: "kami", ...LOCAL } as Record<string, unknown>;

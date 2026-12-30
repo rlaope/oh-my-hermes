@@ -275,9 +275,7 @@ def _balanced_header(clean: str, start: int, stop_chars: str = "{;", *, stop_nl_
         elif ch == ">" and angle > 0 and (i == start or clean[i - 1] != "="):
             angle -= 1
         elif paren == 0 and bracket == 0 and angle == 0:
-            if ch in stop_chars:
-                break
-            if stop_nl_after_paren and seen_paren and ch == "\n":
+            if ch in stop_chars or (stop_nl_after_paren and seen_paren and ch == "\n"):
                 break
         i += 1
     return _norm_ws(clean[start:i])
@@ -607,9 +605,7 @@ def _walk_lang_files(root: str, suffixes: tuple[str, ...], deadline: float) -> l
             if not fname.lower().endswith(suffixes):
                 continue
             full = os.path.join(dirpath, fname)
-            if os.path.islink(full):
-                continue
-            if not inside(os.path.realpath(full), real_root):
+            if os.path.islink(full) or not inside(os.path.realpath(full), real_root):
                 continue
             found.append(full)
             if len(found) >= MAX_SCAN_FILES:
@@ -915,9 +911,7 @@ def _parse_param_arity(params_text: str, lang: str) -> tuple[int, int | None] | 
         min_a = 0
         max_a: int | None = 0
         for idx, item in enumerate(items):
-            if not item:
-                continue
-            if idx == 0 and re.match(r"^this\s*:", item):
+            if not item or (idx == 0 and re.match(r"^this\s*:", item)):
                 continue
             if item.startswith("..."):
                 max_a = None

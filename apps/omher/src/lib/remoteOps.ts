@@ -43,6 +43,7 @@ const HERE: Key = "remote.notHere";
 const SCREEN: Key = "cu.offRemote";
 const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
+const WAIT: Key = "wait.offRemote";
 const DELETE: Key = "del.offRemote";
 const ROUTES: Key = "wr.offRemote";
 
@@ -72,11 +73,28 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "subagents.interrupt": ok("bot, session id and subagent id the server listed"),
   "subagents.roster": ok("bot name only"),
   "delegation.status": ok("bot name only"),
+  "omh.delegated_fast": { send: "never", key: BACKUP, why: "desktop-only delegated speed preference" },
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
   "clarify.respond": ok("the person's answers"),
+  "clarify.save": ok("the person's answers"),
   "secure.ready": ok("no fields"),
   "secure.respond": ok("what the person typed into a secure card of that server's bot (rule 121)"),
+  "secure.hold": { send: "never", key: "remote.notHere", why: "the web server's push watcher sends it, no page does (rule 121)" },
+  "logins.list": ok("bot name and the person's yes to a browser read (rule 124)"),
+  "logins.add": ok("the login the person typed for that server's bot (rule 124)"),
+  "logins.update": ok("what the person typed over a login that server listed (rule 124)"),
+  "logins.remove": ok("id the server listed"),
+  "logins.used": ok("bot name"),
+  "keys.models": ok("bot name (rule 126)"),
+  "keys.model_set": ok("the key the person typed for that server's bot, and the address the page showed (rule 126)"),
+  "keys.model_remove": ok("provider id the server listed"),
+  "apps.keys": ok("bot name (rule 127)"),
+  "apps.add": ok("the name, address and key the person typed for an app of that server's bot (rule 127)"),
+  "apps.key_set": ok("the key the person typed for an app of that server's bot, and the state the page showed (rule 127)"),
+  "managers.set": ok("a password manager's name and on or off"),
+  "managers.unlock": ok("the master password the person typed for that server's manager (rule 124)"),
+  "managers.lock": ok("a password manager's name"),
   "device.declare": ok("declares or withdraws this computer via local Tauri authority (rule 92, default off)"),
   "device.respond": ok("answers a pending device.* ask from the remote backend via local Tauri authority (rule 92)"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },
@@ -144,6 +162,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "computer.grant": { send: "never", key: SCREEN, why: "asks the server's macOS for screen permissions" },
   "machines.list": { send: "never", key: HERE, why: "the Hermes machines list of this computer" },
   "machines.set": { send: "never", key: HERE, why: "registers an SSH machine of this computer with its Hermes" },
+  "genui.component": { send: "never", key: HERE, why: "GenUI task cards are read from a bot on this computer only" },
   // rule 54 & rule 99: voice is built for a bot's Hermes on this computer only; a recording here would go to the server
   "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
   "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },
@@ -171,6 +190,10 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },
+  // rule 123: how long a bot's question waits is in its own config too
+  "clarify.limit": { send: "never", key: WAIT, why: "a bot's waiting time is set on the computer it runs on" },
+  "clarify.limit_set": { send: "never", key: WAIT, why: "runs `hermes config set` on the computer the bot runs on" },
+  "chat.speed": ok("server-issued chat, route and offer; one listed speed"),
   "models.options": ok("bot name only"),
   "bots.ready": ok("bot and provider ids"),
   "chat.set_model": ok("model, provider and level ids the server listed"),
@@ -239,8 +262,10 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "accounts.label": ok("a label the person typed"),
   "accounts.discard": ok("ids the server listed"),
   "thread.create": { send: "without", field: "cwd", key: FOLDER, why: "cwd would be a folder of this computer; a plain thread sends none" },
+  "thread.project": { send: "without", field: "cwd", key: FOLDER, why: "only the server resolves the project id" },
   "thread.list": ok("bot name only"),
   "thread.open": ok("a thread id the server listed"),
+  "thread.handover": { send: "never", key: HERE, why: "local desktop thread composer only" },
   "thread.move": { send: "never", key: FOLDER, why: "cwd is a folder path; moving a thread's workspace stays on the computer hosting the bot" },
   "projects.list": ok("bot name only"),
   "thread.remove": ok("a thread id the server listed"),

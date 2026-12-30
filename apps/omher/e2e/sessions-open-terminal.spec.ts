@@ -2,6 +2,8 @@
 // host): the choice and its memory, Start running the program in a terminal and never a chat, how a session opened
 // as a terminal ends, restarts and comes back after omher restarts, and OpenCode both ways.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -9,18 +11,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "x1", "op-only");
 
 type Call = { op: string; agent?: string; cwd?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
@@ -38,30 +29,23 @@ async function open(page: Page, installed = ["claude", "codex", "omh", "dsh", "g
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = list;
   }, installed);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A New session draft on `agent`, in the picker's folder (nothing is started). */
 async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   await expect(page.getByTestId("session-way")).toBeVisible();
 }
 
 const terminalClaude = async (page: Page) => {
   await draft(page, "claude");
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 };
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("Claude Code: pick Terminal, press Start: its terminal runs and no chat starts", async ({ page }) => {
   await open(page);
@@ -87,16 +71,14 @@ test("Claude Code: pick Terminal, press Start: its terminal runs and no chat sta
 test("OpenCode both ways: Chat sends a first message and starts the chat; a second draft as Terminal starts the program", async ({ page }) => {
   await open(page);
   await draft(page, "opencode");
-  await page.getByTestId("composer").fill("Add a dark mode toggle");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "Add a dark mode toggle");
   await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
   expect(await count(page, "chat.start", "opencode")).toBe(1);
   expect(await count(page, "start")).toBe(0);
 
   await draft(page, "opencode");
   await expect(page.getByTestId("session-way-chat")).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("opencode");
   expect(await count(page, "start", "opencode")).toBe(1);
@@ -149,8 +131,7 @@ test("a session opened as a terminal ends with its program, shows the ended line
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("session-ended")).toBeVisible();
-  await expect(page.getByTestId("session-restart")).toBeVisible();
+  for (const id of ["session-ended", "session-restart"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("session-status")).not.toHaveText("Starting");
   await expect(page.getByTestId("session-status")).toHaveText("Ended");
   expect(await count(page, "chat.start")).toBe(0);
@@ -171,10 +152,8 @@ test("after omher restarts it comes back as a terminal session that is not runni
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null")))?.sessions?.[0]?.open).toBe("terminal");
   await page.evaluate(() => sessionStorage.setItem("__kept", "1"));
   await page.reload();
-  await expect(page.getByTestId("session-idle")).toBeVisible();
-  await expect(page.getByTestId("session-resume")).toBeVisible();
-  await expect(page.getByTestId("terminal")).toHaveCount(0);
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
+  for (const id of ["session-idle", "session-resume"]) await expect(page.getByTestId(id)).toBeVisible();
+  for (const id of ["terminal", "session-terminal-toggle"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.waitForTimeout(400);
   expect(await count(page, "start")).toBe(0);
   expect(await count(page, "chat.start")).toBe(0);
@@ -190,17 +169,14 @@ test("a terminal-opened session has no Chat toggle and its row shows the live do
   await open(page);
   await terminalClaude(page);
   const rows = page.locator("[data-testid=session-list] .ss-row");
-  await expect(page.getByTestId("session-terminal-toggle")).toHaveCount(0);
-  await expect(page.getByTestId("model-pill")).toHaveCount(0);
+  for (const id of ["session-terminal-toggle", "model-pill"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(rows.first().getByTestId("live-dot")).toBeVisible();
 
   await draft(page, "claude");
   await page.getByTestId("session-way-chat").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await expect(page.getByTestId("session-terminal-toggle")).toBeVisible();
-  await expect(page.getByTestId("model-pill")).toBeVisible();
+  for (const id of ["session-terminal-toggle", "model-pill"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(rows.first().getByTestId("live-dot")).toHaveCount(0);
   expect(await count(page, "chat.start", "claude")).toBe(1);
 });
@@ -256,8 +232,7 @@ test("a session row carries a mark for its view: a draft shows the picked way, a
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api-server"));
   await draft(page, "claude");
   await page.getByTestId("session-way-chat").click();
-  await page.getByTestId("composer").fill("hello");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "hello");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   const chat = rowOf("hello").getByTestId("session-view");
   await expect(chat).toHaveAttribute("data-view", "chat");

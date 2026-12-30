@@ -3,20 +3,22 @@
 // drawing at full size, pan and zoom, when the panel is maximised in place (⌘⇧G). Below the bot's own, the CLI agents' on this machine (Claude Code subagents,
 // Codex sub-agents) in the same list style. A plan is a run in the code and the protocol (`runs.list`); only the
 // words on screen say "plan". Nothing here retries, settles or cancels.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWidth } from "../lib/useWidth";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
 import { cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
-import { getStore, useStore } from "../state/store";
+import { getStore, useBridgeConnection, useStore } from "../state/store";
+import { Refresh } from "../elsewhere/PanelTabs";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
 import { isMac } from "../app/shortcuts";
 import { useNow } from "../elsewhere/useNow";
-import { t, tx } from "../i18n";
+import { locale, t, tx } from "../i18n";
 import { frontiers } from "./boxView";
 import { RunGraph } from "./RunGraph";
 import { NodeDrawer } from "./NodeDrawer";
 import { PlanHeader } from "./PlanHeader";
 import { PanelBlobs } from "./PanelBlobs";
-import { runName } from "./format";
+import { pickRun, sameThread } from "./pick";
 import { withPrs } from "./pr";
 import { isLive, LIVE_POLL_MS, refreshRuns, useBotRuns } from "./live";
 import { pollAfterAnswer } from "./cliPoll";
@@ -37,28 +39,6 @@ export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, s
   const head = sorted.slice(0, LIST_CAP);
   const sel = selected === undefined ? undefined : sorted.find((r) => r.id === selected);
   return sel && !head.includes(sel) ? [...head, sel] : head;
-}
-
-/** The run a `ui.runId` names (a full id, or a dag run's short name from a chat line) among the bot's own runs and
- *  the CLI agents' runs; with none named, the bot's first own run. A CLI agent's run is never picked unasked: a bot
- *  with no runs of its own opens on its empty state, not on someone's CLI session as if it were its plan. */
-export function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
-  const all = [...own, ...cli];
-  return all.find((r) => r.id === runId) ?? all.find((r) => runId !== null && runName(r.id) === runId) ?? own[0] ?? null;
-}
-
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
 }
 
 /** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the
@@ -92,10 +72,18 @@ export function originLabel(o: RunOrigin): string {
  *  after each answer while one of them is live (never while the window is hidden, one read at a time, the next only
  *  after an answer: a read slower than the interval still lands); with none live, no poll. */
 function useRuns(bot: string, n = 0) {
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
+  const prevConn = useRef(connection);
   const own = useBotRuns(bot);
   const [cli, setCli] = useState<{ bot: string; runs: AgentRunSummary[] } | null>(null);
   useEffect(() => {
-    if (n > 0) void refreshRuns(bot);
+    const reconnected = connection !== null && prevConn.current !== connection;
+    prevConn.current = connection;
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
+    const staleError = connection !== null && own.runs === null && own.error !== null;
+    if (n > 0 || reconnected || staleError) void refreshRuns(bot);
     let first = true;
     // the CLI list is extra: a bridge without `runs.cli` (or a failed read) leaves the bot's own runs showing
     return pollAfterAnswer(() => act().runsCli().then((r) => sortRuns(r.runs), () => null), {
@@ -108,14 +96,18 @@ function useRuns(bot: string, n = 0) {
         setCli((prev) => ({ bot, runs: runs ?? (keep && prev?.bot === bot ? prev.runs : []) }));
       },
     });
-  }, [bot, n]);
+  }, [bot, n, connection]);
   const ready = own.runs !== null && cli?.bot === bot;
   return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
 }
 
+/** "Dec 30, 14:02:33" in the current language. */
+const startedAt = (ts: number) =>
+  new Date(ts * 1000).toLocaleString(locale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
 /** One plan in the list, as plain text: a small state dot, its goal (its title when it has none), then "3/7 · 12m".
  *  No pills. A CLI agent's row names the agent before the text. */
-function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string; origin?: boolean }) {
+function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false, choice = false }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string; origin?: boolean; choice?: boolean }) {
   const s = useStore();
   const live = isLive(r);
   return (
@@ -133,7 +125,7 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
           s.openRun(r.id);
           onPick();
         }}
-        title={[r.title, r.goal, r.cwd].filter(Boolean).join(" · ")}
+        title={[r.title, r.goal, r.cwd, choice && r.id].filter(Boolean).join(" · ")}
       >
         <i className={live ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}${r.state === "done" && r.counts.failed > 0 ? " mixed" : ""}`} aria-label={r.state} />
         {r.agent && (
@@ -153,7 +145,10 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
           {r.title || r.goal}
         </span>
         <span className="rn-n">
-          {r.stale ? (
+          {/* runs to choose between can share a name, a title and a chat: when each started tells them apart */}
+          {choice ? (
+            <span data-testid="run-row-started">{startedAt(r.started)}</span>
+          ) : r.stale ? (
             <span data-testid="run-row-stale">{t("plans.stale", { t: span(nowS - r.updated) })}</span>
           ) : (
             <>
@@ -166,16 +161,25 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
   );
 }
 
-function useDetail(bot: string, summary: AgentRunSummary | null) {
+function useDetail(bot: string, summary: AgentRunSummary | null, n = 0) {
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     if (!summary) return;
     let live = true;
+    setError(null);
     act()
       .runsGet(bot, summary.id)
       .then(
-        (d) => live && setDetail(d),
+        (d) => {
+          if (!live) return;
+          setError(null);
+          setDetail(d);
+        },
         (e) => live && setError(String(e?.message ?? e)),
       );
     return () => {
@@ -183,7 +187,7 @@ function useDetail(bot: string, summary: AgentRunSummary | null) {
     };
     // re-read when the list shows the run changed: its time, its counts (a fan-out's task that finishes moves no
     // time of the run), or which helpers are quiet or have ended (neither moves a time or a count of its own)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null])]);
+  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null]), n, connection]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);
@@ -232,17 +236,46 @@ export function RunsTab({ bot }: { bot: Bot }) {
   const { runs: every, cli: cliAll, error } = useRuns(bot.name, n);
   const [scope, setScope] = useState<RunScope>("here");
   const omhMissing = hermesOnly(useSessions().agents);
+  // the run asked for in the conversation on screen, whichever conversation or CLI agent's it is (a row under All, a
+  // fan-out that opened the panel). It is that conversation's selection: another one opens on its own first plan, and
+  // coming back finds this one open again
+  const { runId, runLink, thread } = s.ui;
+  const asked = every && runId !== null && runLink?.on.bot === bot.name && sameThread(every, runLink.on.thread, thread);
+  // a pinned lead chat can link a run of a bot that is not the panel's: none of this bot's plans answers its name
+  const link = !asked ? null
+    : runLink!.from.bot === bot.name ? pickRun([...every, ...cliAll], runId, runLink!.from.thread, s.chats[bot.name]?.sessionId)
+    : { run: null, matches: [] };
+  // not listed, or not surely: say so, never show another in its place
+  const unsure = link && !link.run ? link : null;
+  const lost = !!unsure;
+  useEffect(() => {
+    if (lost) void refreshRuns(bot.name); // it may have started since the last read
+  }, [lost, runId, bot.name]);
   const nowMs = useNow(!!every?.some(isLive) || cliAll.some(isLive), 1_000);
-  if (!every) return <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>;
+  if (!every) {
+    if (error) {
+      return (
+        <div className="pn-empty bad">
+          <span>{error}</span>
+          <Refresh onClick={() => setN((x) => x + 1)} label={t("plans.refresh")} />
+        </div>
+      );
+    }
+    return (
+      <div className="pn-empty">
+        <Spinner size={12} label={t("pn.loading")} />
+      </div>
+    );
+  }
   // the This chat / All switch only where the bridge says where runs came from (an older bridge: everything, as before)
   const scoped = every.some((r) => r.origin);
   const here = scoped && scope === "here";
   const runs = scoped ? scopeRuns(every, scope, s.ui.thread) : every;
   // the CLI agents' runs are this computer's, not this conversation's: under All only
   const cli = here ? [] : cliAll;
-  // a run named from the chat (a fan-out card, a dag line) opens whatever the switch shows; else the list's first
-  const named = s.ui.runId !== null ? pickRun([] as AgentRunSummary[], [...every, ...cliAll], s.ui.runId) : null;
-  const selected = named ?? pickRun(runs, cli, null);
+  // a run named from the chat (a fan-out card, a dag line) opens whatever the switch shows; else the bot's first own
+  // run. A CLI agent's run is never picked unasked: a bot with no runs of its own opens on its empty state
+  const selected = link?.run ?? (unsure ? null : (runs[0] ?? null));
   const nowS = nowMs / 1000;
   const lists = !selected || listOpen;
   const picked = () => setListOpen(false);
@@ -273,6 +306,18 @@ export function RunsTab({ bot }: { bot: Bot }) {
             </button>
           ))}
         </div>
+      )}
+      {unsure && (
+        <div className="pn-empty rn-empty" role="status" data-testid={unsure.matches.length ? "run-which" : "run-missing"}>
+          <span>{unsure.matches.length ? t("plans.which", { name: runId! }) : t("plans.missing")}</span>
+        </div>
+      )}
+      {!!unsure?.matches.length && (
+        <ul className="rn-list" data-testid="run-matches">
+          {unsure.matches.map((r) => (
+            <RunRow key={r.id} r={r} on={false} nowS={nowS} onPick={picked} testId="run-match" origin choice />
+          ))}
+        </ul>
       )}
       {here && runs.length === 0 && every.length > 0 && !selected && (
         <div className="pn-empty rn-empty" data-testid="plans-here-none">
@@ -324,7 +369,8 @@ export function RunsTab({ bot }: { bot: Bot }) {
 
 function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; nowS: number }) {
   const s = useStore();
-  const { detail, error } = useDetail(bot.name, summary);
+  const [detailN, setDetailN] = useState(0);
+  const { detail, error } = useDetail(bot.name, summary, detailN);
   const [open, setOpen] = useState<string | null>(null);
   const [ref, width] = useWidth<HTMLDivElement>();
   const run = detail?.run;
@@ -361,7 +407,16 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
       />
       <div className="rn-gwrap" ref={ref}>
         {!run || !width ? (
-          <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>
+          error ? (
+            <div className="pn-empty bad">
+              <span>{error}</span>
+              <Refresh onClick={() => setDetailN((x) => x + 1)} label={t("plans.refresh")} />
+            </div>
+          ) : (
+            <div className="pn-empty">
+              <Spinner size={12} label={t("pn.loading")} />
+            </div>
+          )
         ) : (
           <RunGraph
             run={run}

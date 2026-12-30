@@ -17,10 +17,12 @@ import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 import { onThemeFiles } from "../sessions/term/theme-files";
 import { termLook, termTheme } from "../sessions/term/themes";
 import { t } from "../i18n";
+import { whenDriveBack } from "./drive";
 import { getShellHost } from "./host";
 import { GH_LOGIN_ENDED, closePane, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
 import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
+import { ranElsewhere } from "../sessions/folders";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
 import { keyOrPaste, writePty, type Writer } from "../sessions/inputTrace";
@@ -73,19 +75,16 @@ interface PanelTerm {
   cwd?: string;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
+  /** whether saved scrollback has already been fed into this pane */
+  historyLoaded?: boolean;
   /** waits to type Program Resume's line: hears each output of the shell */
   waiting?: () => void;
-  /** remote-web local channel index when connected through phone.js */
-  localChannel?: number;
+  /** retries starting the pane after an unmounted drive is mounted */
+  retryDrive?: () => void;
 }
 
 const terms = new Map<number, PanelTerm>();
 
-export function paneForChannel(id: number, channel: number): number | undefined {
-  for (const [key, pane] of terms) {
-    if (pane.id === id && pane.localChannel === channel) return key;
-  }
-}
 let look: "dark" | "light" = "dark";
 
 function refit(p: PanelTerm): void {
@@ -112,6 +111,12 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   const host = getShellHost();
   const wire = (term: Terminal) => {
     term.onData((d) => {
+      if (p.retryDrive && (d === "\r" || d === "\n")) {
+        const retry = p.retryDrive;
+        p.retryDrive = undefined;
+        retry();
+        return;
+      }
       if (p.id === null || p.ended) return;
       void writePty(host, p.id, d, panelTrace(() => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
     });
@@ -184,16 +189,17 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
 
 /** The history key of pane `key`. */
 const histKey = (key: number) => `panel-${key}`;
+const isDriveNotMounted = (e: unknown): boolean => /^drive not mounted: /.test(e instanceof Error ? e.message : String(e));
 
 async function start(key: number, p: PanelTerm, want: string | null, restored: boolean, gh?: { host: string | null }): Promise<void> {
   const host = getShellHost();
   // a tab put back after a restart shows what it showed before first, dimmed, under a divider
-  if (restored) {
+  if (restored && !p.historyLoaded) {
+    p.historyLoaded = true;
     const back = await restoredText(getHost(), histKey(key));
     if (terms.get(key) !== p) return;
     if (back) feed(p.term, back);
   }
-  p.hist = trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
   // Program Resume (Settings › Terminal, on by default): the pane's shell may let its program ask to be started again,
   // kept under the pane's own key (the id it comes back under after a restart); a pane put back brings that program
   // back once as its shell starts, as a resumed TERMINALS Shell row does. A gh sign-in tab is never told it may ask.
@@ -232,7 +238,10 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
           void host.close(started.id).catch(() => undefined);
           return;
         }
+        p.ended = false;
+        p.retryDrive = undefined;
         p.id = started.id;
+        p.hist ??= trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
         p.size.started(cols, rows);
         // the tab's mark follows the CLI in the shell's foreground
         p.fgOff = onSessionFg(started.id, (agent) => {
@@ -241,13 +250,30 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         });
         if (p.owed) host.ack(p.id, p.owed);
         p.owed = 0;
+        const at = want ? ranElsewhere(want, started.cwd) : null;
         setPaneCwd(key, started.cwd);
         p.cwd ??= started.cwd;
-        if (started.resumeLine) typeResume(key, p, started.id, started.resumeLine);
+        if (!at && started.resumeLine) typeResume(key, p, started.id, started.resumeLine);
       },
       (e) => {
         if (terms.get(key) !== p) return;
         p.ended = true;
+        if (!gh && want && isDriveNotMounted(e)) {
+          // Keep tab.cwd unset so state.ts preserves the original external-drive folder across restarts.
+          const retry = () => {
+            if (terms.get(key) !== p) return;
+            p.ended = false;
+            void start(key, p, want, restored, gh);
+          };
+          p.retryDrive = retry;
+          feed(p.term, `\x1b[33m${t("termpanel.driveNotMounted", { folder: want })}\x1b[0m\r\n`);
+          // a drive that comes a moment later starts it without Enter
+          void whenDriveBack(host, want, () => terms.get(key) === p && p.retryDrive === retry, () => {
+            p.retryDrive = undefined;
+            retry();
+          });
+          return;
+        }
         feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: e instanceof Error ? e.message : String(e) })}\x1b[0m\r\n`);
       },
     );

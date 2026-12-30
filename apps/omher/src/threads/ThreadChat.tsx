@@ -3,7 +3,7 @@ import { clippedTitle } from "../ui/clippedTitle";
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The composer's bottom
 // bar holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
 import { useCallback, useEffect, useMemo } from "react";
-import { selectAsks, useStore, type MessageItem } from "../state/store";
+import { askingIn, useStore, type MessageItem } from "../state/store";
 import type { Bot } from "../lib/protocol";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
@@ -14,16 +14,17 @@ import { latestAnswer } from "../chat/computer/needsScreen";
 import { Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
+import { useHandover } from "./ThreadHandover";
 import { threadKey } from "./types";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { ThreadPrCard, useThreadPrs } from "./ThreadPrs";
 import { namedPrs, withState } from "./prs";
-import { useServerMode } from "../app/remote";
+import { phonePage, useServerMode } from "../app/remote";
 import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 import { canMoveThread } from "../spaces/spaceModel";
 
-export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
+export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; peek?: boolean }) {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, as in the main chat
   const serverMode = useServerMode().mode === "remote";
@@ -59,6 +60,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   ), [cards, remote, busy, prs, bot, thread, latest, running]);
   // the thread's own model control: it starts on the bot's model, and a pick here changes this thread only
   const Picker = slots.modelPicker;
+  const handover = useHandover(bot.name, thread, row?.cwd ?? "", !remote && !serverMode && !phonePage());
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
@@ -87,6 +89,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           face={face}
           connectionNotice={false}
           speak={bot}
+          messageReply
+          genuiBot={!serverMode && !bot.host && !phonePage() ? bot.name : undefined}
           afterAnswer={afterAnswer}
           emptyHint={
             !chat?.turn && (
@@ -97,19 +101,23 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           }
         />
         <LostTurnBlock bot={bot.name} session={thread} name={bot.display_name} chat={chat} offline={bot.status === "offline"} />
+        {handover.receipts}
         <Composer
+          onHandover={handover.send}
           key={key}
-          bot={as}
+          bot={peek ? { ...as, display_name: `@${bot.name} · ${title}` } : as}
           voice={bot}
+          messageReply={!phonePage()}
           running={!!chat?.turn}
-          asking={selectAsks(s).some((a) => a.bot === key && a.item.kind === "secure") ? "secure" : selectAsks(s).some((a) => a.bot === key)}
+          asking={askingIn(s, key)}
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
           skills
           skillsOf={bot.name}
           // one control per thread: a request still out for another thread never holds or notes on this one
           modelControl={Picker ? <Picker key={thread} bot={bot} chat={chat} thread={thread} /> : undefined}
-          // a thread still being created takes no message until its real id arrives
+          // a thread still being created, or a link that is coming back, takes text and no message yet
           offline={bot.status === "offline" || away || !!row?.pending}
+          mayType={away || !!row?.pending || !!bot.host}
           offlineText={row?.pending ? t("thread.starting") : away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
           onQueue={(text) => void s.threadSend(bot.name, thread, text, { queue: true })}

@@ -70,8 +70,19 @@ export interface BotProjectsState {
   session_projects: Record<string, string>;
 }
 
+export interface HandoverReceipt {
+  state: string;
+  project?: string;
+  title?: string;
+  task?: string;
+  board?: string;
+  status?: string;
+}
+
 export interface ThreadOps {
+  "thread.handover": { params: { bot: string; thread: string; project: string; ticket: string; text?: string }; result: HandoverReceipt };
   "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & ThreadModel };
+  "thread.project": { params: { bot: string; project_id: string; key: string }; result: ThreadRow & ThreadModel };
   "thread.list": { params: { bot: string; watch_only?: boolean }; result: { threads: ThreadRow[]; watch_only?: true; partial?: boolean } };
   "thread.open": { params: { bot: string; thread: string; watch_only?: boolean }; result: ThreadOpenResult };
   "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };

@@ -8,29 +8,15 @@
 // 3. the row menu puts New thread in its own group (icon, divider), the management items below in their old order.
 // Shots: OMHER_SHOTS=<dir> -> thread-entry-{sidebar,picker,menu}-{dark,light}.png (ko)
 import { expect, test, type Page } from "@playwright/test";
+import { openKami } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
@@ -39,8 +25,7 @@ async function setup(page: Page, opts: { theme?: "dark" | "light"; lang?: string
     localStorage.setItem("omher.theme", t);
     if (l) localStorage.setItem("omher.lang", l);
   }, [opts.theme ?? "dark", opts.lang ?? ""] as const);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** The thread the app opened last (the one thread.create made). */
@@ -53,9 +38,7 @@ async function created(page: Page) {
   return (await chat.getAttribute("data-thread"))!;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("./ lists ./thread first; ./thread alone opens an empty thread with the composer focused", async ({ page }) => {
   await setup(page);
@@ -149,8 +132,7 @@ test("inside a thread, a refused ./thread <task> keeps the typed task", async ({
 test("no New thread line under a bot: the tree holds only its threads; the row's + is the way in", async ({ page }) => {
   await setup(page);
   // demo (2026-11-19): a "+ New thread" line always under the bot is too much. Kami is open with no threads: nothing
-  await expect(page.getByTestId("threads-kami")).toHaveCount(0);
-  await expect(page.getByTestId("thread-new")).toHaveCount(0);
+  for (const id of ["threads-kami", "thread-new"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
   const id = await created(page);
@@ -226,8 +208,7 @@ test("the row's + opens a new thread; an offline bot has no + and no New thread 
   await page.getByTestId("bot-row-omh-tui").hover();
   await expect(page.getByTestId("bot-new-omh-tui")).toHaveCount(0);
   await page.getByTestId("bot-omh-tui").click({ button: "right" });
-  await expect(page.getByTestId("row-new-thread")).toHaveCount(0);
-  await expect(page.getByTestId("row-menu-sep")).toHaveCount(0);
+  for (const id of ["row-new-thread", "row-menu-sep"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("the row menu sets New thread apart: its own group with an icon and a divider, then the management items", async ({ page }) => {
@@ -278,8 +259,7 @@ test("shots: sidebar with threads (no New thread line), the ./th picker, the row
   for (const theme of ["dark", "light"] as const) {
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
     await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
-    await page.goto("/");
-    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await openKami(page);
     await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(3);
     await expect(page.getByTestId("thread-new")).toHaveCount(0);
     const box = page.getByTestId("composer");
@@ -341,25 +321,65 @@ test("a slow thread.create: the row and its chat show at the press, starting, th
   await expect(chat).toHaveAttribute("data-thread", /^pending-/, { timeout: 800 });
   console.log(`time-to-row ${Date.now() - pressed} ms (create answers at 1500 ms)`);
   const box = chat.getByTestId("composer");
-  await expect(box).toBeDisabled();
   await expect(box).toHaveAttribute("placeholder", "Starting the thread…");
+  // what is typed meanwhile stays, and goes nowhere yet: not with Enter, not with the button
+  await page.keyboard.type("write the changelog");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("write the changelog");
+  await expect(chat.getByTestId("send")).toBeDisabled();
+  await expect(chat).toHaveAttribute("data-thread", /^pending-/);
   // the reply: the same single row, now the real thread, its chat open and taking messages
   await expect(chat).not.toHaveAttribute("data-thread", /^pending-/, { timeout: 4000 });
   const id = (await chat.getAttribute("data-thread"))!;
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toHaveAttribute("data-thread", id);
-  await expect(box).toBeEnabled();
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(box).toHaveValue("write the changelog today");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "write the changelog today" }]);
   expect(await calls("thread.create")).toHaveLength(1);
 });
 
 test("a slow thread.create that is refused: the pending row goes and the failure line shows", async ({ page }) => {
   await setup(page);
+  await page.getByTestId("composer").fill("old draft");
   await mock("mock.threadCreate", { delay_ms: 800, line: "Too many threads are open (48)" });
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
   const rows = page.getByTestId("threads-kami").locator("[data-thread]");
   await expect(rows).toHaveCount(1, { timeout: 500 });
+  await page.keyboard.type("write the changelog");
   await expect(page.getByText("Too many threads are open (48)")).toBeVisible({ timeout: 4000 });
+  const box = page.getByTestId("composer");
+  await expect(box).toHaveValue("old draft\nwrite the changelog"); // in the chat the line is in
+  await page.keyboard.type(" please");
+  await page.keyboard.press("Enter"); // typed on while the chat changed: it must not send the old draft
+  await expect(box).toHaveValue("old draft\nwrite the changelog");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await box.click();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
   await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+});
+
+test("a thread.create refused while the person is in Settings: Settings stays, and the chat behind it has the line and the words", async ({ page }) => {
+  await setup(page);
+  await mock("mock.threadCreate", { delay_ms: 1500, line: "Too many threads are open (48)" });
+  await page.getByTestId("bot-row-kami").hover();
+  await page.getByTestId("bot-new-kami").click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", /^pending-/);
+  await page.keyboard.type("write the changelog");
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("settings-view")).toBeVisible();
+  // the pending row is still there; it goes when the refusal arrives
+  const rows = page.locator('[data-thread^="pending-"]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("settings-view")).toBeVisible();
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByText("Too many threads are open (48)")).toBeVisible();
+  await expect(page.getByTestId("composer")).toHaveValue("write the changelog");
 });

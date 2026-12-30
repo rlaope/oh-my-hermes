@@ -1,0 +1,21 @@
+.conversationFold {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 0;
+  margin: 14px 0;
+  color: var(--subtle-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.conversationFold .i { width: 14px; height: 14px; }
+.conversationFold::before, .conversationFold::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.conversationFold span { color: var(--body); }
+button.conversationFold:is(:hover, :focus-visible) { background: none; color: var(--ink); }
+button.conversationFold:is(:hover, :focus-visible) span { text-decoration: underline; }

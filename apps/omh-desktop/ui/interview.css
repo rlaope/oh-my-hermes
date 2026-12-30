@@ -1,0 +1,79 @@
+.decision.interview {
+  display: flex;
+  flex-direction: column;
+  background: var(--tile);
+  border-color: color-mix(in srgb, var(--pink) 22%, var(--line));
+  border-radius: 13px;
+  max-height: min(40vh, calc(58vh - 140px));
+  padding: 0;
+}
+.interviewBody {
+  overflow-y: auto;
+  padding: 14px 16px 10px;
+}
+.interview fieldset + fieldset {
+  margin-top: 18px;
+}
+.interview legend {
+  white-space: pre-wrap;
+  padding: 0 2px 6px;
+  color: var(--ink);
+}
+.interview .questionIndex {
+  color: var(--pink);
+  font-size: 12px;
+  margin-right: 10px;
+}
+.interview legend small,
+.interview .optionDescription {
+  display: block;
+  margin-top: 3px;
+  color: var(--dim);
+  font-weight: 400;
+}
+.interview label {
+  display: flex;
+  align-items: flex-start;
+  padding: 6px 8px;
+  margin: 2px -5px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  gap: 10px;
+  cursor: pointer;
+}
+.interview label input {
+  flex: none;
+  margin: 4px 0 0;
+  cursor: pointer;
+}
+.interview label:hover,
+.interview label:focus-within {
+  background: var(--raise);
+}
+.interview label:has(input:checked) {
+  color: var(--ink);
+  background: var(--accent-fill);
+}
+.interview .recommended {
+  margin-left: 8px;
+  color: var(--pink);
+  font-size: 11px;
+}
+.interview input[type="text"] {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.interview .interviewFooter {
+  flex: none;
+  flex-wrap: nowrap;
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+}
+.interviewFooter .primary {
+  padding: 6px 15px;
+}
+.bottom:has(.interview) #draft {
+  max-height: 48px;
+}

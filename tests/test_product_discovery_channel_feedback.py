@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import assert_fields
 from _local_package import load_local_package
 from test_product_discovery_validation import DISCOVERY_ID, _ledger, _prepared_artifacts
 
@@ -140,8 +141,7 @@ class ChannelFeedbackBuilderTests(unittest.TestCase):
     def test_disposition_cannot_promote_unknown_or_forge_derived_fields(self):
         fields = disposition_fields()
         artifact = build_channel_feedback_disposition(**{**fields, "channel_reachability": "unknown"})
-        self.assertEqual(artifact["disposition"], "inconclusive")
-        self.assertEqual(artifact["next_route"], "product-discovery-validation")
+        assert_fields(self, artifact, disposition="inconclusive", next_route="product-discovery-validation")
         self.assertTrue(artifact["handoff_held"])
         self.assertTrue(validate_product_discovery_artifact({**artifact, "handoff_held": False}))
         for changes in ({"held_observations": [{"feedback_ref": "feedback-one", "reason": "invented"}]},
@@ -179,16 +179,14 @@ class ChannelFeedbackEvaluationTests(unittest.TestCase):
 
     def test_channel_only_contradiction(self):
         result = self.evaluate([feedback_entry(effect="contradicts"), feedback_entry("opportunity_direction")])
-        self.assertEqual(result["channel_reachability"], "contradicts")
-        self.assertEqual(result["opportunity_direction"], "supports")
+        assert_fields(self, result, channel_reachability="contradicts", opportunity_direction="supports")
         self.assertTrue(result["handoff_held"])
         self.assertEqual(result["rejected_channel_hypothesis_refs"], [feedback_inputs()["gtm"]["artifact_id"]])
 
     def test_opportunity_only_contradiction(self):
         result = self.evaluate([feedback_entry(), feedback_entry("opportunity_direction", "contradicts")])
         self.assertEqual(result["channel_reachability"], "supports")
-        self.assertEqual(result["opportunity_direction"], "contradicts")
-        self.assertEqual(result["rejected_channel_hypothesis_refs"], [])
+        assert_fields(self, result, opportunity_direction="contradicts", rejected_channel_hypothesis_refs=[])
         self.assertTrue(result["handoff_held"])
 
     def test_both_targets_and_determinism(self):
@@ -198,8 +196,7 @@ class ChannelFeedbackEvaluationTests(unittest.TestCase):
 
     def test_unknown_effect_never_promotes(self):
         result = self.evaluate([feedback_entry(effect="unknown"), feedback_entry("opportunity_direction")])
-        self.assertEqual(result["disposition"], "inconclusive")
-        self.assertEqual(result["channel_reachability"], "unknown")
+        assert_fields(self, result, disposition="inconclusive", channel_reachability="unknown")
         self.assertEqual(result["held_observations"][0]["reason"], "channel_feedback_unresolved")
 
     def test_foreign_segment(self):
@@ -268,8 +265,7 @@ class ChannelFeedbackEvaluationTests(unittest.TestCase):
                 self.assertEqual(self.evaluate([entry])["channel_reachability"], "unknown")
         result = self.evaluate([feedback_entry(effect="contradicts"),
                                 feedback_entry(feedback_id="feedback-stale", source_ref="source-stale", observed_at="2029-01-01T00:00:00Z")])
-        self.assertEqual(result["channel_reachability"], "unknown")
-        self.assertEqual(result["rejected_channel_hypothesis_refs"], [])
+        assert_fields(self, result, channel_reachability="unknown", rejected_channel_hypothesis_refs=[])
         self.assertEqual(self.evaluate([])["disposition"], "inconclusive")
 
     def test_gate_and_handoff_bind_and_hold_until_frame_is_revised(self):

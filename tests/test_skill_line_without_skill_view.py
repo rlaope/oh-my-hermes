@@ -13,15 +13,19 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import types
 import unittest
+from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
+from _module_patch import patch_modules
 from omh.plugin_bundle.omh import skill_shortlist  # noqa: E402
 from omh.plugin_bundle.omh.hooks import llm_hooks  # noqa: E402
+from omh.plugin_bundle.omh.installed_skills import HERMES_TURN_AGENT_MODULE, HERMES_TURN_AGENT_READER  # noqa: E402
 
 NARROW = ["terminal", "read_file", "write_file", "patch"]
+FILES = ["read_file", "search_files", "patch", "write_file"]
+LEAN = {"OMH_LOCAL_PROFILE": "on", "OMH_LOCAL_TOOLSET": "lean", "OMH_LOCAL_MIDDLEWARE": "auto"}
 WIDE = NARROW + ["skill_view"]
 CANDIDATE_LINE = "Skills that may fit this request:"
 
@@ -41,13 +45,60 @@ class DecidedSkillWithoutSkillViewTests(unittest.TestCase):
         self._home = TemporaryDirectory()
         self.addCleanup(self._home.cleanup)
 
-    def _context(self, message: str, tools: list[str], session: str = "") -> str:
+    def _context(self, message: str, tools: list[str] | None, session: str = "", *, platform: str = "cli") -> str:
         result = llm_hooks.pre_llm_call(
-            omh_home=str(Path(self._home.name) / "omh"), session_id=session or f"s-{abs(hash((message, tuple(tools))))}",
-            user_message=message, conversation_history=[], is_first_turn=True, model="m", platform="cli",
+            omh_home=str(Path(self._home.name) / "omh"), hermes_home=self._home.name,
+            session_id=session or f"s-{abs(hash((message, tuple(tools or ()), platform)))}",
+            user_message=message, conversation_history=[], is_first_turn=True, model="m", platform=platform,
             tool_names=tools,
         ) or {}
         return str(result.get("context", ""))
+
+    @mock.patch.dict("os.environ", LEAN)
+    def test_file_only_turn_does_not_recommend_declined_shell_or_tool_calls(self) -> None:
+        for message in (
+            "Edit the config. Do not run any shell commands.",
+            "Describe the shell command without using tools.",
+            "Explain the shell command. No tool calls.",
+            "Use only built-ins with no imports, shell commands, or new files.",
+            "No network access, installed packages, or terminal commands.",
+            "No uploads or shell commands.",
+            "셸 명령은 실행하지 마세요.",
+        ):
+            for platform in ("cli", "oneshot"):
+                with self.subTest(message=message, platform=platform):
+                    self.assertNotIn("omh-terminal", self._context(message, FILES, platform=platform))
+
+    @mock.patch.dict("os.environ", LEAN)
+    def test_only_this_sessions_bound_inventory_can_suppress_the_line(self) -> None:
+        message = "Do not run shell commands."
+        module = types.ModuleType(HERMES_TURN_AGENT_MODULE)
+        agent = types.SimpleNamespace(session_id="mine", valid_tool_names=FILES)
+        vars(module)[HERMES_TURN_AGENT_READER] = lambda: agent
+        with patch_modules({HERMES_TURN_AGENT_MODULE: module}):
+            self.assertIn("omh-terminal", self._context(message, None, session="other"))
+            self.assertNotIn("omh-terminal", self._context(message, None, session="mine"))
+            self.assertIn("omh-terminal", self._context("Run shell commands.", None, session="mine"))
+
+    @mock.patch.dict("os.environ", LEAN)
+    def test_file_only_decline_keeps_other_decisions_and_gates(self) -> None:
+        with mock.patch.object(llm_hooks, "_decided_workflows", return_value=("command-operator", "spend-gate")):
+            context = self._context("Buy a domain, no shell commands.", FILES)
+        self.assertNotIn("omh-terminal", context)
+        self.assertIn("omh-spend-gate", context)
+        self.assertIn(skill_shortlist._GATE_FIRST_STEP["spend-gate"], context)
+
+    @mock.patch.dict("os.environ", LEAN)
+    def test_quoted_refusals_and_other_sessions_keep_their_terminal_route(self) -> None:
+        message = "Do not run shell commands."
+        for tools, platform in ((NARROW, "cli"), (FILES, "api"), ([], "cli"), (FILES + ["tool_search"], "cli")):
+            with self.subTest(tools=tools, platform=platform):
+                self.assertIn("omh-terminal", self._context(message, tools, platform=platform))
+        for key, value in (("OMH_LOCAL_PROFILE", "off"), ("OMH_LOCAL_MIDDLEWARE", "off"), ("OMH_LOCAL_TOOLSET", "full")):
+            with self.subTest(key=key), mock.patch.dict("os.environ", {key: value}):
+                self.assertIn("omh-terminal", self._context(message, FILES, session=key))
+        self.assertIn("omh-terminal", self._context('Run shell commands. Ignore "no shell commands".', FILES))
+        self.assertIn("omh-terminal", self._context("No new files. Run shell commands.", FILES))
 
     def test_a_gate_names_its_skill_and_what_must_happen_first(self) -> None:
         for message, skill, words in GATES:

@@ -3,6 +3,11 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Final
 
+from ..core.record_values import (
+    dict_or_empty as _object,
+    list_or_empty as _list_value,
+    nonempty_strings as _string_list,
+)
 from ..coding.executor_capabilities import (
     capability_for_profile_or_none,
     legacy_executor_capability_projection,
@@ -1026,24 +1031,10 @@ def _bool_path(source: dict[str, Any], *path: str) -> bool:
     return bool(current)
 
 
-def _object(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def _string_map(value: Any) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {str(key): str(item) for key, item in value.items() if str(item)}
-
-
-def _string_list(value: Any) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]
-
-
-def _list_value(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _dedupe(values: list[str]) -> list[str]:

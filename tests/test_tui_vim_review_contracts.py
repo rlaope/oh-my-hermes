@@ -8,6 +8,7 @@ from unittest import TestCase, mock
 from test_tui_vim_character_visual import VIEWPORTS, selected_text, vim_app
 from test_tui_vim_mode import CHIP_TEXT, CLARIFY, ESC, FAMILY, Composer, keys
 from test_tui_modes import SID, type_text
+from _vim_input import type_and_escape
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key, Paste
 from omh.tui.session_picker import SessionPicker, SessionRow
@@ -42,8 +43,7 @@ class TestActiveInsertTraversal(TestCase):
                 self.assertEqual(c.text, "bcd")
                 self.assertIs(c._repeat_change, prior)
                 self.assertIs(c._register, saved_register)
-                type_text(app, "R")
-                app._on_input(ESC)
+                type_and_escape(app, "R")
                 self.assertEqual(c.text, "Rbcd")
                 self.assertIs(c._repeat_change, prior)
                 self.assertIs(c._register, saved_register)
@@ -67,8 +67,7 @@ class TestActiveInsertTraversal(TestCase):
                     # Remove Q again before fresh typing; dot must not resurrect it.
                     app._on_input(UNDO)
                     self.assertEqual(c.text, "bcd")
-                    type_text(app, "R")
-                    app._on_input(ESC)
+                    type_and_escape(app, "R")
                     self.assertIs(c._repeat_change, prior)
                     type_text(app, ".")
                     self.assertEqual(c.text, "bcd")
@@ -108,22 +107,18 @@ class TestPendingGDispatch(TestCase):
     def test_g_followers_and_find_literals_keep_native_grammar(self):
         for command, caret in (("gg", 0), ("ge", 2), ("gE", 2), ("2gg", 0)):
             app, client, _ = vim_app()
-            type_text(app, "abc def")
-            app._on_input(ESC)
+            type_and_escape(app, "abc def")
             type_text(app, command)
             self.assertEqual(app.composer.caret, caret)
             self.assertFalse(app.composer.pending)
             self.assertEqual(client.calls, [])
         app, client, _ = vim_app()
-        type_text(app, "abc")
-        app._on_input(ESC)
-        type_text(app, "0vlvlgv")
+        type_and_escape(app, "abc", then="0vlvlgv")
         self.assertEqual((app.composer.visual_anchor, app.composer.visual_head), (0, 1))
         self.assertEqual(client.calls, [])
         for target in "gveE":
             app, client, _ = vim_app()
-            type_text(app, "agveE")
-            app._on_input(ESC)
+            type_and_escape(app, "agveE")
             type_text(app, "0f" + target)
             self.assertEqual(app.composer.caret, "agveE".index(target))
             self.assertFalse(app.composer.pending)
@@ -202,8 +197,7 @@ class TestVisualQueuedSend(TestCase):
             app, client, _ = vim_app(busy=True)
             type_text(app, "queued prompt")
             app._on_input(Key(ENTER))
-            type_text(app, "draft")
-            app._on_input(ESC)
+            type_and_escape(app, "draft")
             type_text(app, command)
             app._on_input(Key(ENTER, ctrl=True))
             self.assertEqual(client.named("session.redirect"), [{"session_id": SID, "text": "draft"}])

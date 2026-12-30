@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from . import operator_cues as _cues
 from ..plugin_bundle.omh.text_fold import message_cache
 from ..plugin_bundle.omh.hermes_session_commands import (
     LOOP_NORTH_STAR_PHRASES,
@@ -2504,24 +2505,8 @@ def everyday_sense_phrase_unanchored(skill: str, normalized_query: str) -> bool:
     return bool(query_tokens - phrase_tokens - _EVERYDAY_SENSE_FILLER_TOKENS)
 
 
-_HARNESS_SESSION_INVENTORY_PHRASES = (
-    "harness-session-inventory",
-    "harness session inventory",
-    "session inventory",
-    "session adapter",
-    "session adapters",
-    "harness sessions",
-    "mcp inventory",
-    "mcp config inventory",
-    "mcp drift",
-    "harness drift",
-    "connector drift",
-    "worktree inventory",
-    "worktree lifecycle",
-    "operator inventory",
-    "control pane inventory",
-    "codex session inventory",
-    "claude code session inventory",
+_HARNESS_INVENTORY_AND_DRIFT_PHRASES = (
+    *_cues.HARNESS_INVENTORY_AND_DRIFT,
     "세션 인벤토리",
     "하네스 세션",
     "하네스 드리프트",
@@ -2529,6 +2514,11 @@ _HARNESS_SESSION_INVENTORY_PHRASES = (
     "mcp 설정 드리프트",
     "워크트리 인벤토리",
     "커넥터 드리프트",
+)
+_HARNESS_SESSION_INVENTORY_PHRASES = (
+    *_cues.HARNESS_SESSION_INVENTORY,
+    "harness sessions",
+    *_HARNESS_INVENTORY_AND_DRIFT_PHRASES,
 )
 _HARNESS_SESSION_INVENTORY_TOKENS = _normalized_token_set(
     {
@@ -3191,6 +3181,63 @@ _GITHUB_EVENT_OPS_PHRASES = (
     "build failed",
     "latest push failed",
 )
+_CI_FAILED_PHRASES = (
+    "ci failed",
+    "ci 실패",
+    "ci가 실패",
+    "ci 실패했",
+    "ci 실패했어",
+)
+_FAILING_CHECK_PHRASES = (
+    "failing ci",
+    "ci failing",
+    "ci is red",
+    "red ci",
+    "job failed",
+    "job failing",
+    "build failed",
+    "test job failed",
+)
+_CI_EVENT_PHRASES = (*_CI_FAILED_PHRASES, "failed ci", *_FAILING_CHECK_PHRASES, "latest push")
+_GITHUB_EVENT_START = (
+    "opened",
+    "pr opened",
+    "pr 열렸",
+    "pr 열리",
+    "failed ci",
+    *_CI_FAILED_PHRASES,
+    *_FAILING_CHECK_PHRASES,
+)
+_GITHUB_EVENT_ACTIONS_KO = (
+    "열렸",
+    "열리",
+    "들어온",
+    "들어오면",
+    "라벨",
+    "라벨링",
+)
+_GITHUB_EVENT_CONTEXT = (
+    *_GITHUB_EVENT_START,
+    "label",
+    "labeling",
+    "latest push",
+    *_GITHUB_EVENT_ACTIONS_KO,
+)
+_GITHUB_EVENT_OR_PR_PREP = (
+    *_GITHUB_EVENT_START,
+    "reviewer left comments",
+    "pr comments",
+    "latest push",
+    "label",
+    "labeling",
+    "review",
+    "to pr",
+    "into a pr",
+    "pr 만들",
+    "pr로",
+    "pr 준비",
+    *_GITHUB_EVENT_ACTIONS_KO,
+)
 _GITHUB_EVENT_OPS_TOKENS = _normalized_token_set(
     {
         "github",
@@ -3422,13 +3469,7 @@ _OPS_OBSERVABILITY_CONNECTOR_READINESS_BLOCKERS = (
     "external connector readiness",
     "connector readiness",
     "plugin readiness",
-    "provider readiness",
-    "api readiness",
-    "connector adoption",
-    "external plugin adoption",
-    "weather plugin readiness",
-    "weather connector readiness",
-    "wxtrain readiness",
+    *_cues.PROVIDER_READINESS,
     # Broader than the sibling entries on purpose. `external-connector-readiness`
     # declares `memory_provider_posture/v1` and `memory-sync` sends every
     # provider-lifecycle question to it, so the noun phrase itself is the
@@ -3442,16 +3483,7 @@ _OPS_OBSERVABILITY_CONNECTOR_READINESS_BLOCKERS = (
     "twitter automation connector readiness",
     "x/twitter automation connector readiness",
     "x twitter automation connector readiness",
-    "onequery read-only sql",
-    "read-only sql connector",
-    "sql connector readiness",
-    "nextcloud connector",
-    "microsoft workspace connector",
-    "microsoft graph connector",
-    "chainlink connector",
-    "solana connector",
-    "monero gateway",
-    "xmr gateway",
+    *_cues.DATA_CONNECTORS,
     "private crypto",
     "private cryptocurrency",
     "private crypto transaction",
@@ -3485,18 +3517,8 @@ _OPS_OBSERVABILITY_CONNECTOR_READINESS_BLOCKERS = (
 # what Hermes already remembers. These phrases carry that intent, and naming
 # them here is what holds the memory-curation guard back from claiming them.
 MEMORY_PROVIDER_LIFECYCLE_READINESS_PHRASES = (
-    "memory provider readiness",
-    "memory provider posture",
-    "memory provider lifecycle",
-    "memory provider adoption",
-    "memory provider retention",
-    "memory provider portability",
-    "memory provider sync failure",
-    "switch memory provider",
-    "switching memory providers",
-    "disable memory provider",
-    "delete provider memory",
-    "export memory provider data",
+    *_cues.MEMORY_PROVIDER_READINESS,
+    *_cues.MEMORY_PROVIDER_CHANGES,
 )
 # One list, read by both the policy guard and the recommendation scorer, so a
 # phrase can never be creditable in one place and invisible in the other.
@@ -3520,16 +3542,7 @@ REALTIME_VOICE_CONNECTOR_READINESS_PHRASES = (
     "real-time voice readiness",
     "realtime voice trial",
     "real-time voice trial",
-    "realtime voice stack",
-    "voice connector readiness",
-    "voice connector trial",
-    "voice gateway readiness",
-    "voice gateway trial",
-    "voice agent connector readiness",
-    "voice trial receipt",
-    "voice turn integrity",
-    "voice turn receipt",
-    "barge-in behavior",
+    *_cues.VOICE_CONNECTOR_TRIALS,
     "barge-in behaviour",
     "barge-in handling",
     "voice tool safety",
@@ -3542,25 +3555,15 @@ REALTIME_VOICE_CONNECTOR_READINESS_PHRASES = (
     "음성 턴 무결성",
     "음성 시험 영수증",
 )
-PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES = (
-    "home assistant",
-    "홈 어시스턴트",
-    "홈어시스턴트",
-    "hermes-example-plugins",
-    "hermes example plugins",
-    "remnic",
-    "mem9-hermes-plugin",
-    "mem9 hermes plugin",
-    "scope-recall",
-    "scope recall",
-    "scope-recall-hermes",
-    "scope recall hermes",
+_SEARCH_PLUGIN_ALIAS_PHRASES = (
     "yantrikdb-hermes-plugin",
     "yantrikdb hermes plugin",
     "hermes-brave-search-plugin",
     "hermes brave search plugin",
     "hermes-kagi-plugin",
     "hermes kagi plugin",
+)
+_COMMUNITY_PLUGIN_ALIAS_PHRASES = (
     "tokentelemetry-hermes-plugin",
     "tokentelemetry hermes plugin",
     "hermes-curator-evolver",
@@ -3580,6 +3583,22 @@ PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES = (
     "evey delegate model",
     "x-twitter-scraper",
     "x twitter scraper",
+)
+PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES = (
+    "home assistant",
+    "홈 어시스턴트",
+    "홈어시스턴트",
+    "hermes-example-plugins",
+    "hermes example plugins",
+    "remnic",
+    "mem9-hermes-plugin",
+    "mem9 hermes plugin",
+    "scope-recall",
+    "scope recall",
+    "scope-recall-hermes",
+    "scope recall hermes",
+    *_SEARCH_PLUGIN_ALIAS_PHRASES,
+    *_COMMUNITY_PLUGIN_ALIAS_PHRASES,
     "hermes-tweet",
     "hermes tweet",
 )
@@ -3639,33 +3658,10 @@ SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES: tuple[str, ...] = (
     "scope recall hermes",
     "mem9-hermes-plugin",
     "mem9 hermes plugin",
-    "yantrikdb-hermes-plugin",
-    "yantrikdb hermes plugin",
-    "hermes-brave-search-plugin",
-    "hermes brave search plugin",
-    "hermes-kagi-plugin",
-    "hermes kagi plugin",
+    *_SEARCH_PLUGIN_ALIAS_PHRASES,
     "hermes-tweet",
     "hermes tweet",
-    "tokentelemetry-hermes-plugin",
-    "tokentelemetry hermes plugin",
-    "hermes-curator-evolver",
-    "hermes curator evolver",
-    "hermes-skill-view",
-    "hermes skill view",
-    "42-evey/hermes-plugins",
-    "42 evey hermes plugins",
-    "hermes-plugins",
-    "hermes plugins",
-    "evey hermes plugins",
-    "evey-bridge-plugin",
-    "evey bridge plugin",
-    "evey-council",
-    "evey council",
-    "evey-delegate-model",
-    "evey delegate model",
-    "x-twitter-scraper",
-    "x twitter scraper",
+    *_COMMUNITY_PLUGIN_ALIAS_PHRASES,
 )
 SKILL_SCOUT_CANDIDATE_INTENT_PHRASES: tuple[str, ...] = (
     "adopt",
@@ -3706,7 +3702,7 @@ SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES: tuple[str, ...] = (
     "citation",
     "latest",
 )
-_OPS_OBSERVABILITY_OPERATOR_CONTEXT = (
+_OPS_OBSERVABILITY_CONTEXT_PHRASES = (
     "omh",
     "oh-my-hermes",
     "hermes",
@@ -3716,6 +3712,9 @@ _OPS_OBSERVABILITY_OPERATOR_CONTEXT = (
     "gateway",
     "loop",
     "automation",
+)
+_OPS_OBSERVABILITY_OPERATOR_CONTEXT = (
+    *_OPS_OBSERVABILITY_CONTEXT_PHRASES,
     "router",
     "routing",
     "latency",
@@ -3730,15 +3729,7 @@ _OPS_OBSERVABILITY_OPERATOR_CONTEXT = (
     "레이턴시",
 )
 _OPS_OBSERVABILITY_BLOCKER_OVERRIDE_CONTEXT = (
-    "omh",
-    "oh-my-hermes",
-    "hermes",
-    "agent",
-    "runtime",
-    "executor",
-    "gateway",
-    "loop",
-    "automation",
+    *_OPS_OBSERVABILITY_CONTEXT_PHRASES,
     "latency",
     "metric provider",
     "external metric provider",
@@ -3789,30 +3780,9 @@ _VOICE_OPERATOR_TOKENS = _normalized_token_set(
     }
 )
 _BROWSER_OPERATOR_PHRASES = (
-    "browser operator",
-    "browser task",
-    "browser operation",
-    "browser automation",
-    "browser session",
-    "webpage operation",
-    "web page operation",
-    "open url",
-    "open the url",
-    "open page",
-    "open the page",
-    "visit url",
-    "visit page",
-    "navigate url",
-    "navigate page",
-    "click page",
-    "click this page",
+    *_cues.BROWSER_NAVIGATION,
     "click login",
-    "fill form",
-    "fill the form",
-    "submit form",
-    "checkout url",
-    "capture blockers",
-    "page blockers",
+    *_cues.BROWSER_FORMS_AND_BLOCKERS,
     "브라우저 작업",
     "브라우저 조작",
     "웹페이지 열",
@@ -3920,38 +3890,10 @@ _BROWSER_OPERATOR_VISUAL_QA_BLOCKERS = (
     "keyboard navigation check",
 )
 _WORKSPACE_FILE_OPERATOR_PHRASES = (
-    "workspace-file-operator",
-    "workspace file operator",
-    "file operator",
-    "file operation",
-    "file operations",
-    "filesystem task",
-    "filesystem operation",
-    "file system task",
-    "file system operation",
-    "list files",
-    "list folder",
-    "list directory",
-    "find local files",
+    *_cues.WORKSPACE_FILE_LOOKUP,
     "search local files",
     "search files in folder",
-    "organize files",
-    "organize folder",
-    "move file",
-    "move files",
-    "copy file",
-    "copy files",
-    "rename file",
-    "rename files",
-    "delete file",
-    "delete files",
-    "remove file",
-    "remove files",
-    "archive files",
-    "downloads folder",
-    "reports folder",
-    "folder cleanup",
-    "file cleanup",
+    *_cues.WORKSPACE_FILE_OPERATIONS,
     "파일 작업",
     "파일 조작",
     "파일 정리",
@@ -4040,24 +3982,10 @@ _WORKSPACE_FILE_OPERATOR_BLOCKERS = (
 )
 _WORKSPACE_FILE_OPERATOR_MATERIALS_BLOCKERS = OFFICE_FILE_MATERIAL_PHRASES
 _COMMAND_OPERATOR_PHRASES = (
-    "command operator",
-    "terminal command",
-    "terminal task",
-    "shell command",
-    "shell task",
-    "cli command",
-    "command execution",
-    "run command",
-    "run this command",
-    "execute command",
-    "execute this command",
+    *_cues.COMMAND_EXECUTION,
     "run npm test",
     "run tests",
-    "npm test",
-    "pnpm test",
-    "bun test",
-    "uv run",
-    "python -m unittest",
+    *_cues.COMMAND_TEST_RUNNERS,
     "pytest",
     "make test",
     "cargo test",
@@ -4117,7 +4045,7 @@ _COMMAND_OPERATOR_ACTION_TOKENS = _normalized_token_set(
         "캡처",
     }
 )
-_COMMAND_OPERATOR_BLOCKERS = (
+_COMMAND_FAILURE_PHRASES = (
     "failed with",
     "failure log",
     "stack trace",
@@ -4133,6 +4061,18 @@ _COMMAND_OPERATOR_BLOCKERS = (
     "ci failed",
     "lint failed",
     "typecheck failed",
+)
+_COMMAND_FAST_PATH_BLOCKERS = (
+    *_COMMAND_FAILURE_PHRASES,
+    "고쳐",
+    "수정",
+    "실패 원인",
+    "실패 로그",
+    "스택 트레이스",
+    "원인 찾아",
+)
+_COMMAND_OPERATOR_BLOCKERS = (
+    *_COMMAND_FAILURE_PHRASES,
     "실패 원인",
     "실패 로그",
     "스택 트레이스",
@@ -4140,42 +4080,9 @@ _COMMAND_OPERATOR_BLOCKERS = (
     "수정",
     "원인 찾아",
 )
-_CONNECTOR_OPERATOR_PHRASES = (
-    "connector operator",
-    "external app action",
-    "external connector action",
-    "saas action",
-    "api action",
-    "send email",
-    "email customer",
-    "gmail draft",
-    "gmail send",
-    "create linear ticket",
-    "create linear issue",
-    "linear ticket",
-    "linear issue",
-    "update linear",
-    "jira ticket",
-    "jira issue",
-    "create jira issue",
-    "open jira ticket",
-    "create jira",
-    "notion page",
-    "update notion",
-    "crm update",
-    "salesforce update",
-    "hubspot update",
-    "create calendar event",
-    "calendar invite",
-    "google calendar",
-    "send slack dm",
-    "slack dm",
-    "discord dm",
-    "post to discord",
-    "post to slack",
-    "discord post",
-    "slack post",
-    "connector action",
+_CONNECTOR_MAIL_AND_TICKET_PHRASES = _cues.CONNECTOR_MAIL_AND_TICKETS
+_CONNECTOR_CALENDAR_AND_MESSAGING_PHRASES = (
+    *_cues.CONNECTOR_CALENDAR_AND_MESSAGING,
     "이메일 보내",
     "이메일 발송",
     "메일 보내",
@@ -4190,6 +4097,12 @@ _CONNECTOR_OPERATOR_PHRASES = (
     "캘린더 초대",
     "외부 앱",
     "외부 커넥터",
+)
+_CONNECTOR_OPERATOR_PHRASES = (
+    *_cues.CONNECTOR_ACTIONS,
+    *_CONNECTOR_MAIL_AND_TICKET_PHRASES,
+    *_cues.CONNECTOR_APP_UPDATES,
+    *_CONNECTOR_CALENDAR_AND_MESSAGING_PHRASES,
     "커넥터 액션",
 )
 _CONNECTOR_OPERATOR_CONTEXT_TOKENS = _normalized_token_set(
@@ -4275,30 +4188,8 @@ _CONNECTOR_OPERATOR_BLOCKERS = (
     "설정 필요",
     "셋업 필요",
 )
-_LIVE_INFO_OPERATOR_PHRASES = (
-    "live info operator",
-    "live information",
-    "real time information",
-    "real-time information",
-    "weather today",
-    "current weather",
-    "weather forecast",
-    "stock price",
-    "crypto price",
-    "btc price",
-    "exchange rate",
-    "sports score",
-    "game score",
-    "time zone",
-    "timezone",
-    "map directions",
-    "directions to",
-    "near me",
-    "nearby restaurants",
-    "traffic now",
-    "오늘 날씨",
-    "현재 날씨",
-    "날씨 예보",
+_LIVE_INFO_WEATHER_TO_TIME_PHRASES = _cues.LIVE_WEATHER_TO_TIME
+_LIVE_INFO_KOREAN_MARKET_TO_MAP_PHRASES = (
     "코인 가격",
     "환율",
     "스포츠 점수",
@@ -4307,6 +4198,18 @@ _LIVE_INFO_OPERATOR_PHRASES = (
     "현재 시간",
     "지도",
     "길찾기",
+)
+_LIVE_INFO_OPERATOR_PHRASES = (
+    "live info operator",
+    "live information",
+    "real time information",
+    "real-time information",
+    *_LIVE_INFO_WEATHER_TO_TIME_PHRASES,
+    *_cues.LIVE_MAPS_AND_TRAFFIC,
+    "오늘 날씨",
+    "현재 날씨",
+    "날씨 예보",
+    *_LIVE_INFO_KOREAN_MARKET_TO_MAP_PHRASES,
     "주변 식당",
 )
 # Read by `phrase_is_spoken`, not containment: "time in" is inside "time
@@ -4423,56 +4326,15 @@ _LIVE_INFO_OPERATOR_BLOCKERS = (
     "설정 필요",
     "캘린더 초대",
 )
-_MEDIA_INPUT_OPERATOR_PHRASES = (
-    "media-input-operator",
-    "media input operator",
-    "media input",
-    "audio transcription",
-    "audio transcript",
-    "transcribe audio",
-    "transcribe this audio",
-    "transcribe this recording",
+_MEDIA_TRANSCRIPTION_PHRASES = _cues.MEDIA_TRANSCRIPTION
+_MEDIA_RECORDING_AND_OCR_PHRASES = (
     "meeting recording",
-    "recording transcript",
-    "video transcript",
-    "youtube summary",
-    "youtube video",
-    "summarize youtube",
-    "summarize this youtube",
-    "video summary",
-    "summarize this video",
-    "ocr image",
-    "image ocr",
-    "photo ocr",
-    "picture ocr",
-    "graphic ocr",
-    "screenshot ocr",
-    "ocr this image",
-    "ocr receipt image",
-    "ocr this receipt image",
-    "receipt ocr",
-    "receipt image ocr",
-    "receipt text",
-    "receipt text from image",
-    "receipt fields",
-    "receipt fields from image",
-    "receipt image extraction",
-    "receipt image text",
-    "receipt image fields",
-    "parse receipt image",
-    "receipt image parse",
-    "receipt image into fields",
-    "image text extraction",
-    "extract text from image",
-    "extract text from this image",
-    "screenshot text extraction",
-    "extract text from screenshot",
-    "extract text from this screenshot",
-    "screenshot to text",
-    "with timestamps",
-    "clip summary",
-    "podcast summary",
-    "webinar summary",
+    *_cues.MEDIA_RECORDINGS_AND_OCR,
+)
+_MEDIA_EXTRACTION_AND_SUMMARY_PHRASES = (
+    *_cues.RECEIPT_IMAGE_EXTRACTION,
+    *_cues.IMAGE_TEXT_EXTRACTION,
+    *_cues.MEDIA_SUMMARY,
     "오디오 전사",
     "음성 전사",
     "회의 녹음",
@@ -4493,17 +4355,17 @@ _MEDIA_INPUT_OPERATOR_PHRASES = (
     "타임스탬프",
     "타임라인 요약",
 )
+_MEDIA_INPUT_OPERATOR_PHRASES = (
+    "media-input-operator",
+    *_MEDIA_TRANSCRIPTION_PHRASES,
+    "transcribe this recording",
+    *_MEDIA_RECORDING_AND_OCR_PHRASES,
+    *_cues.RECEIPT_TEXT_AND_FIELDS,
+    *_MEDIA_EXTRACTION_AND_SUMMARY_PHRASES,
+)
 _MEDIA_INPUT_RECEIPT_EXTRACTION_PHRASES = (
-    "receipt text",
-    "receipt text from image",
-    "receipt fields",
-    "receipt fields from image",
-    "receipt image extraction",
-    "receipt image text",
-    "receipt image fields",
-    "parse receipt image",
-    "receipt image parse",
-    "receipt image into fields",
+    *_cues.RECEIPT_TEXT_AND_FIELDS,
+    *_cues.RECEIPT_IMAGE_EXTRACTION,
     "extract receipt text",
     "extract receipt fields",
     "영수증 텍스트",
@@ -4647,28 +4509,9 @@ _MEDIA_INPUT_OPERATOR_BLOCKERS = (
     "이메일 보내",
     "슬랙에 보내",
 )
-_CONTENT_OPERATOR_PHRASES = (
-    "content-operator",
-    "content operator",
-    "content workflow",
-    "writing workflow",
-    "publish-ready writing",
-    "publish ready writing",
-    "release notes",
-    "release note draft",
-    "newsletter draft",
-    "customer announcement",
-    "customer copy",
-    "product copy",
-    "landing page copy",
-    "social post draft",
-    "email draft",
-    "draft an email",
-    "rewrite for executives",
-    "summarize for customers",
-    "style guide rewrite",
-    "audience and tone",
-    "tone of voice",
+_CONTENT_PUBLISHING_PHRASES = _cues.CONTENT_PUBLISHING
+_CONTENT_EDITING_PHRASES = (
+    *_cues.CONTENT_EDITING,
     "콘텐츠 오퍼레이터",
     "글쓰기 워크플로",
     "릴리즈 노트",
@@ -4681,6 +4524,11 @@ _CONTENT_OPERATOR_PHRASES = (
     "이메일 초안",
     "채널별 톤",
     "문체 가이드",
+)
+_CONTENT_OPERATOR_PHRASES = (
+    "content-operator",
+    *_CONTENT_PUBLISHING_PHRASES,
+    *_CONTENT_EDITING_PHRASES,
 )
 _CONTENT_OPERATOR_CONTEXT_TOKENS = _normalized_token_set(
     {
@@ -4778,7 +4626,7 @@ _CONTENT_OPERATOR_QUALITY_TOKENS = _normalized_token_set(
         "근거",
     }
 )
-_CONTENT_OPERATOR_BLOCKERS = (
+_CONTENT_RESEARCH_AND_ACTIONS = (
     "web search",
     "web research",
     "with citations",
@@ -4815,7 +4663,8 @@ _CONTENT_OPERATOR_BLOCKERS = (
     "send slack",
     "post to slack",
     "post to discord",
-    "create calendar event",
+)
+_CONTENT_TICKETS_AND_EXPORTS = (
     "create linear ticket",
     "export pdf",
     "export to pdf",
@@ -4823,21 +4672,8 @@ _CONTENT_OPERATOR_BLOCKERS = (
     "make a ppt",
     "make slides",
     "turn into slides",
-    "media input",
-    "audio transcription",
-    "audio transcript",
-    "transcribe audio",
-    "meeting recording",
-    "recording transcript",
-    "video transcript",
-    "youtube summary",
-    "youtube video",
-    "summarize youtube",
-    "video summary",
-    "summarize this video",
-    "with timestamps",
-    "podcast summary",
-    "webinar summary",
+)
+_CONTENT_RESEARCH_AND_ACTIONS_KO = (
     "웹서치",
     "웹 리서치",
     "출처 찾아",
@@ -4858,12 +4694,43 @@ _CONTENT_OPERATOR_BLOCKERS = (
     "메일 보내",
     "이메일 보내",
     "이메일 발송",
-    "슬랙에 보내",
-    "디스코드에 보내",
+)
+_CONTENT_EXPORTS_KO = (
     "pdf로",
     "ppt로",
     "피피티",
     "슬라이드",
+)
+# The policy guard also excludes calendar, channel and media requests.
+_CONTENT_FAST_PATH_BLOCKERS = (
+    *_CONTENT_RESEARCH_AND_ACTIONS,
+    *_CONTENT_TICKETS_AND_EXPORTS,
+    *_CONTENT_RESEARCH_AND_ACTIONS_KO,
+    *_CONTENT_EXPORTS_KO,
+)
+_CONTENT_OPERATOR_BLOCKERS = (
+    *_CONTENT_RESEARCH_AND_ACTIONS,
+    "create calendar event",
+    *_CONTENT_TICKETS_AND_EXPORTS,
+    "media input",
+    "audio transcription",
+    "audio transcript",
+    "transcribe audio",
+    "meeting recording",
+    "recording transcript",
+    "video transcript",
+    "youtube summary",
+    "youtube video",
+    "summarize youtube",
+    "video summary",
+    "summarize this video",
+    "with timestamps",
+    "podcast summary",
+    "webinar summary",
+    *_CONTENT_RESEARCH_AND_ACTIONS_KO,
+    "슬랙에 보내",
+    "디스코드에 보내",
+    *_CONTENT_EXPORTS_KO,
     "오디오 전사",
     "음성 전사",
     "회의 녹음",
@@ -5894,50 +5761,56 @@ class RoutingGuardRule:
     activation_status: str
 
 
-RISKY_REFACTOR_GUARD = RoutingGuardRule(
-    id="risky_refactor_before_cleanup",
+def _active_guard(
+    name: str,
+    *preferred_skills: str,
+    before: str = "",
+    rule: str,
+    score_boost: int,
+    why: str,
+) -> RoutingGuardRule:
+    """Each named guard credits the same label regardless of which fallback it precedes."""
+    return RoutingGuardRule(
+        id=f"{name}_before_{before}" if before else name,
+        rule=rule,
+        matched_label=f"guard:{name}",
+        preferred_skills=preferred_skills,
+        score_boost=score_boost,
+        why=why,
+        activation_status="active",
+    )
+
+
+RISKY_REFACTOR_GUARD = _active_guard(
+    "risky_refactor_before_cleanup", "plan", "ralplan",
     rule="Risky refactor language should route to planning/review before cleanup unless explicit invocation overrides.",
-    matched_label="guard:risky_refactor_before_cleanup",
-    preferred_skills=("plan", "ralplan"),
     score_boost=20,
     why="Matched guard/trigger metadata; risky code-change requests should get a reviewed plan before cleanup.",
-    activation_status="active",
 )
-SAFE_FEATURE_PLAN_GUARD = RoutingGuardRule(
-    id="safe_feature_change_before_generic_plan",
+SAFE_FEATURE_PLAN_GUARD = _active_guard(
+    "safe_feature_change", "ralplan", before="generic_plan",
     rule="Safe feature-change requests should route to ralplan before generic planning.",
-    matched_label="guard:safe_feature_change",
-    preferred_skills=("ralplan",),
     score_boost=32,
     why="Matched safe feature-change language; prepare a reviewed plan before executor handoff.",
-    activation_status="active",
 )
-FEEDBACK_BEFORE_CODING_GUARD = RoutingGuardRule(
-    id="feedback_before_coding",
+FEEDBACK_BEFORE_CODING_GUARD = _active_guard(
+    "feedback_before_coding", "feedback-triage",
     rule="Product feedback and bug reports should route through triage/investigation before coding handoff unless code work is explicit.",
-    matched_label="guard:feedback_before_coding",
-    preferred_skills=("feedback-triage",),
     score_boost=34,
     why="Matched customer or product signal language; triage the signal and investigation path before planning fixes.",
-    activation_status="active",
 )
-PRODUCT_SHAPING_GUARD = RoutingGuardRule(
-    id="product_shaping_before_ops_review",
+PRODUCT_SHAPING_GUARD = _active_guard(
+    "product_shaping", "deep-interview", before="ops_review",
     rule="Fuzzy product, onboarding, UX, or growth-shaping requests should start with deep interview before ops/status review.",
-    matched_label="guard:product_shaping",
-    preferred_skills=("deep-interview",),
     score_boost=30,
     why="Matched guard/trigger metadata; fuzzy product-shaping requests need one clarifying interview before plan or execution.",
-    activation_status="active",
 )
-GREENFIELD_BUILD_GUARD = RoutingGuardRule(
-    id="greenfield_build_before_generic_picker",
+GREENFIELD_BUILD_GUARD = _active_guard(
+    "greenfield_build", "deep-interview", before="generic_picker",
     rule=(
         "A request to build something that does not exist yet should start with one clarifying "
         "interview instead of falling back to the generic picker."
     ),
-    matched_label="guard:greenfield_build",
-    preferred_skills=("deep-interview",),
     # A floor for the empty field, not an override - deliberately the smallest
     # boost of any guard here. The creation shape is weak evidence: it says the
     # object is new, not which lane owns it. Because the candidate is injected
@@ -5951,154 +5824,109 @@ GREENFIELD_BUILD_GUARD = RoutingGuardRule(
     # and turned a correct dispatch into a clarify.
     score_boost=8,
     why="Matched greenfield creation language with no existing surface named; clarify the product before planning or handoff.",
-    activation_status="active",
 )
-DEEP_INTERVIEW_GUARD = RoutingGuardRule(
-    id="deep_interview_before_generic_plan",
+DEEP_INTERVIEW_GUARD = _active_guard(
+    "deep_interview", "deep-interview", before="generic_plan",
     rule="Explicit deep-interview or interview-before-planning requests should route to deep-interview before generic planning.",
-    matched_label="guard:deep_interview",
-    preferred_skills=("deep-interview",),
     score_boost=36,
     why="Matched explicit deep-interview language; ask the smallest useful clarification before planning or handoff.",
-    activation_status="active",
 )
-WORKFLOW_LEARNING_GUARD = RoutingGuardRule(
-    id="workflow_learning_before_skill_management",
+WORKFLOW_LEARNING_GUARD = _active_guard(
+    "workflow_learning", "workflow-learning", before="skill_management",
     rule="Requests to learn from a workflow, improve a skill next time, or add routing regressions should route to workflow-learning before generic skill management.",
-    matched_label="guard:workflow_learning",
-    preferred_skills=("workflow-learning",),
     score_boost=34,
     why="Matched guard/trigger metadata; workflow improvement requests should become a learning trace, review candidate, or regression instead of generic skill management.",
-    activation_status="active",
 )
-OMH_QUALITY_IMPROVEMENT_GUARD = RoutingGuardRule(
-    id="omh_quality_improvement_loop_before_feedback_triage",
+OMH_QUALITY_IMPROVEMENT_GUARD = _active_guard(
+    "omh_quality_improvement_loop", "ultrawork", before="feedback_triage",
     rule=(
         "OMH self-improvement requests about router quality, context loss, progress reporting, or coding-handoff "
         "reliability should route to the process/coding lane even when bug words are present."
     ),
-    matched_label="guard:omh_quality_improvement_loop",
-    preferred_skills=("ultrawork",),
     score_boost=48,
     why=(
         "Matched semantic OMH quality-improvement intent; bug/failure terms are evidence for improving OMH "
         "routing/context/handoff behavior, not customer feedback triage."
     ),
-    activation_status="active",
 )
-PERSISTENT_COMPLETION_GUARD = RoutingGuardRule(
-    id="persistent_completion_before_board_status",
+PERSISTENT_COMPLETION_GUARD = _active_guard(
+    "persistent_completion", "ultrawork", before="board_status",
     rule=(
         "Persistent finish-until-pass-or-block requests should route to ultrawork's "
         "single-owner-persistence capability before board/status surfaces."
     ),
-    matched_label="guard:persistent_completion",
-    preferred_skills=("ultrawork",),
     score_boost=38,
     why="Matched completion-loop language with a concrete pass/block stop condition.",
-    activation_status="active",
 )
-RESEARCH_BRIEF_GUARD = RoutingGuardRule(
-    id="research_brief_before_wiki",
+RESEARCH_BRIEF_GUARD = _active_guard(
+    "research_brief", "research-brief", before="wiki",
     rule="Comparison and evidence-gap research synthesis should route to research-brief before durable wiki capture.",
-    matched_label="guard:research_brief",
-    preferred_skills=("research-brief",),
     score_boost=38,
     why="Matched comparison research with evidence, confidence, or notes; prepare a brief before capturing knowledge.",
-    activation_status="active",
 )
-STRATEGY_BRIEF_GUARD = RoutingGuardRule(
-    id="strategy_brief_before_generic_plan",
+STRATEGY_BRIEF_GUARD = _active_guard(
+    "strategy_brief", "strategy-brief", before="generic_plan",
     rule="Business prioritization and segment decisions should route to strategy-brief before generic planning.",
-    matched_label="guard:strategy_brief",
-    preferred_skills=("strategy-brief",),
     score_boost=40,
     why="Matched strategy decision language; prepare options and tradeoffs before implementation planning.",
-    activation_status="active",
 )
-APP_DELIVERY_LOOP_GUARD = RoutingGuardRule(
-    id="app_delivery_loop_before_generic_plan",
+APP_DELIVERY_LOOP_GUARD = _active_guard(
+    "app_delivery_loop", "idea-to-deploy", before="generic_plan",
     rule="Idea-to-release paths should route to idea-to-deploy before generic planning.",
-    matched_label="guard:app_delivery_loop",
-    preferred_skills=("idea-to-deploy",),
     score_boost=38,
     why="Matched idea, handoff, QA, and release path language; use the app delivery loop surface.",
-    activation_status="active",
 )
-CTO_LOOP_GUARD = RoutingGuardRule(
-    id="cto_loop_before_generic_loop",
+CTO_LOOP_GUARD = _active_guard(
+    "cto_loop", "cto-loop", before="generic_loop",
     rule="PM/dev/QA/security/ops leadership loops should route to cto-loop before generic loop handling.",
-    matched_label="guard:cto_loop",
-    preferred_skills=("cto-loop",),
     score_boost=48,
     why="Matched leadership role loop language; prepare the CTO operating model rather than a generic loop.",
-    activation_status="active",
 )
-ADVERSARIAL_QA_GUARD = RoutingGuardRule(
-    id="adversarial_qa_before_generic_help",
+ADVERSARIAL_QA_GUARD = _active_guard(
+    "adversarial_qa", "ultraqa", before="generic_help",
     rule="Hostile, adversarial, missing-path, or stale-config testing requests should route to ultraqa.",
-    matched_label="guard:adversarial_qa",
-    preferred_skills=("ultraqa",),
     score_boost=42,
     why="Matched adversarial QA scenario language; route to the QA harness instead of generic help.",
-    activation_status="active",
 )
-CLEANUP_REFACTOR_GUARD = RoutingGuardRule(
-    id="cleanup_refactor_before_workflow_learning",
+CLEANUP_REFACTOR_GUARD = _active_guard(
+    "cleanup_refactor", "ai-slop-cleaner", before="workflow_learning",
     rule="Code cleanup/refactor requests with regression-test language should route to ai-slop-cleaner before workflow-learning.",
-    matched_label="guard:cleanup_refactor",
-    preferred_skills=("ai-slop-cleaner",),
     score_boost=50,
     why="Matched concrete cleanup/refactor work with behavior-locking tests; use the cleanup harness rather than process learning.",
-    activation_status="active",
 )
-DURABLE_RESEARCH_GUARD = RoutingGuardRule(
-    id="durable_research_goal_before_wiki",
+DURABLE_RESEARCH_GUARD = _active_guard(
+    "durable_research_goal", "research", before="wiki",
     rule="Keep-researching-until-gap-closed requests should route to research before wiki capture.",
-    matched_label="guard:durable_research_goal",
-    preferred_skills=("research",),
     score_boost=44,
     why="Matched durable research loop language with evidence gaps and a stop condition.",
-    activation_status="active",
 )
-LOOP_GOAL_GUARD = RoutingGuardRule(
-    id="loop_goal_before_generic_clarification",
+LOOP_GOAL_GUARD = _active_guard(
+    "loop_goal", "loop", before="generic_clarification",
     rule="Loopable product or OSS improvement goals should route to loop before generic clarification.",
-    matched_label="guard:loop_goal",
-    preferred_skills=("loop",),
     score_boost=30,
     why="Matched loopable goal language; assess the goal shape and start a bounded loop instead of a passive clarification.",
-    activation_status="active",
 )
-OPS_OBSERVABILITY_GUARD = RoutingGuardRule(
-    id="ops_observability_before_generic_loop",
+OPS_OBSERVABILITY_GUARD = _active_guard(
+    "ops_observability", "ops-observability-card", before="generic_loop",
     rule="Runtime, loop, token, cost, latency, or run-history status requests should route to ops-observability-card before generic loop handling.",
-    matched_label="guard:ops_observability",
-    preferred_skills=("ops-observability-card",),
     score_boost=46,
     why="Matched operational telemetry language; prepare an observed-only status card instead of starting or advancing a loop.",
-    activation_status="active",
 )
-WEB_RESEARCH_BEFORE_PROCESS_GUARD = RoutingGuardRule(
-    id="web_research_before_process",
+WEB_RESEARCH_BEFORE_PROCESS_GUARD = _active_guard(
+    "web_research_before_process", "web-research",
     rule="Plain web/source/current-evidence requests should route to the web lookup lane before one-cycle delivery.",
-    matched_label="guard:web_research_before_process",
-    preferred_skills=("web-research",),
     score_boost=14,
     why="Matched guard/trigger metadata; web, source, or freshness requests should start with one cited retrieval round.",
-    activation_status="active",
 )
-POINT_IN_TIME_WEB_GUARD = RoutingGuardRule(
-    id="point_in_time_web_before_live_lookup",
+POINT_IN_TIME_WEB_GUARD = _active_guard(
+    "point_in_time_web", "web-research", before="live_lookup",
     rule=(
         "Explicit point-in-time web requests (as of a date, archived captures, then versus now) should route "
         "to the web lookup lane with historical claims bound to temporal_source_receipt/v1."
     ),
-    matched_label="guard:point_in_time_web",
     # The lookup lane only. Boosting `research` too ties the two lanes at the
     # injected score and the router asks which one instead of answering; the
     # lookup lane's own guidance hands an expanding as-of question to `research`.
-    preferred_skills=("web-research",),
     # Above the operator fast-path score (13) and the browser/workspace
     # operator lanes a page or snapshot noun otherwise reaches, so an as-of
     # question lands on evidence discipline rather than a live page card.
@@ -6107,43 +5935,31 @@ POINT_IN_TIME_WEB_GUARD = RoutingGuardRule(
         "Matched point-in-time web language; historical claims need an eligible capture receipt at or before "
         "the cutoff, and live pages stay separate current evidence."
     ),
-    activation_status="active",
 )
-SOURCE_FINDER_GUARD = RoutingGuardRule(
-    id="source_finder_before_generic_web_research",
+SOURCE_FINDER_GUARD = _active_guard(
+    "source_finder", "source-finder", before="generic_web_research",
     rule="Typed source candidate acquisition should route to source-finder before generic web research.",
-    matched_label="guard:source_finder",
-    preferred_skills=("source-finder",),
     score_boost=36,
     why="Matched guard/trigger metadata; typed source acquisition should prepare candidates, acquisition state, and downstream routing before evidence synthesis.",
-    activation_status="active",
 )
-MISSED_WORKFLOW_WEB_RESEARCH_GUARD = RoutingGuardRule(
-    id="missed_workflow_research_recovery",
+MISSED_WORKFLOW_WEB_RESEARCH_GUARD = _active_guard(
+    "missed_workflow_research_recovery", "research",
     rule="Missed-OMH feedback about research/source work should recover to research instead of broad router help.",
-    matched_label="guard:missed_workflow_research_recovery",
-    preferred_skills=("research",),
     score_boost=32,
     why="Matched guard/trigger metadata; missed OMH research feedback should recover to source-backed Hermes research.",
-    activation_status="active",
 )
-MISSED_WORKFLOW_OPERATING_RHYTHM_GUARD = RoutingGuardRule(
-    id="missed_workflow_operating_record_recovery",
+MISSED_WORKFLOW_OPERATING_RHYTHM_GUARD = _active_guard(
+    "missed_workflow_operating_record_recovery", "operating-rhythm",
     rule="Missed-OMH feedback about meeting notes or operating records should recover to operating-rhythm.",
-    matched_label="guard:missed_workflow_operating_record_recovery",
-    preferred_skills=("operating-rhythm",),
     score_boost=34,
     why="Matched guard/trigger metadata; missed OMH meeting/record feedback should prepare an operating record with evidence boundaries.",
-    activation_status="active",
 )
-DELIVERY_CYCLE_GUARD = RoutingGuardRule(
-    id="delivery_cycle_before_research_only",
+DELIVERY_CYCLE_GUARD = _active_guard(
+    "delivery_cycle_before_research_only", "ultrawork",
     rule=(
         "Requests that ask for PR or delivery-cycle completion should route to ultrawork's "
         "delivery-boundary capability before research-only lanes."
     ),
-    matched_label="guard:delivery_cycle_before_research_only",
-    preferred_skills=("ultrawork",),
     # Raised from 12 to 14 when `web-research` was renamed to `research` (the
     # research lane collects a +5 catalog-name phrase match on any message
     # containing the word), and from 14 to 18 at #954 stage 5: `ultrawork`
@@ -6153,254 +5969,178 @@ DELIVERY_CYCLE_GUARD = RoutingGuardRule(
     # precedence.
     score_boost=18,
     why="Matched guard/trigger metadata; PR or delivery-cycle requests need the one-cycle process lane rather than research-only routing.",
-    activation_status="active",
 )
-DIRECT_CODING_TASK_GUARD = RoutingGuardRule(
-    id="direct_coding_task_before_fallback",
+DIRECT_CODING_TASK_GUARD = _active_guard(
+    "direct_coding_task", "ultrawork", before="fallback",
     rule="Concrete code-edit requests should route to the one-cycle delivery lane instead of falling back to the generic picker.",
-    matched_label="guard:direct_coding_task",
-    preferred_skills=("ultrawork",),
     score_boost=44,
     why="Matched explicit code-edit language; prepare one bounded implementation cycle instead of asking which workflow to use.",
-    activation_status="active",
 )
-NAMED_CODING_AGENT_DELIVERY_GUARD = RoutingGuardRule(
-    id="named_coding_agent_delivery_before_advisor_or_feedback",
+NAMED_CODING_AGENT_DELIVERY_GUARD = _active_guard(
+    "named_coding_agent_delivery", "ultrawork", before="advisor_or_feedback",
     rule=(
         "An explicit coding-agent name plus a coding-delivery request should route to the one-cycle "
         "delivery lane before external-advisor or customer-feedback lanes."
     ),
-    matched_label="guard:named_coding_agent_delivery",
-    preferred_skills=("ultrawork",),
     score_boost=30,
     why=(
         "Matched an explicit coding-agent name with a delivery request; naming the CLI is an "
         "explicit owner choice (recorded as provenance), so prepare the delivery-lane handoff "
         "for the named executor instead of external advice or feedback triage."
     ),
-    activation_status="active",
 )
-CODING_HANDOFF_STATUS_GUARD = RoutingGuardRule(
-    id="coding_handoff_status_before_clarify",
+CODING_HANDOFF_STATUS_GUARD = _active_guard(
+    "coding_handoff_status", "ultrawork", before="clarify",
     rule=(
         "Executor-named coding handoff plus progress/status tracking should route to ultrawork's "
         "delivery-boundary status surface instead of generic clarification."
     ),
-    matched_label="guard:coding_handoff_status",
-    preferred_skills=("ultrawork",),
     score_boost=26,
     why="Matched guard/trigger metadata; executor-named coding handoff and status requests should prepare a tracked one-cycle handoff without claiming execution.",
-    activation_status="active",
 )
-EXECUTOR_RUNTIME_READINESS_GUARD = RoutingGuardRule(
-    id="executor_runtime_readiness_before_generic_advice",
+EXECUTOR_RUNTIME_READINESS_GUARD = _active_guard(
+    "executor_runtime_readiness", "executor-runtime-readiness", before="generic_advice",
     rule="Executor/runtime comparison requests should route to executor-runtime-readiness before generic advice.",
-    matched_label="guard:executor_runtime_readiness",
-    preferred_skills=("executor-runtime-readiness",),
     score_boost=30,
     why="Matched guard/trigger metadata; executor/runtime comparison should show tool gaps and handoff mode before selection.",
-    activation_status="active",
 )
-TOOLBELT_READINESS_GUARD = RoutingGuardRule(
-    id="toolbelt_readiness_before_generic_or_visual_fallback",
+TOOLBELT_READINESS_GUARD = _active_guard(
+    "toolbelt_readiness", "toolbelt-readiness", before="generic_or_visual_fallback",
     rule="Missing connector, credential, API key, MCP, or image-tool setup requests should route to toolbelt-readiness before generic fallback or visual prompt preparation.",
-    matched_label="guard:toolbelt_readiness",
-    preferred_skills=("toolbelt-readiness",),
     score_boost=54,
     why="Matched guard/trigger metadata; missing tool, connector, credential, or image generator setup should show readiness gaps before claiming workflow execution.",
-    activation_status="active",
 )
-PROVIDER_PROFILE_POSTURE_GUARD = RoutingGuardRule(
-    id="provider_profile_posture_before_toolbelt_readiness",
+PROVIDER_PROFILE_POSTURE_GUARD = _active_guard(
+    "provider_profile_posture", "provider-profile-posture", before="toolbelt_readiness",
     rule="Explicit provider/profile posture requests should route to metadata-only provider-profile-posture before general toolbelt readiness.",
-    matched_label="guard:provider_profile_posture",
-    preferred_skills=("provider-profile-posture",),
     score_boost=58,
     why="Matched provider/profile posture language; prepare capability and secret-presence metadata without credential validation or provider calls.",
-    activation_status="active",
 )
-MEMORY_PROVIDER_LIFECYCLE_GUARD = RoutingGuardRule(
-    id="memory_provider_lifecycle_before_toggle_or_file_operation",
+MEMORY_PROVIDER_LIFECYCLE_GUARD = _active_guard(
+    "memory_provider_lifecycle", "external-connector-readiness", before="toggle_or_file_operation",
     rule=(
         "Enabling, switching, pausing, deleting, or exporting an optional memory provider should route to "
         "external-connector-readiness before a capability toggle, a file operation, or native-memory curation."
     ),
-    matched_label="guard:memory_provider_lifecycle",
-    preferred_skills=("external-connector-readiness",),
     score_boost=60,
     why=(
         "Matched memory-provider lifecycle language; reversibility, isolation, retention, deletion, export, and "
         "switching must be assessed before the provider is enabled or removed."
     ),
-    activation_status="active",
 )
-HARNESS_SESSION_INVENTORY_GUARD = RoutingGuardRule(
-    id="harness_session_inventory_before_toolbelt_or_observability",
+HARNESS_SESSION_INVENTORY_GUARD = _active_guard(
+    "harness_session_inventory", "harness-session-inventory", before="toolbelt_or_observability",
     rule="Cross-harness session, MCP inventory, connector drift, or worktree inventory requests should route to harness-session-inventory before setup readiness.",
-    matched_label="guard:harness_session_inventory",
-    preferred_skills=("harness-session-inventory",),
     score_boost=56,
     why="Matched guard/trigger metadata; cross-harness session, MCP config, connector, or worktree drift should be inventoried before runtime or setup claims.",
-    activation_status="active",
 )
-MATERIALS_PACKAGE_GUARD = RoutingGuardRule(
-    id="materials_package_before_report_or_clarify",
+MATERIALS_PACKAGE_GUARD = _active_guard(
+    "materials_package", "materials-package", before="report_or_clarify",
     rule="Multi-format document, spreadsheet, deck, or PDF packaging requests should route to materials-package before generic report planning.",
-    matched_label="guard:materials_package",
-    preferred_skills=("materials-package",),
     score_boost=24,
     why="Matched guard/trigger metadata; material processing requests should prepare a target-format package and QA ladder.",
-    activation_status="active",
 )
-MEMORY_NEW_GUARD = RoutingGuardRule(
-    id="memory_new_before_existing_memory_curation",
+MEMORY_NEW_GUARD = _active_guard(
+    "memory_new", "memory-new", before="existing_memory_curation",
     rule="New project, product, or durable context capture requests should route to memory-new before existing-memory curation.",
-    matched_label="guard:memory_new",
-    preferred_skills=("memory-new",),
     score_boost=34,
     why="Matched guard/trigger metadata; new durable context should become a reviewed memory candidate instead of an existing-memory cleanup review.",
-    activation_status="active",
 )
-MEMORY_CURATION_GUARD = RoutingGuardRule(
-    id="memory_curation_before_generic_clarification",
+MEMORY_CURATION_GUARD = _active_guard(
+    "memory_curation", "memory-sync", before="generic_clarification",
     rule="Hermes memory/context cleanup requests should route to memory-sync before generic clarification.",
-    matched_label="guard:memory_curation",
-    preferred_skills=("memory-sync",),
     score_boost=28,
     why="Matched guard/trigger metadata; stale or conflicting Hermes context should become a human-approved memory curation review.",
-    activation_status="active",
 )
-AGENT_BOARD_GUARD = RoutingGuardRule(
-    id="agent_board_before_generic_clarification",
+AGENT_BOARD_GUARD = _active_guard(
+    "agent_board", "agent-board", before="generic_clarification",
     rule="Multi-agent role, board, kanban, heartbeat, or blocker coordination requests should route to agent-board.",
-    matched_label="guard:agent_board",
-    preferred_skills=("agent-board",),
     score_boost=26,
     why="Matched guard/trigger metadata; multiple Hermes targets need a board/status contract before work is claimed.",
-    activation_status="active",
 )
-GATEWAY_INTENT_GUARD = RoutingGuardRule(
-    id="gateway_intent_before_feedback_triage",
+GATEWAY_INTENT_GUARD = _active_guard(
+    "gateway_intent", "gateway-intent-card", before="feedback_triage",
     rule="Messenger origin, thread, delivery, silent update, or attachment policy requests should route to gateway-intent-card before product feedback triage.",
-    matched_label="guard:gateway_intent",
-    preferred_skills=("gateway-intent-card",),
     score_boost=34,
     why="Matched gateway/session policy language; prepare an origin, thread, delivery, and attachment card before treating the message as product feedback.",
-    activation_status="active",
 )
-HERMES_CODING_TEAM_GUARD = RoutingGuardRule(
-    id="hermes_coding_team_before_generic_clarification",
+HERMES_CODING_TEAM_GUARD = _active_guard(
+    "hermes_coding_team", "ultrawork", before="generic_clarification",
     rule=(
         "Hermes-owned coding requests with workers, worktrees, team, or swarm language should route "
         "to ultrawork's coordinated-scope capability before generic clarification."
     ),
-    matched_label="guard:hermes_coding_team",
-    preferred_skills=("ultrawork",),
     score_boost=34,
     why="Matched Hermes-owned coding team language; prepare worker/worktree lanes and evidence boundaries instead of generic clarification.",
-    activation_status="active",
 )
-CODING_PROGRESS_STATUS_GUARD = RoutingGuardRule(
-    id="coding_progress_status_before_clarify",
+CODING_PROGRESS_STATUS_GUARD = _active_guard(
+    "coding_progress_status", "ultrawork", before="clarify",
     rule=(
         "Executor or coding-agent progress/status requests should route to ultrawork's "
         "delivery-boundary status surface before generic clarification."
     ),
-    matched_label="guard:coding_progress_status",
-    preferred_skills=("ultrawork",),
     score_boost=56,
     why="Matched guard/trigger metadata; coding progress questions should render the selected handoff/session status without claiming missing evidence.",
-    activation_status="active",
 )
-GITHUB_ISSUE_INTAKE_GUARD = RoutingGuardRule(
-    id="github_issue_intake_before_event_ops_or_feedback",
+GITHUB_ISSUE_INTAKE_GUARD = _active_guard(
+    "github_issue_intake", "github-issue-intake", before="event_ops_or_feedback",
     rule="Public-chat requests to file a brand-new GitHub issue should route to github-issue-intake before github-event-ops or feedback-triage.",
-    matched_label="guard:github_issue_intake",
-    preferred_skills=("github-issue-intake",),
     score_boost=44,
     why="Matched pre-creation issue filing language; prepare an intake card with a bounded interview, duplicate search, and direction confirmation before any GitHub mutation claim.",
-    activation_status="active",
 )
-GITHUB_EVENT_OPS_GUARD = RoutingGuardRule(
-    id="github_event_ops_before_generic_planning",
+GITHUB_EVENT_OPS_GUARD = _active_guard(
+    "github_event_ops", "github-event-ops", before="generic_planning",
     rule="GitHub PR, issue, CI, and issue-to-PR requests should route to github-event-ops before generic planning.",
-    matched_label="guard:github_event_ops",
-    preferred_skills=("github-event-ops",),
     score_boost=42,
     why="Matched guard/trigger metadata; GitHub event and issue-to-PR requests should create an event ops card before plan or handoff claims.",
-    activation_status="active",
 )
-RELEASE_CLAIM_REVIEW_GUARD = RoutingGuardRule(
-    id="release_claim_review_before_file_lookup",
+RELEASE_CLAIM_REVIEW_GUARD = _active_guard(
+    "release_claim_review", "code-review", before="file_lookup",
     rule="Release claim and README-vs-code review requests should route to review before file lookup fallback.",
-    matched_label="guard:release_claim_review",
-    preferred_skills=("code-review",),
     score_boost=20,
     why="Matched guard/trigger metadata; release claim checks need review boundaries instead of plain file lookup.",
-    activation_status="active",
 )
-DOCTOR_HEALTH_GUARD = RoutingGuardRule(
-    id="doctor_health_before_skill_catalog",
+DOCTOR_HEALTH_GUARD = _active_guard(
+    "doctor_health", "doctor", before="skill_catalog",
     rule="OMH install, setup, update, stale skill, or registration health confusion should route to doctor.",
-    matched_label="guard:doctor_health",
-    preferred_skills=("doctor",),
     score_boost=30,
     why="Matched guard/trigger metadata; setup/update health confusion should run diagnostics before skill catalog management.",
-    activation_status="active",
 )
-VOICE_OPERATOR_GUARD = RoutingGuardRule(
-    id="voice_operator_before_generic_clarification",
+VOICE_OPERATOR_GUARD = _active_guard(
+    "voice_operator", "voice-operator", before="generic_clarification",
     rule="Voice, mobile, or terse accessibility-sensitive requests should route to voice-operator before generic clarification.",
-    matched_label="guard:voice_operator",
-    preferred_skills=("voice-operator",),
     score_boost=24,
     why="Matched guard/trigger metadata; voice/mobile-style requests need concise clarify/plan/status UX with confirmation boundaries.",
-    activation_status="active",
 )
-BROWSER_OPERATOR_GUARD = RoutingGuardRule(
-    id="browser_operator_before_generic_clarification",
+BROWSER_OPERATOR_GUARD = _active_guard(
+    "browser_operator", "browser-operator", before="generic_clarification",
     rule="Browser page-operation requests should route to browser-operator before generic clarification, web research, or visual QA.",
-    matched_label="guard:browser_operator",
-    preferred_skills=("browser-operator",),
     score_boost=42,
     why="Matched guard/trigger metadata; browser interaction requests need URL, auth, action, destructive-confirmation, and observation boundaries.",
-    activation_status="active",
 )
-WORKSPACE_FILE_OPERATOR_GUARD = RoutingGuardRule(
-    id="workspace_file_operator_before_materials_or_coding",
+WORKSPACE_FILE_OPERATOR_GUARD = _active_guard(
+    "workspace_file_operator", "workspace-file-operator", before="materials_or_coding",
     rule="Local file/folder operation requests should route to workspace-file-operator before materials packaging or generic coding fallback.",
-    matched_label="guard:workspace_file_operator",
-    preferred_skills=("workspace-file-operator",),
     score_boost=44,
     why="Matched guard/trigger metadata; file operations need path scope, allowed actions, destructive-confirmation, and observation boundaries.",
-    activation_status="active",
 )
-COMMAND_OPERATOR_GUARD = RoutingGuardRule(
-    id="command_operator_before_generic_terminal_or_coding",
+COMMAND_OPERATOR_GUARD = _active_guard(
+    "command_operator", "command-operator", before="generic_terminal_or_coding",
     rule="Terminal, shell, CLI, package-manager, or test command requests should route to command-operator before generic coding fallback.",
-    matched_label="guard:command_operator",
-    preferred_skills=("command-operator",),
     score_boost=44,
     why="Matched guard/trigger metadata; command execution requests need command text, cwd, environment, safety, timeout, and observed-result boundaries.",
-    activation_status="active",
 )
-CONNECTOR_OPERATOR_GUARD = RoutingGuardRule(
-    id="connector_operator_before_generic_api_or_command",
+CONNECTOR_OPERATOR_GUARD = _active_guard(
+    "connector_operator", "connector-operator", before="generic_api_or_command",
     rule="External app, SaaS, email, ticket, calendar, CRM, or connector action requests should route to connector-operator before generic command or coding fallback.",
-    matched_label="guard:connector_operator",
-    preferred_skills=("connector-operator",),
     score_boost=44,
     why="Matched guard/trigger metadata; external connector actions need provider, target, auth, payload, confirmation, and observed-result boundaries.",
-    activation_status="active",
 )
-LIVE_INFO_OPERATOR_GUARD = RoutingGuardRule(
-    id="live_info_operator_before_generic_current_facts",
+LIVE_INFO_OPERATOR_GUARD = _active_guard(
+    "live_info_operator", "live-info-operator", before="generic_current_facts",
     rule="Weather, finance, sports, map, place, exchange-rate, and time-zone lookup requests should route to live-info-operator before generic fallback.",
-    matched_label="guard:live_info_operator",
-    preferred_skills=("live-info-operator",),
     score_boost=42,
     why="Matched guard/trigger metadata; live information requests need provider, freshness, units, source-quality, and observed-result boundaries.",
-    activation_status="active",
 )
 MEDIA_INPUT_OPERATOR_GUARD = RoutingGuardRule(
     id="media_input_operator_before_generic_content_or_direct",
@@ -6411,86 +6151,59 @@ MEDIA_INPUT_OPERATOR_GUARD = RoutingGuardRule(
     why="Matched guard/trigger metadata; media input requests need source, permission, extraction, transcript, timestamp, summary-method, and observed-result boundaries.",
     activation_status="active",
 )
-CONTENT_OPERATOR_GUARD = RoutingGuardRule(
-    id="content_operator_before_generic_text_transform",
+CONTENT_OPERATOR_GUARD = _active_guard(
+    "content_operator", "content-operator", before="generic_text_transform",
     rule="Publish-ready content, copy, release-note, newsletter, announcement, email-draft, or style-guided writing requests should route to content-operator before generic fallback.",
-    matched_label="guard:content_operator",
-    preferred_skills=("content-operator",),
     score_boost=38,
     why="Matched guard/trigger metadata; quality-controlled content requests need source scope, audience, tone, review, and output-evidence boundaries.",
-    activation_status="active",
 )
-VISUAL_SUMMARY_GUARD = RoutingGuardRule(
-    id="img_summary_before_materials_or_delivery",
+VISUAL_SUMMARY_GUARD = _active_guard(
+    "img_summary", "img-summary", before="materials_or_delivery",
     rule="Image, card, or img-summary requests should route to img-summary before materials or PR delivery-cycle lanes.",
-    matched_label="guard:img_summary",
-    preferred_skills=("img-summary",),
     score_boost=30,
     why="Matched guard/trigger metadata; visual image-card requests should prepare a visual prompt card before delivery or material packaging.",
-    activation_status="active",
 )
-CONTRACT_REDLINE_GUARD = RoutingGuardRule(
-    id="contract_redline_before_generic_review",
+CONTRACT_REDLINE_GUARD = _active_guard(
+    "contract_redline", "legal-compliance-review", before="generic_review",
     rule="Redline, concession, and negotiation-preparation requests about a contract document should route to the legal review lane that owns the authority citation and counsel hold.",
-    matched_label="guard:contract_redline",
-    preferred_skills=("legal-compliance-review",),
     score_boost=30,
     why="Matched guard/trigger metadata; proposed clause language is preparation material bound to a playbook position and a counsel hold, not a general review.",
-    activation_status="active",
 )
-CREDENTIAL_ROTATION_GUARD = RoutingGuardRule(
-    id="credential_rotation_before_toolbelt_readiness",
+CREDENTIAL_ROTATION_GUARD = _active_guard(
+    "credential_rotation", "security-safety-review", before="toolbelt_readiness",
     rule="Rotating or revoking an existing credential should route to the security review lane that carries the cutover order and the revocation proof, not to the missing-capability inventory.",
-    matched_label="guard:credential_rotation",
-    preferred_skills=("security-safety-review",),
     score_boost=36,
     why="Matched guard/trigger metadata; replacing a live credential needs an overlap window, a cutover order, and a check that the old credential stopped working.",
-    activation_status="active",
 )
-CODE_REVIEW_REQUEST_GUARD = RoutingGuardRule(
-    id="code_review_request_before_generic_clarify",
+CODE_REVIEW_REQUEST_GUARD = _active_guard(
+    "code_review_request", "code-review", before="generic_clarify",
     rule="A sentence that is, as a whole, a request to review a diff, patch, PR, commit or code change, or to find bugs in one, reaches code-review before generic clarification or token matches.",
-    matched_label="guard:code_review_request",
-    preferred_skills=("code-review",),
     score_boost=30,
     why="A sentence matched a closed review or bug-finding shape over a code-change object; any other word in that sentence keeps the request's own route.",
-    activation_status="active",
 )
-FRONTEND_DESIGN_GUARD = RoutingGuardRule(
-    id="frontend_design_before_generic_picker",
+FRONTEND_DESIGN_GUARD = _active_guard(
+    "frontend_design", "frontend", before="generic_picker",
     rule="A request that is, as a whole, a redesign of a named UI surface or a visual fault on a phone viewport reaches frontend before generic matches.",
-    matched_label="guard:frontend_design",
-    preferred_skills=("frontend",),
     score_boost=30,
     why="The whole request matched a closed redesign or phone-viewport fault shape; a request with any other word keeps its own route.",
-    activation_status="active",
 )
-GAME_BUILD_GUARD = RoutingGuardRule(
-    id="game_build_before_greenfield_interview",
+GAME_BUILD_GUARD = _active_guard(
+    "game_build", "frontend", before="greenfield_interview",
     rule="Building or polishing a browser game should route to frontend, which owns the rendered-scene craft bar and the screenshot loop, before the greenfield interview or the browser and live-score lanes.",
-    matched_label="guard:game_build",
-    preferred_skills=("frontend",),
     score_boost=30,
     why="Matched a game noun with a build or look-and-feel cue; a browser game is a rendered UI whose first frame, input response, and loop must be seen, not read.",
-    activation_status="active",
 )
-DEPENDENCY_UPGRADE_GUARD = RoutingGuardRule(
-    id="dependency_upgrade_before_generic_plan",
+DEPENDENCY_UPGRADE_GUARD = _active_guard(
+    "dependency_upgrade", "refactor-plan", before="generic_plan",
     rule="A major dependency or framework upgrade should route to the phased refactor planner rather than the generic plan lane.",
-    matched_label="guard:dependency_upgrade",
-    preferred_skills=("refactor-plan",),
     score_boost=32,
     why="Matched guard/trigger metadata; an upgrade across a boundary needs phased order, per-phase verification, and a rollback point, which is the phased refactor plan.",
-    activation_status="active",
 )
-GENERATED_ARTIFACT_PROVENANCE_GUARD = RoutingGuardRule(
-    id="generated_artifact_provenance_before_deliverable_package",
+GENERATED_ARTIFACT_PROVENANCE_GUARD = _active_guard(
+    "generated_artifact_provenance", "verification-gate", before="deliverable_package",
     rule="A request asking whether a change touches a generated file, and where its source of truth is, should route to verification-gate rather than the delivery lane.",
-    matched_label="guard:generated_artifact_provenance",
-    preferred_skills=("verification-gate",),
     score_boost=30,
     why="Matched guard/trigger metadata; a generated-path question is a provenance check against the repository's declared artifact map, not a file to attach.",
-    activation_status="active",
 )
 DELIVERABLE_PACKAGE_GUARD = RoutingGuardRule(
     id="deliverable_package_for_file_attachment",
@@ -6501,110 +6214,77 @@ DELIVERABLE_PACKAGE_GUARD = RoutingGuardRule(
     why="Matched guard/trigger metadata; file attachment or delivery-status requests should prepare a deliverable package before claiming output.",
     activation_status="active",
 )
-SCHEDULED_OPS_BLUEPRINT_GUARD = RoutingGuardRule(
-    id="scheduled_ops_blueprint_before_reliability_or_research",
+SCHEDULED_OPS_BLUEPRINT_GUARD = _active_guard(
+    "scheduled_ops_blueprint", "automation-blueprint", before="reliability_or_research",
     rule="Recurring schedule, delivery, or silence-policy requests should route to the scheduled ops blueprint lane before one-off review/research lanes.",
-    matched_label="guard:scheduled_ops_blueprint",
-    preferred_skills=("automation-blueprint",),
     score_boost=24,
     why="Matched guard/trigger metadata; recurring schedule or delivery requests should prepare a Hermes ops blueprint first.",
-    activation_status="active",
 )
-CHANNEL_WATCH_GUARD = RoutingGuardRule(
-    id="channel_watch_before_gateway_or_connector",
+CHANNEL_WATCH_GUARD = _active_guard(
+    "channel_watch", "automation-blueprint", before="gateway_or_connector",
     rule="Watching a Slack or Discord channel and telling the user first when a matching post appears should route to automation-blueprint's channel-watch recipe before the gateway intent card or the connector lane.",
-    matched_label="guard:channel_watch",
-    preferred_skills=("automation-blueprint",),
     score_boost=36,
     why="Matched a messenger platform, a watch verb, and a tell-me cue; a channel watch is a recurring collector job with a [SILENT] judging prompt, not a one-off delivery card.",
-    activation_status="active",
 )
-VAULT_KNOWLEDGE_GUARD = RoutingGuardRule(
-    id="vault_knowledge_before_research_department",
+VAULT_KNOWLEDGE_GUARD = _active_guard(
+    "vault_knowledge", "wiki", before="research_department",
     rule="An Obsidian vault named as a recall source, the bot's daily journal, or the place for approved memory records should route to wiki's vault-as-knowledge recipe before the research department.",
-    matched_label="guard:vault_knowledge",
-    preferred_skills=("wiki",),
     score_boost=40,
     why="Matched a vault and a recall, journal, or memory use; the recipe reads notes as data, appends only to the folder the person named, and copies approved records only.",
-    activation_status="active",
 )
-MEETING_TO_ISSUES_GUARD = RoutingGuardRule(
-    id="meeting_to_issues_before_connector",
+MEETING_TO_ISSUES_GUARD = _active_guard(
+    "meeting_to_issues", "operating-rhythm", before="connector",
     rule="A meeting's notes or transcript that should become tracker issues should route to operating-rhythm's meeting-to-issues recipe before the one-ticket connector card.",
-    matched_label="guard:meeting_to_issues",
-    preferred_skills=("operating-rhythm",),
     score_boost=40,
     why="Matched a meeting record and the issues it should become; the recipe extracts with Hermes' meeting-action-items, creates only approved issues, and keeps their links in the action item history.",
-    activation_status="active",
 )
-APP_WORK_INTAKE_GUARD = RoutingGuardRule(
-    id="app_work_intake_before_connector_or_coding",
+APP_WORK_INTAKE_GUARD = _active_guard(
+    "app_work_intake", "app-work-intake", before="connector_or_coding",
     rule="An item in another app that should become work (a Notion, Confluence, Linear or Jira spec to a PR, a mail message to a task instead of a reply, a Sentry or Datadog alert to a fix) should route to app-work-intake before the one-action connector card or a coding plan.",
-    matched_label="guard:app_work_intake",
-    preferred_skills=("app-work-intake",),
     score_boost=44,
     why="Matched an app item and the work it should become; app-work-intake reads the item through the bot's own Hermes tool, picks the path, and writes back only as an approved action.",
-    activation_status="active",
 )
-MONITOR_TRIGGER_GUARD = RoutingGuardRule(
-    id="monitor_trigger_before_connector_or_wiki",
+MONITOR_TRIGGER_GUARD = _active_guard(
+    "monitor_trigger", "automation-blueprint", before="connector_or_wiki",
     rule="Being told when something happens on Gmail, Google Calendar, Notion, Linear, Jira, Obsidian, or Sentry should route to automation-blueprint's monitor recipes before the connector, wiki, or briefing lanes.",
-    matched_label="guard:monitor_trigger",
-    preferred_skills=("automation-blueprint",),
     score_boost=36,
     why="Matched a platform with no webhook, a tell-me cue, and an event cue; the trigger is a paused Hermes cron monitor job whose script wakes the agent only on a change, not a one-off read.",
-    activation_status="active",
 )
-PR_WATCH_GUARD = RoutingGuardRule(
-    id="pr_watch_before_loop_or_ultrawork",
+PR_WATCH_GUARD = _active_guard(
+    "pr_watch", "github-event-ops", before="loop_or_ultrawork",
     rule="Waiting on one pull request until its checks finish, it merges, or it settles should route to github-event-ops' PR watch recipe before the loop or ultrawork lanes.",
-    matched_label="guard:pr_watch",
-    preferred_skills=("github-event-ops",),
     score_boost=44,
     why="Matched a pull request, a watch or wait verb, and a settle cue; a PR watch is a bounded Hermes cron monitor job, not a model polling loop or a coding plan.",
-    activation_status="active",
 )
-RESEARCH_DEPARTMENT_GUARD = RoutingGuardRule(
-    id="research_department_before_generic_scheduled_ops",
+RESEARCH_DEPARTMENT_GUARD = _active_guard(
+    "research_department", "research-department", before="generic_scheduled_ops",
     rule="Recurring or durable research operations should route to the research department workflow pack before generic scheduled ops.",
-    matched_label="guard:research_department",
-    preferred_skills=("research-department",),
     score_boost=40,
     why="Matched guard/trigger metadata; recurring research operations should prepare a Scout/Analyst/Briefer research department plan.",
-    activation_status="active",
 )
-LONG_DOCUMENT_READING_GUARD = RoutingGuardRule(
-    id="long_document_reading_before_paper_or_materials",
+LONG_DOCUMENT_READING_GUARD = _active_guard(
+    "long_document_reading", "long-document-reading", before="paper_or_materials",
     rule="Requests to read, summarize, or process a document past one read budget should route to long-document-reading before paper tutoring or file packaging.",
-    matched_label="guard:long_document_reading",
-    preferred_skills=("long-document-reading",),
     score_boost=44,
     why="Matched a long-document reading cue; the document needs a page-count probe, page ranges sized to the read budget, and a covered / next / missing ledger before any coverage claim.",
-    activation_status="active",
 )
-PAPER_LEARNING_GUARD = RoutingGuardRule(
-    id="paper_learning_before_materials_or_research_ops",
+PAPER_LEARNING_GUARD = _active_guard(
+    "paper_learning", "paper-learning", before="materials_or_research_ops",
     rule="One-off paper or paper-PDF explanation requests should route to paper-learning before generic file packaging or research ops.",
-    matched_label="guard:paper_learning",
-    preferred_skills=("paper-learning",),
     score_boost=42,
     why="Matched guard/trigger metadata; paper explanation requests need level selection, source-state evidence, and a coverage ledger.",
-    activation_status="active",
 )
-JIT_LEARN_GUARD = RoutingGuardRule(
-    id="jit_learn_before_generic_research_or_review",
+JIT_LEARN_GUARD = _active_guard(
+    "jit_learn", "jit-learn", before="generic_research_or_review",
     rule=(
         "Requests to pick what to learn right now for a live blocker, with immediately applicable books, podcasts, "
         "creators, or courses, should route to jit-learn before generic research, review, or curriculum workflows."
     ),
-    matched_label="guard:jit_learn",
-    preferred_skills=("jit-learn",),
     score_boost=38,
     why=(
         "Matched guard/trigger metadata; immediate-learning requests need a confirmed learning target and a "
         "source-gated, application-first brief instead of generic research or review."
     ),
-    activation_status="active",
 )
 ROUTING_GUARD_RULES = (
     RISKY_REFACTOR_GUARD,
@@ -7621,10 +7301,10 @@ _CADENCE_TIME_WORDS = frozenset(
 
 def has_cadence(normalized_query: str, query_tokens: set[str]) -> bool:
     """A frequency word that schedules: daily/weekly alone, or every/each directly before a time."""
-    words = set(normalized_query.replace(",", " ").split()) | set(query_tokens)
+    sequence = normalized_query.replace(",", " ").split()
+    words = set(sequence).union(query_tokens)
     if {"daily", "weekly", "monthly", "hourly", "nightly", "매일", "매주", "매월", "아침마다"} & words:
         return True
-    sequence = normalized_query.replace(",", " ").split()
     for index, word in enumerate(sequence[:-1]):
         if word in {"every", "each"}:
             following = sequence[index + 1]
@@ -7792,9 +7472,7 @@ def _direct_coding_task_guard_applies(
             "만들어",
         ),
     )
-    if not action:
-        return False
-    if _workspace_file_operator_guard_applies(normalized_query, query_tokens):
+    if not action or _workspace_file_operator_guard_applies(normalized_query, query_tokens):
         return False
 
     # The object must be code-shaped. Everyday nouns that also name a
@@ -9299,6 +8977,16 @@ def _hermes_setup_guide_requested(normalized_query: str) -> bool:
     return any(terms == routing_terms(request) for request in _HERMES_SETUP_GUIDE_WHOLE_REQUESTS)
 
 
+_CANDIDATE_OWNERSHIP_PHRASES = tuple(
+    f"{owner} {objective}"
+    for owner in ("my", "his", "her", "their")
+    for objective in (
+        "job search", "own job search", "next role", "next job", "resume", "cv",
+        "application", "cover letter", "job applications", "job interview", "own next role",
+    )
+) + ("for myself",)
+
+
 def employer_hiring_intent(normalized_query: str, query_tokens: set[str]) -> bool:
     """Separate an organization's recruiting objective from a candidate's role.
 
@@ -9306,13 +8994,6 @@ def employer_hiring_intent(normalized_query: str, query_tokens: set[str]) -> boo
     do not establish an actor. Occupations and employer targets alone are not a
     veto; personal career objectives retain their normal routing evidence.
     """
-    candidate_objectives = ("job search", "own job search", "next role", "next job", "resume", "cv",
-                            "application", "cover letter", "job applications", "job interview", "own next role")
-    candidate_owns_work = contains_boundary_phrase(normalized_query, tuple(
-        f"{owner} {objective}"
-        for owner in ("my", "his", "her", "their")
-        for objective in candidate_objectives
-    ) + ("for myself",))
     # Role nouns are actor evidence only beside an organizational objective;
     # neither an article nor a first-person pronoun establishes that boundary.
     employer_actor = bool({"employer", "company", "client", "recruiter", "hiring"} & query_tokens) or contains_boundary_phrase(
@@ -9338,7 +9019,11 @@ def employer_hiring_intent(normalized_query: str, query_tokens: set[str]) -> boo
         r"(?:recruit|hire|source|screen)\b",
         normalized_query,
     ))
-    sourcing_objective = search_sourcing or contains_boundary_phrase(normalized_query, (
+    if search_sourcing:
+        return True
+    if not (hiring_actor or employer_actor):
+        return False
+    sourcing_objective = contains_boundary_phrase(normalized_query, (
         "find candidates", "source candidates", "screen candidates", "recruit candidates", "hire candidates",
     ))
     hiring_objective = sourcing_objective or contains_boundary_phrase(normalized_query, (
@@ -9346,9 +9031,9 @@ def employer_hiring_intent(normalized_query: str, query_tokens: set[str]) -> boo
     ))
     # A possessive can refer to the organization's campaign too; it is not
     # candidate ownership when the requested outcome is sourcing people.
-    if candidate_owns_work and not sourcing_objective:
+    if not sourcing_objective and contains_boundary_phrase(normalized_query, _CANDIDATE_OWNERSHIP_PHRASES):
         return False
-    return search_sourcing or hiring_actor or (employer_actor and hiring_objective)
+    return hiring_actor or (employer_actor and hiring_objective)
 
 
 def _web_research_guard_applies(normalized_query: str, query_tokens: set[str]) -> bool:
@@ -9727,104 +9412,17 @@ def _github_event_ops_guard_applies(normalized_query: str, query_tokens: set[str
         return False
     if _contains_phrase(normalized_query, _GITHUB_EVENT_OPS_PHRASES):
         return True
-    github_context = _contains_phrase(normalized_query, ("github", "깃허브"))
-    ci_event = bool({"ci", "build", "job"} & query_tokens) or _contains_phrase(
-        normalized_query,
-        (
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failed ci",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "latest push",
-        ),
-    )
+    ci_event = bool({"ci", "build", "job"} & query_tokens) or _contains_phrase(normalized_query, _CI_EVENT_PHRASES)
     issue_or_pr = bool(_GITHUB_EVENT_OPS_TOKENS & query_tokens) or _contains_phrase(
         normalized_query,
         ("issue", "pull request", "pr", "이슈"),
     )
-    event_or_pr_prep = _contains_phrase(
-        normalized_query,
-        (
-            "opened",
-            "pr opened",
-            "pr 열렸",
-            "pr 열리",
-            "failed ci",
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "reviewer left comments",
-            "pr comments",
-            "latest push",
-            "label",
-            "labeling",
-            "review",
-            "to pr",
-            "into a pr",
-            "pr 만들",
-            "pr로",
-            "pr 준비",
-            "열렸",
-            "열리",
-            "들어온",
-            "들어오면",
-            "라벨",
-            "라벨링",
-        ),
+    if not (issue_or_pr or ci_event) or not _contains_phrase(normalized_query, _GITHUB_EVENT_OR_PR_PREP):
+        return False
+    # Preparation wording such as "review" needs GitHub, CI or an event cue.
+    return ci_event or _contains_phrase(normalized_query, ("github", "깃허브")) or _contains_phrase(
+        normalized_query, _GITHUB_EVENT_CONTEXT,
     )
-    event_context = _contains_phrase(
-        normalized_query,
-        (
-            "opened",
-            "pr opened",
-            "pr 열렸",
-            "pr 열리",
-            "failed ci",
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "label",
-            "labeling",
-            "latest push",
-            "열렸",
-            "열리",
-            "들어온",
-            "들어오면",
-            "라벨",
-            "라벨링",
-        ),
-    )
-    return (issue_or_pr or ci_event) and event_or_pr_prep and (github_context or event_context or ci_event)
 
 
 # A request to check or confirm something, not to change or produce it.
@@ -9923,7 +9521,9 @@ def _memory_new_guard_applies(normalized_query: str) -> bool:
 # are "under context/" dispatched memory-sync on that path segment alone. A path
 # here ends in a slash or a file with an extension, so "memory/context" and
 # "and/or" stay words.
-_PATH_LIKE_RE = re.compile(r"(?<![\w/])(?:[~.]?/)?(?:[\w.-]+/)+(?:[\w-]+\.\w+)?(?![\w/])")
+# What turns out to be no path is taken whole (group 1) and kept: tried again from each dot or hyphen in it,
+# thousands of them took seconds.
+_PATH_LIKE_RE = re.compile(r"(?<![\w/])(?:(?:[~.]?/)?(?:[\w.-]+/)+(?:[\w-]+\.\w+)?(?![\w/])|((?:[\w.-]+/)*[\w.-]+))")
 _SYSTEM_MEMORY_WORDS = frozenset(
     {"usage", "leak", "leaks", "leaking", "heap", "ram", "oom", "rss", "allocation", "allocations", "gc", "footprint"}
 )
@@ -9945,7 +9545,7 @@ def _memory_curation_guard_applies(normalized_query: str, query_tokens: set[str]
     context = bool(_MEMORY_CURATION_CONTEXT_TOKENS & query_tokens)
     hermes_context = _contains_phrase(normalized_query, ("hermes", "헤르메스"))
     omh_context = _contains_phrase(normalized_query, ("omh", "oh-my-hermes", "oh my hermes"))
-    memory_context = bool(_MEMORY_STORE_TOKENS & routing_tokens(_PATH_LIKE_RE.sub(" ", normalized_query)))
+    memory_context = bool(_MEMORY_STORE_TOKENS & routing_tokens(_PATH_LIKE_RE.sub(lambda m: m[1] or " ", normalized_query)))
     if _scheduled_ops_blueprint_guard_applies(normalized_query, query_tokens) and not (
         hermes_context or omh_context or memory_context
     ):
@@ -10483,19 +10083,36 @@ def _executor_runtime_readiness_guard_applies(normalized_query: str, query_token
         ),
     ):
         return True
-    runtime_intent = bool(_EXECUTOR_RUNTIME_READINESS_TOKENS & query_tokens) or _contains_phrase(
-        normalized_query,
-        ("runtime", "executor", "handoff", "런타임", "실행", "위임", "넘길", "넘길지"),
-    )
     named_executor = _contains_phrase(
         normalized_query,
         ("codex", "claude code", "coding agent", "omx", RUNTIME_SHORT_NAME, "omc", "코덱스", "클로드"),
     )
-    selection = _contains_phrase(
+    if not named_executor:
+        return False
+    # The readiness list above already covers the Codex and Korean session actions.
+    # The shorter Claude forms still need an executor name somewhere in the request.
+    if _contains_phrase(
+        normalized_query,
+        (
+            "open in claude",
+            "open this in claude",
+            "attach claude session",
+            "attach existing claude",
+            "resume claude session",
+            "continue in claude",
+        ),
+    ):
+        return True
+    runtime_intent = bool(_EXECUTOR_RUNTIME_READINESS_TOKENS & query_tokens) or _contains_phrase(
+        normalized_query,
+        ("runtime", "executor", "handoff", "런타임", "실행", "위임", "넘길", "넘길지"),
+    )
+    if not runtime_intent:
+        return False
+    return _contains_phrase(
         normalized_query,
         ("which", "choose", "compare", "vs", "중 어떤", "어떤", "골라", "선택", "정해", "할까", "넘길지"),
-    )
-    run_capability = _contains_phrase(
+    ) or _contains_phrase(
         normalized_query,
         (
             "can this task run",
@@ -10506,52 +10123,6 @@ def _executor_runtime_readiness_guard_applies(normalized_query: str, query_token
             "run with claude",
         ),
     )
-    session_action = _contains_phrase(
-        normalized_query,
-        (
-            "open in codex",
-            "open this in codex",
-            "open in claude",
-            "open this in claude",
-            "attach codex session",
-            "attach existing codex session",
-            "attach claude session",
-            "attach existing claude",
-            "resume codex session",
-            "resume claude session",
-            "continue in codex",
-            "continue in claude",
-            "codex로 열어",
-            "코덱스로 열어",
-            "codex로 이 작업 시작",
-            "코덱스로 이 작업 시작",
-            "codex로 작업 시작",
-            "코덱스로 작업 시작",
-            "claude code로 이거 열",
-            "claude code로 이거 열어서",
-            "클로드 코드로 이거 열",
-            "클로드 코드로 이거 열어서",
-            "claude code로 이 작업 시작",
-            "클로드 코드로 이 작업 시작",
-            "claude code로 열어",
-            "클로드 코드로 열어",
-            "codex 세션 붙",
-            "코덱스 세션 붙",
-            "codex 세션 연결",
-            "코덱스 세션 연결",
-            "codex 작업 세션 열어",
-            "코덱스 작업 세션 열어",
-            "claude code 작업 세션 열어",
-            "클로드 코드 작업 세션 열어",
-            "claude code로 이어서",
-            "클로드 코드로 이어서",
-            "codex로 이어서",
-            "코덱스로 이어서",
-        ),
-    )
-    if named_executor and session_action:
-        return True
-    return runtime_intent and named_executor and (selection or run_capability)
 
 
 def _prompt_import_readiness_context_applies(normalized_query: str, query_tokens: set[str]) -> bool:
@@ -11426,9 +10997,7 @@ def app_work_intake_guard_applies(normalized_query: str) -> bool:
             or any(_app_work_words_said(words, phrase) for phrase in _APP_WORK_OPEN_PR_PHRASES)
             or _contains_phrase(normalized_query, _APP_WORK_PR_VERBS_KO)
         )
-        if _app_work_pr_named(words) and pr_verb:
-            return True
-        if read and _APP_WORK_BUILD_VERBS & terms:
+        if (_app_work_pr_named(words) and pr_verb) or (read and _APP_WORK_BUILD_VERBS & terms):
             return True
     mail = bool(_APP_WORK_MAIL_NOUNS & terms) or _contains_phrase(normalized_query, _APP_WORK_MAIL_NOUNS_KO)
     if mail and (

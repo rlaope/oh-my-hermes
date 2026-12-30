@@ -4,7 +4,9 @@
 // limited) and auto-switch is on, the next signed-in account with room becomes the one new sessions use, with one
 // quiet line in the bot chat; when none has room, that is said once per episode instead. Codex switches at most once
 // every CODEX_SWITCH_EVERY_S, also across a reload. Running sessions are never touched.
-import { useEffect, useSyncExternalStore } from "react";
+import { saveLocalJson } from "../../lib/localPrefs";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 import type { AccountCli, AccountGroup } from "../../lib/protocol";
 import { getStore, notifyEnabled, useStore } from "../../state/store";
 import { showNote } from "../../lib/notify";
@@ -58,8 +60,6 @@ let next: Promise<void> | null = null;
 let nextReadsOnly = false;
 /** The read that runs has switched an account by itself. */
 let moved = false;
-/** The `accounts.update` events still to come from the auto-switch's own switches. */
-let echoes = 0;
 let logins: Promise<void> | null = null;
 let loginsNext: Promise<void> | null = null;
 
@@ -220,22 +220,16 @@ async function autoSwitch(groups: AccountGroup[]): Promise<void> {
       continue;
     }
     const text = switchNote(g, move.from, move.to, now, move.soonest, move.at);
-    echoes++;
     try {
-      await getStore().actions.setActiveAccount(g.cli, g.accounts[move.to].id);
+      await getStore().actions.setActiveAccount(g.cli, g.accounts[move.to].id, true);
     } catch {
-      echoes--;
-      continue;
+      continue; // refused: another page switched just now, and its event has this one read
     }
     moved = true;
     setLastSwitch(g.cli, now);
     tell(g.cli, text);
   }
-  try {
-    localStorage.setItem(ROOM_KEY, JSON.stringify(episodes));
-  } catch {
-    /* no storage */
-  }
+  saveLocalJson(ROOM_KEY, episodes);
 }
 
 /** The auto-switch's one quiet line in the bot chat, and the toast on Settings › Accounts. */
@@ -291,21 +285,7 @@ export const accountStatuses = (): Snap["status"] => snap.status;
 export const accountGroups = (): AccountGroup[] | null => snap.groups;
 
 export function useAccounts(): Snap {
-  return useSyncExternalStore(
-    (f) => {
-      fns.add(f);
-      return () => fns.delete(f);
-    },
-    () => snap,
-    () => snap,
-  );
-}
-
-/** The bridge says the accounts changed. What the auto-switch itself changed is read, and switches nothing more. */
-export function accountsChanged(): Promise<void> {
-  const own = echoes > 0;
-  if (own) echoes--;
-  return reloadAccounts(own);
+  return useListenerSnapshot(fns, () => snap);
 }
 
 /** Mounted once in the sidebar: keeps the copy fresh and runs the auto-switch. Renders nothing. */
@@ -313,11 +293,10 @@ export function AccountsWatcher() {
   const conn = useStore().conn;
   useEffect(() => {
     if (conn !== "open") return;
-    echoes = 0; // an event the last link lost does not come any more
     void reloadAccounts();
     const h = setInterval(() => void reloadAccounts(), REFRESH_MS);
     const off = getStore().actions.onBridgeEvent((ev) => {
-      if (ev.event === "accounts.update") void accountsChanged();
+      if (ev.event === "accounts.update") void reloadAccounts(ev.auto === true); // an auto-switch, here or in another page: only read
     });
     return () => {
       clearInterval(h);

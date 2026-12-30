@@ -18,7 +18,7 @@ import unittest
 
 from _tui_lines import lines_text
 from test_tui_gateway_contract import recorded_rows
-from test_tui_modes import SID, answer, drawn, make_app, notices, type_text
+from test_tui_modes import SID, answer, drawn, make_app, timed_app, notices, type_text
 from test_tui_panels import hud_payload
 from omh.tui import app as app_module
 from omh.tui import gateway_contract as contract
@@ -338,8 +338,7 @@ class ModelCommandTests(unittest.TestCase):
 
     def test_a_queued_guarded_model_holds_the_prompt_behind_it_until_its_confirm_is_settled(self) -> None:
         # #2726 review: the confirm opened after config.set was answered, so the prompt went on the old model.
-        now = [100.0]
-        app, client = make_app(busy=True, clock=lambda: now[0])
+        app, client, now = timed_app(busy=True)
         # A /model the queue runs (one queued before this change, or held by a stop): the prompt behind it waits for
         # its switch. Typed during a turn, /model runs at once instead (`slash.model_runs_during_turn`).
         app.queued.append(app_module.QueuedLine("/model claude-opus-5-5",
@@ -708,6 +707,16 @@ class ModelSwitchFeedbackTests(unittest.TestCase):
 
     SWITCHING = app_module.MODEL_SWITCHING_LINE.format(model="gpt-5.4")
 
+    def test_model_refusal_shows_the_gateway_cause_without_guessing_no_provider(self) -> None:
+        app, client = make_app()
+        original = app.model
+        send(app, "/model gpt-6.3-astra")
+        detail = "Codex provider quota exhausted (429); retry after 60s. Credentials are still valid."
+        answer(app, client, error={"code": 4001, "message": "model_resolution_failed",
+                                   "data": {"reason": "model_resolution_failed", "detail": detail}})
+        self.assertEqual(command_parts(app), [[detail]])
+        self.assertEqual(app.model, original)
+
     def test_a_pending_row_stands_under_the_echo_until_the_answer_takes_its_place(self) -> None:
         app, client = make_app()
         send(app, "/model gpt-5.4")
@@ -724,8 +733,7 @@ class ModelSwitchFeedbackTests(unittest.TestCase):
         (parts,) = command_parts(app)
         self.assertNotIn(self.SWITCHING, parts)
         self.assertEqual(len(parts), 1)
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         send(app, "/model gpt-5.4")
         now[0] += 3600
         app._expire_calls()

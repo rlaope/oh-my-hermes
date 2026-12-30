@@ -23,9 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import build_parser
 from omh.install.installer import RECONCILE_CONTEXT_COST_NOTE, _context_cost_warning
@@ -783,6 +781,15 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         # one-shot cap wording; pin its intact schema, not just its size, so
         # removing an existing safeguard cannot finance parked growth.
         schema = per_turn_context.registered_tool_schemas()["omh_dag"]
+        # Pairing adds only control. The existing check and waived fields
+        # keep their own disclosure budget below.
+        schema = copy.deepcopy(schema)
+        size = len(json.dumps(schema, sort_keys=True, ensure_ascii=False))
+        fields = schema["parameters"]["properties"]["criteria"]["items"]["properties"]
+        self.assertEqual(fields.pop("control"), {
+            "type": "string", "description": "Pair check via omh_gather_evidence.behavior.",
+        })
+        self.assertEqual(size - len(json.dumps(schema, sort_keys=True, ensure_ascii=False)), 94)
         legacy = copy.deepcopy(schema)
         # The export `owner` was an approved enum; its pattern form is funded by its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
         # entry (+3), so the approved schema compared below keeps the enum and the change is counted separately.
@@ -906,6 +913,16 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             target["description"] = target["description"].replace("write_scope, role)", "write_scope)", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
+        # Criterion checks have their own +284 budget. Pin the original criteria and every earlier cap unchanged.
+        def without_criterion_checks(target: dict) -> int:
+            before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+            fields = target["parameters"]["properties"]["criteria"]["items"]["properties"]
+            for key in ("check", "waived"):
+                field = fields.pop(key)
+                self.assertEqual(set(field), {"type", "description"})
+                self.assertEqual(field["type"], "string")
+            return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+
         # The goal `criteria` parameter (+226, then +95 and +8 for its description; its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
         # entries) is stripped before all three, with the description clause, and `goal` reads "goal criteria" again.
         def without_criteria(target: dict) -> int:
@@ -1016,6 +1033,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_carry_forward(legacy), 188)
         self.assertEqual(without_review_focus(legacy), 130)
         self.assertEqual(without_escalation(legacy), 224)
+        self.assertEqual(without_criterion_checks(legacy), 284)
         self.assertEqual(without_criteria(legacy), 226 + 95 + 8)
         self.assertEqual(without_identity(legacy), 122)
         self.assertEqual(without_read_only(legacy), 45)
@@ -1048,6 +1066,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_carry_forward(live), 188)
         self.assertEqual(without_review_focus(live), 130)
         self.assertEqual(without_escalation(live), 224)
+        self.assertEqual(without_criterion_checks(live), 284)
         self.assertEqual(without_criteria(live), 226 + 95 + 8)
         self.assertEqual(without_identity(live), 122)
         self.assertEqual(without_read_only(live), 45)
@@ -1061,7 +1080,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218 + 116,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218 + 116 + 284 + 94,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.
@@ -1115,8 +1134,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_plan_acceptance_scenario_measures_the_follow_on_line(self) -> None:
         from omh.plugin_bundle.omh import plan_follow_on
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_line = per_turn_context.pre_llm_call_context_scenario_chars()["plan_acceptance"]
         with mock.patch.object(llm_hooks, "acceptance_line", lambda *args: ""):
             without_line = per_turn_context.pre_llm_call_context_scenario_chars()["plan_acceptance"]
@@ -1124,8 +1141,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_defect_fix_scenario_measures_the_method_block(self) -> None:
         from omh.plugin_bundle.omh.defect_fix_method import METHOD_BLOCK
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_block = per_turn_context.pre_llm_call_context_scenario_chars()
         with mock.patch.object(llm_hooks, "asks_to_fix_code", lambda _message: False):
             without_block = per_turn_context.pre_llm_call_context_scenario_chars()
@@ -1139,8 +1154,6 @@ class PreLlmCallScenarioTests(unittest.TestCase):
 
     def test_the_console_scenarios_measure_the_console_choices_lines(self) -> None:
         from omh.plugin_bundle.omh import console_choices
-        from omh.plugin_bundle.omh.hooks import llm_hooks
-
         with_line = per_turn_context.pre_llm_call_context_scenario_chars()
         with mock.patch.object(llm_hooks, "console_choices_line", lambda *args, **kwargs: ""):
             without_line = per_turn_context.pre_llm_call_context_scenario_chars()

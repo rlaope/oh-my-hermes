@@ -9,9 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import local_runtime, runtime_paths  # noqa: E402
 
@@ -43,8 +42,7 @@ class LocalRuntimeEfficiencyTests(unittest.TestCase):
             warm = local_runtime.read_local_runtime_posture(self.home)
             scan.assert_not_called()
         self.assertEqual(warm, cold)
-        self.assertEqual(warm["model"], "private-model")
-        self.assertEqual(warm["context_length"], 8192)
+        assert_fields(self, warm, model="private-model", context_length=8192)
         self.assertTrue(warm["active"])
         self.assertIsNot(warm["reasons"], cold["reasons"])
         for digests, span in local_runtime._SCALAR_SPANS.items():
@@ -76,9 +74,7 @@ class LocalRuntimeEfficiencyTests(unittest.TestCase):
         self.assertTrue(local_runtime.is_local_profile_active(self.home))
         hosted = local_runtime.read_local_runtime_posture(self.home, provider="hosted", model="other")
         self.assertFalse(hosted["active"])
-        self.assertEqual(hosted["model"], "other")
-        self.assertEqual(hosted["base_url"], "https://cloud.example.com")
-        self.assertEqual(hosted["context_length"], 12800)
+        assert_fields(self, hosted, model="other", base_url="https://cloud.example.com", context_length=12800)
         self.assertTrue(local_runtime.is_local_profile_active(self.home, provider="hosted", base_url="localhost:1234"))
         os.environ.update({
             local_runtime.LOCAL_PROFILE_ENV: "off",
@@ -89,10 +85,9 @@ class LocalRuntimeEfficiencyTests(unittest.TestCase):
         })
         overridden = local_runtime.read_local_runtime_posture(self.home)
         self.assertFalse(overridden["active"])
-        self.assertEqual(overridden["toolset_mode"], "lean")
-        self.assertEqual(overridden["local_middleware_mode"], "off")
-        self.assertEqual(overridden["local_context_engine_mode"], "on")
-        self.assertEqual(overridden["concurrent_slots"], 7)
+        assert_fields(self, overridden,
+            toolset_mode="lean", local_middleware_mode="off", local_context_engine_mode="on", concurrent_slots=7,
+        )
 
     def test_duplicate_null_malformed_and_legacy_parser_semantics(self) -> None:
         self.config.write_text(
@@ -106,9 +101,7 @@ class LocalRuntimeEfficiencyTests(unittest.TestCase):
             posture = local_runtime.read_local_runtime_posture(self.home)
             self.assertEqual(posture["mode"], "auto")
             self.assertTrue(posture["active"])
-            self.assertEqual(posture["model"], "local-model")
-            self.assertEqual(posture["context_length"], 4096)
-            self.assertEqual(posture["local_middleware_mode"], "off")
+            assert_fields(self, posture, model="local-model", context_length=4096, local_middleware_mode="off")
         for malformed in ("model:\n\tprovider: ollama", "model: { provider: ollama }", "model: *alias"):
             with self.subTest(malformed=malformed):
                 self.config.write_text(malformed, encoding="utf-8")

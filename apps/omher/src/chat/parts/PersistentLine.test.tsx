@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import type { Chat } from "../../state/store";
 import { parseCommands, workflowMenu } from "./commands";
@@ -61,5 +61,17 @@ describe("foreground Persistent Mode", () => {
     expect(render("paused")).toContain(t("auto.resume"));
     expect(render("done")).not.toContain(t("auto.resume"));
     expect(render("done")).toContain(t("page.close"));
+  });
+
+  it("offers no Resume on a phone, only Stop", () => {
+    const paused = () => renderToStaticMarkup(<PersistentLine view={{ handled: true, state: "paused", line: "Paused" }} control={() => {}} dismiss={() => {}} />);
+    expect(paused()).toContain(t("auto.resume"));
+    vi.stubGlobal("window", { __OMHER_RELAY__: "test" });
+    try {
+      expect(paused()).not.toContain(t("auto.resume"));
+      expect(paused()).toContain(t("cmp.stop"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

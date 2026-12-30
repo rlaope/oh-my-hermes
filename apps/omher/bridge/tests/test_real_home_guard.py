@@ -272,6 +272,25 @@ class LaunchFlags(unittest.TestCase):
         self.assertEqual(seen["token"], "secret-from-env")
         self.assertIsNone(seen["env"])
 
+    def test_the_token_on_stdin_is_one_line_and_leaves_the_rest(self) -> None:
+        import os
+        saved = os.dup(0)
+        try:
+            for sent, token, rest in ((b"made-up-token\nrest", "made-up-token", b"rest"),
+                                      (b"made-up-token\r\n", "made-up-token", b""),
+                                      (b"half-a-tok", "", b""), (b"", "", b""), (b"x" * 300 + b"\n", "", b"x" * 44 + b"\n")):
+                with self.subTest(sent=sent[:20]):
+                    read, write = os.pipe()
+                    os.write(write, sent)
+                    os.close(write)
+                    os.dup2(read, 0)
+                    os.close(read)
+                    self.assertEqual(ob._token_from_stdin(), token)
+                    self.assertEqual(os.read(0, 4096), rest)
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+
     def test_amain_applies_the_same_rule(self) -> None:
         main = Path(ob.__file__).read_text(encoding="utf-8").split("async def amain(args) -> int:", 1)[1]
         self.assertIn("read_only = not (args.app or args.allow_real_home) and is_real_hermes_home(home)", main)

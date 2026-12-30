@@ -100,6 +100,24 @@ class SiteModelChainTests(unittest.TestCase):
                         expected = f' <code class="model-chain-effort">{effort}</code>' if effort else ""
                         self.assertEqual(visible_effort, expected)
 
+    def test_home_cards_preview_first_three_shipped_models_with_matching_logos(self) -> None:
+        logos = {
+            "claude": "claude-color.svg", "gpt": "openai.svg", "gemini": "gemini-color.svg",
+            "kimi": "moonshot.svg", "deepseek": "deepseek-color.svg",
+        }
+        for locale in ("", "ja", "ko", "zh"):
+            page = (ROOT / "site" / locale / "index.html").read_text(encoding="utf-8")
+            for category in ("ultrabrain", "visual-engineering", "writing", "quick"):
+                with self.subTest(locale=locale or "en", category=category):
+                    card = page.split(f'<p data-i18n="chain.{category}">', 1)[1].split("</ol>", 1)[0]
+                    shown = re.findall(r'<img src="/?assets/models/([^"]+)"[^>]*>([^<]+)</li>', card)
+                    chain = SHIPPED_MODEL_RECOMMENDATIONS["categories"][category]
+                    expected = [
+                        (logos[entry["model_family"]], MODEL_DISPLAY_LABELS[entry["model_alias"]])
+                        for entry in chain[:3]
+                    ]
+                    self.assertEqual(shown, expected)
+
     def test_changed_catalog_is_reflected_without_updating_the_committed_page(self) -> None:
         catalog = deepcopy(SHIPPED_MODEL_RECOMMENDATIONS)
         catalog["categories"]["quick"] = list(reversed(catalog["categories"]["quick"]))

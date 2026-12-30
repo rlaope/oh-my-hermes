@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .. import delegated_fast
 from .. import runtime_paths
 
 import json
@@ -34,13 +35,16 @@ from .. import delegation_fallback_chain as _fallback_chain
 from ..hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MIXTURE_CATEGORY_ALIASES,
+    MULTI_VENDOR_PROVIDER_KINDS,
     PROVIDER_ENTITLEMENT_SOURCE_RECORDED,
+    PROVIDER_KIND_UNKNOWN,
     append_delegation_route_provenance,
     chain_alias_for,
     load_mixture_chain_overrides,
     load_model_provider_routes,
     load_provider_entitlements,
     effective_provider_entitlements,
+    provider_family_for,
     provider_serves_alias,
     settle_gemini_route,
     provider_block_name,
@@ -78,6 +82,7 @@ from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, ho
 from ..kanban_board_reader import conversation_session_ids
 from .. import omh_identities as _omh_identities
 from ..orchestration_say import route_say, with_say
+from . import _parameter, _string_choice
 
 _EVIDENCE_BOUNDARY = (
     "Prepared route only: the delegation.* keys apply to the NEXT delegate_task "
@@ -458,9 +463,7 @@ def _provider_conflict(
     # across providers. An explicit provider is not in conflict when at least
     # one recorded route assigns that wire id to it; only reject providers the
     # route document does not list at all.
-    if wanted_provider in serving_providers:
-        return None
-    if not conflicts:
+    if wanted_provider in serving_providers or not conflicts:
         return None
     route_alias, route_provider = conflicts[0]
     return route_alias, route_provider, tuple(serving_providers.values())
@@ -593,6 +596,7 @@ def reachable_positions(
     configured = _configured_providers(hermes_home, omh_home)
     session = read_session_provider(hermes_home)
     entitlements, _status, rows = effective_provider_entitlements(omh_home, hermes_home)
+    session_relay = provider_family_for(session, entitlements) in (MULTI_VENDOR_PROVIDER_KINDS - {PROVIDER_KIND_UNKNOWN})
     found = []
     for alias, effort in chain:
         wire_model, provider = resolve_provider_model(alias, routes=routes)
@@ -601,7 +605,11 @@ def reachable_positions(
                 hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
                 entitlements=entitlements, provider_rows=rows,
             )
-            provider = session if serves else pinnable[0] if len(pinnable) == 1 else ""
+            provider = (
+                session if session and (serves or (serves is None and session_relay))
+                else pinnable[0] if len(pinnable) == 1
+                else ""
+            )
         if provider.casefold() in configured and wire_model not in {item[3] for item in found} and not (
                 _always_thinking_claude(alias) and effort.casefold() in _NO_THINKING_EFFORTS):
             found.append((alias, effort, provider, wire_model))
@@ -860,76 +868,53 @@ OMH_DELEGATE_ROUTE_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["set", "clear", "status", "fallback"],
-                "description": (
-                    "set writes a route for the current turn; clear restores the keys to "
-                    "what they held before OMH first wrote them, which is parent inheritance "
-                    "unless the user had pinned their own; status reads the current route; fallback "
-                    "advances the current route to the next candidate in its category "
-                    "chain (restoring that baseline once the chain is exhausted). "
-                    "Without a category passed or recorded, a model in several chains fails closed."
-                ),
-            },
-            "category": {
-                "type": "string",
-                "enum": sorted(HERMES_MIXTURE_CATEGORY_CHAINS),
-                "description": (
-                    "Mixture category to route to; resolves to the chain head "
-                    "(e.g. ultrabrain -> claude-fable-5-2 xhigh). Required for set unless "
-                    "an explicit model is given."
-                ),
-            },
-            "model": {
-                "type": "string",
-                "description": (
-                    "Explicit model id override; wins over the category's chain head. "
-                    "Use for a fallback candidate when the head is unavailable, or to pin "
-                    "a model the user named for the run (e.g. 'use fable'): keep the "
-                    "fitting category for the lane label and pass the user's model (plus "
-                    "reasoning_effort) here on every lane of that run."
-                ),
-            },
-            "reasoning_effort": {
-                "type": "string",
-                "description": (
-                    "Explicit reasoning effort override (e.g. low, medium, high, xhigh). "
-                    "Defaults to the chain entry's declared effort; omitted keys inherit "
-                    "the parent session's level."
-                ),
-            },
-            "provider": {
-                "type": "string",
-                "description": (
-                    "Hermes provider override. Supply it together with model so the "
-                    "provider/wire identity remains atomic."
-                ),
-            },
-            "option": {
-                "type": "string",
-                "description": "fallback under model_map: the failed child's route.label.",
-            },
-            "identity": {
-                "type": "string",
-                "description": (
-                    "Identity reference from omh_role: builtin:name or custom:name. Legacy unambiguous names work. "
-                    "A configured chain wins over category; without one category supplies the route."
-                ),
-            },
+            "action": _string_choice(
+                ["set", "clear", "status", "fallback"],
+                "set writes a route for the current turn; clear restores the keys to "
+                "what they held before OMH first wrote them, which is parent inheritance "
+                "unless the user had pinned their own; status reads the current route; fallback "
+                "advances the current route to the next candidate in its category "
+                "chain (restoring that baseline once the chain is exhausted). "
+                "Without a category passed or recorded, a model in several chains fails closed."
+            ),
+            "category": _string_choice(
+                sorted(HERMES_MIXTURE_CATEGORY_CHAINS),
+                "Mixture category to route to; resolves to the chain head "
+                "(e.g. ultrabrain -> gpt-6.3-astra xhigh). Required for set unless "
+                "an explicit model is given."
+            ),
+            "model": _parameter(
+                "string",
+                "Explicit model id override; wins over the category's chain head. "
+                "Use for a fallback candidate when the head is unavailable, or to pin "
+                "a model the user named for the run (e.g. 'use fable'): keep the "
+                "fitting category for the lane label and pass the user's model (plus "
+                "reasoning_effort) here on every lane of that run."
+            ),
+            "reasoning_effort": _parameter(
+                "string",
+                "Explicit reasoning effort override (e.g. low, medium, high, xhigh). "
+                "Defaults to the chain entry's declared effort; omitted keys inherit "
+                "the parent session's level."
+            ),
+            "provider": _parameter(
+                "string",
+                "Hermes provider override. Supply it together with model so the "
+                "provider/wire identity remains atomic."
+            ),
+            "option": _parameter("string", "fallback under model_map: the failed child's route.label."),
+            "identity": _parameter(
+                "string",
+                "Identity reference from omh_role: builtin:name or custom:name. Legacy unambiguous names work. "
+                "A configured chain wins over category; without one category supplies the route."
+            ),
             "attempt": {
                 "type": "integer", "minimum": 0,
                 "description": "action=set only: zero-based position in this node's chain (model_map option chain). "
                                "DAG calls supply their own provider-error retry count; omit for the head.",
             },
-            "hermes_home": {
-                "type": "string",
-                "description": "Standalone operator use only. Native Hermes calls reject it; omit.",
-            },
-            "omh_home": {
-                "type": "string",
-                "description": "Standalone operator use only. Native Hermes calls reject it; omit.",
-            },
+            "hermes_home": _parameter("string", "Standalone operator use only. Native Hermes calls reject it; omit."),
+            "omh_home": _parameter("string", "Standalone operator use only. Native Hermes calls reject it; omit."),
             "observation": OBSERVATION_SCHEMA,
         },
     },
@@ -957,14 +942,15 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     action = str(args.get("action", "") or "set").strip().lower()
     hermes_home = runtime_paths.plugin_home(args.get("hermes_home"), hermes=True)
     omh_home = runtime_paths.plugin_home(args.get("omh_home"))
+    if action != "status":
+        delegated_fast.arm(hermes_home, session_id, False)
     # Every chain read below honors the user's routing/model-chains.json
     # overrides and the provider reorder (routing/providers.json plus the
     # providers Hermes is linked to); the category vocabulary itself stays
-    # the shipped closed set. One function owns that composition so
-    # `omh model-chains show`, the HUD label projection, and this dispatch
-    # path never disagree on a head.
+    # the shipped closed set. A profile-owned preset can further refine
+    # this project's chain before provider entitlement shaping.
     _overrides, override_status = load_mixture_chain_overrides(omh_home)
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     # Chains name models the way a person says them. A host that reaches
     # models through a provider needs a provider id and that provider's own
     # (often namespaced) model string; routing/model-providers.json supplies
@@ -1437,6 +1423,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         )
         chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
         if result.get("status") == "routed":
+            delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=next_provider)
             result["status"] = "fell_back"
             result["applied"]["alias"] = next_model
             if fallback_pinned is not None:
@@ -1665,6 +1652,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     )
     chain_fields = _chain_outcome(result, in_child_report) if result.get("status") == "routed" else {}
     if result.get("status") == "routed":
+        delegated_fast.arm(hermes_home, session_id, True, model=wire_model, provider=provider)
         result["applied"]["alias"] = alias
         result["category"] = category
         if identity_routed:

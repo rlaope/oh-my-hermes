@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+import _load_local_omh  # noqa: F401
 
 from omh.coding.maestro import ExternalHandoffRequest, HermesNativeSelectionError, build_external_handoff  # noqa: E402
 from omh.coding.model_discovery import discover_local_models  # noqa: E402
@@ -21,18 +19,13 @@ class ModelRoutingJourneyTests(unittest.TestCase):
             home = Path(temp_dir)
             models = home / RUNTIME_HOME / "models.json"
             models.parent.mkdir(parents=True)
-            models.write_text(
-                json.dumps(
-                    {
-                        "models": [
-                            {"provider": "xai", "model_id": "grok-build-0.1"},
-                            {"provider": "apitopia", "model_id": "kimi-k3.1-pro"},
-                            {"provider": "google", "model_id": "gemini-4-argon"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(models, {
+                "models": [
+                    {"provider": "xai", "model_id": "grok-build-0.1"},
+                    {"provider": "apitopia", "model_id": "kimi-k3.1-pro"},
+                    {"provider": "google", "model_id": "gemini-4-argon"},
+                ]
+            })
 
             discovery = discover_local_models(home=home)
             active = [
@@ -82,13 +75,10 @@ class ModelRoutingJourneyTests(unittest.TestCase):
 
         self.assertEqual(missing["status"], "owner_default")
         self.assertTrue(missing["setup_can_continue"])
-        # ultrabrain is Fable 5.2 -> Astra -> Gemini 4 Carbon -> Opus 5.6
-        # (owner decision, 2026-11-09, Fable 5.2 since 2026-11-10, Carbon
-        # since 2026-12-10); the shared last resort Opus 5.6 -> GPT-6.2 Sol
-        # follows, and the Opus 5.6 it repeats is listed once.
+        # The shared last resort repeats Opus from ultrabrain. List it once.
         self.assertEqual(
             missing["inactive_candidates"],
-            ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-carbon", "claude-opus-5-6", "gpt-6.2-sol"],
+            ["gpt-6.3-astra", "claude-fable-5-2", "gemini-4-carbon", "claude-opus-5-6", "gpt-6.2-sol"],
         )
         self.assertEqual(unavailable["status"], "choice_required")
         self.assertTrue(unavailable["setup_can_continue"])

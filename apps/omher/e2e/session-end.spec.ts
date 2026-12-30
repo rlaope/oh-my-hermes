@@ -6,27 +6,14 @@
 // back as they were. A cancelled logoff resumes saving with one save. Without the notice the same deaths do reach
 // what was saved (the control case), which is why the stop is needed.
 import { expect, test, type Page } from "@playwright/test";
+import { openTerminalInFolder, typeLine } from "./terminal-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 const WEB = "/home/you/code/web-app";
 const API = "/home/you/code/api-server";
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function open(page: Page) {
   await page.addInitScript(() => {
@@ -53,27 +40,11 @@ const screen = (page: Page) => page.locator('[data-testid="terminal"] .xterm-row
 
 async function newShell(page: Page, folder: string): Promise<string> {
   const before = (await list(page)).map((r) => r.id);
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  const recent = page.locator(`[data-testid=session-folder-pick][title="${folder}"]`);
-  if (await recent.count()) await recent.click();
-  else {
-    await page.evaluate((f) => ((window as unknown as Record<string, unknown>).__omherPickFolder = f), folder);
-    await page.getByTestId("session-choose").click();
-  }
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await openTerminalInFolder(page, "shell", folder);
   await expect.poll(async () => (await list(page)).find((r) => !before.includes(r.id))?.id ?? null).not.toBeNull();
   const id = (await list(page)).find((r) => !before.includes(r.id))!.id;
   await expect(screen(page)).toContainText("(mock)");
   return id;
-}
-
-async function typeLine(page: Page, text: string) {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(text);
-  await page.keyboard.press("Enter");
 }
 
 /** Two Shell rows, both saved as running, the second one's terminal changed since its last history save. */

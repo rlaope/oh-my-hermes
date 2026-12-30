@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from functools import cache
 import hashlib
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://omher.app"
 BLOG_PATHS = ("/blog/", "/blog/first-memory-save/")
 PATHS = ("/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/", *BLOG_PATHS)
-ENGLISH_PAGE_COUNT = 39
+ENGLISH_PAGE_COUNT = 44
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 ATTRS = {"alt", "title", "aria-label", "placeholder"}
 SM = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -81,9 +82,10 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         start = self.position()
-        require(len(dict(attrs)) == len(attrs), f"duplicate HTML attribute: {tag}")
+        attributes = dict(attrs)
+        require(len(attributes) == len(attrs), f"duplicate HTML attribute: {tag}")
         end = start + len(self.get_starttag_text())
-        node = Node(tag, dict(attrs), start, end, end, end, self.stack[-1] if self.stack else None)
+        node = Node(tag, attributes, start, end, end, end, self.stack[-1] if self.stack else None)
         self.nodes.append(node)
         if node.parent:
             node.parent.children.append(node)
@@ -110,7 +112,7 @@ class Document(HTMLParser):
         return self.source[node.start:node.end]
 
     def text(self, node):
-        return normalized(''.join(Text(self.contents(node), blocks=False).parts))
+        return plain(self.contents(node), blocks=False)
 
     def select(self, selector):
         tokens = selector_tokens(selector)
@@ -156,8 +158,10 @@ class Text(HTMLParser):
             self.parts.append(" ")
 
 
-def plain(value):
-    return normalized("".join(Text(value).parts))
+def plain(value, *, blocks=True):
+    if type(value) is str and '<' not in value and '&' not in value:
+        return normalized(value)
+    return normalized("".join(Text(value, blocks=blocks).parts))
 
 
 SIMPLE = r'(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+|\[[\w-]+="[^"\[\]]*"\])*'
@@ -321,15 +325,22 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
 
 class JSData:
     """A data-only subset: quoted strings, objects and arrays; never JS execution."""
+
+    _space = re.compile(r'\s+|//[^\n]*(?:\n|$)|/\*[\s\S]*?\*/')
+    _key = re.compile(r'[A-Za-z_][\w-]*')
+
     def __init__(self, source, position=0):
         self.source, self.pos = source, position
         self.strings, self.keys = [], []
 
+    def _match(self, pattern):
+        # Avoid a copy of the entire remaining source at every token.
+        if self.pos < 0:
+            return pattern.match(self.source[self.pos:])
+        return pattern.match(self.source, self.pos)
+
     def space(self):
-        while self.pos < len(self.source):
-            match = re.match(r'\s+|//[^\n]*(?:\n|$)|/\*[\s\S]*?\*/', self.source[self.pos:])
-            if not match:
-                return
+        while self.pos < len(self.source) and (match := self._match(self._space)):
             self.pos += len(match[0])
 
     def string(self):
@@ -377,7 +388,7 @@ class JSData:
                 if quoted:
                     key = self.string()
                 else:
-                    match = re.match(r'[A-Za-z_][\w-]*', self.source[self.pos:])
+                    match = self._match(self._key)
                     require(match is not None, "unsupported JS object key")
                     key = match[0]
                     self.pos += len(key)
@@ -712,17 +723,15 @@ def semantic_source(source, path):
     for n in doc.nodes:
         attrs = n.attrs.copy()
         content = None
-        if any(key in attrs for key in ['data-stars', 'data-star-count', 'data-skn']):
-            for key in ['data-stars', 'data-star-count', 'data-skn']:
-                if key in attrs:
-                    attrs[key] = '{generated}'
-            content = '{generated}'
+        for key in ('data-stars', 'data-star-count', 'data-skn'):
+            if key in attrs:
+                attrs[key] = content = '{generated}'
         if attrs.get('data-i18n') == 'hero.badge':
             content = re.sub(r'v\d+\.\d+\.\d+(?:[-+][\w.-]+)?', 'v{version}', doc.contents(n))
         if 'data-tw' in attrs:
             attrs['data-tw'] = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', attrs['data-tw'])
-        if n.tag not in {'script', 'style'} and 'skills.' in doc.text(n) and 'data-tw' in n.attrs:
-            content = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', doc.contents(n))
+            if n.tag not in {'script', 'style'} and 'skills.' in doc.text(n):
+                content = re.sub(r'\b\d+(?= skills\.)', '{skill_count}', doc.contents(n))
         if attrs != n.attrs:
             changes.append((n.start, n.inner, start_tag(doc, n, attrs)))
         if content is not None:
@@ -1036,6 +1045,7 @@ CHROME = {
     'Back to docs': ('문서로 돌아가기', 'ドキュメントに戻る', '返回文档'),
     'Desktop': ('데스크톱', 'デスクトップ', '桌面'), 'Product': ('제품', '製品', '产品'),
     'Resources': ('자료', '資料', '资源'), 'Project': ('프로젝트', 'プロジェクト', '项目'),
+    'Download': ('다운로드', 'ダウンロード', '下载'),
     'Community': ('커뮤니티', 'コミュニティ', '社区'), 'Releases': ('릴리스', 'リリース', '发布'),
     'Issues': ('이슈', '課題', '问题'), 'Contributing': ('기여', '貢献', '贡献'),
     'Changelog': ('변경 이력', '変更履歴', '更新日志'),
@@ -1058,7 +1068,7 @@ CHROME = {
 
 
 FAQ_CHROME = {
-    'Skip to content', 'Primary', 'Primary navigation', 'Product', 'Docs', 'Start Guide', 'FAQ',
+    'Skip to content', 'Primary', 'Primary navigation', 'Product', 'Docs', 'Start Guide', 'FAQ', 'Download',
     'Open OMH on GitHub', 'GitHub repository',
     'Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.',
 }
@@ -1080,8 +1090,8 @@ def translate_chrome(source, locale, common, dictionary, chrome=None, *, path=No
             attrs = {k: mapping[v] for k, v in node.attrs.items() if k in ('aria-label', 'title') and v in mapping}
             if attrs:
                 changes.append((node.start, node.inner, start_tag(doc, node, attrs)))
-            if 'skip-link' in node.attrs.get('class', '').split() and doc.text(node) in mapping:
-                changes.append((node.inner, node.end_inner, escape(mapping[doc.text(node)])))
+            if 'skip-link' in node.attrs.get('class', '').split() and (text := doc.text(node)) in mapping:
+                changes.append((node.inner, node.end_inner, escape(mapping[text])))
                 continue
         if node.children or node.tag in {'script', 'style', 'title'}:
             continue
@@ -1094,7 +1104,7 @@ def translate_chrome(source, locale, common, dictionary, chrome=None, *, path=No
             continue
         if text in mapping:
             changes.append((node.inner, node.end_inner, escape(mapping[text])))
-        elif re.search(r'[A-Za-z]{3}', text) and text not in {'Oh My Hermes', 'GitHub', 'omher', 'MIT'}:
+        elif re.search(r'[A-Za-z]{3}', text) and text not in {'Oh My Hermes', 'OMH Desktop', 'Discord', 'GitHub', 'omher', 'MIT'}:
             raise LocaleError(f'{locale}: unsupported chrome text: {text}')
     return edits(source, changes)
 
@@ -1184,10 +1194,12 @@ def normalize_links(source, path, locale, fallback):
                         value = urlunsplit(('', '', localized_path(locale, page_path), parts.query, parts.fragment))
                     elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in TRANSLATIONS):
                         attrs['hreflang'] = 'en'
-                        if path != '/faq/':
+                        # The Mac download button opens a translated window; its page is only the way without scripts.
+                        opens_window = 'data-mac-install' in n.attrs
+                        if path != '/faq/' and not opens_window:
                             attrs = {'lang': 'en', **attrs}
                         # Visible hint, not a title-only inaccessible fallback.
-                        if 'brand' not in n.attrs.get('class', '').split():
+                        if 'brand' not in n.attrs.get('class', '').split() and not opens_window:
                             hint = 'EN' if locale in FAQ_ONLY and any(a.tag == 'header' for a in ancestors(n)) else fallback
                             changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(hint) + ')</span>'))
                 if value != n.attrs[key]:
@@ -1206,14 +1218,6 @@ def normalize_links(source, path, locale, fallback):
             value = css_urls(doc.contents(n), path)
             if value != doc.contents(n):
                 changes.append((n.inner, n.end_inner, value))
-        if n.tag == 'script' and not n.attrs.get('src') and n.attrs.get('type') != 'application/ld+json':
-            code = doc.contents(n)
-            # Four explicit home image assignments, never a global JS regex.
-            for literal in ["'assets/oh-my-hermes-wordmark.png'", "'assets/kami-peek.png'", '`assets/kami-face/${n}.png`', '`assets/kami-full-${n}.png`']:
-                start = code.find(literal)
-                if start >= 0:
-                    require(code.count(literal) == 1, f'ambiguous image assignment: {literal}')
-                    changes.append((n.inner + start + 1, n.inner + start + 1, '/'))
     return edits(source, changes)
 
 
@@ -1319,14 +1323,18 @@ def sitemap_paths(source):
     return [u[len(ORIGIN):] for u in urls]
 
 
-def commit_date(root, paths):
-    result = subprocess.run(['git', 'log', '-1', '--format=%cs', '--', *paths], cwd=root, text=True, capture_output=True, check=False)
+def _git_log(root, *paths):
+    return subprocess.run(['git', 'log', '-1', '--format=%cs', '--', *paths], cwd=root, text=True, capture_output=True, check=False)
+
+
+def commit_date(root, paths, *, history=_git_log):
+    result = history(root, *paths)
     require(result.returncode == 0 and re.fullmatch(r'\d{4}-\d{2}-\d{2}\n?', result.stdout), 'no git lastmod for locale sources')
     # git log returns the newest commit by history, not necessarily the latest
     # calendar date across independently authored inputs.
     dates = []
     for path in paths:
-        out = subprocess.run(['git', 'log', '-1', '--format=%cs', '--', path], cwd=root, text=True, capture_output=True, check=False).stdout.strip()
+        out = history(root, path).stdout.strip()
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', out):
             dates.append(out)
     return max(dates)
@@ -1334,6 +1342,8 @@ def commit_date(root, paths):
 
 def render_sitemap(root, source, catalogs):
     tree = ET.fromstring(source)
+    # Shared English pages and per-locale catalogs need one lookup per build.
+    history = cache(_git_log)
     paths = sitemap_paths(source)
     baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in TRANSLATIONS)]
     require(len(baseline) == ENGLISH_PAGE_COUNT and set(PATHS) <= set(baseline), f'expected existing {ENGLISH_PAGE_COUNT} English URLs')
@@ -1355,7 +1365,7 @@ def render_sitemap(root, source, catalogs):
                 inputs = list(entry['source_files']) + [f'tools/site_locales/{locale}/catalog.json']
                 if 'main_html' in entry:
                     inputs.append(f'tools/site_locales/{locale}/' + entry['main_html'])
-                date = commit_date(root, inputs)
+                date = commit_date(root, inputs, history=history)
                 date_node = node.find('{' + SM + '}lastmod')
                 if date_node is None:
                     date_node = ET.SubElement(node, '{' + SM + '}lastmod')
@@ -1384,10 +1394,7 @@ def render_all(root=ROOT, site=None):
             strings[key][locale] = value
         for path, entry in catalog['pages'].items():
             source = strip_owned(checked_file(site, english_rel(path)).read_text(encoding='utf-8'), path)
-            if entry['mode'] == 'partial':
-                result = partial_main(root, locale, path, entry, source)
-            else:
-                result = source
+            result = partial_main(root, locale, path, entry, source) if entry['mode'] == 'partial' else source
             require(semantic_source(source, path) == semantic_source(model_reference(checked_file(root, 'site/' + english_rel(path)).read_text(encoding='utf-8'), path), path), f'{locale}{path}: built English semantic drift')
             result = bake_i18n(result, strings, locale)
             if entry['mode'] == 'existing_i18n':
@@ -1493,7 +1500,20 @@ def verify_outputs(site, output):
     paths = sitemap_paths(output['sitemap.xml'])
     expected_locales = {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     actual_locales = {p for p in paths if p.split('/')[1] in TRANSLATIONS}
-    require(len(paths) == ENGLISH_PAGE_COUNT + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
+    # The GEO pass runs after locale rendering. Only its final output includes
+    # the skill guide and one reference URL per public card.
+    references = {p for p in paths if p.startswith('/docs/skills/reference/')}
+    if 'docs/skills/index.html' in output:
+        guide = Document(output['docs/skills/index.html'])
+        cards = guide.select('details.skill-card')
+        expected = {f"/docs/skills/reference/{card.attrs['id']}/" for card in cards}
+        require(cards and len(cards) == len(expected) and references == expected, 'skill reference sitemap mismatch')
+        for card in cards:
+            require(f'href="/docs/skills/reference/{card.attrs["id"]}/"' in guide.contents(card),
+                    'skill card missing its reference link')
+    else:
+        require(not references, 'skill references without a guide')
+    require(len(paths) - len(references) == ENGLISH_PAGE_COUNT + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
     require(not any('graph-engineering' in p for p in paths), 'unsupported alias URL')
     xml = ET.fromstring(output['sitemap.xml'])
     for node in xml:

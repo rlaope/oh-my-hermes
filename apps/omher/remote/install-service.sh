@@ -693,8 +693,9 @@ function stage() {
   for (const name of new Set(["omher", product])) copy(bridge, "lib/" + name + "/bridge/omher_bridge.py");
   source("dist/index.html");
   source("dist/remote-host.html");
+  source("dist/phone/phone.html");
   copyDist("dist");
-  for (const name of ["server.mjs", "relay.mjs", "access.mjs", "push.mjs", "wire.js", "phone.js", "phone-local.json"]) copy("remote/" + name);
+  for (const name of ["server.mjs", "relay.mjs", "access.mjs", "push.mjs", "wire.js", "phone.js", "phone-allow.json"]) copy("remote/" + name);
   for (const name of ["manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]) {
     copy("remote/pwa/" + name);
   }

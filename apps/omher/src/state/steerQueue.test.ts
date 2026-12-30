@@ -21,64 +21,10 @@ import {
 import { noteServerMode } from "../app/remote";
 import { setDraft } from "../app/drafts";
 import type { BridgeEvent } from "../lib/protocol";
-import type { BridgeStatus } from "../lib/bridge";
-
-const T0 = 1_800_000_000_000;
+import { busy, fake, T0, tick, turn } from "./__fixtures__/steerQueue";
 
 function touch(s: AppState, c: Chat): AppState {
   return { ...s, chats: { ...s.chats, kami: c } };
-}
-const tick = () => new Promise((r) => setTimeout(r, 0));
-
-function fake() {
-  let anyH: ((ev: BridgeEvent) => void) | null = null;
-  let statusH: ((s: BridgeStatus) => void) | null = null;
-  const calls: { op: string; params: Record<string, unknown> }[] = [];
-  let running = false;
-  let steer: "queued" | "rejected" | "uncertain" | "throw" | "disconnected" | "bot_offline" | "timeout" | "internal" = "queued";
-  let botsFail = false;
-  const bridge: BridgeLike = {
-    connect: async () => statusH?.("open"),
-    onAny: (h) => ((anyH = h), () => {}),
-    onStatus: (h) => ((statusH = h), () => {}),
-    request: (async (op: string, params: Record<string, unknown>) => {
-      calls.push({ op, params });
-      switch (op) {
-        case "hello":
-          return { bridge: "mock", version: "0", hermes: { home: "/h" } };
-        case "bots.list":
-          if (botsFail) throw { code: "disconnected", message: "bridge connection lost" };
-          return { bots: ["kami", "friren"].map((name) => ({ name, display_name: name, is_default: false, model: "m", provider: "p", description: "", status: "online", running: false })) };
-        case "chat.open":
-          return { session_id: `s-${params.bot}`, messages: [], running, model: "m", provider: "p", reasoning: "high" };
-        case "elsewhere.list":
-          return { sessions: [] };
-        case "routines.list":
-          return { routines: [] };
-        case "models.options":
-          return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
-        case "chat.send":
-          return { input_id: "i" };
-        case "chat.steer":
-          if (steer === "throw") throw { code: "gateway_error", message: "agent does not support steer" };
-          if (steer !== "queued" && steer !== "rejected" && steer !== "uncertain") throw { code: steer, message: "no answer" };
-          return { status: steer };
-        default:
-          return {};
-      }
-    }) as BridgeLike["request"],
-  };
-  return {
-    bridge,
-    calls,
-    emit: (ev: BridgeEvent) => anyH!(ev),
-    status: (s: BridgeStatus) => statusH!(s),
-    setRunning: (r: boolean) => (running = r),
-    setSteer: (s: typeof steer) => (steer = s),
-    setBotsFail: (v: boolean) => (botsFail = v),
-    sends: (bot = "kami") => calls.filter((c) => c.op === "chat.send" && c.params.bot === bot).map((c) => c.params.text),
-    count: (op: string) => calls.filter((c) => c.op === op).length,
-  };
 }
 
 async function deferredPersistent() {
@@ -129,24 +75,8 @@ it.each(["failed", "unhandled", "early", "disconnect"])("releases persistent sta
   }
 });
 
-/** A store on kami with a turn running, whose steers Hermes refuses: what is typed waits (the fallback). */
-async function busy() {
-  const f = fake();
-  f.setSteer("rejected");
-  // a clock that moves: a chat.open asked after a turn ended is newer than that end (applyOpened's `since`)
-  let clock = T0;
-  const store = createStore(f.bridge, { now: () => (clock += 10) });
-  await store.actions.init();
-  f.emit({ event: "turn.start", bot: "kami" });
-  return { f, store, a: store.actions, chat: () => store.getState().chats.kami };
-}
 const heldIds = (c: Chat) => c.items.filter((i) => i.kind === "user" && i.held).map((i) => i.id);
 const userTexts = (c: Chat) => c.items.flatMap((i) => (i.kind === "user" ? [i.text] : []));
-const turn = async (f: ReturnType<typeof fake>, outcome: "done" | "interrupted" = "done") => {
-  f.emit({ event: "turn.end", bot: "kami", outcome });
-  await tick();
-  await tick();
-};
 const start = async (f: ReturnType<typeof fake>) => {
   f.emit({ event: "turn.start", bot: "kami" });
   await tick();
@@ -1237,5 +1167,78 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     });
     // Empty sessionStorage (full quit & reopen) keeps drafts intact
     expect(stripSavedHeldFromDrafts({ kami: "queued 1" }, {})).toEqual({ kami: "queued 1" });
+  });
+});
+
+describe("Bot Chat message reply", () => {
+  const target = { id: "11", stamp: "a".repeat(64), request: crypto.randomUUID() };
+  it("queues A during B, never steers on Send now and retries only in A's bot", async () => {
+    const { f, a, chat } = await busy();
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.send") throw new Error("refused");
+      return plain(op as never, params as never);
+    }) as typeof plain;
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    a.sendReply("kami", target, "yes", []);
+    const [id] = heldIds(chat());
+    await a.queueSteer(id, "kami");
+    expect(f.count("chat.steer")).toBe(0);
+    expect(chat().target).toBeUndefined();
+    await a.selectBot("friren");
+    await turn(f);
+    expect(chat().items.find(i => i.id === id)).toMatchObject({ error: expect.stringContaining("refused"), target });
+    f.bridge.request = plain;
+    await a.retryMessage("kami", id);
+    await tick();
+    await a.retryMessage("kami", id);
+    expect(f.calls.filter(c => c.op === "chat.send").map(c => c.params)).toEqual([
+      expect.objectContaining({ bot: "kami", text: "yes", message_reply: target, queued: true }),
+    ]);
+    expect(f.sends("friren")).toEqual([]);
+  });
+  it("edits the pair without overwriting a later draft", async () => {
+    const { f, a, chat, store } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    a.sendReply("kami", target, "answer", []);
+    const [id] = heldIds(chat());
+    setDraft("kami", "new");
+    a.queueEdit(id);
+    expect(heldIds(chat())).toEqual([id]);
+    setDraft("kami", "");
+    a.queueEdit(id);
+    expect(chat().target).toMatchObject({ id: target.id, stamp: target.stamp });
+    expect(store.getState().ui.draft?.text).toBe("answer");
+    expect(heldIds(chat())).toEqual([]);
+  });
+
+  it("clears reply target on chat.reset and does not double mr.invalid on client validation failure", async () => {
+    const { f, a, chat } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    a.targetReply("kami", target);
+    expect(chat().target).toEqual(target);
+    f.emit({ event: "chat.reset", bot: "kami", target_session_id: "new-stored" });
+    expect(chat().target).toBeUndefined();
+
+    // Queue a reply targeting a non-existent answer so sendHeld throws tr("mr.invalid") once.
+    const missing = { id: "999", stamp: "b".repeat(64), request: crypto.randomUUID() };
+    a.targetReply("kami", missing);
+    a.sendReply("kami", missing, "still there?", []);
+    await tick();
+    const failed = chat().items.find((i) => i.kind === "user" && i.target?.request === missing.request);
+    expect(failed?.kind === "user" ? failed.error : "").toBe("Select the answer again or remove the reply.");
+  });
+
+  it("still allows editing a plain queued message when a reply target is set", async () => {
+    const { f, a, chat, store } = await busy();
+    f.emit({ event: "message", bot: "kami", text: "A", id: target.id, reply_stamp: target.stamp });
+    await a.send("plain queued");
+    const [plainId] = heldIds(chat());
+    a.targetReply("kami", target);
+    a.queueEdit(plainId, "kami");
+    expect(heldIds(chat())).toEqual([]);
+    expect(store.getState().ui.draft?.text).toBe("plain queued");
   });
 });

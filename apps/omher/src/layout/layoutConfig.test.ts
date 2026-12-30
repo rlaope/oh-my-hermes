@@ -20,6 +20,16 @@ import {
 describe("layoutConfig validator & normalizer", () => {
   afterEach(() => resetLayoutStoreForTest());
 
+  it("accepts only bounded lead preferences and rejects paths", () => {
+    const check = (lead: unknown) => normalizeLayoutConfig({ view: "lead", lead });
+    expect(check({ pinnedBot: "desk:coder" }).error).toBeNull();
+    expect(check({}).config.lead).toMatchObject({ openTarget: "peek", peekWidth: 400, quietThreadToasts: true });
+    for (const lead of [{ pinnedBot: "../hidden" }, { peekWidth: 641 }, { peekWidth: 320.5 }, { openTarget: "new" },
+      { untrackedSpaces: ["/repo"] }, { untrackedBots: Array(65).fill("bot") }, { quietThreadToasts: 1 }, { extra: 1 }]) {
+      expect(check(lead).error).not.toBeNull();
+    }
+  });
+
   it("normalizes empty object to clean defaults", () => {
     const res = normalizeLayoutConfig({});
     expect(res.error).toBeNull();

@@ -1,0 +1,21 @@
+{
+  "about": "What a phone may do on this computer through remote web mode. Anything not named here is refused, a new command or op too. relay.mjs, server.mjs and the shell (src-tauri/src/lib.rs) read this file; remote/wire.js and bridge/omher_bridge.py carry a copy that tests hold equal to it. docs/OMHER-BOUNDARY.md rule 113.",
+  "server": [
+    { "why": "the web server itself, not a phone: where the bridge listens, for /bridge and for push", "names": ["bridge_url"] }
+  ],
+  "commands": [
+    { "why": "say why the bot list cannot load: Hermes missing, the bridge starting", "names": ["bridge_status"] },
+    { "why": "a chat opens where it was last read, on the computer or the phone", "names": ["reading_positions_load", "reading_positions_save"] }
+  ],
+  "ops": [
+    { "why": "the bot list: names, pictures, state, unread", "names": ["hello", "bots.list", "bots.avatar", "bots.ready"] },
+    { "why": "a chat: read, send, stop, pictures and files, model", "names": ["chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read"] },
+    { "why": "answer what a bot asks: an approval, a question, and keep the picks made so far", "names": ["approval.respond", "clarify.respond", "clarify.save"] },
+    { "why": "threads of a chat, and the space a thread belongs to", "names": ["thread.create", "thread.list", "thread.open", "thread.prs", "projects.list"] },
+    { "why": "voice: speech to text, reading aloud, a live call", "names": ["voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"] },
+    { "why": "rooms: read and reply; making and changing one stays on the computer", "names": ["rooms.list", "rooms.state", "rooms.log", "rooms.send"] },
+    { "why": "names in the composer's menus and in a message's links", "names": ["skills.list", "commands.list", "plugins.list", "links.places"] },
+    { "why": "lines and cards inside a chat: messages from messengers, routines, automations a bot made, a helper's log", "names": ["elsewhere.list", "routines.list", "automations.list", "automations.pause", "automations.remove", "runs.node_session"] },
+    { "slot": "login_and_code", "why": "a site login and a one-time code typed on a phone, and nothing else of that kind: the page says that it can take one, and gives the answer; the bridge refuses both on every way that is not in its SECURE_WAYS, today all but a browser on the computer itself (rule 121 also keeps a master password, a key and sudo on the computer)", "names": ["secure.ready", "secure.respond"] }
+  ]
+}

@@ -1,0 +1,254 @@
+.gwi {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: clamp(22px, 3vw, 42px) clamp(22px, 3.6vw, 58px) 42px;
+  font-variant-numeric: tabular-nums;
+}
+.gwi-title, .gwi-recent button, .gwi-name, .gwi-node, .gwi-count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gwi-title {
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+.gwi-title h2 {
+  color: var(--ink);
+  font-size: 21px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+.gwi-title select {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--tile);
+  padding: 5px 10px;
+  max-width: 38%;
+  font-size: 13px;
+}
+.gwi-network { max-width: 1440px; }
+.gwi-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; }
+.gwi-map, .gwi-recent { min-width: 0; }
+@media (min-width: 1140px) {
+  .gwi-layout:has(.gwi-recent) { grid-template-columns: minmax(0, 1fr) 24%; }
+  .gwi-recent { position: sticky; top: 18px; align-self: start; padding-left: 22px; border-left: 1px solid var(--line); }
+}
+.gwi-head, .gwi-lane, .gwi-bot {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 24% 8% 68%;
+}
+.gwi-head {
+  grid-template-columns: 32% 39% 29%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.gwi-group { padding: 14px 0; }
+.gwi-group + .gwi-group { border-top: 1px solid var(--hover-fill); }
+.gwi-bot {
+  min-height: 66px;
+  grid-template-columns: 46% 11.75% 42.25%;
+}
+.gwi-channels { display: grid; grid-auto-rows: 66px; align-items: center; }
+.gwi-node {
+  justify-content: start;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.42;
+  transition: background .15s;
+}
+.gwi-node > span, .gwi-name, .gwi-name > span { min-width: 0; }
+.gwi-node b, .gwi-node small, .gwi-name b, .gwi-name small {
+  display: block;
+  font-weight: 500;
+}
+.gwi-node small { font-weight: 400; }
+.gwi-channels small { text-transform: capitalize; }
+.gwi .gw-logo, .gwi .modelmark {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.gwi-lane > .gwi-node { padding-right: 0; }
+.gwi-lane > .gwi-node::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--dim) 29%, var(--line));
+}
+.gwi-lane:has(.gwi-bot:is(:hover,:focus-within)) > .gwi-node::after,
+.gwi-lane > .gwi-node:is(:hover,:focus-visible)::after { background: var(--green); }
+.gwi-lane > .gwi-node > .i {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  padding: 8px;
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+  color: var(--green);
+}
+.gwi-bot > .gwi-node { padding-block: 9px; background: var(--tile); }
+.gwi-bot > .gwi-node > span { flex: 1; }
+.gwi-bot .gw-bot-title b { flex: 1 1 auto; }
+.gwi-bot .gw-alias { flex: 0 1 auto; }
+.gwi-links {
+  align-self: stretch;
+  position: relative;
+  stroke: color-mix(in srgb, var(--dim) 29%, var(--line));
+  stroke-width: 1.3;
+  fill: none;
+}
+.gwi-links > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* A lane has at most three visible trunks. Illuminate only the route under
+   the pointer or keyboard focus, leaving unrelated gateways alone. */
+.gwi-lane:has(.gwi-bot:nth-child(1):is(:hover,:focus-within)) > .gwi-links path:nth-child(1),
+.gwi-lane:has(.gwi-bot:nth-child(2):is(:hover,:focus-within)) > .gwi-links path:nth-child(2),
+.gwi-lane:has(.gwi-bot:nth-child(3):is(:hover,:focus-within)) > .gwi-links path:nth-child(3),
+.gwi-lane:has(> .gwi-node:is(:hover,:focus-visible)) > .gwi-links { stroke: var(--green); }
+.gwi-bot:is(:hover,:focus-within) .gwi-links { stroke: var(--violet); }
+.gwi button.gwi-node:is(:hover,:focus-visible),
+.gwi-bot:is(:hover,:focus-within) > .gwi-node { background: var(--raise); }
+.gwi-offline { color: var(--dim); font-size: 13px; }
+.gwi .gwi-count { flex: none; gap: 4px; margin-left: auto; color: var(--violet); }
+.gwi .gwi-count svg { width: 13px; }
+.gwi-more {
+  margin-left: 32%;
+  color: var(--violet);
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.gwi-roster { margin-left: 32%; }
+.gwi-roster .gwi-bot { position: relative; }
+.gwi-roster .gwi-bot::before, .gwi-roster .gwi-bot:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  height: 50%;
+  border-left: 1px solid var(--line);
+}
+.gwi-roster .gwi-bot::before {
+  top: 0;
+  width: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.gwi-roster .gwi-bot:not(:last-child)::after { top: 50%; }
+.gwi-more[aria-expanded="true"] svg, .gwi-row[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.gwi-recent h3 { font-size: 13px; font-weight: 550; margin-bottom: 8px; }
+.gwi-recent button { width: 100%; justify-content: start; padding: 10px 8px; font-size: 13px; }
+.gwi-recent button > span { flex: 1; min-width: 0; }
+.gwi-recent .clip { display: block; }
+.gwi-recent small { margin-top: 4px; }
+.gwi-recent .i:last-child, .gwi-row > svg { color: var(--faint); }
+
+.gwi-summary {
+  padding: 18px 20px;
+  border-radius: 9px;
+  background: var(--side);
+  border: 1px solid var(--line);
+}
+.gwi-stats {
+  display: grid;
+  grid-template-columns: .8fr 1.2fr 1.2fr 1fr 1fr;
+  gap: 12px;
+}
+.gwi-stats b {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  font-size: clamp(15px, 1.65vw, 21px);
+  letter-spacing: -.025em;
+}
+.gwi-stats > :nth-child(2) b, .gwi-list > .gwi-row > :nth-child(3) { color: var(--violet); }
+.gwi-stats > :nth-child(3) b, .gwi-list > .gwi-row > :nth-child(4) { color: var(--cyan); }
+.gwi-summary > small { display: block; margin-top: 12px; }
+.gwi-warning { font-size: 13px; color: var(--amber); margin-bottom: 14px; }
+.gwi-list { margin-top: 24px; }
+.gwi-row {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: minmax(0, 2.6fr) .8fr 1.2fr 1.2fr 18px;
+  gap: 14px;
+  font-size: 13px;
+  text-align: right;
+  padding: 11px 12px;
+}
+.gwi-row > :first-child { text-align: left; }
+.gwi-list > .gwi-row {
+  padding-block: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gwi-model { border-top: 1px solid var(--line); }
+.gwi-model > button { position: relative; padding-block: 13px 16px; }
+.gwi-model > button[aria-expanded="true"] { background: var(--tile); border-radius: 6px 6px 0 0; }
+.gwi-name b { font-size: 14px; }
+.gwi-bar {
+  display: flex;
+  position: absolute;
+  bottom: 5px;
+  left: 12px;
+  right: 12px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--raise);
+}
+.gwi-bar i { background: var(--violet); }
+.gwi-bar i + i { background: var(--cyan); }
+.gwi-detail { background: var(--side); border-radius: 0 0 6px 6px; }
+.gwi-detail .gwi-stats {
+  grid-template-columns: repeat(5, 1fr);
+  border-bottom: 1px solid var(--line);
+  padding: 11px 14px;
+}
+.gwi-detail .gwi-stats b { font-size: 13px; color: var(--body); }
+.gwi-detail .gwi-row { padding-block: 8px; }
+.gwi-detail .gwi-row > :first-child { color: var(--violet); }
+@media (max-width: 960px) {
+  .gwi-node { padding-inline: 7px; gap: 6px; }
+  .gwi-row { gap: 8px; grid-template-columns: minmax(0, 2fr) .8fr 1.2fr 1.2fr 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gwi-node { transition: none; }
+}
+
+.gwi-head > span, .gwi-local, .gwi-offline, .gwi-summary .gwi-stats small, .gwi-recent h3, .gwi-account {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.gwi-head > span .i, .gwi-local .i, .gwi-offline .i, .gwi-stats small .i, .gwi-recent h3 .i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.gwi-head { margin-bottom: 4px; }
+.gwi-account .gw-avatar { width: 20px; height: 20px; }
+.gwi-local {
+  justify-self: start;
+  font-size: 12px;
+  padding: 6px 9px;
+  color: var(--dim);
+}
+.gwi-local:is(:hover,:focus-visible) { background: var(--tile); color: var(--pink); }
+.gwi-local .i:last-child { color: var(--faint); }
+.gwi-node small .gw-state { display: inline-flex; font-size: inherit; }
+.gwi-node small .modelmark {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  margin-right: 5px;
+}
+.gwi-bot > .gwi-node > .gw-avatar { width: 28px; height: 28px; flex: none; }
+.gwi-summary .gwi-stats small { line-height: 1.4; margin-bottom: 4px; }
+.gwi-summary .gwi-stats > :nth-child(2) .i { color: var(--violet); transform: rotate(180deg); }
+.gwi-summary .gwi-stats > :nth-child(3) .i { color: var(--cyan); }

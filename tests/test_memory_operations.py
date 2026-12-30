@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
+from _assertions import assert_fields
+from _test_temp_root import temporary_path, temporary_project_from_name
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock, requires_symlinks
 
@@ -61,10 +63,36 @@ def _process_writer(root: str, operation_id: str, marker: str, barrier: Any, rea
     )
 
 
+def _write_safe_record(paths: OmhPaths, operation_id: str) -> dict:
+    return run_memory_operation(
+        paths,
+        operation_id=operation_id,
+        operation_type="write",
+        steps=[
+            {
+                "name": "write_safe",
+                "action": "write_json",
+                "target": "records/safe.json",
+                "payload": {"summary": "safe value"},
+            }
+        ],
+        now=NOW,
+    )
+
+
+def _copy_record(paths: OmhPaths, operation_id: str, *, name: str, source: str, target: str) -> dict:
+    return run_memory_operation(
+        paths,
+        operation_id=operation_id,
+        operation_type="write",
+        steps=[{"name": name, "action": "copy", "source": source, "target": target}],
+        now=NOW,
+    )
+
+
 class MemoryOperationTests(unittest.TestCase):
     def test_paths_expose_memory_lifecycle_directories(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             self.assertEqual(paths.memory_operations_dir, paths.memory_dir / "operations")
             self.assertEqual(paths.memory_tombstones_dir, paths.memory_dir / "tombstones")
             self.assertEqual(paths.memory_migrations_dir, paths.memory_dir / "migrations")
@@ -78,8 +106,7 @@ class MemoryOperationTests(unittest.TestCase):
             "rk_" + "live_" + "a" * 32,
         )
         for unsafe in unsafe_values:
-            with self.subTest(unsafe=unsafe[:8]), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(unsafe=unsafe[:8]), temporary_project_from_name(_paths) as paths:
                 safe_step = {
                     "name": "write_safe",
                     "action": "write_json",
@@ -133,8 +160,7 @@ class MemoryOperationTests(unittest.TestCase):
     def test_copy_and_move_reject_credential_material_in_source_objects(self) -> None:
         unsafe = "QwertyuiopaAsdfghjklmObservationContext"
         for action in ("copy", "move"):
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(action=action), temporary_project_from_name(_paths) as paths:
                 source = paths.memory_dir / "records" / "source.json"
                 atomic_write_json(source, {"summary": unsafe}, private=True)
 
@@ -162,26 +188,12 @@ class MemoryOperationTests(unittest.TestCase):
                 self.assertNotIn(unsafe, operation_files[0].read_text(encoding="utf-8"))
 
     def test_index_rebuild_omits_preexisting_unsafe_record_paths(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             unsafe = "QwertyuiopaAsdfghjklmObservation"
             unsafe_path = paths.memory_dir / "records" / f"{unsafe}.json"
             atomic_write_json(unsafe_path, {"summary": "synthetic fixture"}, private=True)
 
-            run_memory_operation(
-                paths,
-                operation_id="op-safe-index",
-                operation_type="write",
-                steps=[
-                    {
-                        "name": "write_safe",
-                        "action": "write_json",
-                        "target": "records/safe.json",
-                        "payload": {"summary": "safe value"},
-                    }
-                ],
-                now=NOW,
-            )
+            _write_safe_record(paths, "op-safe-index")
             index = json.loads(paths.memory_index_path.read_text(encoding="utf-8"))
 
             self.assertNotIn(unsafe, json.dumps(index, sort_keys=True))
@@ -202,20 +214,7 @@ class MemoryOperationTests(unittest.TestCase):
 
                 with self.assertRaises(ValueError):
                     if directory_name == "operations":
-                        run_memory_operation(
-                            paths,
-                            operation_id="op-symlink-parent",
-                            operation_type="write",
-                            steps=[
-                                {
-                                    "name": "write_safe",
-                                    "action": "write_json",
-                                    "target": "records/safe.json",
-                                    "payload": {"summary": "safe value"},
-                                }
-                            ],
-                            now=NOW,
-                        )
+                        _write_safe_record(paths, "op-symlink-parent")
                     else:
                         write_memory_tombstone(
                             paths,
@@ -230,8 +229,7 @@ class MemoryOperationTests(unittest.TestCase):
                 self.assertEqual(list(outside.iterdir()), [])
 
     def test_multi_step_operation_completes_with_one_metadata_receipt(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "first.json", {"entry": "first"})
             _stage(paths, "second.json", {"entry": "second"})
             rebuilds: list[str] = []
@@ -263,42 +261,25 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertFalse((paths.memory_dir / "staging/second.json").exists())
 
     def test_operation_id_cannot_be_reused_for_a_different_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "first.json", {"entry": "first"})
             _stage(paths, "second.json", {"entry": "second"})
             operation_id = "op-request-binding"
-            run_memory_operation(
-                paths,
-                operation_id=operation_id,
-                operation_type="write",
-                steps=[
-                    {
-                        "name": "write_first",
-                        "action": "copy",
-                        "source": "staging/first.json",
-                        "target": "records/first.json",
-                    }
-                ],
-                now=NOW,
+            _copy_record(
+                paths, operation_id,
+                name="write_first",
+                source="staging/first.json",
+                target="records/first.json",
             )
             operation_path = paths.memory_operations_dir / f"{operation_id}.json"
             completed_bytes = operation_path.read_bytes()
 
             with self.assertRaisesRegex(ValueError, "already bound"):
-                run_memory_operation(
-                    paths,
-                    operation_id=operation_id,
-                    operation_type="write",
-                    steps=[
-                        {
-                            "name": "write_second",
-                            "action": "copy",
-                            "source": "staging/second.json",
-                            "target": "records/second.json",
-                        }
-                    ],
-                    now=NOW,
+                _copy_record(
+                    paths, operation_id,
+                    name="write_second",
+                    source="staging/second.json",
+                    target="records/second.json",
                 )
 
             self.assertEqual(operation_path.read_bytes(), completed_bytes)
@@ -306,8 +287,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertFalse((paths.memory_dir / "records" / "second.json").exists())
 
     def test_interrupted_named_write_recovers_once_without_duplicate_move(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "one.json", {"entry": "one"})
             _stage(paths, "two.json", {"entry": "two"})
             failed = {"value": False}
@@ -336,15 +316,13 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(interrupted["steps"][1]["state"], "interrupted")
             recovered = run_memory_operation(paths, **kwargs)
             repeated = run_memory_operation(paths, **kwargs)
-            self.assertEqual(recovered["state"], "completed")
-            self.assertEqual(recovered["recovery_count"], 1)
+            assert_fields(self, recovered, state="completed", recovery_count=1)
             self.assertEqual(repeated["recovery_count"], 1)
             self.assertTrue((paths.memory_dir / "records/two.json").exists())
             self.assertFalse((paths.memory_dir / "staging/two.json").exists())
 
     def test_cancelled_operation_resumes_from_interrupted_state(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "resume.json", {"entry": "resumed"})
             cancelled = {"value": False}
 
@@ -364,12 +342,10 @@ class MemoryOperationTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run_memory_operation(paths, **kwargs)
             recovered = recover_memory_operations(paths, step_writer=writer, now=NOW)
-            self.assertEqual(recovered[0]["state"], "completed")
-            self.assertEqual(recovered[0]["recovery_count"], 1)
+            assert_fields(self, recovered, 0, state="completed", recovery_count=1)
 
     def test_repeated_interruptions_resume_without_duplicate_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "repeat.json", {"entry": "repeat"})
             attempts = {"count": 0}
 
@@ -391,8 +367,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertFalse((paths.memory_dir / "staging/repeat.json").exists())
 
     def test_builtin_payload_steps_atomically_write_replace_and_remove(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             atomic_write_json(paths.memory_dir / "records/remove.json", {"remove": True}, private=True)
 
             result = run_memory_operation(
@@ -431,8 +406,7 @@ class MemoryOperationTests(unittest.TestCase):
             "move": ({"name": "move", "action": "move", "source": "staging/move.json", "target": "records/moved.json"}, "already_present"),
         }
         for action, (step, expected_outcome) in cases.items():
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(action=action), temporary_project_from_name(_paths) as paths:
                 if action == "delete":
                     atomic_write_json(paths.memory_dir / "records/remove.json", {"remove": True}, private=True)
                 if action == "move":
@@ -457,8 +431,7 @@ class MemoryOperationTests(unittest.TestCase):
                     )
                 recovered = recover_memory_operations(paths, now=NOW)
                 record = recovered[0]
-                self.assertEqual(record["state"], "completed")
-                self.assertEqual(record["recovery_count"], 1)
+                assert_fields(self, record, state="completed", recovery_count=1)
                 self.assertEqual(record["steps"][0]["outcome"], expected_outcome)
                 if action == "write_json":
                     self.assertEqual(json.loads((paths.memory_dir / "candidates/recovered.json").read_text()), {"value": "recovered"})
@@ -471,8 +444,7 @@ class MemoryOperationTests(unittest.TestCase):
                     self.assertFalse((paths.memory_dir / "staging/move.json").exists())
 
     def test_malformed_step_is_rejected_before_an_operation_record_exists(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             with self.assertRaisesRegex(ValueError, "invalid memory operation step"):
                 run_memory_operation(paths, operation_id="op-bad", operation_type="write", steps=[{"name": "bad", "action": "copy", "source": "staging/a.json", "target": "records/a.json", "summary": "private"}], now=NOW)
             self.assertFalse(paths.memory_operations_dir.exists())
@@ -508,8 +480,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(state, {"entries": {"a": "a", "b": "b"}})
 
     def test_different_scopes_stay_isolated(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "project.json", {"scope": "project"})
             _stage(paths, "target.json", {"scope": "target"})
             run_memory_operation(paths, operation_id="op-project", operation_type="write", steps=[{"name": "project", "action": "copy", "source": "staging/project.json", "target": "scopes/project.json"}], now=NOW)
@@ -522,8 +493,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(index["schema_version"], "omh_memory_index/v1")
 
     def test_evidence_sweep_drops_only_expired_operation_and_tombstone_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             old = (NOW - timedelta(days=30)).isoformat().replace("+00:00", "Z")
             recent = (NOW - timedelta(days=29)).isoformat().replace("+00:00", "Z")
             ensure_dir(paths.memory_operations_dir, private=True)
@@ -533,8 +503,7 @@ class MemoryOperationTests(unittest.TestCase):
             write_memory_tombstone(paths, {"tombstone_id": "recent-tomb", "record_id": "recent", "revision": 1, "tombstoned_at": recent})
             atomic_write_json(paths.memory_dir / "records/user.json", {"summary": "user memory"}, private=True)
             result = prune_expired_memory_evidence(paths, now=NOW)
-            self.assertEqual(result["removed_operations"], ["old"])
-            self.assertEqual(result["removed_tombstones"], ["old-tomb"])
+            assert_fields(self, result, removed_operations=["old"], removed_tombstones=["old-tomb"])
             self.assertTrue((paths.memory_operations_dir / "recent.json").exists())
             self.assertTrue((paths.memory_tombstones_dir / "recent-tomb.json").exists())
             self.assertTrue((paths.memory_dir / "records/user.json").exists())
@@ -544,8 +513,7 @@ class MemoryOperationTests(unittest.TestCase):
         self.assertEqual(errors, ["receipt has unsupported fields: absolute_path, content_hash, summary, value"])
 
     def test_deterministic_validation_failure_marks_record_failed_and_blocks_retry(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "good.json", {"entry": "good"})
             ensure_dir(paths.memory_dir / "staging", private=True)
             Path(paths.memory_dir / "staging" / "bad.json").symlink_to(paths.memory_dir / "staging" / "good.json")
@@ -566,8 +534,7 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertFalse((paths.memory_dir / "candidates/result.json").exists())
 
     def test_invalid_stuck_operation_is_rewritten_terminal_corrupt_before_later_work(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             ensure_dir(paths.memory_operations_dir, private=True)
             atomic_write_json(
                 paths.memory_operations_dir / "op-invalid.json",
@@ -592,38 +559,34 @@ class MemoryOperationTests(unittest.TestCase):
             self.assertEqual(persisted["state"], "corrupt")
             self.assertEqual(recover_memory_operations(paths, now=NOW)[0]["state"], "corrupt")
             _stage(paths, "good.json", {"entry": "good"})
-            result = run_memory_operation(
-                paths,
-                operation_id="op-after-corrupt",
-                operation_type="write",
-                steps=[{"name": "copy_good", "action": "copy", "source": "staging/good.json", "target": "records/result.json"}],
-                now=NOW,
+            result = _copy_record(
+                paths, "op-after-corrupt",
+                name="copy_good",
+                source="staging/good.json",
+                target="records/result.json",
             )
             self.assertEqual(result["state"], "completed")
             self.assertTrue((paths.memory_dir / "records/result.json").exists())
 
     def test_unrelated_operation_completes_after_permanent_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             _stage(paths, "good.json", {"entry": "good"})
             ensure_dir(paths.memory_dir / "staging", private=True)
             Path(paths.memory_dir / "staging" / "bad.json").symlink_to(paths.memory_dir / "staging" / "good.json")
             with self.assertRaisesRegex(ValueError, "operation source is a symlink"):
-                run_memory_operation(
-                    paths,
-                    operation_id="op-first-fail",
-                    operation_type="write",
-                    steps=[{"name": "copy_bad", "action": "copy", "source": "staging/bad.json", "target": "candidates/result.json"}],
-                    now=NOW,
+                _copy_record(
+                    paths, "op-first-fail",
+                    name="copy_bad",
+                    source="staging/bad.json",
+                    target="candidates/result.json",
                 )
             first_failed, _ = read_json_object_result(paths.memory_operations_dir / "op-first-fail.json")
             self.assertEqual(first_failed["state"], "failed")
-            result = run_memory_operation(
-                paths,
-                operation_id="op-second-ok",
-                operation_type="write",
-                steps=[{"name": "copy_good", "action": "copy", "source": "staging/good.json", "target": "records/result.json"}],
-                now=NOW,
+            result = _copy_record(
+                paths, "op-second-ok",
+                name="copy_good",
+                source="staging/good.json",
+                target="records/result.json",
             )
             self.assertEqual(result["state"], "completed")
             self.assertTrue((paths.memory_dir / "records/result.json").exists())
@@ -655,8 +618,7 @@ class MemoryPathContainmentTests(unittest.TestCase):
                 return Path(str(resolved).replace("literal", canonical))
             return resolved
 
-        with TemporaryDirectory() as tmp:
-            base = Path(tmp) / "literal"
+        with temporary_path("literal") as base:
             paths = OmhPaths(base / "omh", base / "hermes")
             ensure_dir(paths.memory_dir, private=True)
             with patch.object(Path, "resolve", existence_dependent_resolve):
@@ -685,8 +647,7 @@ class MemoryPathContainmentTests(unittest.TestCase):
         store before, and it was the racy half. The link walk now asks
         `is_directory_link`, which asks `is_junction` too.
         """
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             ensure_dir(paths.memory_dir, private=True)
             junction = paths.memory_dir / "operations"
             junction.mkdir()

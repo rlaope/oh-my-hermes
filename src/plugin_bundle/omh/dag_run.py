@@ -62,7 +62,9 @@ A re-run can carry work forward, only when the parent asks
 an earlier run of the same goal, base and workspace root, with the same id, prompt, write
 scope, depends_on and role, its handoff checked and still on this host, is
 recorded ``carried`` and never handed out; its dependents read the earlier
-handoff (`carry_forward`). The graph must hold a verify node, which is never
+handoff (`carry_forward`). While the reader is kept and not cancelled, even
+after it finishes, retention keeps the source run so an extension can read
+the same reports. The graph must hold a verify node, which is never
 carried, so it runs over the carried work; a carried node whose parent runs
 again runs again too.
 
@@ -105,8 +107,8 @@ and no provider retry: neither count reads that outcome.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -122,8 +124,8 @@ import time
 from typing import Any, Final
 import unicodedata
 
-from . import dag_core, dag_workspace
-from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
+from . import behavior_evidence, dag_core, dag_workspace
+from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import exit_of, ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
@@ -149,7 +151,7 @@ MAX_CRITERIA: Final = 12
 MAX_CRITERION_CHARS: Final = MAX_GOAL_CHARS
 MAX_CRITERION_CHECK_CHARS: Final = 240
 CRITERION_FIELDS: Final = frozenset({"id", "text"})
-CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check", "waived"})
+CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check", "control", "waived"})
 _CRITERION_CHECK_SHELL_META: Final = re.compile(r"[\n\r;&|`$<>(){}]")
 # What a verify node's handoff says per criterion (`criterion_statuses`); a view adds `unchecked` (no read yet).
 CRITERION_STATUSES: Final = ("met", "unmet", "unobserved")
@@ -389,6 +391,10 @@ class Limits:
     stale_after_s: float = HANDOUT_STALE_SECONDS
     stuck_after_s: float = STUCK_AFTER_SECONDS
     max_lost_reoffers: int = MAX_LOST_REOFFERS
+    schedule: str = "off"
+    native_handouts: int | None = None
+    verify_handouts: int = 0
+    invalid_native_budget: bool = False
 
 
 DEFAULT_LIMITS: Final = Limits()
@@ -474,6 +480,12 @@ def _record_shape_ok(raw: object) -> bool:
         or not MAX_REPAIR_CYCLES <= raw["max_repair_cycles"] <= MAX_REPAIR_CYCLES_LIMIT
     ):
         return False
+    if "native_budget" in raw:
+        budget = raw["native_budget"]
+        if (not isinstance(budget, dict)
+                or any(type(budget.get(k)) is not int for k in ("limit", "verify_reserve"))
+                or not 0 <= budget["verify_reserve"] <= budget["limit"]):
+            return False
     if "kanban_dispatch" in raw and not (
         isinstance(raw["kanban_dispatch"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["kanban_dispatch"])
     ):
@@ -499,6 +511,7 @@ def _record_shape_ok(raw: object) -> bool:
             isinstance(item, dict) and isinstance(item.get("id"), str) and _ID.fullmatch(item["id"])
             and isinstance(item.get("text"), str)
             and ("check" not in item or (isinstance(item["check"], str) and bool(item["check"].strip())))
+            and ("control" not in item or behavior_evidence.valid_pair(item.get("check"), item["control"]))
             for item in criteria):
         return False
     if len({item["id"] for item in criteria}) != len(criteria):
@@ -508,6 +521,11 @@ def _record_shape_ok(raw: object) -> bool:
         if not isinstance(node.get("depends_on"), list) or not set(node["depends_on"]) <= known:
             return False
         if not isinstance(node.get("attempts"), list) or not all(isinstance(item, dict) for item in node["attempts"]):
+            return False
+        if "native_budget" in raw and any(
+            type(item.get("native_handouts", 0)) is not int or item.get("native_handouts", 0) < 0
+            for item in node["attempts"]
+        ):
             return False
         if any("stage" in item and item["stage"] not in LIFECYCLE_STAGES for item in node["attempts"]):
             return False
@@ -577,62 +595,153 @@ def locked(path: Path) -> AbstractContextManager[str]:
     return _awareness_delivery_lock(path, timeout_seconds=LOCK_SECONDS)
 
 
+@contextmanager
+def admission_lock(directory: Path) -> Iterator[ExitStack]:
+    """Take the session lock before any run locks when adding a record to this directory."""
+    with ExitStack() as locks:
+        if directory.is_symlink() or locks.enter_context(locked(directory / "admission")) == LOCK_MECHANISM_NONE:
+            raise DagRefusal("dag_store_unavailable", "OMH could not lock this session's dag runs.")
+        yield locks
+
+
 def session_runs(omh_home: Path, session_id: str) -> list[tuple[dict[str, Any], Path]]:
     """Every readable run stored under one session, newest change first."""
-    return _runs_in(session_dir(omh_home, session_id))
+    return _newest_first(_runs_in(session_dir(omh_home, session_id)))
 
 
 def every_run(omh_home: Path) -> list[tuple[dict[str, Any], Path]]:
-    """Every readable run of this OMH home, any session, newest change first: what `carry_forward` matches."""
+    """Every readable run of this OMH home, any session, newest change first."""
+    return _newest_first(_home_runs(omh_home))
+
+
+def _newest_first(runs: Iterable[tuple[dict[str, Any] | None, Path]]) -> list[tuple[dict[str, Any], Path]]:
+    return sorted(((record, path) for record, path in runs if record is not None),
+                  key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+
+
+def _home_runs(omh_home: Path) -> Iterator[tuple[dict[str, Any] | None, Path]]:
+    """Stream the records. A missing match just reruns work, but a missed reader could lose its evidence."""
     root = Path(omh_home) / "runtime" / DAG_DIRNAME
     try:
-        folders = [path for path in root.iterdir() if path.is_dir() and not path.is_symlink()]
+        with os.scandir(root) as folders:
+            for entry in folders:
+                if entry.is_dir(follow_symlinks=False):
+                    yield from _runs_in(Path(entry.path))
     except OSError:
-        return []
-    runs = [item for folder in folders for item in _runs_in(folder)]
-    return sorted(runs, key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+        yield None, root
 
 
-def _runs_in(directory: Path) -> list[tuple[dict[str, Any], Path]]:
+def _runs_in(directory: Path) -> Iterator[tuple[dict[str, Any] | None, Path]]:
+    """Keep an unreadable file or directory visible to retention. Ordinary listings skip it."""
     try:
         paths = [path for path in directory.iterdir()
                  if path.suffix == ".json" and not path.name.startswith(".") and not path.is_symlink()]
     except OSError:
-        return []
-    runs = [(record, path) for path in paths if (record := read_run(path)) is not None]
-    return sorted(runs, key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+        yield None, directory
+        return
+    for path in paths:
+        try:
+            record = read_run(path)
+        except (KeyError, TypeError):
+            record = None  # A malformed node id or dependency can fail the shape checks.
+        yield record, path
 
 
 FINISHED_STATES: Final = frozenset({"done", "cancelled", "stopped"})
 
 
-def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, Any]], now: float) -> bool:
-    """Drop one session's oldest finished runs until a new run fits under `MAX_RUNS_PER_SESSION`.
+def _carried_paths(record: Mapping[str, Any]) -> Iterator[str]:
+    for item in record["nodes"]:
+        last = (item.get("attempts") or [None])[-1]
+        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
+            handoff = last["carried_from"].get("handoff")
+            if isinstance(handoff, str) and handoff:
+                yield handoff.replace("\\", "/")
 
-    A finished run is done, cancelled or out of repair cycles; its record and
-    its handoff folder go together. Return False if too few finished runs
-    remain unchanged by the time we lock them.
-    """
+
+@dataclass
+class CarryHistory:
+    """Matches for a new run and sources that still have readers in this home."""
+
+    earlier: list[tuple[dict[str, Any], Path]]
+    referenced: set[str]
+    complete: bool = True
+
+
+def carry_history(omh_home: Path, locks: ExitStack, base: str | None, *, retiring_in: str = "") -> CarryHistory:
+    """Keep the home lock through publication and retirement. ``retiring_in`` is the source session's directory name."""
+    root = Path(omh_home) / "runtime" / DAG_DIRNAME
+    if root.is_symlink() or locks.enter_context(locked(root / "carry")) == LOCK_MECHANISM_NONE:
+        raise DagRefusal("dag_store_unavailable", "OMH could not lock this home's carried handoffs.")
+    history = CarryHistory([], set())
+    for record, path in _home_runs(omh_home):
+        if record is None:
+            history.complete = False
+            continue
+        if base is not None and record.get("carry_base") == base:
+            history.earlier.append((record, path))
+        if retiring_in and record.get("cancelled_at") is None:
+            # A finished reader may extend. Run ids repeat across sessions and a home can have path aliases.
+            for handoff in _carried_paths(record):
+                folder = Path(handoff).parent
+                if folder.parent.name == retiring_in:
+                    history.referenced.add(folder.name)
+    history.earlier = _newest_first(history.earlier)
+    return history
+
+
+def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, Any]], now: float,
+              locks: ExitStack, base: str | None = None) -> tuple[list[Path], CarryHistory | None]:
+    """Reserve the oldest eligible runs and return the locked history if we had to check for readers."""
     runs = session_runs(omh_home, session_id)  # newest first
     needed = len(runs) - MAX_RUNS_PER_SESSION + 1
+    retiring: list[Path] = []
+    history = None
     # Visit each candidate at most once. An extend can reopen it while we wait for its lock.
     for record, path in reversed(runs):
         if needed <= 0:
             break
         if run_state(record, derive(record, children, now)) not in FINISHED_STATES:
             continue
-        with locked(path):
-            current = read_run(path)
-            if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
-                raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
-            if current != record:
+        if record.get("carry_base"):
+            if history is None:
+                history = carry_history(omh_home, locks, base, retiring_in=path.parent.name)
+            if not history.complete or path.stem in history.referenced:
                 continue
-            path.unlink()
-            folder = path.with_suffix("")
-            if folder.is_dir() and not folder.is_symlink():
-                shutil.rmtree(folder)
-            needed -= 1
-    return needed <= 0
+        locks.enter_context(locked(path))
+        current = read_run(path)
+        if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
+            raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
+        if current != record:
+            continue
+        retiring.append(path)
+        needed -= 1
+    if needed > 0:
+        if history is not None and not history.complete:
+            raise DagRefusal("dag_store_unreadable", "OMH could not check which earlier reports are still in use.")
+        if history is not None and history.referenced:
+            raise DagRefusal(
+                "too_many_runs", "This conversation is full. Other runs still use earlier reports. "
+                "Cancel a run that no longer needs those reports or make room by finishing another run.")
+        raise DagRefusal(
+            "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
+    return retiring, history
+
+
+def publish_run(path: Path, record: dict[str, Any], retiring: Sequence[Path]) -> None:
+    """Save the new run before removing any history, with all affected records still locked."""
+    write_run(path, record)
+    for index, old in enumerate(retiring):
+        try:
+            _with_windows_retry(old.unlink)
+        except OSError:
+            # Before the first removal we can still withdraw our own run. No work has been handed out.
+            if index == 0 and read_run(path) == record:
+                _with_windows_retry(path.unlink)
+            raise
+        folder = old.with_suffix("")
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
 
 
 # ── validation ───────────────────────────────────────────────────────────
@@ -872,13 +981,7 @@ def _handoff_lint(record: Mapping[str, Any]) -> list[str]:
     key = ledger_key(str(record["session_id"]))
     run = str(record["run"])
     valid_suffixes = tuple(f"/{key}/{run}/{nid}.md" for nid in known)
-    carried_paths: set[str] = set()
-    for item in record["nodes"]:
-        last = (item.get("attempts") or [None])[-1]
-        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
-            handoff = last["carried_from"].get("handoff")
-            if isinstance(handoff, str) and handoff:
-                carried_paths.add(handoff.replace("\\", "/"))
+    carried_paths = set(_carried_paths(record))
     root = record.get("handoff_root")
     root_prefix = root.replace("\\", "/").rstrip("/") + "/" if isinstance(root, str) and root else ""
     for node in record["nodes"]:
@@ -959,7 +1062,7 @@ def _validated_criteria(raw: object, taken: Sequence[str] = (), *, strict: bool 
             or not CRITERION_FIELDS <= set(item)
             or set(item) - (CRITERION_FIELDS | CRITERION_OPTIONAL_FIELDS)
         ):
-            raise DagRefusal("invalid_criteria", "Each criterion takes id, text, and optional check.")
+            raise DagRefusal("invalid_criteria", "Each criterion takes id, text, and optional check, control or waived.")
         raw_id = item.get("id")
         # Read in lower case (`C1` is `c1`), here and in the handoff lines (`criterion_status`).
         criterion_id = valid_id(raw_id.lower() if isinstance(raw_id, str) else raw_id, "invalid_criteria",
@@ -995,6 +1098,13 @@ def _validated_criteria(raw: object, taken: Sequence[str] = (), *, strict: bool 
                                  "check it; leave it out to keep the criterion unchecked.")
             cleaned["waived"] = _plain(waived, MAX_REASON_CHARS, "invalid_criteria",
                                        f"Criterion {criterion_id}: waived is one short line.")
+        if "control" in item:
+            control = item["control"]
+            if not behavior_evidence.valid_pair(cleaned.get("check"), control) or len(control) > MAX_CRITERION_CHECK_CHARS:
+                raise DagRefusal("invalid_criteria",
+                                 "Behavior criteria need distinct check and control methods in one class, each "
+                                 "python3 -m unittest -v test_module.Case.test_name.")
+            cleaned["control"] = control
         criteria.append(cleaned)
     return criteria
 
@@ -1009,6 +1119,9 @@ def check_instructions(record: Mapping[str, Any]) -> list[str]:
     return [
         f"Check {item['id']} ({item['check']}): " + (
             "report unobserved on this remote backend." if record.get("backend") else
+            (f'use omh_gather_evidence with commands [{item["check"]!r}, {item["control"]!r}] and '
+             f'behavior={{"phase":"after","ids":["{item["id"]}"]}}. Only reproduced_to_fixed can meet it.')
+            if item.get("control") else
             "use omh_gather_evidence with this exact command in the workspace root during this attempt. "
             "A passing receipt on the unchanged tree is required. The handoff line alone cannot meet it.")
         for item in run_criteria(record) if item.get("check")
@@ -2067,6 +2180,7 @@ def checked_status(item: Mapping[str, str], attempt: Mapping[str, Any], status: 
     entry = observed.get(item["id"]) if isinstance(observed, Mapping) else None
     if (isinstance(entry, Mapping) and entry.get("status") == "passed"
             and entry.get("check") == item["check"] and entry.get("tree_digest")
+            and (not item.get("control") or behavior_evidence.settled_pair(item, entry))
             and attempt.get("outcome") == "accepted"):
         return "met"
     return "unobserved"
@@ -2132,10 +2246,15 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
         row = {"id": item["id"], "text": item["text"], "status": status}
         if item.get("check"):
             row["check"] = item["check"]
+        if item.get("control"):
+            row["control"] = item["control"]
+            row["behavior_at_settle"] = "reproduced_to_fixed" if status == "met" else "unverified"
         if checked:
             row["evidence"] = ("observed" if item.get("check") and status == "met" else
                                "reported" if status in ("met", "unmet") else "unobserved")
         items.append(row)
+    if any(item.get("control") for item in items):
+        items.sort(key=lambda row: row["status"] == "met")
     return {
         "total": len(items),
         "met": sum(1 for item in items if item["status"] == "met"),
@@ -3020,11 +3139,177 @@ def _apart(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], 
     return list(parts.values())
 
 
+def native_budget(record: Mapping[str, Any]) -> dict[str, int] | None:
+    """Count the run's native delegate handouts from its write-ahead attempts, even after a restart.
+
+    A reoffer hands out another task. Closed attempts are charged once per handout,
+    including failed ones. A child running, lost or awaiting settlement still holds
+    its unit. Parent work, external exports and carried nodes consume none.
+    """
+    budget = record.get("native_budget")
+    if not budget:
+        return None
+    settled = reserved = verification = 0
+    for node in record["nodes"]:
+        for attempt in node["attempts"]:
+            # An old handout can later return to the parent lane on one-shot exhaustion.
+            # Count the offers made, irrespective of where the attempt eventually closes.
+            count = attempt.get("native_handouts", 0)
+            if attempt_open(attempt):
+                reserved += count
+            else:
+                settled += count
+            if is_verification(node):
+                verification += count
+    remaining = max(0, budget["limit"] - reserved - settled)
+    return {**budget, "reserved": reserved, "settled": settled, "remaining": remaining,
+            "protected_for_verify": max(0, budget["verify_reserve"] - verification)}
+
+
+_CallKey = tuple[str, bool, int, bool, str]
+_Chunk = tuple[_CallKey, list[str]]
+_AGE_PRIORITY_SECONDS = 180
+
+
+DurationRoute = tuple[str, str, str]  # provider, wire model, reasoning effort
+
+
+def _duration_key(node: Mapping[str, Any], backend: str, option: str, route: DurationRoute) -> tuple[Any, ...]:
+    return (node["category"], node_role(node), bool(node.get("local")), str(node.get("identity") or ""),
+            backend, option, route)
+
+
+def _child_duration_route(child: Mapping[str, Any], first: Mapping[str, Any]) -> DurationRoute | None:
+    """Prefer Hermes' returned route. A default route needs the original provider snapshot as well."""
+    observed = child.get("observed_route")
+    if isinstance(observed, Mapping):
+        if (observed.get("fallback_activated") or observed.get("refused")
+                or observed.get("backend") != (first.get("backend") or "default")):
+            return None
+        provider, model = observed.get("provider"), observed.get("model")
+        if provider and model:
+            return str(provider), str(model), str(observed.get("reasoning_effort") or "")
+        return None
+    saved = first.get("duration_route")
+    routed = child.get("route")
+    if (not first.get("backend") and isinstance(saved, list) and len(saved) == 3 and all(
+            isinstance(part, str) for part in saved) and isinstance(routed, Mapping)
+            and routed.get("wire_model") == saved[1] and (routed.get("reasoning_effort") or "") == saved[2]):
+        return saved[0], saved[1], saved[2]
+    return None
+
+
+def _observed_durations(
+    record: Mapping[str, Any], omh_home: Path, children: Sequence[Mapping[str, Any]], now: float,
+) -> dict[tuple[Any, ...], list[float]]:
+    """Child start to observed return only, under this session and workspace. No parent wait or retries."""
+    samples: dict[tuple[Any, ...], list[float]] = {}
+    workspace = record.get("workspace_root")
+    if not workspace or record.get("backend") or not children:
+        return samples
+    seen: set[str] = set()
+    session = str(record["session_id"])
+    history = [record, *(old for old, _ in session_runs(omh_home, session) if old["run"] != record["run"])]
+    for run in history:
+        if run.get("session_id") != session or run.get("workspace_root") != workspace or run.get("backend"):
+            continue
+        bound = bound_children(children, str(run["run"]))
+        for node in run["nodes"]:
+            attempts = node.get("attempts") or []
+            if len(attempts) != 1:
+                continue
+            first = attempts[0]
+            if first.get("outcome") != "accepted" or first.get("lane") or "opened_at" in first or first.get("reoffered"):
+                continue
+            child = attempt_child(first, bound.get(node["id"], []))
+            if not child or child.get("resumes") or not _observed_return(first, child) or first["settled_at"] > now:
+                continue
+            identifier = str(child.get("subagent_id") or "")
+            stop = child.get("stop")
+            end = stop["observed_at"] if isinstance(stop, Mapping) else child["exit_observed_at"]
+            elapsed = end - child["started_at"]
+            if not identifier or identifier in seen or not 0 < elapsed <= 86_400:
+                continue
+            seen.add(identifier)
+            actual = _child_duration_route(child, first)
+            if actual is None:
+                continue
+            key = _duration_key(node, str(first.get("backend") or "default"), str(first.get("option") or ""), actual)
+            samples.setdefault(key, []).append(elapsed)
+    return samples
+
+
+def _schedule_calls(
+    chunks: list[_Chunk], record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
+    children: Sequence[Mapping[str, Any]], omh_home: Path, now: float, backend: Mapping[str, Any] | None,
+    free_slots: int, mode: str, report: dict[str, Any], *, joined: bool, routes: Mapping[str, DurationRoute],
+) -> list[_Chunk]:
+    """Rank only already-eligible, immutable call groups. Replays and joined turns keep the old order."""
+    report.update(mode=mode, applied=False, reason="no_slot_contention")
+    if free_slots <= 0 or len(chunks) <= free_slots:
+        if chunks and free_slots <= 0:
+            report["reason"] = "no_free_slot"
+        return chunks
+    nodes = {node["id"]: node for node in record["nodes"]}
+    pending = {key: node for key, node in nodes.items() if derived[key]["state"] in ("ready", "waiting")}
+    candidates = [key for _, members in chunks for key in members]
+    if joined or any(key not in pending or nodes[key]["attempts"] for key in candidates):
+        report["reason"] = "joined_or_reoffered"
+        return chunks
+    from statistics import median
+
+    samples = _observed_durations(record, omh_home, children, now)
+    estimates: dict[str, float] = {}
+    for key, node in pending.items():
+        route, option = _call_route(node["category"], False, 0, backend, bool(node.get("local")),
+                                    str(node.get("identity") or ""))
+        backend_name = str(route.get("backend") or "default")
+        expected = routes.get(option or node["category"])
+        if not expected or (not option and (node.get("identity") or backend_name != "default")):
+            report["reason"] = "unknown_model_route" if samples else "insufficient_or_variable_history"
+            return chunks
+        times = samples.get(_duration_key(node, backend_name, option, expected), [])
+        # Reject sparse or unstable history. A mixed confidence ranking would penalize unobserved work.
+        if len(times) < 3 or max(times) > 2 * min(times):
+            report["reason"] = "insufficient_or_variable_history"
+            return chunks
+        estimates[key] = median(times)
+    remaining = dag_core.remaining_seconds(estimates, {key: node["depends_on"] for key, node in pending.items()})
+    if not remaining:
+        report["reason"] = "no_path"
+        return chunks
+    ready_since: dict[str, float] = {}
+    defined = _number(record.get("defined_at"))
+    for key in candidates:
+        stamps = [defined, *(_number((nodes[parent]["attempts"] or [{}])[-1].get("settled_at"))
+                             for parent in nodes[key]["depends_on"])]
+        if any(stamp is None or stamp > now for stamp in stamps):
+            report["reason"] = "unknown_ready_time"
+            return chunks
+        ready_since[key] = max(stamp for stamp in stamps if stamp is not None)
+
+    def priority(chunk: _Chunk) -> tuple[float, float]:
+        oldest = min(ready_since[key] for key in chunk[1])
+        if now - oldest >= _AGE_PRIORITY_SECONDS:
+            return (0, oldest)
+        return (1, -max(remaining[key] for key in chunk[1]))
+
+    ranked = sorted(chunks, key=priority)
+    changed = ranked[:free_slots] != chunks[:free_slots]
+    report.update(reason="longest_remaining_path", applied=mode == "duration" and changed,
+                  baseline=[members for _, members in chunks], proposed=[members for _, members in ranked],
+                  remaining_s={key: round(remaining[key], 3) for key in candidates},
+                  aged=[key for key in candidates if now - ready_since[key] >= _AGE_PRIORITY_SECONDS])
+    return ranked if report["applied"] else chunks
+
+
 def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
     backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
     read_workspace: dag_workspace.Reader | None = None, together: bool = False,
+    children: Sequence[Mapping[str, Any]] = (), scheduling: dict[str, Any] | None = None,
+    held_for_budget: list[str] | None = None, duration_routes: Mapping[str, DurationRoute] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
 
@@ -3091,7 +3376,15 @@ def calls_for(
                 split.extend(parts[:extra])
                 split.append([node_id for part in parts[extra:] for node_id in part])
             planned[key] = split
-    for (category, fallback, retries, local, identity), chunks in planned.items():
+    plan = list(planned.items())
+    if limits.schedule in ("shadow", "duration"):
+        ordered = _schedule_calls(
+            [(key, chunk) for key, chunks in plan for chunk in chunks], record, derived, children,
+            omh_home, now, backend, free_slots, limits.schedule, scheduling if scheduling is not None else {},
+            joined=together or task_budget is not None, routes=duration_routes or {})
+        plan = [(key, [chunk]) for key, chunk in ordered]
+    budget = native_budget(record)
+    for (category, fallback, retries, local, identity), chunks in plan:
         route, option = _call_route(category, fallback, retries, backend, local, identity)
         if identity and "backend" in route and route.get("status") != "option_selected":
             raise DagRefusal("identity_route_unavailable", "The backend cannot apply the selected identity's route.")
@@ -3104,12 +3397,31 @@ def calls_for(
             if len(calls) >= free_slots:
                 held.extend(chunk)
                 continue
+            if budget is not None:
+                admitted: list[str] = []
+                for node_id in chunk:
+                    verify = is_verification(nodes[node_id])
+                    protected = budget["protected_for_verify"]
+                    if budget["remaining"] <= (0 if verify else protected):
+                        (held_for_budget if held_for_budget is not None else held).append(node_id)
+                        continue
+                    budget["remaining"] -= 1
+                    if verify and protected:
+                        budget["protected_for_verify"] -= 1
+                    admitted.append(node_id)
+                chunk = admitted
+                if not chunk:
+                    continue
             if left is not None:
                 left -= len(chunk)
             for node_id in chunk:
                 attempt = hand_out(nodes[node_id], derived[node_id]["state"], now,
                                    lost=bool(derived[node_id].get("lost")), token=wants_token(record, nodes[node_id]),
                                    omh_home=omh_home, record=record, read_workspace=read_workspace)
+                if duration_routes and category in duration_routes and not identity and "backend" not in route:
+                    attempt["duration_route"] = list(duration_routes[category])
+                if budget is not None:
+                    attempt["native_handouts"] = attempt.get("native_handouts", 0) + 1
                 if "backend" in route:
                     attempt.update(backend=route["backend"], option=option)
             tasks = [task_for(record, nodes[node_id], omh_home, derived, hand_back=task_budget is None)

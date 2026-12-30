@@ -1,16 +1,16 @@
 """Shipped search guidance contracts; fixtures are synthetic, not retrieval."""
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
+import re
+from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 
 class SearchGuidanceTests(unittest.TestCase):
     def test_native_constraints_and_noncontent_transaction_metadata_are_documented(self):
-        from pathlib import Path
         from omh.skills.search_guidance import METHOD
         from omh.skills.search_payloads import fields_markdown
 
@@ -22,8 +22,7 @@ class SearchGuidanceTests(unittest.TestCase):
                 self.assertIn(claim, compact)
             self.assertNotIn('hash-only', text.lower())
         fields = ' '.join(fields_markdown().split())
-        self.assertIn('complete response', fields)
-        self.assertIn('no state or retry reservation', fields)
+        assert_contains(self, fields, 'complete response', 'no state or retry reservation')
 
     def test_existing_research_skills_ship_progressive_search_method(self):
         from omh.skills.skill_record import project, skill_record
@@ -41,8 +40,7 @@ class SearchGuidanceTests(unittest.TestCase):
                     positions = [method.index('## ' + step) for step in steps]
                     self.assertEqual(positions, sorted(positions))
                     self.assertIn('skill-only fallback', method)
-                    self.assertIn('references/search-fields.md', method)
-                    self.assertIn('references/search-examples.md', method)
+                    assert_contains(self, method, 'references/search-fields.md', 'references/search-examples.md')
                     self.assertNotIn('/Users/', method)
                     self.assertNotIn('search_spec/v1', body)
 
@@ -50,7 +48,6 @@ class SearchGuidanceTests(unittest.TestCase):
         # The `omh_search` plugin tool that also ran these is retired (F7); the shipped examples still
         # promise what the native producers return, so they run against those producers directly.
         import json
-        import re
         from omh.skills.skill_record import project, skill_record
         from omh.workflows.search_amplification import build_search_plan, assess_search_coverage
         from omh.workflows.search_evidence import merge_search_candidates
@@ -77,13 +74,10 @@ class SearchGuidanceTests(unittest.TestCase):
                         self.assertEqual(result['follow_up'], 'search_once' if first else 'partial_answer')
                         self.assertEqual(result['follow_up_query_ids'], ['q1'] if first else [])
                 self.assertEqual(result['follow_up'], scenario['expected_follow_up'])
-            self.assertIn('search_once', text)
-            self.assertIn('full_text', text)
+            assert_contains(self, text, 'search_once', 'full_text')
             self.assertNotIn('/Users/', fields + text)
 
     def test_user_document_states_support_privacy_and_unmeasured_targets(self):
-        from pathlib import Path
-
         path = Path(__file__).resolve().parents[1] / 'docs/SEARCH-AMPLIFICATION.md'
         self.assertTrue(path.is_file(), 'English user guide is missing')
         doc = path.read_text(encoding='utf-8')
@@ -96,8 +90,6 @@ class SearchGuidanceTests(unittest.TestCase):
 
     def test_reference_closure_remains_usable_outside_source_tree(self):
         import json
-        from pathlib import Path
-        import re
         import tempfile
         from omh.skills.skill_record import project, skill_record
         from omh.skills.catalog import omh_skill_display_name
@@ -127,7 +119,6 @@ class SearchGuidanceTests(unittest.TestCase):
                     self.assertTrue(json.loads(re.findall(r'```json\n(.*?)\n```', examples, re.S)[0])['synthetic_only'])
 
     def test_specialist_procedure_generated_parity(self):
-        from pathlib import Path
         from omh.skills.catalog import builtin_definitions
         from omh.skills.procedure_rendering import specialist_procedure_reference_markdown
         from omh.skills.render import translate_sibling_mentions

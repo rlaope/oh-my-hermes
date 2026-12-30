@@ -17,6 +17,7 @@ skill never needs a site edit.
   sitemap page) and `llms-full.txt` (the same pages as plain text) for AI
   agents and answer engines;
 - adds `<lastmod>` to every sitemap entry from the page's last git commit;
+- publishes a reference page for each public skill, dated from its source history;
 - adds a `BreadcrumbList` JSON-LD block to every indexable page below the
   home page that does not already carry one.
 """
@@ -35,8 +36,10 @@ import xml.etree.ElementTree as ET
 from omh.catalogs.skill_display_names import workflow_title
 
 try:
+    import render_site_skills as skills
     from site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
 except ModuleNotFoundError:  # Imported from the repository root rather than run as a script.
+    from tools import render_site_skills as skills
     from tools.site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,9 +49,11 @@ ORIGIN = "https://omher.app"
 FAQ_URLS = {f"{ORIGIN}/faq/"} | {f"{ORIGIN}/{key}/faq/" for key in TRANSLATIONS}
 
 DEFINITION = (
-    "Oh My Hermes (OMH) is an independent, MIT-licensed plugin for Hermes Agent. "
-    "Describe the result you want in a chat with Hermes. OMH helps Hermes select skills, "
-    "split work into tasks and check the results. "
+    "Oh My Hermes (OMH) is an independent, MIT-licensed orchestration layer with a plugin for Hermes Agent. "
+    "Run `omh` to open the OMH Native TUI over the Hermes gateway. Ask in plain language or use "
+    "`/dag <task>` to run independent steps in parallel and check their results. "
+    "OMH provides specialist skills, model chains by task and reviewed project memory. "
+    "Hermes manages provider access and runs the models and tools. "
     "omher is the desktop app for your Hermes bots on macOS, Windows and Linux."
 )
 INSTALL = (
@@ -72,11 +77,11 @@ SECTIONS = (
     ("Skills", ("/docs/skills/",)),
     ("Docs", ("/docs/",)),
 )
-# Pages whose full text would only repeat another page in llms-full.txt.
-FULL_TEXT_SKIP = re.compile(r"^/docs/skills/[^/]+/$")
-# The skill guide is ~180 KB of cards; llms-full.txt lists each skill in one line
-# instead and links the guide for the rest.
+# Keep a single cited example per skill in the full text. Lane and reference
+# pages share their examples with the guide, even when their checklists differ.
+FULL_TEXT_SKIP = re.compile(r"^/docs/skills/(?:reference/)?[^/]+/$")
 SKILL_GUIDE = "/docs/skills/"
+REFERENCE_PREFIX = SKILL_GUIDE + "reference/"
 
 
 # ---------------------------------------------------------------- skill count
@@ -87,29 +92,28 @@ def skill_names() -> list[str]:
 
 
 def is_ulw(name: str) -> bool:
-    return name == "dag-ulw" or name.startswith("ulw-")
+    return skills.excluded(name)
 
 
 def public_skill_count(names: list[str]) -> int:
     return sum(not is_ulw(n) for n in names)
 
 
-def skill_summary(name: str) -> str:
-    """The skill's frontmatter description without the `[omh]` tag or trigger list."""
-    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
-    match = re.search(r'(?m)^description:\s*"?(.*?)"?\s*$', text)
-    summary = match.group(1) if match else ""
-    summary = re.sub(r"^\[omh\]\s*", "", summary)
-    summary = re.sub(r"\s*Use when the user says:.*$", "", summary)
-    return " ".join(summary.split())
+def skill_summary(record: dict) -> str:
+    """Keep the guide's description, shipped example and citation together."""
+    description = record["summary"] or record["hook"]
+    example = f' Example: “{record["prompt"]}”' if record["prompt"] else ""
+    if not example and record["triggers"]:
+        example = " Trigger phrases: " + ", ".join(record["triggers"]) + "."
+    changed = ""
+    if "revision" in record:
+        changed = f' Reference: <{ORIGIN}{skills.detail_path(record)}>. Source updated {record["revision"][0]}.'
+    return f'- {record["name"]}: {description}{example}{changed} <{ORIGIN}{skills.skill_path(record)}>'
 
 
 # (page, pattern, replacement template); each pattern must match exactly once,
 # so a redesign that drops a stamped phrase fails loudly instead of going stale.
 STAMPS = (
-    ("index.html", r"(data-tw='\[\[\")\d+( skills\. \")", r"\g<1>{n}\g<2>"),
-    ("index.html", r"(\"\]\]'>)\d+( skills\. <span class=\"dim\">)", r"\g<1>{n}\g<2>"),
-    ("index.html", r"'\d+( skills\. i know them all\.')", r"'{n}\g<1>"),
     ("index.html", r"(<b data-skn=\")\d+(\">)\d+(</b>)", r"\g<1>{n}\g<2>{n}\g<3>"),
     ("docs/index.html", r"(One front door for )\d+( skills\.)", r"\g<1>{n}\g<2>"),
 )
@@ -154,7 +158,7 @@ class _Page(HTMLParser):
         self.has_main = False
         self._chunks: list[str] = []
         self._main_chunks: list[str] = []
-        self._stack: list[tuple[str, bool]] = []
+        self._stack: list[tuple[str, bool, bool]] = []
         self._drop = 0
         self._in_main = 0
         self._in_title = False
@@ -179,13 +183,19 @@ class _Page(HTMLParser):
             return
         # A docs hero is commonly a <header> inside <main>; it contains
         # the page's definition, not site chrome. Keep it for answer engines.
+        classes = set(values.get("class", "").split())
         dropped = (
             (tag in self.DROP and not (tag == "header" and self._in_main))
+            or (tag == "aside" and "docs-toc" in classes)
             or values.get("aria-hidden") == "true"
         )
-        if not dropped and self._table_boundary(tag):
+        # These cards lay out adjacent labels with CSS rather than whitespace.
+        # Restrict extra separators to the cards to preserve inline prose.
+        card = bool(classes & {"docs-start-card", "docs-lane-map", "use-case-skills"})
+        label = tag in {"span", "strong", "em"} and any(entry[2] for entry in self._stack[-2:])
+        if not dropped and (label or self._table_boundary(tag)):
             self._emit(" ")
-        self._stack.append((tag, dropped))
+        self._stack.append((tag, dropped, card))
         if dropped:
             self._drop += 1
         if tag == "main":
@@ -195,9 +205,13 @@ class _Page(HTMLParser):
             self._emit("\n")
             # Keep a direct source link with each answer, including in translated
             # full text. Only canonical pages get a top-level URL: record.
-            if tag == "section" and not self._drop and "faq-page__item" in values.get("class", "").split():
+            if tag == "section" and not self._drop:
                 anchor = values.get("id", "")
-                if re.fullmatch(r"[a-z0-9-]+", anchor) and self.canonical in FAQ_URLS:
+                answer = (
+                    ("faq-page__item" in classes and self.canonical in FAQ_URLS)
+                    or ("ai-question" in classes and self.canonical.startswith(f"{ORIGIN}/use-cases/"))
+                )
+                if answer and re.fullmatch(r"[a-z0-9-]+", anchor):
                     self._emit(f"<{self.canonical}#{anchor}>")
             if tag in ("h1", "h2", "h3", "h4"):
                 self._emit("#" * int(tag[1]) + " ")
@@ -209,10 +223,10 @@ class _Page(HTMLParser):
             self._in_title = False
         if tag == "script":
             self._in_jsonld = False
-        if all(open_tag != tag for open_tag, _ in self._stack):
+        if all(open_tag != tag for open_tag, _, _ in self._stack):
             return
         while self._stack:
-            open_tag, dropped = self._stack.pop()
+            open_tag, dropped, _ = self._stack.pop()
             if dropped:
                 self._drop -= 1
             if open_tag == "main":
@@ -226,7 +240,7 @@ class _Page(HTMLParser):
 
     def _table_boundary(self, tag: str) -> bool:
         # Separate cells and their inline labels, not prose or code internals.
-        ancestors = {open_tag for open_tag, _ in self._stack}
+        ancestors = {open_tag for open_tag, _, _ in self._stack}
         return not self._drop and (
             tag in {"th", "td"}
             or (
@@ -289,7 +303,7 @@ def url_path(url: str) -> str:
 
 def short_title(page: _Page) -> str:
     title = page.meta.get("og:title") or page.title
-    return re.sub(r"\s*[|·]\s*Oh My Hermes\s*$", "", " ".join(title.split())).strip()
+    return re.sub(r"\s*[|·]\s*Oh-My-Hermes\s*$", "", " ".join(title.split())).strip()
 
 
 # ---------------------------------------------------------------- llms.txt
@@ -302,7 +316,7 @@ def section_for(path: str) -> str:
     return "More"
 
 
-def render_llms(site: Path) -> str:
+def render_llms(site: Path, records: list[dict] | None = None) -> str:
     urls = sitemap_urls(site)
     grouped: dict[str, list[str]] = {}
     counts = Counter(locale_for(url_path(url)) for url in urls)
@@ -310,14 +324,21 @@ def render_llms(site: Path) -> str:
     for key in TRANSLATIONS:
         label = "简体中文" if key == "zh" else LOCALES[key][2]
         sections[key] = label + (" (FAQ)" if key in FAQ_ONLY else f" ({counts[key]} pages)")
+    references = {ORIGIN + skills.detail_path(r): r for r in records or []}
     for url in urls:
+        if url in references:
+            rec = references[url]
+            grouped.setdefault("Skill reference", []).append(
+                f'- [{rec["name"]}]({url}): {rec["hook"]} (updated {rec["revision"][0]})'
+            )
+            continue
         page = parse(local(site, url))
         description = " ".join(page.meta.get("description", "").split())
         line = f"- [{short_title(page)}]({url}): {description}".rstrip(": ")
         locale = locale_for(url_path(url))
         section = sections[locale] if locale else section_for(url_path(url))
         grouped.setdefault(section, []).append(line)
-    order = [name for name, _ in SECTIONS] + ["More", *sections.values()]
+    order = [name for name, _ in SECTIONS] + ["More", *sections.values(), "Skill reference"]
     parts = ["# Oh My Hermes (OMH) and omher", "", f"> {DEFINITION}", ""]
     parts += [
         "OMH is an independent, unofficial project on top of Hermes Agent; it does not patch "
@@ -329,27 +350,36 @@ def render_llms(site: Path) -> str:
         "",
     ]
     parts += [f"- {line}" for line in INSTALL]
+    if records:
+        latest = max(r["revision"][0] for r in records)
+        parts += [
+            "", "## Skill updates", "",
+            f"The guide is rebuilt from {len(records)} public skills on every deployment. "
+            f"The latest change to skill instructions or example contracts landed on {latest}. "
+            "Each card links to its source change. "
+            "[Browse skill history](https://github.com/rlaope/oh-my-hermes/commits/main/skills/).",
+        ]
     for name in order:
         if name in grouped:
             parts += ["", f"## {name}", "", *grouped[name]]
     parts += ["", "## Optional", ""]
     parts += [f"- [{label}]({url})" for label, url in LINKS]
-    parts += [f"- [Full text of every page]({ORIGIN}/llms-full.txt)"]
+    parts += [f"- [English site text, skill examples and links to translations]({ORIGIN}/llms-full.txt)"]
     return "\n".join(parts) + "\n"
 
 
-def render_llms_full(site: Path) -> str:
+def render_llms_full(site: Path, records: list[dict] | None = None) -> str:
     parts = ["# Oh My Hermes (OMH) and omher: full site text", "", f"> {DEFINITION}", ""]
     for url in sitemap_urls(site):
         if FULL_TEXT_SKIP.match(url_path(url)) or locale_for(url_path(url)):
             continue
         page = parse(local(site, url))
         if url_path(url) == SKILL_GUIDE:
-            names = [n for n in skill_names() if not is_ulw(n)]
+            if records is None:
+                records = skills.records(SKILLS)
             body = "\n".join(
-                [f"{len(names)} OMH skills in addition to the main workflows. Hermes loads the right one "
-                 "on its own; full cards with examples are on the page above.", ""]
-                + [f"- {n}: {skill_summary(n)}" for n in names]
+                [f"{len(records)} OMH skills. Each link opens the skill's guide and source.", ""]
+                + [skill_summary(record) for record in records]
             )
         else:
             body = page.text()
@@ -361,6 +391,48 @@ def render_llms_full(site: Path) -> str:
 
 
 # ---------------------------------------------------------------- sitemap lastmod
+
+
+def skill_revisions(root: Path) -> dict[str, tuple[str, str]]:
+    """One history walk. A merge counts when the public files change on the first parent."""
+    if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"], cwd=root, text=True).strip() != "false":
+        raise ValueError("Skill update dates require full git history")
+    history = subprocess.check_output(
+        ["git", "log", "--first-parent", "--no-renames", "--format=@%cs %H", "--name-only", "--",
+         "skills/*/SKILL.md", "skills/*/references/full-contract.md"],
+        cwd=root, encoding="utf-8", timeout=120,
+    )
+    revisions = {}
+    current = None
+    for line in history.splitlines():
+        stamp = re.fullmatch(r"@(\d{4}-\d{2}-\d{2}) ([0-9a-f]{40})", line)
+        if stamp:
+            current = (stamp[1], stamp[2])
+        path = re.fullmatch(r"skills/([^/]+)/(?:SKILL\.md|references/full-contract\.md)", line)
+        if current and path:
+            revisions.setdefault(path[1], current)
+    return revisions
+
+
+def publish_skill_dates(site: Path, root: Path) -> list[dict]:
+    records = skills.records(root / "skills")
+    revisions = skill_revisions(root)
+    seen = set()
+    for record in records:
+        name = record["name"]
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or name in seen:
+            raise ValueError(f"Invalid or duplicate skill identifier: {name}")
+        seen.add(name)
+        if name not in revisions:
+            raise ValueError(f"Missing skill source history for {name}")
+        record["revision"] = revisions[name]
+    for record in records:
+        target = local(site, ORIGIN + skills.detail_path(record))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(skills.detail_page(record, records), encoding="utf-8")
+    for source, body in skills.pages(records).items():
+        (site / source.relative_to(skills.ROOT / "site")).write_text(body, encoding="utf-8")
+    return records
 
 
 def last_commit_date(source: Path, root: Path = ROOT) -> str | None:
@@ -375,11 +447,20 @@ def last_commit_date(source: Path, root: Path = ROOT) -> str | None:
     return date if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else None
 
 
-def add_lastmod(text: str, date_for) -> str:
+def add_lastmod(text: str, date_for, *, reference_urls: tuple[str, ...] = ()) -> str:
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", namespace)
     ET.register_namespace("xhtml", "http://www.w3.org/1999/xhtml")
     tree = ET.fromstring(text)
+    # Only this subtree belongs to the build. Refresh it on repeat builds
+    # without changing the hand-authored URLs or their locale alternates.
+    if reference_urls:
+        for node in tree.findall(f"{{{namespace}}}url"):
+            if node.findtext(f"{{{namespace}}}loc", "").startswith(ORIGIN + REFERENCE_PREFIX):
+                tree.remove(node)
+        for url in reference_urls:
+            node = ET.SubElement(tree, f"{{{namespace}}}url")
+            ET.SubElement(node, f"{{{namespace}}}loc").text = url
     for node in tree.findall("{" + namespace + "}url"):
         url = node.findtext("{" + namespace + "}loc")
         date = date_for(url)
@@ -434,9 +515,10 @@ def add_breadcrumbs(site: Path) -> int:
     added = 0
     for url in sitemap_urls(site):
         path = local(site, url)
-        page = parse(path)
+        if has_breadcrumbs(parse(path)):
+            continue
         data = breadcrumbs(site, url)
-        if data is None or has_breadcrumbs(page):
+        if data is None:
             continue
         block = (
             '    <script type="application/ld+json">'
@@ -455,19 +537,30 @@ def add_breadcrumbs(site: Path) -> int:
 
 
 def build(site: Path, root: Path = ROOT) -> None:
+    records = publish_skill_dates(site, root) if ORIGIN + SKILL_GUIDE in sitemap_urls(site) else []
+    references = {ORIGIN + skills.detail_path(r): r["revision"][0] for r in records}
+    source_dates: dict[str, str] = {}
+    for record in records:
+        for path in (SKILL_GUIDE, skills.lane_path(skills.lane_key(record))):
+            source_dates[path] = max(source_dates.get(path, ""), record["revision"][0])
+
     def date_for(url: str) -> str | None:
+        if url in references:
+            return references[url]
         # Locale lastmod is already the max of real English/catalog/partial
         # commits. Never query a nonexistent generated locale git path.
         if locale_for(url_path(url)):
             return None
         built = local(site, url)
-        return last_commit_date(root / "site" / built.relative_to(site), root=root)
+        page_date = last_commit_date(root / "site" / built.relative_to(site), root=root)
+        return max(page_date or "", source_dates.get(url_path(url), "")) or None
 
     sitemap = site / "sitemap.xml"
-    sitemap.write_text(add_lastmod(sitemap.read_text(encoding="utf-8"), date_for), encoding="utf-8")
+    xml = add_lastmod(sitemap.read_text(encoding="utf-8"), date_for, reference_urls=tuple(references))
+    sitemap.write_text(xml, encoding="utf-8")
     crumbs = add_breadcrumbs(site)
-    (site / "llms.txt").write_text(render_llms(site), encoding="utf-8")
-    (site / "llms-full.txt").write_text(render_llms_full(site), encoding="utf-8")
+    (site / "llms.txt").write_text(render_llms(site, records), encoding="utf-8")
+    (site / "llms-full.txt").write_text(render_llms_full(site, records), encoding="utf-8")
     dated = sitemap.read_text(encoding="utf-8").count("<lastmod>")
     print(f"geo: llms.txt + llms-full.txt, {dated} lastmod, {crumbs} breadcrumb block(s)")
 

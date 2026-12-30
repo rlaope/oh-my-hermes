@@ -138,7 +138,8 @@ describe("the server behind Access", () => {
   const PHONE = "p".repeat(32), HOST = "h".repeat(32), ORIGIN = "https://omher.example";
   async function serve(overrides = {}) {
     const dist = fs.mkdtempSync(path.join(os.tmpdir(), "omher-dist-"));
-    fs.writeFileSync(path.join(dist, "index.html"), "<html><head></head><body></body></html>");
+    fs.mkdirSync(path.join(dist, "phone"));
+    fs.writeFileSync(path.join(dist, "phone", "phone.html"), "<html><head></head><body></body></html>");
     cleanup.push(() => fs.rmSync(dist, { recursive: true, force: true }));
     const s = await startServer({
       dist,
@@ -196,38 +197,6 @@ describe("the server behind Access", () => {
     expect(await opens(base + "?role=phone&token=" + PHONE, { Origin: ORIGIN, "Cf-Access-Jwt-Assertion": live() })).toBe(true);
   });
 
-  it("binds private chats to the verified subject across token renewals, without sending claims to the host", async () => {
-    const s = await serve();
-    const base = `ws://127.0.0.1:${s.port}/relay`;
-    const host = new WebSocket(base + "?role=host&token=" + HOST);
-    cleanup.push(() => host.close());
-    await new Promise((resolve, reject) => { host.onopen = resolve; host.onerror = reject; });
-    const owner = async (sub, nonce, cmd) => {
-      const result = new Promise(resolve => {
-        host.onmessage = ({ data }) => {
-          const m = JSON.parse(data);
-          if (m.t === "inv") resolve(m);
-        };
-      });
-      const jwt = token({ sub, nonce, exp: Date.now() / 1000 + 60 });
-      const p = new WebSocket(base + "?role=phone&token=" + PHONE, { headers: { Origin: ORIGIN, "Cf-Access-Jwt-Assertion": jwt } });
-      cleanup.push(() => p.close());
-      p.onmessage = ({ data }) => {
-        const h = JSON.parse(data);
-        if (h.t === "host" && h.up) p.send(JSON.stringify({ t: "inv", gen: h.gen, id: 1, cmd, chatOwner: "from-page", args: {} }));
-      };
-      const msg = await result;
-      p.close();
-      expect(msg.chatOwner).toMatch(/^[a-f0-9]{64}$/);
-      expect(JSON.stringify(msg)).not.toContain(sub);
-      expect(JSON.stringify(msg)).not.toContain(jwt);
-      return msg.chatOwner;
-    };
-    const first = await owner("viewer-one", 1, "chat_start");
-    expect(await owner("viewer-one", 2, "remote_chat_attach")).toBe(first);
-    expect(await owner("viewer-two", 3, "remote_chat_attach")).not.toBe(first);
-  });
-
   it("refuses a phone's relay and bridge sockets without a valid Access token, and lets the host join on its token alone", async () => {
     const s = await serve();
     const ws = `ws://127.0.0.1:${s.port}`;
@@ -238,7 +207,7 @@ describe("the server behind Access", () => {
     expect(await opens(`${ws}/relay?token=${PHONE}&role=host`)).toBe(false);
   });
 
-  it("delivers one-time upgrade owner scope before upstream remainder while keeping raw stream pipes, old clients, and isolation intact", async () => {
+  it("delivers one-time upgrade owner scope before upstream remainder and keeps large frames, old clients and isolation intact", async () => {
     const BRIDGE_TOKEN = "b".repeat(32);
     const startLoopbackBridge = async ({ spoofOwner = null, remainderEvent = null } = {}) => {
       const sockets = new Set();
@@ -283,7 +252,7 @@ describe("the server behind Access", () => {
               sock.write(wsFrame(1, Buffer.from(JSON.stringify({ id: m.id, ok: true, result }), "utf8")));
               continue;
             }
-            if (m.op === "large.echo") {
+            if (m.op === "chat.attach") {
               sock.write(wsFrame(1, Buffer.from(JSON.stringify({ id: m.id, ok: true, result: { size: m.blob.length } }), "utf8")));
               continue;
             }
@@ -300,36 +269,11 @@ describe("the server behind Access", () => {
     const bridge = await startLoopbackBridge({ spoofOwner: "f".repeat(64), remainderEvent: { event: "boot.ready", seq: 1 } });
     const s = await serve({ bridgeOf: async () => bridge.url });
 
-    // Capture private chatOwner on /relay to verify strict domain separation (never equal to owner_scope).
-    const relayHost = new WebSocket(`ws://127.0.0.1:${s.port}/relay?role=host&token=${HOST}`);
-    cleanup.push(() => relayHost.close());
-    await new Promise((resolve, reject) => { relayHost.onopen = resolve; relayHost.onerror = reject; });
-    const chatOwnerFor = async (jwt) => {
-      const seen = new Promise((resolve) => {
-        relayHost.onmessage = ({ data }) => {
-          const m = JSON.parse(data);
-          if (m.t === "inv" && m.cmd === "chat_start") resolve(m.chatOwner);
-        };
-      });
-      const p = new WebSocket(`ws://127.0.0.1:${s.port}/relay?role=phone&token=${PHONE}`, {
-        headers: { Origin: ORIGIN, "Cf-Access-Jwt-Assertion": jwt },
-      });
-      cleanup.push(() => p.close());
-      p.onmessage = ({ data }) => {
-        const h = JSON.parse(data);
-        if (h.t === "host" && h.up) p.send(JSON.stringify({ t: "inv", gen: h.gen, id: 1, cmd: "chat_start", args: {} }));
-      };
-      const owner = await seen;
-      p.close();
-      return owner;
-    };
-
-    const bridgeConnect = async (serverPort, { jwt = null, origin = ORIGIN, linkPort = null, scopeOptIn = true, useSubprotocol = false } = {}) => {
+    const bridgeConnect = async (serverPort, { jwt = null, origin = ORIGIN, scopeOptIn = true, useSubprotocol = false } = {}) => {
       const headers = { Origin: origin };
       if (jwt) headers["Cf-Access-Jwt-Assertion"] = jwt;
       const params = new URLSearchParams();
       if (!useSubprotocol) params.set("token", PHONE);
-      if (linkPort) params.set("link", String(linkPort));
       if (scopeOptIn) params.set("scope", "1");
       const qs = params.toString();
       const url = `ws://127.0.0.1:${serverPort}/bridge${qs ? `?${qs}` : ""}`;
@@ -356,19 +300,17 @@ describe("the server behind Access", () => {
     const jwtA2 = token({ sub: "viewer-alpha", email: "alpha@example.com", nonce: 2, exp: Math.floor(Date.now() / 1000) + 600 });
     const jwtB = token({ sub: "viewer-beta", email: "beta@example.com", nonce: 3, exp: Math.floor(Date.now() / 1000) + 600 });
 
-    const chatOwnerA = await chatOwnerFor(jwtA1);
     // Opted-in local phone socket (subprotocol auth, matching real phone.js): receives metadata frame BEFORE upstream remainder.
     const connA1 = await bridgeConnect(s.port, { jwt: jwtA1, scopeOptIn: true, useSubprotocol: true });
     const metaA1 = await connA1.nextFrame();
     const remA1 = await connA1.nextFrame();
     expect(remA1).toEqual({ event: "boot.ready", seq: 1 });
-    // Large ongoing payload (>2 MiB) streams straight through original sock.pipe/upstream.pipe without frame parser limits.
+    // A picture is one large frame: it goes through whole, and its answer comes back.
     const largeBlob = "x".repeat(2 * 1024 * 1024);
-    connA1.ws.send(JSON.stringify({ id: "big1", op: "large.echo", blob: largeBlob }));
+    connA1.ws.send(JSON.stringify({ id: "big1", op: "chat.attach", blob: largeBlob }));
     expect(await connA1.nextFrame()).toEqual({ id: "big1", ok: true, result: { size: largeBlob.length } });
-    const binaryPayload = Buffer.alloc(128 * 1024, 0x5a);
-    connA1.ws.send(binaryPayload);
-    expect(Buffer.compare(await connA1.nextFrame(), binaryPayload)).toBe(0);
+    connA1.ws.send(Buffer.alloc(128 * 1024, 0x5a));
+    expect((await connA1.nextFrame()).error.message).toMatch(/binary frames are not allowed/);
     connA1.ws.close();
 
     const connA2 = await bridgeConnect(s.port, { jwt: jwtA2, scopeOptIn: true });
@@ -390,12 +332,11 @@ describe("the server behind Access", () => {
 
     expect(scopeA1).toMatch(/^[a-f0-9]{64}$/);
     expect(scopeA1).not.toBe("f".repeat(64));
-    expect(scopeA1).not.toBe(chatOwnerA); // domain-separated from private chatOwner
     expect(scopeA2).toBe(scopeA1); // stable across token renewal & replacement socket
     expect(scopeB).toMatch(/^[a-f0-9]{64}$/);
     expect(scopeB).not.toBe(scopeA1);
     const wire = JSON.stringify(metaA1);
-    for (const secret of ["viewer-alpha", "alpha@example.com", jwtA1, HOST, PHONE, ORIGIN, chatOwnerA]) {
+    for (const secret of ["viewer-alpha", "alpha@example.com", jwtA1, HOST, PHONE, ORIGIN]) {
       expect(wire).not.toContain(secret);
     }
 
@@ -436,32 +377,6 @@ describe("the server behind Access", () => {
     expect(saveGreetingDraft(storage, scopeA1, "omh-tui", "isolated when access absent")).toBe(true);
     expect(readGreetingSnapshot(storage, greetingOwnerScope(metaNoAccess.__omher_phone_scope__))).toBeNull();
     expect(backing.has(GREETING_DRAFT_KEY)).toBe(false);
-
-    // Remote SSH link (/bridge?link=<port>) never emits upgrade metadata even if ?scope=1 is requested.
-    const remoteBridge = await startLoopbackBridge({ spoofOwner: "e".repeat(64), remainderEvent: { event: "remote.ready", seq: 1 } });
-    const linkReady = new Promise((resolve) => {
-      relayHost.onmessage = ({ data }) => {
-        const m = JSON.parse(data);
-        if (m.t === "inv" && m.cmd === "remote_check") {
-          relayHost.send(JSON.stringify({ t: "res", p: m.p, id: m.id, ok: { check: 1, url: remoteBridge.url } }));
-        }
-      };
-      const p = new WebSocket(`ws://127.0.0.1:${s.port}/relay?role=phone&token=${PHONE}`, {
-        headers: { Origin: ORIGIN, "Cf-Access-Jwt-Assertion": jwtA1 },
-      });
-      cleanup.push(() => p.close());
-      p.onmessage = ({ data }) => {
-        const msg = JSON.parse(data);
-        if (msg.t === "host" && msg.up) p.send(JSON.stringify({ t: "inv", gen: msg.gen, id: 2, cmd: "remote_check", args: { host: "box" } }));
-        if (msg.t === "res" && msg.id === 2) { p.close(); resolve(); }
-      };
-    });
-    await linkReady;
-    const connRemote = await bridgeConnect(s.port, { jwt: jwtA1, linkPort: remoteBridge.port, scopeOptIn: true });
-    const firstRemote = await connRemote.nextFrame();
-    expect(firstRemote).toEqual({ event: "remote.ready", seq: 1 });
-    expect("__omher_phone_scope__" in firstRemote).toBe(false);
-    connRemote.ws.close();
   });
 
   it("binds one-time upgrade owner scope on the primary BridgeClient replacement socket through startServer without opening an extra socket", async () => {

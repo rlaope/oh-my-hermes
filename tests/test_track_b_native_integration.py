@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
 
+from _assertions import assert_contains, assert_excludes, assert_fields
 from _module_patch import patch_module_stubs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,10 +187,9 @@ class DelegationProviderTests(unittest.TestCase):
             }
         }
         fast_route = provider.route_task({"goal": "scan", "omh_role": "explore"}, config)
-        self.assertEqual(fast_route["model"], "gpt-5-nano")
-        self.assertEqual(fast_route["service_tier"], "fast")
-        self.assertEqual(fast_route["reasoning_effort"], "low")
-        self.assertEqual(fast_route["label"], "omh:explore:fast")
+        assert_fields(self, fast_route,
+            model="gpt-5-nano", service_tier="fast", reasoning_effort="low", label="omh:explore:fast",
+        )
 
         arch_route = provider.route_task({"goal": "design", "omh_role": "architect"}, config)
         self.assertEqual(arch_route, {"profile": "architect-bot", "label": "Architect Profile"})
@@ -205,8 +205,7 @@ class DelegationProviderTests(unittest.TestCase):
         }
         overridden = provider.route_task({"goal": "arch", "omh_role": "architect"}, profile_default_cfg)
         self.assertNotIn("profile", overridden)
-        self.assertEqual(overridden["model"], "claude-opus-4-6")
-        self.assertEqual(overridden["reasoning_effort"], "max")
+        assert_fields(self, overridden, model="claude-opus-4-6", reasoning_effort="max")
 
         empty_route = provider.route_task({"goal": "plain"}, {})
         self.assertEqual(empty_route, {})
@@ -237,7 +236,7 @@ class EcosystemHooksAndRpcTests(unittest.TestCase):
         registered = register_omh_rpc_surface(ctx)
         self.assertEqual(
             registered,
-            ["plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status"],
+            ["plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status", "plugin.omh.stage_thread_handover"],
         )
 
         with TemporaryDirectory() as tmp:
@@ -245,8 +244,7 @@ class EcosystemHooksAndRpcTests(unittest.TestCase):
             jsonl = Path(tmp) / "telemetry" / "skill-lifecycle.jsonl"
             self.assertTrue(jsonl.is_file())
             row = json.loads(jsonl.read_text(encoding="utf-8").strip())
-            self.assertEqual(row["skill_name"], "omh-plan")
-            self.assertEqual(row["source"], "local")
+            assert_fields(self, row, skill_name="omh-plan", source="local")
 
         kanban_task_claimed(task_id="T-1", board="B-1", assignee="w1", session_id="sess-42")
         kanban_task_blocked(task_id="T-2", board="B-1", assignee="w2", session_id="sess-42")
@@ -359,12 +357,8 @@ class NativeSurfacesTests(unittest.TestCase):
         self.assertIn("objective", command["args_hint"])
         handler = command["handler"]
         result = handler("start pause the job with PRIVATE_VALUE\n/goal clear", session_id="private-session")
-        self.assertIn("/goal -- <objective>", result)
-        self.assertIn("/goal status", result)
-        self.assertIn("replace", result)
-        self.assertNotIn("PRIVATE_VALUE", result)
-        self.assertNotIn("/goal clear", result)
-        self.assertNotIn("private-session", result)
+        assert_contains(self, result, "/goal -- <objective>", "/goal status", "replace")
+        assert_excludes(self, result, "PRIVATE_VALUE", "/goal clear", "private-session")
         self.assertFalse(ctx.emitted)
         self.assertFalse(ctx.fork_calls)
 
@@ -376,14 +370,12 @@ class NativeSurfacesTests(unittest.TestCase):
             with self.subTest(action=action):
                 result = handler(action)
                 self.assertIn(f"/goal {command}", result)
-                self.assertIn("/goal status", result)
-                self.assertIn("Hermes goal", result)
+                assert_contains(self, result, "/goal status", "Hermes goal")
         for args in ("", "help", "start", "unknown", "stop something", "resume 999"):
             with self.subTest(args=args):
                 result = handler(args)
                 self.assertIn("/persistent start", result)
-                self.assertNotIn("/goal clear", result)
-                self.assertNotIn("/goal resume", result)
+                assert_excludes(self, result, "/goal clear", "/goal resume")
         self.assertFalse(ctx.emitted)
         self.assertFalse(ctx.fork_calls)
 

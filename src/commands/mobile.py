@@ -29,7 +29,7 @@ from ..surfaces.mobile_status import (
     run_probe,
     tmux_path,
 )
-from .common import _paths, _wants_json
+from .common import _paths, _wants_json, add_command, add_flag, add_group
 
 NO_TMUX_NOTE = "omh mobile: tmux is not available here, so this session will not survive a dropped connection."
 NO_HERMES_NOTE = "omh mobile: `hermes` is not on this computer's PATH, so the Hermes Agent TUI cannot open."
@@ -119,6 +119,12 @@ def cmd_mobile_pair(args: argparse.Namespace) -> int:
 
 def cmd_mobile_unpair(args: argparse.Namespace) -> int:
     payload, code = mobile_pair.unpair(args.key, home=Path.home(), remove_all=args.all, dry_run=args.dry_run)
+    # Also when no phone is left in the file, so that a second run ends what an interrupted first one left open.
+    if code == 0 and (payload["removed"] or payload["paired"] == 0):
+        payload["connections"] = mobile_pair.end_phone_connections(
+            run=run_probe, kill=os.kill, uid=os.getuid() if hasattr(os, "getuid") else -1, own_pid=os.getpid(),
+            dry_run=args.dry_run,
+        )
     _print_payload(args, payload, format_unpair)
     return code
 
@@ -371,11 +377,39 @@ def format_unpair(payload: dict[str, Any]) -> str:
         return f"omh mobile unpair: {payload['error']['message']}"
     removed = payload["removed"]
     if not removed:
-        return f"No matching phone key is paired in {payload['authorized_keys']}; nothing changed."
-    verb = "Would remove" if payload["dry_run"] else "Removed"
-    lines = [f"{verb} {len(removed)} phone key line(s) from {payload['authorized_keys']}:"]
-    lines += [f"  line {row['line_number']}: {row['fingerprint']}" for row in removed]
+        lines = [f"No matching phone key is paired in {payload['authorized_keys']}; the file is unchanged."]
+    else:
+        verb = "Would remove" if payload["dry_run"] else "Removed"
+        lines = [f"{verb} {len(removed)} phone key line(s) from {payload['authorized_keys']}:"]
+        lines += [f"  line {row['line_number']}: {row['fingerprint']}" for row in removed]
+    connections = payload["connections"]
+    if connections is not None:
+        lines += _connection_lines(connections, dry_run=payload["dry_run"], paired=payload["paired"])
     return "\n".join(lines)
+
+
+def _connection_lines(connections: dict[str, Any], *, dry_run: bool, paired: int) -> list[str]:
+    if not connections["checked"]:
+        return ["Could not list the open SSH connections. The phone may still be connected: end its connection "
+                "yourself, or restart the computer."]
+    lines = []
+    ended = connections["ended"]
+    if ended:
+        lines.append(f"{'Would end' if dry_run else 'Ended'} {len(ended)} open phone connection(s).")
+        if paired:
+            lines.append("  SSH does not say which phone opened a connection, so this covers every phone. "
+                         "A phone that is still paired can connect again.")
+    for row in connections["still_open"]:
+        why = ("this command runs inside it; it ends when you leave" if row["reason"] == "runs_this_command"
+               else "it could not be ended")
+        lines.append(f"Still open: phone connection, process {row['pid']}, open for {row['open_for']} ({why}).")
+    if connections["others"]:
+        lines.append("These SSH connections of your account run no phone command now, so omh left them open. "
+                     "If you do not know one, end it with `kill <process>`:")
+        lines += [f"  process {row['pid']}, open for {row['open_for']}" for row in connections["others"]]
+    if not ended and not connections["still_open"]:
+        lines.append("No open phone connection was found.")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -383,20 +417,16 @@ def format_unpair(payload: dict[str, Any]) -> str:
 
 
 def _add_mobile_commands(sub) -> None:
-    mobile = sub.add_parser(
-        "mobile",
+    mobile_sub = add_group(
+        sub, "mobile",
         help="App-facing: status and the terminal session for the omh-mobile phone app (over SSH).",
     )
-    mobile_sub = mobile.add_subparsers(dest="mobile_command", required=True)
 
-    status = mobile_sub.add_parser(
-        "status",
-        help="Print this computer's host, system, OMH and session state (omh_mobile_status/v1). Local reads only.",
+    status = add_command(
+        mobile_sub, "status", cmd_mobile_status,
+        "Print this computer's host, system, OMH and session state (omh_mobile_status/v1). Local reads only.",
     )
-    status.add_argument(
-        "--json", action="store_true", help="Print the omh_mobile_status/v1 payload as one line (never indented)."
-    )
-    status.set_defaults(func=cmd_mobile_status)
+    add_flag(status, "--json", "Print the omh_mobile_status/v1 payload as one line (never indented).")
 
     session = mobile_sub.add_parser(
         "session",
@@ -408,11 +438,7 @@ def _add_mobile_commands(sub) -> None:
         help="Open the Hermes Agent TUI (`hermes --tui`) instead, in the tmux session "
         f"`{HERMES_MOBILE_SESSION_NAME}`.",
     )
-    session.add_argument(
-        "--print-command",
-        action="store_true",
-        help="Print the command it would run as a JSON array and exit.",
-    )
+    add_flag(session, "--print-command", "Print the command it would run as a JSON array and exit.")
     session.set_defaults(func=cmd_mobile_session)
 
     pair = mobile_sub.add_parser(
@@ -421,33 +447,24 @@ def _add_mobile_commands(sub) -> None:
         help="Add a trusted phone's key to ~/.ssh/authorized_keys for interactive terminal access as this account.",
         description=mobile_pair.ACCESS_NOTICE,
     )
-    pair.add_argument(
-        "--allow-interactive", action="store_true",
-        help="Approve interactive access as this account. Required to add or update a phone key.",
-    )
+    add_flag(pair, "--allow-interactive", "Approve interactive access as this account. Required to add or update a phone key.")
     pair.add_argument("key", nargs="?", help="The line the app copies: 'ssh-ed25519 AAAA… omh-mobile' (in quotes).")
-    pair.add_argument(
-        "--list", action="store_true", help="List tagged keys and check their SSH options against this install."
-    )
-    pair.add_argument("--dry-run", action="store_true", help="Show what would change and change nothing.")
-    pair.add_argument(
-        "--json", action="store_true", help="Print one omh_mobile_pair/v1 or omh_mobile_pairs/v1 (--list) payload."
-    )
+    add_flag(pair, "--list", "List tagged keys and check their SSH options against this install.")
+    add_flag(pair, "--dry-run", "Show what would change and change nothing.")
+    add_flag(pair, "--json", "Print one omh_mobile_pair/v1 or omh_mobile_pairs/v1 (--list) payload.")
     pair.set_defaults(func=cmd_mobile_pair)
 
-    unpair = mobile_sub.add_parser(
-        "unpair",
-        help="Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys.",
+    unpair = add_command(
+        mobile_sub, "unpair", cmd_mobile_unpair,
+        "Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys and end open phone connections.",
     )
     unpair.add_argument("key", nargs="?", help="The phone's public key line or its SHA256: fingerprint.")
-    unpair.add_argument("--all", action="store_true", help="Remove every line tagged omh-mobile.")
-    unpair.add_argument("--dry-run", action="store_true", help="Show what would be removed and change nothing.")
-    unpair.add_argument("--json", action="store_true", help="Print one omh_mobile_unpair/v1 payload (one line).")
-    unpair.set_defaults(func=cmd_mobile_unpair)
+    add_flag(unpair, "--all", "Remove every line tagged omh-mobile.")
+    add_flag(unpair, "--dry-run", "Show what would be removed and change nothing.")
+    add_flag(unpair, "--json", "Print one omh_mobile_unpair/v1 payload (one line).")
 
-    ssh_command = mobile_sub.add_parser(
-        "ssh-command",
+    add_command(
+        mobile_sub, "ssh-command", cmd_mobile_ssh_command,
         help="The forced command of a paired key: runs `omh mobile status --json`, `omh mobile session` or "
         "`omh mobile session --hermes` as SSH_ORIGINAL_COMMAND names it, and refuses anything else.",
     )
-    ssh_command.set_defaults(func=cmd_mobile_ssh_command)

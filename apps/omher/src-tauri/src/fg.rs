@@ -1948,8 +1948,10 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Waits for what must come, for at most 30 s: macOS checks a new program (a stand-in) the first time it runs, which
+    /// takes seconds while many wait for it.
     fn wait_for(mut f: impl FnMut() -> Option<String>) -> Option<String> {
-        for _ in 0..100 {
+        for _ in 0..600 {
             if let Some(v) = f() {
                 return Some(v);
             }
@@ -2403,7 +2405,7 @@ mod tests {
             let bin = tmp.join(name);
             std::fs::create_dir_all(&bin).unwrap();
             let exe = bin.join(name);
-            std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            crate::test_program::copy(&std::env::current_exe().unwrap(), &exe);
             let child = std::process::Command::new(&exe)
                 .args(["fg::tests::stand_in_holds_a_file_open", "--exact", "--test-threads=1", "--quiet"])
                 .env("OMHER_FG_STAND_IN", &conv)

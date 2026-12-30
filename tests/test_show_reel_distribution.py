@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
+from _test_temp_root import temporary_path, temporary_root
 from _installer_home import InstallerNeedsItsOwnHome, own_home
+from _distribution_helpers import build_wheel
 from _local_package import load_local_package
 load_local_package()
 
@@ -21,13 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class WheelSupportTests(unittest.TestCase):
     def test_built_wheel_contains_actual_companion_resources(self):
-        with tempfile.TemporaryDirectory() as td:
-            out = Path(td)
-            result = subprocess.run(["uv", "build", "--wheel", "--out-dir", str(out)], cwd=ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            wheels = list(out.glob("*.whl"))
-            self.assertEqual(len(wheels), 1)
-            with zipfile.ZipFile(wheels[0]) as wheel:
+        with temporary_root() as out:
+            built = build_wheel(out, timeout=120)
+            with zipfile.ZipFile(built) as wheel:
                 self.assertIn("omh/skills/show_reel_toolkit/scripts/render.mjs", wheel.namelist(), "built distribution drops actual executable support data")
                 self.assertIn("omh/skills/show_reel_toolkit/upstream-manifest.json", wheel.namelist())
                 site = out / "site"
@@ -102,8 +99,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.paths import OmhPaths
         from omh.skills.skill_record import project, skill_record
         expected = {t.relative_path: t.content for t in builtin_skill_support_templates() if t.skill_name == "show-reel"}
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
+        with temporary_root() as base:
             source = base / "source"
             for rel, content in project(skill_record("show-reel"), "hermes").items():
                 file = source / rel
@@ -128,8 +124,7 @@ class DistributionParityTests(unittest.TestCase):
 
     def test_clone_adapters_preserve_edited_and_foreign_support(self):
         for host in ("cursor", "claude", "codex", "opencode", "openclaw", "pi", "antigravity"):
-            with self.subTest(host=host), tempfile.TemporaryDirectory() as td:
-                base = Path(td)
+            with self.subTest(host=host), temporary_root() as base:
                 target = base / (".claude/skills" if host == "claude" else ".agents/skills")
                 support = target / "omh-show-reel/toolkit/scripts/timeline.py"
                 support.parent.mkdir(parents=True)
@@ -154,8 +149,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.install.agent_skills_projection import install_agent_skills
         from omh.converter import convert_support_from_dir
         from omh.skills.support_files import checked_support_path
-        with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
+        with temporary_root() as base:
             real = base / "real"
             real.mkdir()
             alias = base / "alias"
@@ -186,8 +180,7 @@ class DistributionParityTests(unittest.TestCase):
 
     def test_portable_edited_support_refuses_before_any_write(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "portable"
+        with temporary_path("portable") as root:
             install_agent_skills(root)
             support = root / "omh-show-reel/toolkit/scripts/timeline.py"
             support.write_text("user edit", encoding="utf-8", newline="\n")
@@ -202,8 +195,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
         from omh.hashutil import sha256_text
         from omh.local_store import atomic_write_json
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "portable"
+        with temporary_path("portable") as root:
             install_agent_skills(root)
             manifest = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))
             unchanged = "omh-show-reel/toolkit/scripts/retired.py"
@@ -229,8 +221,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.install.installer import install_skill_pack, reconcile_skill_profile
         from omh.paths import OmhPaths
         from omh.manifest import read_manifest
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             paths = OmhPaths(root / "omh", root / "hermes")
             manifest = install_skill_pack(paths)
             plan = reconcile_skill_profile(paths, dry_run=True)
@@ -248,8 +239,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.paths import OmhPaths
         from omh.hashutil import sha256_file
         from test_managed_skill_ownership import _append_ledger, _ledger_row
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             paths = OmhPaths(root / "omh", root / "hermes")
             manifest = install_skill_pack(paths)
             relative = "operator/omh-show-reel/toolkit/scripts/timeline.py"
@@ -273,8 +263,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.skills.support_files import builtin_skill_support_templates
         from omh.core.errors import OmhError
         from omh.local_store import atomic_write_json
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+        with temporary_root() as root:
             paths = OmhPaths(root / "omh", root / "hermes")
             with patch("subprocess.Popen", side_effect=AssertionError("hidden execution")), patch("socket.socket", side_effect=AssertionError("hidden socket")):
                 manifest = install_skill_pack(paths)

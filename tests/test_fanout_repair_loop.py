@@ -22,9 +22,9 @@ from typing import Any
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import TRUTHY, assert_excludes, assert_field_checks, assert_fields
+from _fanout_fixtures import _git, _prompted_sidecar as _sidecar, _ready, _write
+import _load_local_omh  # noqa: F401
 
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase  # noqa: E402
 from _verification_python import verification_python  # noqa: E402
@@ -72,33 +72,10 @@ _CHECK_SOURCE = (
 )
 
 
-def _write(root: Path, rel: str, text: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
-def _git(repo: Path, *argv: str) -> str:
-    return subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
 def _commit_all(repo: Path, message: str) -> str:
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", message)
     return _git(repo, "rev-parse", "HEAD")
-
-
-def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]:
-    return {"status": "ready", "profile": profile}
-
-
-def _sidecar(argv: list[str]) -> Path:
-    match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
-    if match is None:
-        raise AssertionError("missing invocation sidecar path")
-    return Path(match[1])
 
 
 class _Harness:
@@ -233,14 +210,11 @@ class RepairReachesVerifiedTests(unittest.TestCase):
         core = _unit(summary)
 
         self.assertEqual(len(harness.prompts), 2)
-        self.assertEqual(core["unit_state"], "verified")
-        self.assertTrue(core["integration_ready"])
+        assert_field_checks(self, core, unit_state="verified", integration_ready=TRUTHY)
         self.assertEqual(summary["integration_ready_units"], ["core"])
         repair = core["repair"]
         self.assertEqual(repair["schema_version"], FANOUT_UNIT_REPAIR_SCHEMA_VERSION)
-        self.assertEqual(repair["attempts_used"], 1)
-        self.assertEqual(repair["status"], "passed")
-        self.assertEqual(repair["stop_reason"], "checks_passed")
+        assert_fields(self, repair, attempts_used=1, status="passed", stop_reason="checks_passed")
         self.assertEqual([attempt["attempt"] for attempt in repair["attempts"]], [1])
         self.assertEqual(repair["attempts"][0]["check"]["command"], _CHECK)
         self.assertEqual(repair["attempts"][0]["check"]["exit_code"], 1)
@@ -272,9 +246,7 @@ class RepairReachesVerifiedTests(unittest.TestCase):
         # Same goal, scope, and criteria; only the sidecar path differs per attempt.
         self.assertEqual(re.sub(r"\S+\.json", "<sidecar>", head), re.sub(r"\S+\.json", "<sidecar>", first))
         brief = json.loads(brief_text)
-        self.assertEqual(brief["repair_attempt"], 1)
-        self.assertEqual(brief["max_repair_attempts"], 2)
-        self.assertEqual(brief["observed_by"], "dispatcher")
+        assert_fields(self, brief, repair_attempt=1, max_repair_attempts=2, observed_by="dispatcher")
         self.assertEqual(
             brief["failing_checks"], [{"command": _CHECK, "exit_code": 1, "failure_kind": "nonzero"}]
         )
@@ -328,13 +300,11 @@ class RepairStopsBlockedTests(unittest.TestCase):
         self.assertEqual(len(harness.prompts), 3)
         self.assertEqual(harness.plan, ["broken"])
         repair = core["repair"]
-        self.assertEqual(repair["attempts_used"], 2)
-        self.assertEqual(repair["status"], "blocked")
+        assert_fields(self, repair, attempts_used=2, status="blocked")
         self.assertEqual(repair["stop_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["blocked_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["last_failing_check"]["command"], _CHECK)
-        self.assertEqual(repair["last_failing_check"]["exit_code"], 1)
-        self.assertTrue(repair["last_failing_check"]["observed_at"])
+        assert_field_checks(self, repair, "last_failing_check", exit_code=1, observed_at=TRUTHY)
         self.assertEqual([attempt["attempt"] for attempt in repair["attempts"]], [1, 2])
         self.assertEqual(core["unit_state"], "failed")
         self.assertEqual(core["unit_state_reason"], REPAIR_BUDGET_EXHAUSTED)
@@ -366,9 +336,7 @@ class RepairStopsBlockedTests(unittest.TestCase):
         briefed = _brief_repair(core)["repair"]
 
         for record in (shown, briefed):
-            self.assertEqual(record["attempts_used"], 1)
-            self.assertEqual(record["max_repair_attempts"], 1)
-            self.assertEqual(record["status"], "blocked")
+            assert_fields(self, record, attempts_used=1, max_repair_attempts=1, status="blocked")
             self.assertEqual(record["stop_reason"], REPAIR_BUDGET_EXHAUSTED)
             self.assertEqual(record["last_failing_check"]["command"], _CHECK)
         self.assertEqual(shown["last_failing_check"], core["repair"]["last_failing_check"])
@@ -413,16 +381,14 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
             self, plan=["broken", "broken", "fixed"], max_repair_attempts=3, on_spawn=interrupt_during_first_repair
         )
         first = _unit(harness.dispatch())
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 1)
+        assert_fields(self, first, "repair", state="pending", attempts_used=1)
 
         second = _unit(harness.dispatch())
 
         self.assertEqual(len(harness.prompts), 3)
         self.assertEqual(json.loads(harness.prompts[2].partition("\n[Repair attempt]\n")[2])["repair_attempt"], 2)
         self.assertEqual(second["unit_state"], "verified")
-        self.assertEqual(second["repair"]["attempts_used"], 2)
-        self.assertEqual(second["repair"]["stop_reason"], "checks_passed")
+        assert_fields(self, second, "repair", attempts_used=2, stop_reason="checks_passed")
         self.assertNotIn("resume", second)
         self.assertEqual(
             [event["repair_attempt"] for event in harness.events(REPAIR_ATTEMPT_STARTED_EVENT)], [1, 2]
@@ -445,8 +411,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
         fanout_dispatch._INTERRUPT_FLAG.clear()
         harness.runner = original  # type: ignore[method-assign]
 
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 1)
+        assert_fields(self, first, "repair", state="pending", attempts_used=1)
         # No verdict for the killed attempt: its started event keeps it counted.
         self.assertEqual([event["repair_attempt"] for event in harness.events(REPAIR_ATTEMPT_OBSERVED_EVENT)], [0])
 
@@ -473,8 +438,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
 
         self.assertEqual(len(harness.prompts), 1)
         self.assertEqual(first["status"], "executor_not_ready")
-        self.assertEqual(first["repair"]["state"], "pending")
-        self.assertEqual(first["repair"]["attempts_used"], 0)
+        assert_fields(self, first, "repair", state="pending", attempts_used=0)
 
         second = _unit(harness.dispatch())
 
@@ -494,8 +458,7 @@ class RepairResumeTests(InterruptFlagIsolatedTestCase):
 
         projection = project_unit_repair(events, run_id="r", max_repair_attempts=2)
 
-        self.assertEqual(projection["attempts_used"], 2)
-        self.assertEqual(projection["state"], "blocked")
+        assert_fields(self, projection, attempts_used=2, state="blocked")
         self.assertEqual(projection["attempts"][0]["check"], {"command": "c", "exit_code": 1, "observed_at": "t0"})
 
 
@@ -781,8 +744,7 @@ class RepairTriggerNegativeTests(unittest.TestCase):
 
         self.assertEqual(len(harness.prompts), 1)
         self.assertEqual(core["unit_state_reason"], "verification_failed")
-        self.assertNotIn("repair", core)
-        self.assertNotIn("verification_observed_failures", core)
+        assert_excludes(self, core, "repair", "verification_observed_failures")
         self.assertEqual(harness.events(REPAIR_ATTEMPT_STARTED_EVENT), [])
         self.assertEqual(harness.events(REPAIR_ATTEMPT_OBSERVED_EVENT), [])
         # Observed failing verification is failed work whether or not a budget
@@ -820,8 +782,7 @@ class RepairTriggerNegativeTests(unittest.TestCase):
 
         self.assertEqual(repro["reproduction"]["status"], "failure_reproduced")
         self.assertEqual(repro["unit_state"], "verified")
-        self.assertEqual(repro["repair"]["attempts_used"], 0)
-        self.assertEqual(repro["repair"]["stop_reason"], "checks_passed")
+        assert_fields(self, repro, "repair", attempts_used=0, stop_reason="checks_passed")
         self.assertEqual(harness.events(REPAIR_ATTEMPT_STARTED_EVENT, "repro"), [])
         # One spawn for each unit, none of them a repair.
         self.assertEqual(len(harness.prompts), 2)

@@ -136,9 +136,7 @@ describe("why a first-run install failed", () => {
 
   it("calls a signal or Ctrl-C / SIGTERM exit an interruption, whatever the lines say", () => {
     const lines = [...run, "curl: (6) Could not resolve host: x"];
-    expect(classifyInstallFailure(lines, null)).toBe("interrupted");
-    expect(classifyInstallFailure(lines, 130)).toBe("interrupted");
-    expect(classifyInstallFailure(lines, 143)).toBe("interrupted");
+    for (const code of [null, 130, 143]) expect(classifyInstallFailure(lines, code)).toBe("interrupted");
   });
 
   it("takes the newest cause when the lines hold both", () => {

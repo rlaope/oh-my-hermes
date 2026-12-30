@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_excludes, assert_fields
 from _tui_lines import line_text
 from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 from omh.tui.panels import panel_lines
@@ -26,9 +27,7 @@ from test_plugin_hermes_delegation import (
 
 class HudConversationScopeTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.hermes = self.root / '.hermes'
         self.hermes.mkdir()
         self.omh = self.root / '.omh'
@@ -68,9 +67,7 @@ class HudConversationScopeTests(unittest.TestCase):
         with closing(sqlite3.connect(self.hermes / 'state.db')) as db, db:
             db.execute('INSERT INTO sessions VALUES (?, ?, ?, ?)', ('empty-owner', '', '{}', NOW))
         result = self.hud(session_ref='empty-owner')['subagents']
-        self.assertEqual(result['rows'], [])
-        self.assertEqual(result['active'], 0)
-        self.assertEqual(result['scope'], 'session')
+        assert_fields(self, result, rows=[], active=0, scope='session')
 
     def test_the_tuis_own_key_before_its_first_prompt_owns_no_children(self):
         # The OMH TUI names the durable key the gateway handed it; Hermes writes
@@ -80,9 +77,7 @@ class HudConversationScopeTests(unittest.TestCase):
         self.build()
         tui = {'session_ref': 'fresh-session', 'session_scoped': True, 'tui_identity_expected': True}
         payload = self.hud(**tui)
-        self.assertEqual(payload['subagents']['rows'], [])
-        self.assertEqual(payload['subagents']['scope'], 'session')
-        self.assertEqual(payload['subagents']['active'], 0)
+        assert_fields(self, payload, 'subagents', rows=[], scope='session', active=0)
         self.assertFalse(payload['active'])
         self.assertFalse([line for line in self._panel(payload, 100) if line.startswith('● main')])
         # Once the first prompt writes the row, the key owns what it delegates.
@@ -113,8 +108,7 @@ class HudConversationScopeTests(unittest.TestCase):
         self.build(other_count=40)
         result = self.hud(session_ref=PARENT_ID)['subagents']
         self.assertEqual([row['task_id'] for row in result['rows']], ['own'])
-        self.assertEqual(result['hidden_rows'], 0)
-        self.assertEqual(result['active'], 1)
+        assert_fields(self, result, hidden_rows=0, active=1)
 
     def test_unknown_or_malformed_identity_does_not_select_an_owner(self):
         self.build()
@@ -169,15 +163,13 @@ class HudConversationScopeTests(unittest.TestCase):
         # The upgrade had never once fired in the HUD: the widget always
         # reads session-scoped, and session scope discarded every record.
         row = self._own_row([self._head_record(session_id=PARENT_ID)])
-        self.assertEqual(row['category'], 'visual-engineering')
-        self.assertEqual(row['category_source'], 'route_provenance')
+        assert_fields(self, row, category='visual-engineering', category_source='route_provenance')
         self.assertIs(row['same_as_parent'], True)
 
     def test_a_route_another_conversation_prepared_never_labels_this_one(self):
         row = self._own_row([self._head_record(session_id='other-owner')])
         self.assertEqual(row['category'], 'inherit')
-        self.assertNotIn('category_source', row)
-        self.assertNotIn('same_as_parent', row)
+        assert_excludes(self, row, 'category_source', 'same_as_parent')
 
     def test_a_route_record_naming_no_session_is_never_claimed_by_one(self):
         # Records written before the field existed carry no ownership, and
@@ -193,8 +185,7 @@ class HudConversationScopeTests(unittest.TestCase):
         # ordinary inherit lane as another conversation's cleared chain.
         exhausted = dict(origin='exhausted_to_inherit', alias='', wire_model='', provider='')
         row = self._own_row([self._head_record(session_id=PARENT_ID, **exhausted)])
-        self.assertEqual(row['route_origin'], 'exhausted_to_inherit')
-        self.assertEqual(row['route_category'], 'visual-engineering')
+        assert_fields(self, row, route_origin='exhausted_to_inherit', route_category='visual-engineering')
         row = self._own_row([self._head_record(session_id='other-owner', **exhausted)])
         self.assertEqual(row['category'], 'inherit')
         self.assertNotIn('route_origin', row)
@@ -229,15 +220,13 @@ class HudConversationScopeTests(unittest.TestCase):
                 _write_provenance(self.omh, [self._head_record(**owner)])
                 rows = self.hud(tui_session_ref='unmapped')['subagents']['rows']
                 row = next(row for row in rows if row['task_id'] == 'own')
-                self.assertEqual(row['category'], 'visual-engineering')
-                self.assertEqual(row['category_source'], 'route_provenance')
+                assert_fields(self, row, category='visual-engineering', category_source='route_provenance')
 
     def test_unowned_manifests_cannot_supply_labels_or_liveness(self):
         self.build()
         _write_manifest(self.hermes, 'unrelated-dispatch', ['Unrelated work'], started=NOW - 32, log_mtime=NOW + 50)
         result = next(row for row in self.hud(session_ref=PARENT_ID)['subagents']['rows'] if row['task_id'] == 'own')
-        self.assertEqual(result['action'], '')
-        self.assertEqual(result['delegation_id'], '')
+        assert_fields(self, result, action='', delegation_id='')
         self.assertLessEqual(result['elapsed_seconds'], 30)
 
     def test_unowned_omh_and_maestro_rows_remain_explicitly_global(self):
@@ -250,8 +239,7 @@ class HudConversationScopeTests(unittest.TestCase):
         self.assertTrue(result['maestro']['rows'])
         self.assertEqual(result['maestro']['scope'], 'global')
         self.assertEqual(result['maestro']['rows'][0]['scope'], 'global')
-        self.assertEqual(result['subagents']['active'], 3)
-        self.assertEqual(result['subagents']['scope'], 'mixed')
+        assert_fields(self, result, 'subagents', active=3, scope='mixed')
         self.assertEqual(result['runtime']['scope'], 'global')
         self.assertNotEqual(result['graph'].get('reason'), 'session_ownership_unavailable')
 
@@ -492,8 +480,7 @@ class HudConversationScopeTests(unittest.TestCase):
                             # `[global]` when rows from outside this
                             # conversation are listed; no row repeats it.
                             self.assertIn('[sub] ', line)
-                            self.assertNotIn('[global]', line)
-                            self.assertNotIn('[this chat]', line)
+                            assert_excludes(self, line, '[global]', '[this chat]')
                             self.assertIn('12.3k tokens', line)
                             self.assertLessEqual(cell_width(line), cols)
                         self.assertEqual(*[line.index('12.3k tokens') for line in lines])
@@ -533,5 +520,4 @@ class HudConversationScopeTests(unittest.TestCase):
                 self.assertNotIn('[global]', rendered[name])
         for name, view in rendered.items():
             with self.subTest(case=name):
-                self.assertNotIn('[this chat]', view)
-                self.assertNotIn('this chat + global', view)
+                assert_excludes(self, view, '[this chat]', 'this chat + global')

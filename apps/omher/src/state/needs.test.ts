@@ -1,4 +1,5 @@
 // Needs you: open asks across bots, expiry, interview answers, ⌘J order, the roster and pinned sidebar order.
+import { testBot } from "./__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { askFrom, askOpen, askText, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type Action, type AppState } from "./store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -6,15 +7,9 @@ import { answerOf } from "../chat/cards/answers";
 import { nextAsk, shortcutFor } from "../app/shortcuts";
 
 const T0 = 1_800_000_000_000;
-const bot = (name: string): Bot => ({
+const bot = (name: string): Bot => testBot({
   name,
   display_name: name[0].toUpperCase() + name.slice(1),
-  is_default: false,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
 });
 
 function run(state: AppState, evs: BridgeEvent[], t = T0): AppState {
@@ -185,6 +180,11 @@ describe("SESSIONS chats in the one ask model", () => {
     });
     expect(askFrom(s, "agent:s1")).toBe("web-app · Claude Code");
     expect(askFrom(s, "agent:gone")).toBe("agent:gone");
+    // a chat no list named yet: its bot's name as the person set it, never the key
+    const named: AppState = { ...s, bots: [{ ...bot("kami"), display_name: "Weekend planner" }, { ...bot("mac-mini:mini"), display_name: "Mini" }] };
+    expect(askFrom(named, fold)).toBe("Weekend planner");
+    expect(askFrom(named, folderKey("mac-mini:mini", "f1"))).toBe("Mini");
+    expect(askFrom(named, folderKey("removed", "f1"))).toBe("removed");
     setChatRoute("agent:s1", null);
     // expiry of a folder chat's ask (prompt.expired tagged with `session`) closes it like a bot's
     s = run(s, [{ event: "prompt.expired", bot: "kami", session: "f1", request_id: "iv", reason: "timeout" }]);

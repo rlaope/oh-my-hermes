@@ -63,7 +63,7 @@ from .prompts import CHOICE_MARK
 from .session_picker import picker_frame, picker_row
 from .style import Line, Span, Style
 from .theme import Theme
-from .width import cell_width, clusters, truncate, truncate_line
+from .width import cell_width, truncate, truncate_left, truncate_line, without_last_cluster
 
 PICK = "pick"
 CLOSE = "close"
@@ -1175,7 +1175,7 @@ class ModelPicker:
                 return None
             if event.name == BACKSPACE:
                 self.pane = PANE_MODELS
-                self._filter(self.query[:-1])
+                self._filter(without_last_cluster(self.query))
                 return None
             if event.name == CHAR and not event.ctrl and not event.alt:
                 self.pane = PANE_MODELS
@@ -1192,7 +1192,7 @@ class ModelPicker:
             elif event.name in steps and shown_roles:
                 self.index = min(max(self.index + steps[event.name], 0), len(shown_roles) - 1)
             elif event.name == BACKSPACE:
-                self._filter(self.query[:-1])
+                self._filter(without_last_cluster(self.query))
             elif event.name == CHAR and not event.ctrl and not event.alt:
                 self._filter(self.query + event.char)
             return None
@@ -1220,7 +1220,7 @@ class ModelPicker:
         elif event.name in steps and shown:
             self.index = min(max(self.index + steps[event.name], 0), len(shown) - 1)
         elif event.name == BACKSPACE:
-            self._filter(self.query[:-1])
+            self._filter(without_last_cluster(self.query))
         elif event.name == CHAR and not event.ctrl and not event.alt:
             self._filter(self.query + event.char)
         return None
@@ -1445,12 +1445,7 @@ class ModelPicker:
     def _render_search_row(self, width: int, theme: Theme, placeholder: str) -> tuple[Line, int]:
         search_prefix = f" {SEARCH_GLYPH}"
         search_room = max(width - cell_width(search_prefix) - 1, 1)
-        query_clusters = clusters(self.query)
-        trimmed = False
-        while query_clusters and cell_width(("…" if trimmed else "") + "".join(query_clusters)) > search_room - 1:
-            query_clusters.pop(0)
-            trimmed = True
-        typed = ("…" + "".join(query_clusters)) if trimmed else "".join(query_clusters)
+        typed = truncate_left(self.query, search_room - 1)
         if self.query:
             row: Line = (Span(search_prefix, theme.accent if self.pane == PANE_MODELS else theme.muted), Span(typed, theme.text))
             return row, cell_width(search_prefix) + cell_width(typed)

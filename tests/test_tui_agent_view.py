@@ -22,7 +22,7 @@ from unittest import mock
 from _tui_lines import badge_text, line_text, RULE_ROW, without_badge
 from test_tui_app import info_index
 from test_tui_choice_ui import armed
-from test_tui_modes import SID, RecordingClient, answer, drawn, make_app, show_mode, type_text
+from test_tui_modes import SID, RecordingClient, answer, drawn, make_app, show_mode, submit_text, type_text
 from test_tui_subagents import FIRST, FRAMES, SECOND, cells, main_row, payload
 from omh.tui.app import App
 from omh.tui.layout import AGENT_VIEW_ROWS, agent_view_cap
@@ -228,8 +228,7 @@ class RosterClearTests(unittest.TestCase):
 
     def test_a_prompt_queued_behind_the_running_turn_keeps_the_agents_until_it_is_sent(self) -> None:
         app, client = agent_app(busy=True)
-        type_text(app, "after this")
-        app._on_input(Key(ENTER))
+        submit_text(app, "after this")
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertEqual(len(app.roster.agents), 2)
         app._on_event(Event("message.complete", SID, {"text": "done"}))  # the turn ends: the queue drains
@@ -239,39 +238,40 @@ class RosterClearTests(unittest.TestCase):
     def test_a_local_command_and_a_steer_start_no_turn_and_keep_the_agents(self) -> None:
         app, client = agent_app(busy=True)
         for typed in ("/queue", "/steer look at the tests too"):
-            type_text(app, typed)
-            app._on_input(Key(ENTER))
+            submit_text(app, typed)
         self.assertEqual(client.named("session.steer"), [{"session_id": SID, "text": "look at the tests too"}])
         self.assertEqual(len(app.roster.agents), 2)
 
     def test_a_new_session_empties_the_roster(self) -> None:
         app, client = agent_app(busy=False)
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
         self.assertEqual(len(app.roster.agents), 2)  # still this session until Hermes opened the next
         answer(app, client, {"session_id": "live-2", "stored_session_id": "stored-2", "info": {}})
         self.assertEqual(app.roster.agents, {})
 
     def test_switching_sessions_empties_the_roster(self) -> None:
         app, client = agent_app(busy=False)
-        type_text(app, "/sessions another-stored-id")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions another-stored-id")
         answer(app, client, {"session_id": "live-3", "stored_session_id": "another-stored-id", "info": {}, "messages": []})
         self.assertEqual(app.roster.agents, {})
 
     def test_a_session_that_could_not_be_opened_keeps_the_agents(self) -> None:
         app, client = agent_app(busy=False)
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
         answer(app, client, error={"code": 5000, "message": "no room"})
         self.assertEqual(len(app.roster.agents), 2)
 
     def test_an_agent_that_reports_after_the_roster_was_emptied_comes_back(self) -> None:
-        app, _client = agent_app(busy=False)
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
-        agent_event(app, "tool", SECOND, tool_name="read_file", tool_count=1)
+        now = 0.0
+        app, _client = agent_app(busy=False, clock=lambda: now)
+        now = 3000.0
+        submit_text(app, "next")
+        self.assertEqual(app.roster.agents, {})
+        now += 12.0
+        relay(app, [("subagent.tool", {**STARTS[1][1], "tool_name": "read_file", "tool_count": 4})])
         self.assertEqual(list(app.roster.agents), [SECOND])
+        self.assertEqual(app.roster.agents[SECOND].elapsed(now), 3012.0)
+        self.assertEqual(sum("50m 12s" in row for row in view_text(app)), 2)  # main and child
 
 
 class ViewTests(unittest.TestCase):
@@ -286,8 +286,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(info_left(app), CHIP)
         self.assertEqual(view_text(app), VIEW)
         app.turn_pending = False
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         self.assertEqual((info_left(app), view_rows(app)), ("", 0))
 
     def test_composer_then_info_line_then_the_view_with_the_plan_above_the_composer(self) -> None:
@@ -1020,8 +1019,7 @@ class RoomTests(unittest.TestCase):
         agent_event(app, "complete", "sa-new", goal="task new", status="completed")
         self.assertEqual((box_top(drawn(app)), app.frame_budget.agents), (top - 1, 3))
         # The next prompt empties the roster: the view gives every row up, none left blank under the info line.
-        type_text(app, "next")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next")
         emptied = drawn(app)
         self.assertEqual(app.frame_budget.agents, 0)
         self.assertEqual(app.region.last_row(12), 11)
@@ -1039,8 +1037,7 @@ class RoomTests(unittest.TestCase):
         pinned(app)
         app._on_event(Event("message.complete", SID, {"text": "done"}))
         self.assertEqual(view_rows(app), 2)  # held at the turn's two rows
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
         answer(app, app.client, {"session_id": "live-2", "stored_session_id": "stored-2", "info": {}})
         # `/new` redraws nothing, so the region is still on the bottom rows. The new session's tree (a third of 12
         # rows is four) gets the three rows the plan leaves it, not what the last session's turn left the view. Its

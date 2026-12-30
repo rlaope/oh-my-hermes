@@ -87,76 +87,20 @@ const OmherWire = (() => {
     return box;
   };
 
-  // host.js's answer to a phone joining a terminal it no longer has (ended long ago, or another app's).
-  const GONE = "no terminal was kept for that row";
-
   // The WebSocket subprotocols a phone page offers to its own server's /relay and /bridge: "omher", which the
   // server's 101 names, and its token as `omher.auth.<base64url>`, so the token rides in no URL.
   const authProtocols = (token) => ["omher", "omher.auth." + btoa(token).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")];
 
-  // The Tauri commands a phone never runs on the server: kept byte-aligned with remote/phone-local.json (pinned by
-  // remote/scripts.test.mjs and tests/test_omher_boundary.py). phone.js answers each locally, relay.mjs reads
-  // phone-local.json directly (no node:vm), host.js refuses each here, and Rust lib.rs phone_gate refuses them too.
-  const PHONE_LOCAL = Object.freeze([
-    "bridge_url",
-    "open_external",
-    "window_close",
-    "window_prefs",
-    "asks_badge",
-    "power_busy",
-    "autostart_set",
-    "web_preview",
-    "plugin:dialog|open",
-    "plugin:dialog|save",
-    "plugin:dialog|message",
-    "session_close_all",
-    "chat_close_all",
-    "term_share_prune",
-    "term_history_prune",
-    "session_files_prune",
-    "plugin:notification|is_permission_granted",
-    "update_mode",
-    "plugin:updater|check",
-    "plugin:process|restart",
-    "plugin:process|exit",
-    "update_download",
-    "update_cancel",
-    "update_held",
-    "update_failed",
-    "session_end_saved",
-    "update_install",
-    "update_at_quit",
-    "open_media",
-    "term_path_open",
-    "session_reveal",
-    "session_open_terminal",
-    "open_hermes_auth",
-    "open_hermes_sign_in",
-    "open_hermes_gateway_setup",
-    "hermes_pool_add",
-    "hermes_pool_reset",
-    "hermes_pool_remove",
-    "forward_open",
-    "preview_proxy_start",
-    "preview_proxy_stop",
-    "user_device_set_mode",
-    "user_device_mint_grant",
-    "user_device_exec",
-    "user_device_cancel",
-    "user_device_release",
-    "user_device_revoke_all",
-    "term_themes_read",
-    "term_theme_save",
-    "term_theme_picture",
-    "term_theme_pick_picture",
-    "term_theme_put_picture",
-    "term_theme_choice",
-  ]);
-  // Whether a phone's request for `cmd` may reach Rust. Anything but a plain string is refused too: Tauri
-  // builds the command's address from `${cmd}`, so ["bridge_url"] would run bridge_url.
-  const phoneMayRun = (cmd) => typeof cmd === "string" && !PHONE_LOCAL.includes(cmd);
+  // The Tauri commands a phone may run on the server, and the web server's own (phone 0): copies of
+  // remote/phone-allow.json, which remote/scripts.test.mjs holds equal. Every other command is refused.
+  const PHONE_COMMANDS = Object.freeze(["bridge_status", "reading_positions_load", "reading_positions_save"]);
+  const SERVER_COMMANDS = Object.freeze(["bridge_url"]);
+  // Anything but a plain string is refused too: Tauri builds the command's address from `${cmd}`, so
+  // ["bridge_url"] would run bridge_url.
+  const phoneMayRun = (cmd) => typeof cmd === "string" && PHONE_COMMANDS.includes(cmd);
+  const serverMayRun = (cmd) => typeof cmd === "string" && SERVER_COMMANDS.includes(cmd);
   // What the server answers a phone that sent a command it may not run.
   const notFromPhone = (cmd) => `${typeof cmd === "string" ? cmd : "that command"} is not available from a phone`;
 
-  return { enc, dec, parse, connect, retryDelay, authProtocols, GONE, PHONE_LOCAL, phoneMayRun, notFromPhone };
+  return { enc, dec, parse, connect, retryDelay, authProtocols, PHONE_COMMANDS, SERVER_COMMANDS, phoneMayRun, serverMayRun, notFromPhone };
 })();

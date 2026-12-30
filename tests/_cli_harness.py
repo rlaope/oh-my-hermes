@@ -4,7 +4,9 @@ from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_st
 from io import StringIO
 import os
 from pathlib import Path
+from subprocess import CompletedProcess
 import sys
+from unittest import TestCase
 from unittest.mock import patch
 
 from _local_package import load_local_package
@@ -21,6 +23,25 @@ def _redirect_stdin(stream):
         yield
     finally:
         sys.stdin = previous
+
+
+def cli_homes(omh_home: Path | str, hermes_home: Path | str) -> list[str]:
+    """Keep both explicit home overrides in their original order."""
+    return ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+
+
+def fanout_dispatch_args(fanout_id: str, goal_file: str, repository: str, *options: str) -> list[str]:
+    return [
+        "coding", "fanout", "dispatch", fanout_id,
+        "--goal-file", goal_file, "--repo-root", repository, *options,
+    ]
+
+
+def checkout_capture_args(source_path: str, *options: str) -> list[str]:
+    return [
+        "capture-file", "--package-id", "checkout-qa", "--capture-id", "desktop",
+        "--source-path", source_path, *options,
+    ]
 
 
 def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", agent="answered") -> tuple[int, str, str]:
@@ -44,6 +65,62 @@ def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", 
             else:
                 os.environ["OMH_OUTPUT"] = previous_output
     return status, stdout.getvalue(), stderr.getvalue()
+
+
+def assert_cli_ok(case: TestCase, result: tuple[int, str, str]) -> str:
+    """Check the command status, retaining stderr as the failure diagnostic."""
+    status, stdout, stderr = result
+    case.assertEqual(status, 0, stderr)
+    return stdout
+
+
+def assert_cli_json(case: TestCase, result: tuple[int, str, str]):
+    import json
+
+    return json.loads(assert_cli_ok(case, result))
+
+
+def assert_cli_clean(case: TestCase, result: tuple[int, str, str], *, expected_status: int = 0) -> str:
+    """Check stderr first for commands reporting their outcome on stdout."""
+    status, stdout, stderr = result
+    case.assertEqual(stderr, "")
+    case.assertEqual(status, expected_status)
+    return stdout
+
+
+def assert_cli_clean_json(case: TestCase, result: tuple[int, str, str], *, expected_status: int = 0):
+    import json
+
+    return json.loads(assert_cli_clean(case, result, expected_status=expected_status))
+
+
+def assert_cli_error(case: TestCase, result: tuple[int, str, str], *, expected_status: int | None = None) -> str:
+    """Check for a specific error status or any nonzero exit, then return stderr."""
+    status, _, stderr = result
+    if expected_status is None:
+        case.assertNotEqual(status, 0)
+    else:
+        case.assertEqual(status, expected_status)
+    return stderr
+
+
+def cli_entry(argv: list[str], entry=main, **env: str) -> CompletedProcess[str]:
+    """Capture an entry point's real return or argparse exit with its streams."""
+    stdout, stderr = StringIO(), StringIO()
+    with (
+        patch.dict(os.environ, env),
+        patch.object(sys, "argv", ["omh", *argv]),
+        patch("omh.commands.common._json_pretty_requested", False),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        try:
+            code = entry()
+        except SystemExit as exc:
+            if not isinstance(exc.code, int):
+                raise
+            code = exc.code
+    return CompletedProcess(argv, code, stdout.getvalue(), stderr.getvalue())
 
 
 def turn_omh_on(base: list[str]) -> None:

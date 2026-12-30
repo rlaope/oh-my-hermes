@@ -11,6 +11,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
+from _assertions import IS_NONE, TRUTHY, assert_field_checks
 from _local_package import load_local_package
 from _test_temp_root import make_test_tempdir
 
@@ -144,6 +145,12 @@ _CHAIN = [
 _BACKUP = [{"provider": "alpha", "model": "backup"}]
 _BACKUP_LITERAL = json.dumps(_BACKUP)
 _SET_BACKUP = ["config", "set", "fallback_providers", _BACKUP_LITERAL]
+
+
+def _apply_preview(preview, confirmed, digest, env):
+    return apply_hermes_model_config(
+        preview, confirmed=confirmed, expected_config_digest=digest, env=env,
+    )
 
 
 class FallbackModelTests(unittest.TestCase):
@@ -280,8 +287,7 @@ class FallbackModelTests(unittest.TestCase):
             dependencies=self.dependencies(),
         )
 
-        self.assertIsNone(result["preview"]["fallback_model"])
-        self.assertEqual(result["preview"]["changes"], {"main": "alpha/main-1"})
+        assert_field_checks(self, result, "preview", fallback_model=IS_NONE, changes={"main": "alpha/main-1"})
 
     def test_provider_without_auth_is_refused_with_the_alias_remedy_text(self) -> None:
         inspection = self.inspect()
@@ -313,8 +319,7 @@ class FallbackModelTests(unittest.TestCase):
         )
 
         fallback = result["preview"]["fallback_model"]
-        self.assertTrue(fallback["replaces_chain"])
-        self.assertEqual(fallback["before"], ["alpha/old-1", "alpha/old-2"])
+        assert_field_checks(self, fallback, replaces_chain=TRUTHY, before=["alpha/old-1", "alpha/old-2"])
         shown = io.StringIO()
         with redirect_stdout(shown):
             print_model_preview_review(
@@ -474,9 +479,7 @@ class FallbackModelTests(unittest.TestCase):
         real.symlink_to(second)
 
         with self.assertRaisesRegex(HermesModelConfigError, "points to another file"):
-            apply_hermes_model_config(
-                preview, confirmed=True, expected_config_digest=inspection.config_digest, env=self.env
-            )
+            _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
         self.assertEqual(self.writes(), [])
         self.assertEqual(first.read_text(encoding="utf-8"), second.read_text(encoding="utf-8"))
@@ -505,9 +508,7 @@ class FallbackModelTests(unittest.TestCase):
         self.write_config({**_BASE_CONFIG, "plugins": {"enabled": []}})
 
         with self.assertRaises(ConfigDigestMismatchError):
-            apply_hermes_model_config(
-                preview, confirmed=True, expected_config_digest=inspection.config_digest, env=self.env
-            )
+            _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
         self.assertEqual(self.writes(), [])
 
@@ -517,15 +518,11 @@ class FallbackModelTests(unittest.TestCase):
         preview = preview_hermes_model_config(inspection, {}, fallback="alpha/backup")
 
         with self.assertRaises(ConfirmationRequiredError):
-            apply_hermes_model_config(
-                preview, confirmed=False, expected_config_digest=inspection.config_digest, env=self.env
-            )
+            _apply_preview(preview, confirmed=False, digest=inspection.config_digest, env=self.env)
         self.assertEqual(self.state()["fallback_providers"], _CHAIN)
         self.assertEqual(self.writes(), [])
 
-        apply_hermes_model_config(
-            preview, confirmed=True, expected_config_digest=inspection.config_digest, env=self.env
-        )
+        _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
         self.assertEqual(self.state()["fallback_providers"], _BACKUP)
         self.assertEqual(self.writes(), [_SET_BACKUP])
 
@@ -552,8 +549,7 @@ class FallbackModelTests(unittest.TestCase):
             dependencies=self.dependencies(),
         )
 
-        self.assertEqual(preview["before"], ["alpha/old-1", "alpha/old-2"])
-        self.assertTrue(preview["replaces_chain"])
+        assert_field_checks(self, preview, before=["alpha/old-1", "alpha/old-2"], replaces_chain=TRUTHY)
         self.assertEqual(result["status"], "verified")
         state = self.state()
         self.assertEqual(state["fallback_providers"], _BACKUP)
@@ -621,9 +617,7 @@ class FallbackModelTests(unittest.TestCase):
         preview = preview_hermes_model_config(inspection, {"main": "alpha/main-1"}, fallback="alpha/backup")
 
         with self.assertRaisesRegex(HermesModelConfigError, "hermes fallback clear"):
-            apply_hermes_model_config(
-                preview, confirmed=True, expected_config_digest=inspection.config_digest, env=self.env
-            )
+            _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
         self.assertEqual(self.writes(), [])
 
@@ -703,12 +697,7 @@ class FallbackModelTests(unittest.TestCase):
         self.write_config(config or {**_BASE_CONFIG, "fallback_providers": _CHAIN})
         inspection = self.inspect()
         preview = preview_hermes_model_config(inspection, {}, fallback="alpha/backup")
-        apply_hermes_model_config(
-            preview,
-            confirmed=True,
-            expected_config_digest=inspection.config_digest,
-            env={**self.env, **fault},
-        )
+        _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env={**self.env, **fault})
 
     def test_a_refused_write_that_left_the_file_alone_says_nothing_changed(self) -> None:
         for config in (None, _BASE_CONFIG):
@@ -755,10 +744,8 @@ class FallbackModelTests(unittest.TestCase):
         self.assertEqual(preview.fallback_commands, ())
 
         with self.assertRaises(HermesVerificationError) as raised:
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_FAIL_READ": "fallback_providers"},
             )
 
@@ -775,10 +762,8 @@ class FallbackModelTests(unittest.TestCase):
         (self.home / "reads-fallback_model").write_text("1")
 
         with self.assertRaises(HermesVerificationError) as raised:
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_FAIL_READ_FROM": "fallback_model:3"},
             )
 
@@ -793,10 +778,8 @@ class FallbackModelTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(HermesCommandError, "nothing was changed"):
-            apply_hermes_model_config(
-                preview,
-                confirmed=True,
-                expected_config_digest=inspection.config_digest,
+            _apply_preview(
+                preview, confirmed=True, digest=inspection.config_digest,
                 env={**self.env, "HERMES_FAIL_MUTATION": "fallback_providers"},
             )
 
@@ -813,9 +796,7 @@ class FallbackModelTests(unittest.TestCase):
         self.write_config(racing)
 
         with self.assertRaises(ConfigDigestMismatchError):
-            apply_hermes_model_config(
-                preview, confirmed=True, expected_config_digest=inspection.config_digest, env=self.env
-            )
+            _apply_preview(preview, confirmed=True, digest=inspection.config_digest, env=self.env)
 
         self.assertEqual(self.state()["fallback_providers"], [{"provider": "alpha", "model": "theirs"}])
         self.assertEqual(self.writes(), [])

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import unittest
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, assert_excludes_at, assert_field_checks, assert_fields
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
+from _cli_harness import assert_cli_clean_json, assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
 from omh.paths import OmhPaths
@@ -73,12 +73,25 @@ COMPLETE_FAILURE_POLICY_CLI_ARGS = [
 ]
 
 
+_record_hermes_occurrence = partial(
+    record_recurring_intent_occurrence, runtime_surface="hermes-runtime", observer="hermes-runtime",
+)
+
+
+def _observed_occurrence(intent, observed_at, **options):
+    return _record_hermes_occurrence(intent, runtime_run_ref="run-42", observed_at=observed_at, **options)
+
+
+def _activate_with_approval(intent, *, observer, activation_surface, **options):
+    return activate_recurring_intent(
+        intent, observer=observer, approval_ref="approval-1", activation_surface=activation_surface, **options,
+    )
+
+
 class RecurringIntentCronBindingTests(unittest.TestCase):
     def test_binding_round_trip_preserves_an_approved_legacy_revision(self) -> None:
         legacy = build_recurring_intent(REQUEST, policy_preset="quiet_swe_watch")
-        active = activate_recurring_intent(
-            legacy, observer="operator", approval_ref="approval-1", activation_surface="hermes",
-        )
+        active = _activate_with_approval(legacy, observer="operator", activation_surface="hermes")
         self.assertNotIn("cron_binding", active)
         self.assertEqual(validate_recurring_intent(active), [])
         link = bind_recurring_intent_cron(
@@ -113,23 +126,18 @@ class RecurringIntentCronBindingTests(unittest.TestCase):
     def test_cli_persists_binding_and_unlinks_without_contacting_hermes(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, out, err = run_cli(base + ["recurring-intent", REQUEST])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST]))
             original = json.loads(out)["intent"]
             command = base + ["recurring-intent-bind", original["intent_id"]]
-            status, out, err = run_cli(command + ["--job-id", "job-1", "--bound-by", "operator"])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(command + ["--job-id", "job-1", "--bound-by", "operator"]))
             bound = json.loads(out)["intent"]
             self.assertEqual(bound["cron_binding"]["profile"], "default")
             self.assertEqual(bound["revision"], original["revision"])
-            status, out, err = run_cli(base + ["recurring-intent-show", original["intent_id"]])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", original["intent_id"]]))
             self.assertEqual(json.loads(out)["intent"], bound)
-            status, _, err = run_cli(command + ["--unbind", "--job-id", "job-1"])
-            self.assertNotEqual(status, 0)
+            err = assert_cli_error(self, run_cli(command + ["--unbind", "--job-id", "job-1"]))
             self.assertIn("--unbind cannot be combined", err)
-            status, out, err = run_cli(command + ["--unbind"])
-            self.assertEqual(status, 0, err)
+            out = assert_cli_ok(self, run_cli(command + ["--unbind"]))
             self.assertEqual(json.loads(out)["intent"], original)
 
 
@@ -194,15 +202,12 @@ class RecurringIntentPreparationTests(unittest.TestCase):
 
         preview = preview_recurring_intent(intent)
 
-        self.assertTrue(preview["preview_only"])
-        self.assertFalse(preview["saved"])
+        assert_field_checks(self, preview, preview_only=TRUTHY, saved=FALSY)
         self.assertFalse(preview["save"]["requires_user_command"])
         self.assertEqual(preview["save"]["user_action"], "confirm_or_correct_the_summary")
         self.assertEqual(preview["save"]["entry_action"], "prepare_scheduled_ops_blueprint")
         self.assertEqual(preview["intent"], intent)
-        self.assertIn("Weekday at 9am", preview["human_summary"])
-        self.assertIn("slack", preview["human_summary"])
-        self.assertIn("OMH runs no scheduler", preview["human_summary"])
+        assert_contains_at(self, preview, ("human_summary",), "Weekday at 9am", "slack", "OMH runs no scheduler")
         self.assertIn("name the owner accountable for this recurring work", preview["open_decisions"])
 
     def test_cadence_delivery_and_silence_come_from_the_blueprint_normalizer(self) -> None:
@@ -227,17 +232,46 @@ class RecurringIntentPreparationTests(unittest.TestCase):
         self.assertEqual(validate_recurring_intent(intent), [])
 
 
+def _observe_recurring_run(base, intent_id):
+    return run_cli(
+        base
+        + [
+            "recurring-intent-occurrence",
+            intent_id,
+            "--runtime-run-ref",
+            "run-42",
+            "--runtime-surface",
+            "hermes-runtime",
+            "--observer",
+            "hermes-runtime",
+        ]
+    )
+
+
+def _forged_activation(intent, observer):
+    return [
+        {
+            "transition": "activated",
+            "intent_revision_id": intent["revision"]["revision_id"],
+            "observer": observer,
+            "observer_kind": "approved_runtime_surface",
+            "approval_ref": "approval-1",
+            "activation_surface": "hermes-automation",
+            "reason": "forged",
+            "recorded_at": "2026-06-16T02:00:00Z",
+        }
+    ]
+
+
 class RecurringIntentPausedByDefaultTests(unittest.TestCase):
     """AC2: a new intent is paused and cannot claim that any occurrence ran."""
 
     def test_fresh_intent_has_no_vocabulary_for_a_run(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
-        self.assertEqual(intent["lifecycle"]["state"], "paused")
-        self.assertEqual(intent["lifecycle"]["transitions"], [])
+        assert_fields(self, intent, "lifecycle", state="paused", transitions=[])
         self.assertEqual(intent["occurrences"], [])
-        self.assertFalse(intent["required_approval"]["granted"])
-        self.assertTrue(intent["required_approval"]["required"])
+        assert_field_checks(self, intent, "required_approval", granted=FALSY, required=TRUTHY)
         self.assertTrue(intent["claim_boundary"]["omh_runs_no_scheduler"])
         self.assertEqual(summarize_recurring_intent(intent)["occurrence_count"], 0)
         self.assertEqual(validate_recurring_intent(intent), [])
@@ -246,12 +280,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
-                intent,
-                runtime_run_ref="run-1",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(intent, runtime_run_ref="run-1")
 
         self.assertIn("a paused recurring intent cannot record an occurrence", str(caught.exception))
 
@@ -307,28 +336,12 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
         )
 
         with self.assertRaises(ValueError) as caught:
-            activate_recurring_intent(
-                intent,
-                observer="   ",
-                approval_ref="approval-1",
-                activation_surface="hermes-automation",
-            )
+            _activate_with_approval(intent, observer="   ", activation_surface="hermes-automation")
 
         self.assertIn("activation requires a recorded observer", str(caught.exception))
 
         intent["lifecycle"]["state"] = "activated"
-        intent["lifecycle"]["transitions"] = [
-            {
-                "transition": "activated",
-                "intent_revision_id": intent["revision"]["revision_id"],
-                "observer": "",
-                "observer_kind": "approved_runtime_surface",
-                "approval_ref": "approval-1",
-                "activation_surface": "hermes-automation",
-                "reason": "forged",
-                "recorded_at": "2026-06-16T02:00:00Z",
-            }
-        ]
+        intent["lifecycle"]["transitions"] = _forged_activation(intent, "")
         intent["required_approval"]["granted"] = True
 
         self.assertIn(
@@ -351,12 +364,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
                 activation_surface="hermes-automation",
             )
         with self.assertRaises(ValueError) as missing_surface:
-            activate_recurring_intent(
-                intent,
-                observer="hermes-runtime",
-                approval_ref="approval-1",
-                activation_surface="",
-            )
+            _activate_with_approval(intent, observer="hermes-runtime", activation_surface="")
 
         self.assertIn("requires a recorded approval reference", str(missing_approval.exception))
         self.assertIn("requires the approved runtime surface that performed it", str(missing_surface.exception))
@@ -364,31 +372,14 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
     def test_overlap_posture_must_be_explicit_before_activation(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
-        self.assertEqual(intent["overlap_posture"]["posture"], "unspecified")
-        self.assertFalse(intent["overlap_posture"]["explicit"])
+        assert_field_checks(self, intent, "overlap_posture", posture="unspecified", explicit=FALSY)
         with self.assertRaises(ValueError) as caught:
-            activate_recurring_intent(
-                intent,
-                observer="hermes-runtime",
-                approval_ref="approval-1",
-                activation_surface="hermes-automation",
-            )
+            _activate_with_approval(intent, observer="hermes-runtime", activation_surface="hermes-automation")
 
         self.assertIn("activation requires an explicit overlap posture", str(caught.exception))
 
         intent["lifecycle"]["state"] = "activated"
-        intent["lifecycle"]["transitions"] = [
-            {
-                "transition": "activated",
-                "intent_revision_id": intent["revision"]["revision_id"],
-                "observer": "hermes-runtime",
-                "observer_kind": "approved_runtime_surface",
-                "approval_ref": "approval-1",
-                "activation_surface": "hermes-automation",
-                "reason": "forged",
-                "recorded_at": "2026-06-16T02:00:00Z",
-            }
-        ]
+        intent["lifecycle"]["transitions"] = _forged_activation(intent, "hermes-runtime")
         intent["required_approval"]["granted"] = True
 
         self.assertIn(
@@ -408,19 +399,12 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertEqual(first["revision"]["revision_id"], second["revision"]["revision_id"])
         self.assertEqual(first["revision"]["digest_algorithm"], "sha256")
         self.assertNotIn("created_at", first["revision"]["digest_inputs"])
-        self.assertNotIn("updated_at", first["revision"]["digest_inputs"])
-        self.assertNotIn("revision.revised_at", first["revision"]["digest_inputs"])
+        assert_excludes_at(self, first, ("revision", "digest_inputs"), "updated_at", "revision.revised_at")
 
     def test_occurrence_names_the_exact_revision_it_ran_under(self) -> None:
         activated = _activated_intent()
 
-        recorded = record_recurring_intent_occurrence(
-            activated,
-            runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(activated, "2026-06-17T00:00:00Z")
 
         occurrence = recorded["occurrences"][0]
         self.assertEqual(occurrence["intent_revision_id"], recorded["revision"]["revision_id"])
@@ -432,13 +416,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertEqual(validate_recurring_intent(recorded), [])
 
     def test_a_changed_intent_produces_a_new_revision_that_the_old_occurrence_does_not_cover(self) -> None:
-        recorded = record_recurring_intent_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
         original_revision = recorded["revision"]["revision_id"]
 
         revised = revise_recurring_intent(recorded, revised_at="2026-06-18T00:00:00Z", schedule="every week")
@@ -451,8 +429,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         )
         self.assertEqual(revised["occurrences"][0]["intent_revision_id"], original_revision)
         summary = summarize_recurring_intent(revised)
-        self.assertEqual(summary["occurrence_count"], 1)
-        self.assertEqual(summary["current_revision_occurrence_count"], 0)
+        assert_fields(self, summary, occurrence_count=1, current_revision_occurrence_count=0)
         self.assertEqual(validate_recurring_intent(revised), [])
 
     def test_revising_an_activated_intent_pauses_it_until_a_new_observer_is_recorded(self) -> None:
@@ -465,15 +442,9 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
 
         self.assertEqual(revised["lifecycle"]["state"], "paused")
         self.assertEqual(revised["lifecycle"]["transitions"][-1]["transition"], "paused_by_revision")
-        self.assertFalse(revised["required_approval"]["granted"])
-        self.assertEqual(revised["required_approval"]["approval_ref"], "")
+        assert_field_checks(self, revised, "required_approval", granted=FALSY, approval_ref="")
         with self.assertRaises(ValueError):
-            record_recurring_intent_occurrence(
-                revised,
-                runtime_run_ref="run-43",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(revised, runtime_run_ref="run-43")
 
     def test_a_revision_that_changes_nothing_is_refused(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
@@ -484,13 +455,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         self.assertIn("must change at least one meaningful field", str(caught.exception))
 
     def test_occurrence_naming_an_unknown_revision_is_refused(self) -> None:
-        recorded = record_recurring_intent_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
         recorded["occurrences"][0]["intent_revision_id"] = "rev-0000000000000000"
 
         self.assertIn(
@@ -502,22 +467,11 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         activated = _activated_intent()
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
-                activated,
-                runtime_run_ref="",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-            )
+            _record_hermes_occurrence(activated, runtime_run_ref="")
 
         self.assertIn("occurrence requires a runtime run reference", str(caught.exception))
 
-        recorded = record_recurring_intent_occurrence(
-            activated,
-            runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(activated, "2026-06-17T00:00:00Z")
         recorded["occurrences"][0]["runtime_run"] = {"surface": "hermes-runtime", "run_ref": ""}
 
         self.assertIn(
@@ -526,33 +480,19 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
         )
 
     def test_the_same_runtime_run_cannot_be_linked_twice(self) -> None:
-        recorded = record_recurring_intent_occurrence(
-            _activated_intent(),
-            runtime_run_ref="run-42",
-            runtime_surface="hermes-runtime",
-            observer="hermes-runtime",
-            observed_at="2026-06-17T00:00:00Z",
-        )
+        recorded = _observed_occurrence(_activated_intent(), "2026-06-17T00:00:00Z")
 
         with self.assertRaises(ValueError) as caught:
-            record_recurring_intent_occurrence(
-                recorded,
-                runtime_run_ref="run-42",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
-                observed_at="2026-06-18T00:00:00Z",
-            )
+            _observed_occurrence(recorded, "2026-06-18T00:00:00Z")
 
         self.assertIn("runtime run run-42 is already linked", str(caught.exception))
 
     def test_retained_occurrences_are_bounded_without_losing_the_recorded_total(self) -> None:
         record = _activated_intent()
         for index in range(RETAINED_OCCURRENCE_LIMIT + 5):
-            record = record_recurring_intent_occurrence(
+            record = _record_hermes_occurrence(
                 record,
                 runtime_run_ref=f"run-{index}",
-                runtime_surface="hermes-runtime",
-                observer="hermes-runtime",
                 observed_at="2026-06-17T00:00:00Z",
             )
 
@@ -583,8 +523,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
 
 class RecurringIntentStoreTests(unittest.TestCase):
     def test_store_round_trips_updates_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(
                 REQUEST,
                 owner="demo",
@@ -603,11 +542,8 @@ class RecurringIntentStoreTests(unittest.TestCase):
 
             activated = update_recurring_intent(
                 paths,
-                activate_recurring_intent(
-                    written,
-                    observer="hermes-runtime",
-                    approval_ref="approval-1",
-                    activation_surface="hermes-automation",
+                _activate_with_approval(
+                    written, observer="hermes-runtime", activation_surface="hermes-automation",
                     observed_at="2026-06-16T02:00:00Z",
                 ),
             )
@@ -615,23 +551,20 @@ class RecurringIntentStoreTests(unittest.TestCase):
             self.assertEqual(show_recurring_intent(paths, activated["intent_id"])["lifecycle"]["state"], "activated")
             self.assertEqual(len(list_recurring_intents(paths)), 1)
             validation = validate_recurring_intent_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["intent_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, intent_count=1)
             index = json.loads(paths.recurring_intents_index_path.read_text(encoding="utf-8"))
             self.assertEqual(index["authority"], "cache_only")
             self.assertEqual(index["intents"][0]["lifecycle_state"], "activated")
 
     def test_update_requires_an_existing_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
             with self.assertRaises(FileNotFoundError):
                 update_recurring_intent(paths, intent)
 
     def test_show_rejects_path_traversal_intent_ids(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             for unsafe_id in ("../outside", "/tmp/outside", " unsafe"):
                 with self.subTest(unsafe_id=unsafe_id):
@@ -639,8 +572,7 @@ class RecurringIntentStoreTests(unittest.TestCase):
                         show_recurring_intent(paths, unsafe_id)
 
     def test_store_validation_reports_malformed_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
             write_recurring_intent(paths, intent)
             broken = paths.recurring_intents_dir / f"{intent['intent_id']}.json"
@@ -656,19 +588,13 @@ class RecurringIntentStoreTests(unittest.TestCase):
 
 class RecurringIntentCliTests(unittest.TestCase):
     def test_cli_previews_saves_activates_and_links_one_occurrence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             base = ["--omh-home", str(omh_home), "ops"]
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent", REQUEST, "--dry-run"])
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            preview = json.loads(stdout)
+            preview = assert_cli_clean_json(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"]))
             self.assertEqual(preview["schema_version"], "hermes_recurring_intent_preview/v1")
-            self.assertTrue(preview["preview_only"])
-            self.assertFalse(preview["saved"])
+            assert_field_checks(self, preview, preview_only=TRUTHY, saved=FALSY)
             self.assertFalse(preview["save"]["requires_user_command"])
             self.assertFalse(preview["store"]["written"])
             self.assertFalse((omh_home / "hermes-ops").exists())
@@ -676,7 +602,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertFalse(preview["boundary"]["occurrence_executed_by_omh"])
             self.assertEqual(preview["intent"]["lifecycle"]["state"], "paused")
 
-            status, stdout, stderr = run_cli(
+            saved = assert_cli_clean_json(self, run_cli(
                 base
                 + [
                     "recurring-intent",
@@ -687,35 +613,17 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "human",
                     *COMPLETE_FAILURE_POLICY_CLI_ARGS,
                 ]
-            )
-
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            saved = json.loads(stdout)
+            ))
             self.assertEqual(saved["schema_version"], "omh_ops_recurring_intent_result/v1")
             self.assertTrue(saved["store"]["written"])
             intent_id = saved["intent"]["intent_id"]
             revision_id = saved["intent"]["revision"]["revision_id"]
             self.assertTrue((omh_home / "hermes-ops" / "recurring-intents" / "intents" / f"{intent_id}.json").exists())
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-occurrence",
-                    intent_id,
-                    "--runtime-run-ref",
-                    "run-42",
-                    "--runtime-surface",
-                    "hermes-runtime",
-                    "--observer",
-                    "hermes-runtime",
-                ]
-            )
-
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, _observe_recurring_run(base, intent_id))
             self.assertIn("a paused recurring intent cannot record an occurrence", stderr)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-activate",
@@ -727,29 +635,13 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "--activation-surface",
                     "hermes-automation",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             activated = json.loads(stdout)["intent"]
             self.assertEqual(activated["lifecycle"]["state"], "activated")
             self.assertEqual(activated["lifecycle"]["transitions"][-1]["observer"], "hermes-runtime")
             self.assertEqual(activated["lifecycle"]["transitions"][-1]["approval_ref"], "approval-1")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-occurrence",
-                    intent_id,
-                    "--runtime-run-ref",
-                    "run-42",
-                    "--runtime-surface",
-                    "hermes-runtime",
-                    "--observer",
-                    "hermes-runtime",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, _observe_recurring_run(base, intent_id))
             self.assertEqual(json.loads(stdout)["intent"]["occurrences"][0]["intent_revision_id"], revision_id)
 
             status, stdout, stderr = run_cli(base + ["recurring-intent-revise", intent_id, "--schedule", "every week"])
@@ -759,51 +651,34 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertNotEqual(revised["revision"]["revision_id"], revision_id)
             self.assertEqual(revised["lifecycle"]["state"], "paused")
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"])
-
-            self.assertEqual(status, 0, stderr)
-            listing = json.loads(stdout)
+            listing = assert_cli_json(self, run_cli(base + ["recurring-intent-list"]))
             self.assertEqual(listing["schema_version"], "omh_ops_recurring_intent_list/v1")
-            self.assertEqual(listing["intents"][0]["occurrence_count"], 1)
-            self.assertEqual(listing["intents"][0]["current_revision_occurrence_count"], 0)
+            assert_fields(self, listing, "intents", 0, occurrence_count=1, current_revision_occurrence_count=0)
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-show", intent_id])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id]))
             self.assertEqual(json.loads(stdout)["intent"]["intent_id"], intent_id)
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["recurring_intents"]["intent_count"], 1)
 
     def test_cli_defaults_to_plain_text_for_people(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             base = ["--omh-home", str(omh_home), "ops"]
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False))
             self.assertFalse(stdout.lstrip().startswith("{"))
             self.assertIn("lifecycle: paused", stdout)
-            self.assertIn("overlap posture: unspecified", stdout)
-            self.assertIn("OMH runs no scheduler", stdout)
+            assert_contains(self, stdout, "overlap posture: unspecified", "OMH runs no scheduler")
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertEqual(stdout.strip(), "No recurring intents recorded.")
 
     def test_cli_rejects_a_traversal_intent_id(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
 
-            status, _stdout, stderr = run_cli(base + ["recurring-intent-show", "../outside"])
-
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["recurring-intent-show", "../outside"]))
             self.assertIn("outside", stderr)
 
 

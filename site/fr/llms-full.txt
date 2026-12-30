@@ -6,7 +6,7 @@ Cette FAQ présente les réponses aux questions fréquentes sur Oh My Hermes en 
 
 ---
 
-# FAQ d’Oh My Hermes | Installation, mises à jour et assistance
+# FAQ d’Oh-My-Hermes | Installation, mises à jour et assistance
 
 URL: https://omher.app/fr/faq/
 

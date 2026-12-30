@@ -13,7 +13,7 @@ import { Spinner } from "../ui";
 import { failArgs, failKey, getPeersHost, sshCommand, type CheckResult, type Failure, type PeerRemoteProbe, type PeerStatus } from "./host";
 import { labelFor, namesThisComputer, validHost, validLabel } from "./draft";
 import { SshIcon } from "./SshMarker";
-import { markFresh } from "./links";
+import { markFresh, pressedConnect } from "./links";
 import { CopyButton } from "../chat/parts/Copy";
 import { isTopDialog } from "../lib/topDialog";
 import { useReturnFocus } from "../lib/returnFocus";
@@ -192,10 +192,11 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
     if (!hostOk || !labelOk || (step.at !== "found" && step.at !== "ssh_only")) return;
     const sshOnly = step.at === "ssh_only";
     const chk = step.at === "found" ? step.check.check : undefined;
+    const press = pressedConnect();
     setStep({ at: "connecting" });
     try {
       const st = await link.adopt(() => getPeersHost().add(shownLabel, h, seed.port, chk, sshOnly ? "ssh" : "hermes", bootstrap));
-      if (!sshOnly) markFresh(st.id);
+      if (!sshOnly) markFresh(st.id, press);
       if (!link.current()) return;
       onDone?.(st);
       onClose();

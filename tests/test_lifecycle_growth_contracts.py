@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import (
     build_audience_trigger_policy,
     build_growth_experiment_plan,
@@ -202,12 +201,9 @@ class LifecycleGrowthContractTests(unittest.TestCase):
 
         self.assertEqual(experiment["assignment_unit"], experiment["exposure_unit"])
         self.assertEqual(experiment["sticky_assignment_policy"], "sticky")
-        self.assertIn("actual_exposure_event_ref", experiment)
-        self.assertIn("treatment_ref", experiment)
-        self.assertIn("control_ref", experiment)
+        assert_contains(self, experiment, "actual_exposure_event_ref", "treatment_ref", "control_ref")
         self.assertEqual(safety["suppression_precedence"], "suppression_overrides_all")
-        self.assertIn("global_frequency_budget_ref", safety)
-        self.assertIn("campaign_frequency_budget_ref", safety)
+        assert_contains(self, safety, "global_frequency_budget_ref", "campaign_frequency_budget_ref")
 
     def test_given_wrong_slots_or_mismatched_lifecycle_ids_when_prepared_then_hold(self) -> None:
         wrong_slot = self._launch_artifacts()

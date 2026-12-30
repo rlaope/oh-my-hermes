@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,21 +14,30 @@ def _text(skill: str) -> str:
     return (ROOT / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
 
 
-class CodegraphIsPythonOnlyTests(unittest.TestCase):
-    """The codegraph skills say the generator reads Python only; hold the claim to the scanner."""
+class CodegraphLanguageCoverageTests(unittest.TestCase):
+    """Keep the shipped descriptions aligned with the source types the scanner reads."""
 
-    def test_a_non_python_repository_scans_to_zero_files(self):
+    def test_a_mixed_repository_counts_only_supported_files(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            (root / "page.tsx").write_text("export const Page = () => <main/>", encoding="utf-8")
             (root / "main.go").write_text("package main\n", encoding="utf-8")
+            (root / "readme.txt").write_text("package main\n", encoding="utf-8")
             stats = build_codegraph(root)["stats"]
-        self.assertEqual(stats["file_count"], 0)
+        self.assertEqual(stats["file_count"], 3)
+        self.assertEqual(stats["go_file_count"], 1)
+        self.assertEqual(stats["python_file_count"], 0)
+        self.assertEqual(stats["typescript_file_count"], 2)
 
-    def test_the_skills_state_the_stop(self):
+    def test_the_skills_state_the_static_language_boundary(self):
         for skill in ("omh-codebase-uml", "omh-codegraph-refresh"):
             with self.subTest(skill=skill):
-                self.assertIn("Python files only", _text(skill))
+                content = _text(skill).casefold()
+                for language in ("python", "typescript", "tsx", "javascript", "rust", "go"):
+                    self.assertRegex(content, rf"\b{language}\b")
+                self.assertRegex(content, r"static[^.\n]{0,80}relative[^.\n]{0,80}import")
+                self.assertIn("re-export", content)
 
 
 class DebuggingReferencesTests(unittest.TestCase):
@@ -46,19 +56,16 @@ class DebuggingReferencesTests(unittest.TestCase):
 
     def test_the_required_checks_come_from_the_ruleset_and_a_missing_one_is_evidence_missing(self):
         text = _text("omh-verification-gate")
-        self.assertIn("rules/branches/", text)
-        self.assertIn("a required context with no result is missing evidence", text)
+        assert_contains(self, text, "rules/branches/", "a required context with no result is missing evidence")
 
     def test_the_merge_commit_is_read_from_the_checkout_log(self):
         text = _text("omh-build-failure-triage")
-        self.assertIn("HEAD is now at", text)
-        self.assertIn("returns the PR head", text)
+        assert_contains(self, text, "HEAD is now at", "returns the PR head")
         self.assertIn("introduced` only after one rerun at head fails again", text)
 
     def test_bisect_exit_codes_are_stated(self):
         text = (ROOT / "skills/omh-git-workflow/references/git-repair-method.md").read_text(encoding="utf-8")
-        self.assertIn("a build failure exits 125", text)
-        self.assertIn("rerere.enabled", text)
+        assert_contains(self, text, "a build failure exits 125", "rerere.enabled")
 
 
 if __name__ == "__main__":

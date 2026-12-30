@@ -2,10 +2,10 @@
 // themselves: every 3 s while one of them is live, right after a `delegate_task` step of the bot's chat starts or
 // ends, and at the end of its turn; never while the window is hidden. A run the bridge calls `stale` (running in
 // its record, but nothing changed for a day) is not live: no live dot, not counted. Read-only.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AgentRunSummary } from "../lib/runs";
 import { sortRuns } from "../lib/runs";
-import { getStore, onBridgeEvent } from "../state/store";
+import { getStore, onBridgeEvent, useBridgeConnection } from "../state/store";
 
 /** How often the runs re-read while one is live (ms). */
 export const LIVE_POLL_MS = 3000;
@@ -74,7 +74,7 @@ function autoOpen(bot: string, dagRun: string | undefined) {
   opened.set(bot, turn);
   if (typeof window === "undefined" || window.innerWidth < AUTO_OPEN_MIN_WIDTH) return;
   const since = (s.chats[bot]?.turn?.startedAt ?? Date.now()) / 1000 - 5;
-  st.actions.openRun(dagRun ?? null);
+  st.actions.openRun(dagRun ?? null, { bot, thread: null });
   if (dagRun) return;
   // a fan-out with no dag: its run is the newest delegate run that started in this turn, once the bridge lists it
   void refreshRuns(bot).then(() => {
@@ -86,9 +86,13 @@ function autoOpen(bot: string, dagRun: string | undefined) {
 
 /** Keeps the bot's runs fresh while its chat is on screen (mounted by the chat header). */
 export function useRunsPoll(bot: string): void {
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
   const { runs } = useBotRuns(bot);
   const live = (runs ?? []).some(isLive);
   useEffect(() => {
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     void refreshRuns(bot);
     const off = onBridgeEvent((ev) => {
       if (ev.bot !== bot) return;
@@ -105,7 +109,7 @@ export function useRunsPoll(bot: string): void {
       off();
       document.removeEventListener("visibilitychange", back);
     };
-  }, [bot]);
+  }, [bot, connection]);
   useEffect(() => {
     if (!live) return;
     const h = setInterval(() => {

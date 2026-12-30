@@ -31,6 +31,14 @@
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — Плагин Hermes Agent для координации нескольких агентов и проверки их работы"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Чат с Hermes, выбор модели и отслеживание задач в реальном времени"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — Боты Hermes, ветки обсуждений и общие комнаты в одном приложении"></a>
+</p>
+
+<br>
+
 ## Установка
 
 ```sh
@@ -98,20 +106,38 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 <br>
 
-## Graph Engineering
+## Oh-My-Hermes Desktop
 
-**Разбейте работу на этапы и проверьте результат.**
+В OMH Desktop можно общаться с Hermes и следить за работой агентов в реальном времени.<br>
+Выберите модель для беседы и откройте DAG, чтобы увидеть задачи каждого агента.
+
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="От нового чата в OMH Desktop до проверки графа из восьми узлов с четырьмя моделями" width="100%"></a>
+
+[Скачать для macOS, Windows или Linux →](https://omher.app/#desktop) · [Руководство по приложению](apps/omh-desktop/DESKTOP.md) · [Смотреть демо (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
+
+<br>
+
+## omher desktop
+
+Управляйте ботами Hermes и их ветками обсуждений в одном окне.<br>
+Выберите бота, чтобы ответить или проверить текущие задачи. Можно также собрать нескольких ботов в общей комнате.
+
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="В omher рядом с чатом бота виден его текущий план работы" width="100%"></a>
+
+[Открыть интерактивную демоверсию →](https://omher.app/#omher) · [Скачать omher](https://omher.app/desktop/download/) · [Все версии](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH — плагин для Hermes Agent, который координирует нескольких агентов и проверяет их работу.<br>
+Откройте `omh` и задайте общую цель с помощью `/dag`.
 
 ```text
 /dag создай API, подключи интерфейс и протестируй оба компонента
 ```
 
-**Agents** · `/agents <задача>`<br>
-**DAG** · `/dag <задача>`<br>
-**Persistent** · `/persistent start <цель>`
-
-Ваша цель превращается в граф небольших узлов, которые идут параллельно, каждый на своей модели.<br>
-Отдельный узел проверяет цель, прежде чем вы получите отчёт.
+Независимые шаги выполняются параллельно. Перед отправкой отчёта Hermes проверяет результат на отдельном этапе.
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="OMH TUI выполняет /dag-ulw: вводится запрос, задаётся граф из семи lane, lane выполняются слой за слоем на Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 и Kimi K3.1 Pro, и каждая lane завершается со статусом accepted" width="1000">

@@ -22,24 +22,28 @@ from omh.ops_service_quality import (
 from tests._ops_quality_helpers import object_items, string_field_values, string_items
 
 
+def _prometheus_export():
+    return build_external_metric_provider(
+        ExternalMetricProviderInput(
+            provider_id="prod-prometheus-export",
+            provider_kind="prometheus",
+            display_name="Prometheus export",
+            metric_window="2026-07-02T09:00:00Z/2026-07-02T10:00:00Z",
+            freshness="exported_at=2026-07-02T10:01:00Z",
+            source_refs=("s3://ops-fixtures/prometheus-api.json",),
+            metrics=(
+                MetricObservationInput("api_availability", "99.95", "%", "promql:up"),
+                MetricObservationInput("p95_latency_ms", "220", "ms", "promql:histogram_quantile"),
+            ),
+            slo_targets=("api_availability>=99.9",),
+            incident_refs=("INC-42",),
+        )
+    )
+
+
 class OpsServiceQualityTests(unittest.TestCase):
     def test_service_quality_board_keeps_supplied_metrics_evidence_bounded(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="prod-prometheus-export",
-                provider_kind="prometheus",
-                display_name="Prometheus export",
-                metric_window="2026-07-02T09:00:00Z/2026-07-02T10:00:00Z",
-                freshness="exported_at=2026-07-02T10:01:00Z",
-                source_refs=("s3://ops-fixtures/prometheus-api.json",),
-                metrics=(
-                    MetricObservationInput("api_availability", "99.95", "%", "promql:up"),
-                    MetricObservationInput("p95_latency_ms", "220", "ms", "promql:histogram_quantile"),
-                ),
-                slo_targets=("api_availability>=99.9",),
-                incident_refs=("INC-42",),
-            )
-        )
+        provider = _prometheus_export()
         adapter = build_provider_adapter(
             ProviderAdapterInput(
                 adapter_id="prometheus-json-export",
@@ -172,22 +176,7 @@ class OpsServiceQualityTests(unittest.TestCase):
             ServiceQualityBoardInput(
                 title="Checkout API service quality",
                 providers=(
-                    build_external_metric_provider(
-                        ExternalMetricProviderInput(
-                            provider_id="prod-prometheus-export",
-                            provider_kind="prometheus",
-                            display_name="Prometheus export",
-                            metric_window="2026-07-02T09:00:00Z/2026-07-02T10:00:00Z",
-                            freshness="exported_at=2026-07-02T10:01:00Z",
-                            source_refs=("s3://ops-fixtures/prometheus-api.json",),
-                            metrics=(
-                                MetricObservationInput("api_availability", "99.95", "%", "promql:up"),
-                                MetricObservationInput("p95_latency_ms", "220", "ms", "promql:histogram_quantile"),
-                            ),
-                            slo_targets=("api_availability>=99.9",),
-                            incident_refs=("INC-42",),
-                        )
-                    ),
+                    _prometheus_export(),
                 ),
                 adapters=(
                     build_provider_adapter(

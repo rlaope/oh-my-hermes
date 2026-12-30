@@ -285,10 +285,17 @@ def principal_operation_decision(
     return principal_recall_decision(record, context, shared_surface=True)
 
 
+_NO_AUDIENCE_DIGEST = hashlib.sha256(b"").hexdigest()
+
+
 def audience_policy_digest(record: dict[str, Any]) -> str:
-    identity = record.get("identity") if isinstance(record.get("identity"), dict) else {}
-    audience = identity.get("audience") if isinstance(identity, dict) else {}
-    encoded = json.dumps(audience, sort_keys=True, separators=(",", ":")).encode("utf-8") if isinstance(audience, dict) else b""
+    identity = record.get("identity")
+    audience = identity.get("audience") if isinstance(identity, dict) else None
+    # A legacy record has no audience. Keep that digest distinct from
+    # the digest of an explicitly stored empty object.
+    if not isinstance(audience, dict):
+        return _NO_AUDIENCE_DIGEST
+    encoded = json.dumps(audience, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 

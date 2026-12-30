@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Final, TypeAlias
 from urllib.parse import urlsplit
 
+from ..core.record_values import stripped_text as _text
 from ..system.append_only_store import is_unsafe_metadata_line
 
 JsonValue: TypeAlias = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
@@ -289,9 +290,7 @@ def _resolve(locators: list[JsonObject], nodes: list[JsonObject]) -> str:
         matches = [index for index, node in enumerate(nodes) if _matches(locator, node)]
         if not matches:
             return "zero"
-        if len(matches) > 1:
-            return "ambiguous"
-        if selected is not None and selected != matches[0]:
+        if len(matches) > 1 or (selected is not None and selected != matches[0]):
             return "ambiguous"
         selected = matches[0]
     return "one" if selected is not None else "zero"
@@ -370,10 +369,6 @@ def _strict_mapping(value: JsonValue | Mapping[str, JsonValue] | None, label: st
 
 def _objects(value: JsonValue | None) -> list[JsonObject]:
     return [dict(item) for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
-
-
-def _text(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ""
 
 
 def _bounded(value: object, label: str) -> None:

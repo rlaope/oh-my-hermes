@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ru",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
   "common": {
     "home_label": "Главная",
     "docs_label": "Документация",
@@ -28,20 +28,21 @@
     "FAQ": "Частые вопросы",
     "Open OMH on GitHub": "Открыть OMH на GitHub",
     "GitHub repository": "Репозиторий на GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes — независимое неофициальное дополнение к Hermes Agent, которое распространяется по лицензии MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes — независимое неофициальное дополнение к Hermes Agent, которое распространяется по лицензии MIT.",
+    "Download": "Скачать"
   },
   "i18n_overrides": {},
   "pages": {
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
-        "title": "Частые вопросы об Oh My Hermes | Начало работы и поддержка",
-        "description": "Узнайте, как начать работу с Oh My Hermes, установить и обновить OMH и продолжить работу в omher. Ответы на вопросы об оплате, конфиденциальности и поддержке.",
+        "title": "Частые вопросы об Oh-My-Hermes | Начало работы и поддержка",
+        "description": "Узнайте, как начать работу с Oh-My-Hermes, установить и обновить OMH и продолжить работу в omher. Ответы на вопросы об оплате, конфиденциальности и поддержке.",
         "breadcrumb_name": "Частые вопросы",
-        "image_alt": "Oh My Hermes и приложение omher для управления ботами Hermes",
+        "image_alt": "Oh-My-Hermes: приложения и навыки для Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

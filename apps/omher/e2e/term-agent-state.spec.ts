@@ -5,7 +5,7 @@
 // "Signed out: sign in again" on its second line, and working while the list says busy. The status file of rule 34
 // gains the wait kind. A plain idle prompt is never "needs you".
 import { expect, test, type Page } from "@playwright/test";
-import { mock, openApp } from "./term-find-helpers";
+import { mock, openApp, mockResetHook } from "./term-find-helpers";
 
 type Facts = {
   status?: "busy" | "waiting" | "idle" | null;
@@ -42,9 +42,7 @@ async function claudeRow(page: Page, cwd: string): Promise<{ id: string; pty: nu
   return { id, pty };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a row follows its CLI's own words: needs you, done, limited, signed out, working", async ({ page }) => {
   await openApp(page);

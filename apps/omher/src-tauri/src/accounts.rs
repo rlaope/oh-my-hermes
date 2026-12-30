@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -530,28 +530,7 @@ pub enum LoginEvent {
 /// One output line for the page: colour codes and carriage-return redraws removed, and any prompt for a code
 /// or key dropped (omher never asks for one; the browser hands the sign-in back to the CLI).
 pub fn clean_line(raw: &str) -> Option<String> {
-    let last = raw.trim_end_matches(['\r', '\n']).rsplit('\r').next().unwrap_or("");
-    let mut out = String::with_capacity(last.len());
-    let mut chars = last.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for d in chars.by_ref() {
-                    if ('@'..='~').contains(&d) {
-                        break;
-                    }
-                }
-            } else {
-                chars.next();
-            }
-            continue;
-        }
-        if c.is_control() && c != '\t' {
-            continue;
-        }
-        out.push(c);
-    }
+    let out = crate::process_output::last_line(raw);
     let text = out.trim().to_string();
     let lower = text.to_ascii_lowercase();
     if text.is_empty() || lower.contains("paste") || lower.contains("api key") || lower.contains("token") {
@@ -592,24 +571,7 @@ impl Logins {
     fn spawn<F: FnMut(LoginEvent) + Send + 'static>(self: &Arc<Self>, mut cmd: Command, mut emit: F) -> Result<u32, String> {
         crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let mut child = cmd.spawn().map_err(|e| format!("could not start the sign-in: {e}"))?;
-        let (tx, rx) = mpsc::channel::<String>();
-        let readers: Vec<_> = [
-            child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-            child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|stream| {
-            let tx = tx.clone();
-            thread::spawn(move || {
-                // A prompt without a newline ("Paste code here > ") arrives with the next line or at exit.
-                for line in BufReader::new(stream).split(b'\n').map_while(Result::ok) {
-                    let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
-                }
-            })
-        })
-        .collect();
-        drop(tx);
+        let (rx, readers) = crate::process_output::read_lines(&mut child);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let child = Arc::new(Mutex::new(child));
         self.live.lock().unwrap().insert(id, Arc::clone(&child));

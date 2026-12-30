@@ -60,7 +60,7 @@ PLACES_METHODS = frozenset(_PLACES_PARAMS)
 OPTIONAL_METHODS = PLACES_METHODS | frozenset({
     "commands.catalog", "config.get", "image.render", "model.disconnect", "model.options", "model.save_key",
     "prompt.cancel", "prompt.resolve_unknown",
-    "session.active_list", "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
+    "session.active_list", "session.delete", "session.list", "session.project", "session.title", "session.transcript", "skills.reload",
 })
 
 # Methods the TUI calls, with the only keys it ever sends. Sending a key outside
@@ -104,6 +104,9 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # Only that child takes `discard_lost_turn`: the lost head and any queued inputs the third Ctrl+D confirmed.
     "session.title": frozenset({"session_id", "title"}),
     "session.delete": frozenset({"session_id", "discard_lost_turn"}),
+    # The picker's Ctrl+E. No Hermes method: only the shared-gateway child takes it, as the owner's
+    # `session.mutate sidebar` (`project_id` "" removes) and, only when `cwd` is sent, `session.mutate workspace`.
+    "session.project": frozenset({"session_id", "project_id", "cwd"}),
     # Bare `/model`: the providers and models Hermes offers this session, for the picker (`refresh` for
     # `/model --refresh`: Hermes asks the providers again; `include_unconfigured` includes unconfigured
     # providers for the explorer sidebar, with fallback if an older Hermes rejects it). The pick goes back
@@ -515,6 +518,12 @@ def call_problem(method: str, params: dict[str, object]) -> str:
             cap = 200 if method == "inbox.list" else 100
             if type(limit) is not int or not 1 <= limit <= cap:
                 return f"{method} needs an integer limit from 1 to {cap}"
+    if method == "session.project":
+        session_id, project_id, cwd = params.get("session_id"), params.get("project_id"), params.get("cwd")
+        if (not isinstance(session_id, str) or not session_id.strip() or not isinstance(project_id, str)
+                or (project_id and not project_id.strip())
+                or ("cwd" in params and (not project_id or not isinstance(cwd, str) or not cwd.strip()))):
+            return "session.project needs a session and project; only an assignment may move the folder"
     if method == "session.list" and "page" in params:
         page = params["page"]
         if not isinstance(page, str) or not page or len(params) != 1:

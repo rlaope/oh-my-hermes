@@ -15,10 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS  # noqa: E402
 from omh.commands.common import _wants_json  # noqa: E402
@@ -95,6 +92,8 @@ class ParityTests(unittest.TestCase):
         "deepseek-v3.2": ("deepseek", "openrouter", "opencode"),
         "glm-5.2": ("zai", "openrouter", "opencode"),
         "glm-5.2-ultrafast": ("zai", "openrouter", "opencode"),
+        # Kept for explicit routes after leaving quick and swarm.
+        "glm-5.3-flash": ("zai", "openrouter", "opencode"),
         # Retired 2026-12-22 when each 5.6 successor took all its old slots.
         "claude-sonnet-5-5": ("ccapi", "anthropic", "openrouter"),
         "claude-opus-5-5": ("ccapi", "anthropic", "openrouter"),
@@ -127,8 +126,6 @@ class ParityTests(unittest.TestCase):
         "grok-4.3": ("xai", "openrouter"),
         "gemini-3.8-flash": ("google", "gemini", "openrouter"),
         "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-        # Gemini API only; recognition does not put Helium in a chain.
-        "gemini-helium": ("google", "gemini"),
         # gemini-3.5-flash-lite, gemini-4-carbon, gemini-4-hydrogen, and
         # gemini-4-neon left this table on 2026-12-10, when the Google AI
         # Ultra plan placement put each in shipped chains.
@@ -580,11 +577,10 @@ class SetupAsksNothingTests(unittest.TestCase):
             root = Path(tmp)
             paths = self._paths(root)
             self._config(paths, "providers:\n  og:\n    base_url: x\n")
-            status, _stdout, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "setup", "--yes"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertFalse(provider_entitlements_path(paths.omh_home).exists())
 
     def test_claude_code_seed_refuses_a_document_the_reader_would_ignore(self) -> None:

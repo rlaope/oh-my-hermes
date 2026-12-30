@@ -124,9 +124,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import json
 import re
 import unicodedata
 
+from . import skill_shortlist as _skill_shortlist
 from .text_fold import message_cache
 from .jev_consent import BACKFILL_SEPARATOR, HOST_BLOCK_END, HOST_BLOCK_OPENERS, SENDER_PREFIX
 from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
@@ -196,7 +198,7 @@ LOOP_TIMERS_ANSWERED_DIRECTLY = frozenset({LOOP_TIMER_NATIVE, LOOP_TIMER_CONSTRU
 
 # Set on the route hint payload when the verdict is one of those two, so the
 # candidate line, which ranks the catalog on its own, leaves the goal loop off.
-NATIVE_LOOP_CADENCE_HINT_KEY = "native_loop_cadence"
+NATIVE_LOOP_CADENCE_HINT_KEY = _skill_shortlist.NATIVE_LOOP_CADENCE_HINT_KEY
 
 # -- the gateway's material --------------------------------------------------
 # Where a host block's own close is known it is read first, so a `]` and a
@@ -475,6 +477,31 @@ def _opens_with_frame(text: str, frames: tuple[HostFrame, ...] = _FOLDED_FRAMES)
     return False
 
 
+_BOT_CHAT_REPLY_MARKER = (
+    "\n\n[omher] Reply to one earlier Bot Chat answer. "
+    "Only the words above are new user input. "
+)
+_THREAD_REPLY_MARKER = _BOT_CHAT_REPLY_MARKER.replace("Bot Chat answer", "answer in this thread", 1)
+
+
+def _strip_bot_chat_reply_envelope(text: str) -> str:
+    """Drop a trailing rule-130 reply envelope whose tail is a JSON quote object."""
+    opening = max((_BOT_CHAT_REPLY_MARKER, _THREAD_REPLY_MARKER), key=text.rfind)
+    body, marker, tail = text.rpartition(opening)
+    if not marker:
+        return text
+    _note, nl, raw_json = tail.partition("\n")
+    if not nl or not raw_json.lstrip().startswith("{"):
+        return text
+    try:
+        data = json.loads(raw_json)
+    except (ValueError, RecursionError):
+        return text
+    if isinstance(data, dict) and isinstance(data.get("target"), dict) and isinstance(data.get("quote"), str):
+        return body
+    return text
+
+
 def _after_gateway_material(text: str) -> str:
     """`text` after the backfill and host blocks a gateway prepends; a block that
     never closes, or that cannot be split, is left in place."""
@@ -491,7 +518,9 @@ def _after_gateway_material(text: str) -> str:
         if end == -1:
             break
         text = text[end + len(block_end):].lstrip()
-    return text
+    # Bot Chat rule 130: strip the trailing untrusted reply envelope after
+    # backfill/host unwrapping so backfill history never truncates the new turn.
+    return _strip_bot_chat_reply_envelope(text)
 
 
 @lru_cache(maxsize=1)
@@ -1058,10 +1087,3 @@ def native_loop_prompt(text: str) -> str:
     """
     verdict, _typed_goal, prompt = _loop_timer_reading(text)
     return prompt if verdict == LOOP_TIMER_NATIVE else ""
-
-
-# Bound at the end, after this module's own definitions: `skill_shortlist`
-# imports this module, and a sibling is read through a module-scope name
-# because Hermes may evict the bundle's modules from `sys.modules` while its
-# hooks stay callable (#1979).
-from . import skill_shortlist as _skill_shortlist  # noqa: E402

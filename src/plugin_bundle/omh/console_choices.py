@@ -42,6 +42,10 @@ Stdlib only; this ships in the plugin bundle, which may not import `omh`.
 
 from __future__ import annotations
 
+import hashlib
+import os
+import stat
+import sys
 from collections.abc import Mapping
 import json
 from typing import Final
@@ -66,6 +70,14 @@ CONSOLE_CHOICES_LINE: Final = (
     "clarify, not a prose list: 2-5 lines of context in your reply first, then one question line under 140 "
     "characters ending in ?, 2-4 choices as `label — short clause`, the recommended one first. A closing offer of "
     "optional further work stays prose."
+)
+# Set by the OMH TUI for its gateway; the file exists while its terminal draws pictures (`tui/app.py`).
+GRAPHICS_FILE_ENV: Final = "OMH_GRAPHICS_FILE"
+GRAPHICS_DIRNAME: Final = "tui-graphics"
+VISUALS_LINE: Final = (
+    "[OMH Visuals] This screen draws images inline: show rather than tell. When a follow-up has something to see "
+    "(a UI, chart, diagram, page or before/after), make the image or look at it with vision_analyze so it appears, "
+    "then say what it shows in a line or two. No decorative images."
 )
 TIMED_OUT_LINE: Final = (
     "[OMH Console Choices] Your last clarify timed out before the person answered. If their message leaves "
@@ -131,7 +143,7 @@ def clarify_timed_out_since_person_spoke(history: object) -> bool:
     return bool(last)
 
 
-def _line_dropped(history: object) -> bool:
+def _line_dropped(history: object, line: str = CONSOLE_CHOICES_LINE) -> bool:
     """Whether the host replays injections (a user row carries `api_content`) and none carries the line any more.
 
     True after a compaction or a resume dropped the first turn's injection, so
@@ -152,7 +164,7 @@ def _line_dropped(history: object) -> bool:
         replayed = True
         clean = row.get("content")
         injected = api_content[len(clean):] if isinstance(clean, str) and api_content.startswith(clean) else api_content
-        if CONSOLE_CHOICES_LINE in injected:
+        if line in injected:
             return False
     return replayed
 
@@ -173,3 +185,125 @@ def console_choices_line(platform: object, history: object, *, is_first_turn: bo
     if person_turn and clarify_timed_out_since_person_spoke(history):
         return TIMED_OUT_LINE
     return CONSOLE_CHOICES_LINE if is_first_turn or _line_dropped(history) else ""
+
+
+def graphics_session_key(session_id: str) -> str:
+    """Fixed-width digest for a session's graphics marker filename under `<omh_home>/runtime/tui-graphics/`."""
+    return hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+
+
+def session_graphics_marker(omh_home: str, session_id: str, pid: int | None = None) -> str:
+    """Path of the per-session graphics marker written by a picture-drawing TUI; "" when home or session is empty."""
+    if not omh_home or not session_id:
+        return ""
+    owner = os.getpid() if pid is None else pid
+    return os.path.join(omh_home, "runtime", GRAPHICS_DIRNAME, f"s-{graphics_session_key(session_id)}.{owner}")
+
+
+def _windows_pid_alive(pid: int) -> bool:
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return getattr(ctypes, "get_last_error")() != 87  # ERROR_INVALID_PARAMETER
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, ImportError, ValueError):
+        return True
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        return _windows_pid_alive(pid)
+    if os.name != "posix":
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _regular_non_link(path: str) -> bool:
+    """True only when `path` is a regular file and neither it nor its parent directories up to `runtime` are symlinks."""
+    if not path:
+        return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    parent = os.path.dirname(path)
+    if parent:
+        try:
+            pinfo = os.lstat(parent)
+            if not stat.S_ISDIR(pinfo.st_mode):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _session_has_graphics(omh_home: str, session_id: str) -> bool:
+    if not omh_home or not session_id:
+        return False
+    runtime_dir = os.path.join(omh_home, "runtime")
+    folder = os.path.join(runtime_dir, GRAPHICS_DIRNAME)
+    try:
+        if not stat.S_ISDIR(os.lstat(runtime_dir).st_mode) or not stat.S_ISDIR(os.lstat(folder).st_mode):
+            return False
+    except OSError:
+        return False
+    prefix = f"s-{graphics_session_key(session_id)}."
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.startswith(prefix):
+                    continue
+                suffix = name[len(prefix):]
+                try:
+                    is_reg = entry.is_file(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_reg and suffix.isdigit() and _pid_alive(int(suffix)):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def visuals_line(
+    platform: object,
+    history: object,
+    *,
+    is_first_turn: bool,
+    omh_home: str = "",
+    session_id: str = "",
+) -> str:
+    """The show-don't-tell line for an attended TUI session whose screen draws pictures, else "": on its first turn,
+    and again when a compaction dropped it."""
+    platform_id = str(platform or "").strip().casefold()
+    if platform_id != "tui" or not attended_turn(platform_id):
+        return ""
+    # When a session id and OMH home are known (both shared gateways and direct gateways), rely solely on the
+    # per-session marker so a launching TUI's inherited OMH_GRAPHICS_FILE cannot leak onto another session.
+    if omh_home and session_id:
+        has_graphics = _session_has_graphics(omh_home, session_id)
+    else:
+        has_graphics = _regular_non_link(os.environ.get(GRAPHICS_FILE_ENV, ""))
+    if not has_graphics:
+        return ""
+    return VISUALS_LINE if is_first_turn or _line_dropped(history, VISUALS_LINE) else ""

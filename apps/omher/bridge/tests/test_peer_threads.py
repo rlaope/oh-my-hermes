@@ -172,6 +172,36 @@ class PeerThreads(BridgeCase):
             self.assertEqual((ask["input_id"], ask["admission_key"]), (a["input_id"], a["admission_key"]))
             self.assertNotEqual(ask["input_id"], b["input_id"])
 
+    async def test_archive_only_the_owner_even_when_the_stored_ids_collide(self):
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            ok(await s.req("chat.open", bot="kami"))
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            self.assertEqual(ok(await s.req("thread.create", bot="mac:mini"))["thread"], tid)
+            history = [{"role": "user", "text": "saved", "timestamp": 1.0, "row_id": 1}]
+            for bot, env in (("kami", local), ("mac:mini", remote)):
+                ok(await s.req("chat.send", bot=bot, session=tid, text="saved"))
+                env.store.rows[tid]["messages"] = [dict(m) for m in history]
+            client = remote.clients["mini"]
+            client.push("message.start", {}, sid="rt-" + tid)
+            await s.until(lambda events: any(e["event"] == "turn.start" and e.get("bot") == "mac:mini"
+                                             and e.get("session") == tid for e in events))
+            before = dict(local.store.rows[tid])
+            self.assertEqual(ok(await s.req("thread.remove", bot="mac:mini", thread=tid)),
+                             {"thread": tid, "archived": True})
+            self.assertEqual(len(client.find("session.interrupt")), 1)
+            self.assertEqual([p["session_id"] for p in client.find("session.mutate") if p["operation"] == "archive"], [tid])
+            self.assertTrue(remote.store.rows[tid]["archived"])
+            self.assertEqual(remote.store.rows[tid]["messages"], history)
+            self.assertFalse(client.find("session.delete"))
+            ok(await s.req("peers.detach", peer="mac"))
+            url = f"ws://127.0.0.1:{remote.port}/?token={PEER_TOKEN}"
+            ok(await s.req("peers.attach", peer="mac", label="Mac mini", host="demo@host.example", url=url))
+            self.assertEqual(ok(await s.req("thread.list", bot="mac:mini"))["threads"], [])
+            self.assertEqual([r["thread"] for r in ok(await s.req("thread.list", bot="kami"))["threads"]], [tid])
+            self.assertEqual(local.store.rows[tid], before)
+            self.assertFalse(local.clients["kami"].find("session.interrupt"))
+
     async def test_a_listed_thread_crosses_after_a_restart_of_this_bridge(self):
         async with AsyncExitStack() as stack:
             local, remote, s = await self._two(stack)
@@ -189,6 +219,29 @@ class PeerThreads(BridgeCase):
             ok(await s.req("thread.open", bot="mac:mini", thread=tid))
             ok(await s.req("chat.send", bot="mac:mini", session=tid, text="after list"))
             self.assertEqual(remote.clients["mini"].find("prompt.submit")[-1]["text"], "after list")
+
+    async def test_speed_offer_belongs_to_the_peers_thread(self):
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            made = ok(await s.req("thread.create", bot="mac:mini"))
+            tid = made["thread"]
+            c = remote.clients["mini"]
+            menu = {"value": "normal", "options": ["normal", "fast"]}
+
+            def choose(params):
+                menu["value"] = params["value"]
+                return {"key": "fast", "value": menu["value"]}
+
+            c.answers.update({"session.info": c.model_info, "config.get": menu, "config.set": choose})
+            params = dict(bot="mac:mini", expected=tid, model=made["model"], provider=made["provider"])
+            bad = await s.req("chat.speed", session="other", **params)
+            self.assertEqual(bad["error"]["code"], "remote_bot")
+            self.assertEqual(c.find("config.get"), [])
+            offer = ok(await s.req("chat.speed", session=tid, **params))
+            result = ok(await s.req("chat.speed", session=tid, **params, ticket=offer["ticket"], value="fast"))
+            self.assertEqual(result["value"], "fast")
+            self.assertEqual(c.find("config.set"), [{"key": "fast", "value": "fast", "session_id": "rt-" + tid}])
+            self.assertEqual(local.connects, [])
 
     async def test_a_thread_over_there_takes_its_own_model(self):
         """`chat.set_model` with a thread of a bot on another computer crosses as the chat ops do, only for an id that
@@ -233,7 +286,8 @@ class PeerThreads(BridgeCase):
             # a folder here, folder chats and Restart: still this computer's
             r = await s.req("thread.create", bot="mac:mini", cwd=str(local.home))
             self.assertEqual(r["error"]["code"], "remote_bot")
-            for op, extra in (("folder.open", {"cwd": "/tmp"}), ("folder.close", {"session": tid}),
+            for op, extra in (("omh.delegated_fast", {"scope": "bot", "choice": "on"}),
+                              ("folder.open", {"cwd": "/tmp"}), ("folder.close", {"session": tid}),
                               ("folder.resume", {"stored": tid}), ("bots.restart", {})):
                 r = await s.req(op, bot="mac:mini", **extra)
                 self.assertEqual(r["error"]["code"], "remote_bot", op)

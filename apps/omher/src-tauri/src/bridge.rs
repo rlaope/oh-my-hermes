@@ -11,8 +11,8 @@
 //! shows instead. A bridge the app stopped (quit, Retry, an install in progress) is never started again here.
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -145,8 +145,60 @@ fn hermes_homes<E: Fn(&str) -> Option<String>>(env: &E, os: Os) -> Vec<PathBuf> 
     homes
 }
 
-/// Where Hermes' Python lives, in the order the person would expect: `OMHER_HERMES_PYTHON`, then the
-/// interpreter each Hermes home's PM launcher names, then each home's `hermes-agent/venv`, then
+/// The directory a bundled Hermes app runs its agent from (`Hermes Agent.app/Contents/Resources/agent-payload`,
+/// or an AppImage's unpacked copy), named as Hermes' own `bundled_app.PAYLOAD_DIR_NAME`.
+const PAYLOAD_DIR: &str = "agent-payload";
+
+/// The Python a payload's `manifest.json` names (`runtime.storePython`, relative to the payload). `None` for a
+/// payload without one, or a path that leaves the payload.
+fn payload_python<R: Fn(&Path) -> Option<Vec<u8>>>(payload: &Path, read: &R) -> Option<PathBuf> {
+    let manifest: serde_json::Value = serde_json::from_slice(&read(&payload.join("manifest.json"))?).ok()?;
+    let rel = Path::new(manifest.get("runtime")?.get("storePython")?.as_str()?);
+    let inside = rel.file_name().is_some() && rel.components().all(|c| matches!(c, Component::Normal(_)));
+    inside.then(|| payload.join(rel))
+}
+
+/// The payload the person's `hermes` command belongs to: Hermes' desktop app keeps `~/.local/bin/hermes` a link to
+/// `<payload>/bin/hermes` of the build in use. omher reads the link; it never runs it.
+fn linked_payload<L: Fn(&Path) -> Option<PathBuf>>(home: &Path, link: &L) -> Option<PathBuf> {
+    [home.join(".local/bin/hermes"), PathBuf::from("/usr/local/bin/hermes")].into_iter().find_map(|command| {
+        let mut at = command;
+        for _ in 0..8 {
+            let to = link(&at)?;
+            at = at.parent()?.join(to); // an absolute target replaces the whole path
+            let payload = at.parent().filter(|bin| bin.ends_with("bin")).and_then(Path::parent);
+            if let Some(p) = payload.filter(|p| p.ends_with(PAYLOAD_DIR)) {
+                return Some(p.to_path_buf());
+            }
+        }
+        None
+    })
+}
+
+/// Where a macOS Hermes app that never made its command link keeps its payload.
+fn app_payloads(home: &Path) -> Vec<PathBuf> {
+    let dirs = [PathBuf::from("/Applications"), home.join("Applications")];
+    dirs.iter()
+        .flat_map(|dir| ["Hermes Agent.app", "Hermes.app"].map(|app| dir.join(app).join("Contents/Resources").join(PAYLOAD_DIR)))
+        .collect()
+}
+
+/// `PYTHONPYCACHEPREFIX` for a bridge that runs on a payload's Python, the value Hermes' own launcher exports:
+/// without it Python writes bytecode into the signed app. `None` for any other Python, or when it is already set.
+fn payload_pycache<E: Fn(&str) -> Option<String>>(python: &Path, env: E) -> Option<PathBuf> {
+    let set = |k: &str| env(k).filter(|v| !v.is_empty());
+    if set("PYTHONPYCACHEPREFIX").is_some() || !python.ancestors().any(|p| p.ends_with(PAYLOAD_DIR)) {
+        return None;
+    }
+    let cache = set("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(cache.join("hermes-pycache"))
+}
+
+/// Where Hermes' Python lives, in the order the person would expect: `OMHER_HERMES_PYTHON`, then a `HERMES_HOME`
+/// of their own, then (macOS, Linux) the Hermes app their `hermes` command links to, then the installer's default
+/// home, then a Hermes app in an Applications folder. The app goes before the default home because moving to the app
+/// leaves the old `~/.hermes/hermes-agent` behind: omher would run the bridge on a Hermes the person no longer uses.
+/// In a home it is the interpreter the PM launcher names, then `hermes-agent/venv`, then
 /// `hermes-agent/.venv` (`bin/python`, or `Scripts\python.exe` on Windows). The launcher is
 /// `hermes-agent/.hermes/bin/hermes` (a sh script that `exec`s it) on Unix; on Windows it is
 /// `hermes-agent\.hermes\bin\hermes.exe` or `hermes.cmd`, then the user bin `<home>\bin\hermes.exe` or
@@ -168,7 +220,7 @@ where
     E: Fn(&str) -> Option<String>,
     X: Fn(&Path) -> bool,
 {
-    discover_python_in(env, exists, |p| std::fs::read(p).ok(), os)
+    discover_python_at(env, exists, |p| std::fs::read(p).ok(), |p| std::fs::read_link(p).ok(), os)
 }
 
 /// The interpreter a PM launcher script `exec`s: `exec /abs/python3 -I -c '...'`. Hermes writes that line
@@ -274,11 +326,12 @@ fn windows_absolute(p: &str) -> bool {
     (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')) || p.starts_with("\\\\")
 }
 
-pub fn discover_python_in<E, X, R>(env: E, exists: X, read: R, os: Os) -> Result<PathBuf, String>
+fn discover_python_at<E, X, R, L>(env: E, exists: X, read: R, link: L, os: Os) -> Result<PathBuf, String>
 where
     E: Fn(&str) -> Option<String>,
     X: Fn(&Path) -> bool,
     R: Fn(&Path) -> Option<Vec<u8>>,
+    L: Fn(&Path) -> Option<PathBuf>,
 {
     if let Some(p) = env("OMHER_HERMES_PYTHON").filter(|p| !p.trim().is_empty()) {
         let p = PathBuf::from(p.trim());
@@ -291,7 +344,15 @@ where
         Os::Windows => &["Scripts", "python.exe"],
     };
     let launched = |launcher: &Path| exists(launcher).then(|| read(launcher)).flatten();
+    let in_payload = |payload: PathBuf| payload_python(&payload, &read).filter(|p| exists(p));
+    let user = env("HOME").map(|h| h.trim().to_string()).filter(|h| os == Os::Unix && !h.is_empty()).map(PathBuf::from);
+    let default = user.as_ref().map(|h| h.join(".hermes"));
     for home in hermes_homes(&env, os) {
+        if default.as_ref() == Some(&home) {
+            if let Some(p) = user.as_deref().and_then(|h| linked_payload(h, &link)).and_then(in_payload) {
+                return Ok(p);
+            }
+        }
         let agent = home.join("hermes-agent");
         let found = match os {
             Os::Unix => {
@@ -316,7 +377,8 @@ where
             }
         }
     }
-    Err(HERMES_NOT_FOUND.to_string())
+    let app = user.and_then(|h| app_payloads(&h).into_iter().find_map(in_payload));
+    app.ok_or_else(|| HERMES_NOT_FOUND.to_string())
 }
 
 /// The bridge script: the bundled resource first, then (debug builds only) the repo copy next to
@@ -348,8 +410,9 @@ pub fn resolve_script<X: Fn(&Path) -> bool>(
     Err(format!("omher bridge script not found (looked in: {})", list.join(", ")))
 }
 
-/// The bridge's argv. The launch token is not in it: it rides `OMHER_BRIDGE_TOKEN` in the child's environment
-/// (`BRIDGE_TOKEN_ENV`), so another process of this user cannot read it off the process list. `--app` tells the
+/// The bridge's argv. The launch token is in neither the argv nor the environment, which other processes of this user
+/// can read (`ps`, and `ps eww` on macOS): it is the first line on the child's stdin (`--token-stdin`). This is
+/// hardening, not a boundary: a process of this user has other ways to reach what omher holds. `--app` tells the
 /// bridge the omher app started it, the one launch allowed to change the person's own Hermes (BOUNDARY rule 97).
 pub fn bridge_args(script: &Path) -> Vec<String> {
     vec![
@@ -358,11 +421,10 @@ pub fn bridge_args(script: &Path) -> Vec<String> {
         "0".into(),
         "--app".into(),
         "--local-desktop".into(),
+        "--token-stdin".into(),
         "--exit-on-stdin-eof".into(),
     ]
 }
-
-pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";
 
 pub fn bridge_ws_url(port: u16, token: &str) -> String {
     format!("ws://127.0.0.1:{port}/?token={token}")
@@ -668,7 +730,6 @@ impl Bridge {
 
         let mut cmd = Command::new(&python);
         cmd.args(bridge_args(&script))
-            .env(BRIDGE_TOKEN_ENV, &token) // never on the argv: `ps` would show it to any process of this user
             .env("PYTHONUTF8", "1") // the bridge's stdio stays UTF-8 on Windows code pages too
             .env_remove("OMHER_REMOTE_RELAY")
             .env_remove("OMHER_REMOTE_COEXIST")
@@ -677,6 +738,9 @@ impl Bridge {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(cache) = payload_pycache(&python, |k| std::env::var(k).ok()) {
+            cmd.env("PYTHONPYCACHEPREFIX", cache);
+        }
         no_console_window(&mut cmd);
         crate::appimage::host_env(&mut cmd); // AppRun's PYTHONHOME would send the host Python into the image
         let mut child = cmd
@@ -684,7 +748,11 @@ impl Bridge {
             .map_err(|e| format!("could not start the bridge ({}): {e}", python.display()))?;
         eprintln!("omher: bridge pid {} started with {}", child.id(), python.display());
 
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take();
+        // One short line fits in the pipe, so this never waits. A bridge that already ended says why on stderr below.
+        if let Some(Err(e)) = stdin.as_mut().map(|pipe| pipe.write_all(format!("{token}\n").as_bytes())) {
+            eprintln!("omher: could not hand the bridge its token: {e}");
+        }
         let stdout = child.stdout.take().ok_or("bridge stdout unavailable")?;
         let stderr = child.stderr.take().ok_or("bridge stderr unavailable")?;
 
@@ -978,6 +1046,99 @@ mod tests {
 
     fn discover_python<E: Fn(&str) -> Option<String>, X: Fn(&Path) -> bool>(env: E, exists: X) -> Result<PathBuf, String> {
         discover_python_for(env, exists, Os::Unix)
+    }
+
+    /// A machine without a `hermes` command link.
+    fn discover_python_in<E, X, R>(env: E, exists: X, read: R, os: Os) -> Result<PathBuf, String>
+    where
+        E: Fn(&str) -> Option<String>,
+        X: Fn(&Path) -> bool,
+        R: Fn(&Path) -> Option<Vec<u8>>,
+    {
+        discover_python_at(env, exists, read, |_| None, os)
+    }
+
+    const APP: &str = "/Applications/Hermes Agent.app/Contents/Resources/agent-payload";
+    const APP_PY: &str = "/Applications/Hermes Agent.app/Contents/Resources/agent-payload/tools/python-3.14.9/bin/python3";
+
+    fn app_manifest(python: &str) -> impl Fn(&Path) -> Option<Vec<u8>> {
+        let text = serde_json::json!({ "repo": "hermes-agent", "runtime": { "storePython": python } }).to_string();
+        move |p| p.ends_with("agent-payload/manifest.json").then(|| text.clone().into_bytes())
+    }
+
+    fn links_of(pairs: &[(&str, &str)]) -> impl Fn(&Path) -> Option<PathBuf> {
+        let m: HashMap<PathBuf, PathBuf> = pairs.iter().map(|(k, v)| (PathBuf::from(k), PathBuf::from(v))).collect();
+        move |p| m.get(p).cloned()
+    }
+
+    #[test]
+    fn the_app_the_hermes_command_links_to_wins_over_an_old_checkout() {
+        let read = app_manifest("tools/python-3.14.9/bin/python3");
+        let to_app = format!("{APP}/bin/hermes");
+        let link = links_of(&[("/h/.local/bin/hermes", &to_app)]);
+        let env = env_of(&[("HOME", "/h")]);
+        let got = discover_python_at(&env, fs_of(&[APP_PY, VENV]), &read, &link, Os::Unix);
+        assert_eq!(got, Ok(PathBuf::from(APP_PY)));
+        // HERMES_HOME naming the default home changes nothing
+        let same = env_of(&[("HOME", "/h"), ("HERMES_HOME", "/h/.hermes")]);
+        assert_eq!(discover_python_at(same, fs_of(&[APP_PY, VENV]), &read, &link, Os::Unix), Ok(PathBuf::from(APP_PY)));
+        // a Hermes home of the person's own keeps its checkout, and the override wins over everything
+        let own = env_of(&[("HOME", "/h"), ("HERMES_HOME", "/srv/hermes")]);
+        let srv = "/srv/hermes/hermes-agent/venv/bin/python";
+        assert_eq!(discover_python_at(own, fs_of(&[APP_PY, VENV, srv]), &read, &link, Os::Unix), Ok(PathBuf::from(srv)));
+        let pinned = env_of(&[("HOME", "/h"), ("OMHER_HERMES_PYTHON", "/opt/py")]);
+        assert_eq!(discover_python_at(pinned, fs_of(&[APP_PY, "/opt/py"]), &read, &link, Os::Unix), Ok(PathBuf::from("/opt/py")));
+        // a link left behind by a removed app falls back to the checkout
+        assert_eq!(discover_python_at(&env, fs_of(&[VENV]), &read, &link, Os::Unix), Ok(PathBuf::from(VENV)));
+        // a command that links to the checkout keeps the checkout, even with the app installed
+        let to_checkout = links_of(&[("/h/.local/bin/hermes", "/h/.hermes/hermes-agent/venv/bin/hermes")]);
+        assert_eq!(discover_python_at(&env, fs_of(&[APP_PY, VENV]), &read, &to_checkout, Os::Unix), Ok(PathBuf::from(VENV)));
+    }
+
+    #[test]
+    fn an_appimage_payload_is_found_through_a_chain_of_links() {
+        let py = "/h/.local/share/hermes/bundles/k1/agent-payload/tools/python-3.14.9/bin/python3";
+        let link = links_of(&[
+            ("/h/.local/bin/hermes", "../lib/hermes"),
+            ("/h/.local/bin/../lib/hermes", "/h/.local/share/hermes/bundles/k1/agent-payload/bin/hermes"),
+        ]);
+        let read = app_manifest("tools/python-3.14.9/bin/python3");
+        assert_eq!(discover_python_at(env_of(&[("HOME", "/h")]), fs_of(&[py]), &read, &link, Os::Unix), Ok(PathBuf::from(py)));
+        // links that never end are given up on
+        let round = links_of(&[("/h/.local/bin/hermes", "/h/a"), ("/h/a", "/h/.local/bin/hermes")]);
+        assert_eq!(discover_python_at(env_of(&[("HOME", "/h")]), fs_of(&[py]), &read, &round, Os::Unix).unwrap_err(), HERMES_NOT_FOUND);
+    }
+
+    #[test]
+    fn an_app_without_a_command_link_is_found_last() {
+        let read = app_manifest("tools/python-3.14.9/bin/python3");
+        let env = env_of(&[("HOME", "/h")]);
+        assert_eq!(discover_python_in(&env, fs_of(&[APP_PY]), &read, Os::Unix), Ok(PathBuf::from(APP_PY)));
+        assert_eq!(discover_python_in(&env, fs_of(&[APP_PY, VENV]), &read, Os::Unix), Ok(PathBuf::from(VENV)));
+        let mine = "/h/Applications/Hermes.app/Contents/Resources/agent-payload/tools/python-3.14.9/bin/python3";
+        assert_eq!(discover_python_in(&env, fs_of(&[mine]), &read, Os::Unix), Ok(PathBuf::from(mine)));
+    }
+
+    #[test]
+    fn a_payload_names_only_a_python_inside_itself() {
+        let at = |python: &str| payload_python(Path::new(APP), &app_manifest(python));
+        assert_eq!(at("tools/python-3.14.9/bin/python3"), Some(PathBuf::from(APP_PY)));
+        for bad in ["", ".", "/usr/bin/python3", "../../../../x/python3", "tools/../../x"] {
+            assert_eq!(at(bad), None, "{bad:?}");
+        }
+        for broken in [&b"{}"[..], b"not json", b"{\"runtime\": {\"storePython\": 3}}"] {
+            assert_eq!(payload_python(Path::new(APP), &|_: &Path| Some(broken.to_vec())), None);
+        }
+    }
+
+    #[test]
+    fn a_payloads_python_keeps_its_bytecode_out_of_the_app() {
+        let home = env_of(&[("HOME", "/h")]);
+        assert_eq!(payload_pycache(Path::new(APP_PY), &home), Some(PathBuf::from("/h/.cache/hermes-pycache")));
+        let xdg = env_of(&[("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]);
+        assert_eq!(payload_pycache(Path::new(APP_PY), xdg), Some(PathBuf::from("/c/hermes-pycache")));
+        assert_eq!(payload_pycache(Path::new(APP_PY), env_of(&[("HOME", "/h"), ("PYTHONPYCACHEPREFIX", "/mine")])), None);
+        assert_eq!(payload_pycache(Path::new(VENV), &home), None);
     }
 
     fn win(parts: &[&str]) -> String {
@@ -1278,9 +1439,8 @@ mod tests {
     #[test]
     fn child_args_ask_for_a_free_port_and_stdin_eof_exit() {
         let a = bridge_args(Path::new("/b/omher_bridge.py"));
-        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--local-desktop", "--exit-on-stdin-eof"]);
-        assert!(!a.iter().any(|w| w == "--token"), "the token rides the environment, never the argv");
-        assert_eq!(BRIDGE_TOKEN_ENV, "OMHER_BRIDGE_TOKEN");
+        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--local-desktop", "--token-stdin", "--exit-on-stdin-eof"]);
+        assert!(!a.iter().any(|w| w == "--token"), "the token goes over stdin, never the argv");
     }
 
     #[test]
@@ -1529,23 +1689,23 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_bridge_that_exits_after_ready_comes_back_on_a_new_port() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("omher-bridge-revive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let py = dir.join("python");
         let script = r#"#!/bin/sh
 d=$(dirname "$0")
 n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/count"
+IFS= read -r token; echo "$token" > "$d/token-$n"; { echo "$*"; env; } > "$d/seen-$n"
 echo "OMHER_BRIDGE_READY {\"port\": $((40000+n))}"
 if [ $n -eq 1 ]; then sleep 0.3; exit 7; fi
 cat >/dev/null
 "#;
-        std::fs::write(&py, script).unwrap();
-        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&py, script);
         let b = Bridge::new();
         b.inner.lock().unwrap().python = Some(py.clone());
         b.start(None);
-        let first = b.url(Duration::from_secs(5)).unwrap();
+        // (macOS checks a new program the first time it runs, which can take seconds)
+        let first = b.url(Duration::from_secs(30)).unwrap();
         assert!(first.starts_with("ws://127.0.0.1:40001/?token="), "{first}");
         let deadline = Instant::now() + Duration::from_secs(10);
         let second = loop {
@@ -1556,6 +1716,12 @@ cat >/dev/null
             }
         };
         assert_ne!(first.split("token=").nth(1), second.split("token=").nth(1), "a new token with the new port");
+        for (n, url) in [(1, &first), (2, &second)] {
+            let token = url.split("token=").nth(1).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join(format!("token-{n}"))).unwrap().trim(), token, "handed over on stdin");
+            let seen = std::fs::read_to_string(dir.join(format!("seen-{n}"))).unwrap();
+            assert!(seen.contains("--token-stdin") && !seen.contains(token), "not in the argv or the environment");
+        }
         assert_eq!(b.status().state, "ready");
         assert_eq!(b.inner.lock().unwrap().streak, 1);
         b.stop();

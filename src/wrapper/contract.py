@@ -8,6 +8,11 @@ import re
 from pathlib import Path
 from typing import Any, Final, Mapping
 
+from ..core.record_values import (
+    _dict_rows as _as_dict_list,
+    nested_dict as _nested,
+    nonempty_strings as _string_items,
+)
 from ..context_safety import MAX_SUMMARY_CHARS, bounded_prompt_preview, compact_progress_events
 from ..coding.action_gate import LADDER_ACTION_IDS
 from ..coding.agentic_playbook import maybe_build_agentic_playbook
@@ -165,6 +170,69 @@ RENDER_PROFILE_RICH_MARKDOWN = "rich_markdown"
 RENDER_PROFILES = (RENDER_PROFILE_LIMITED_MARKDOWN, RENDER_PROFILE_RICH_MARKDOWN)
 _LIMITED_MARKDOWN_SOURCES = frozenset({"discord", "slack", "telegram"})
 INTERACTION_MODES = ("auto", "route", "plan", "delegate")
+
+# These buttons are visible actions and also head generic acknowledgement cards.
+# Keep the two inventories in their own order, sharing only the common groups.
+_DECISION_BUTTONS = (
+    ("prepare_finance_analysis", "Prepare finance analysis"),
+    ("start_dag_run", "Start graph run"),
+    ("prepare_people_ops_brief", "Prepare people ops"),
+    ("prepare_legal_compliance_review", "Prepare legal review"),
+    ("prepare_support_operations", "Prepare support guidance"),
+    ("prepare_curriculum_design", "Prepare curriculum"),
+    ("prepare_localization_review", "Prepare localization review"),
+    ("prepare_sales_development", "Prepare sales brief"),
+    ("prepare_decision_prototype", "Prepare decision prototype"),
+    ("prepare_typed_ask", "Prepare typed ask"),
+    ("prepare_route_question_answer", "Prepare route answer"),
+    ("prepare_failure_next_move", "Prepare failure next move"),
+    ("prepare_review_flags", "Prepare review flags"),
+    ("prepare_action_hold_check", "Prepare action check"),
+    ("prepare_completion_objection_check", "Prepare completion check"),
+    ("prepare_lifecycle_growth", "Prepare lifecycle plan"),
+)
+_DELIVERY_BUTTONS = (
+    ("prepare_product_discovery_validation", "Prepare discovery validation"),
+    ("prepare_sales_pipeline_review", "Prepare pipeline review"),
+    ("prepare_product_brief", "Prepare product brief"),
+    ("prepare_frontend_handoff", "Prepare frontend"),
+    ("prepare_backend_handoff", "Prepare backend contract"),
+    ("prepare_rust_handoff", "Prepare Rust contract"),
+    ("prepare_native_debug_plan", "Prepare debug plan"),
+    ("prepare_root_cause_investigation", "Find the root cause"),
+    ("show_reproduction_record", "Show reproduction"),
+    ("prepare_commit_pr_text", "Draft the text"),
+    ("show_evidence_ledger", "Show evidence ledger"),
+    ("prepare_git_repair_plan", "Plan the git repair"),
+    ("show_pushed_state", "Show what is pushed"),
+    ("prepare_db_change_plan", "Plan the database change"),
+    ("show_migration_readiness", "Show migration readiness"),
+    ("prepare_security_event_response", "Respond to the security event"),
+    ("show_event_closure", "Show event closure"),
+    ("prepare_instruction_file_update", "Update the instruction file"),
+    ("show_command_verification", "Show command verification"),
+    ("prepare_iac_change_plan", "Plan the infrastructure change"),
+    ("show_apply_gate", "Show the apply gates"),
+    ("prepare_pipeline_plan", "Plan the pipeline work"),
+    ("show_replay_plan", "Show the replay plan"),
+    ("prepare_finetune_decision", "Decide on fine-tuning"),
+    ("show_promotion_gate", "Show the promotion gate"),
+    ("prepare_compression_plan", "Plan the compression"),
+    ("show_compression_quality_gate", "Show the quality gate"),
+    ("prepare_steering_plan", "Plan the steering"),
+    ("show_steering_damage_gate", "Show the damage gate"),
+    ("prepare_mobile_release_plan", "Plan the store release"),
+    ("show_rollout_halt", "Show the halt thresholds"),
+    ("prepare_control_test_plan", "Plan the control test"),
+    ("show_severity_grade", "Show the severity criteria"),
+    ("prepare_data_share_review", "Review the data share"),
+    ("show_residual_scan", "Show the residual scan"),
+    ("prepare_pre_spend_card", "Show the pre-spend card"),
+    ("show_spend_ledger", "Show the spend ledger"),
+    ("prepare_release_plan", "Plan the release"),
+    ("show_release_readiness", "Show release readiness"),
+)
+
 VISIBLE_ACTIONS = (
     "answer:clarify",
     "show_command_preview",
@@ -269,62 +337,11 @@ VISIBLE_ACTIONS = (
     "prepare_apple_design_brief",
     "record_design_reference",
     "record_surface_quality_matrix",
-    "prepare_finance_analysis",
-    "start_dag_run",
-    "prepare_people_ops_brief",
-    "prepare_legal_compliance_review",
-    "prepare_support_operations",
-    "prepare_curriculum_design",
-    "prepare_localization_review",
-    "prepare_sales_development",
-    "prepare_decision_prototype",
-    "prepare_typed_ask",
-    "prepare_route_question_answer",
-    "prepare_failure_next_move",
-    "prepare_review_flags",
-    "prepare_action_hold_check",
-    "prepare_completion_objection_check",
-    "prepare_lifecycle_growth",
+) + (
+    *[action for action, _ in _DECISION_BUTTONS],
     "prepare_market_research",
-    "prepare_product_discovery_validation",
-    "prepare_sales_pipeline_review",
-    "prepare_product_brief",
-    "prepare_frontend_handoff",
-    "prepare_backend_handoff",
-    "prepare_rust_handoff",
-    "prepare_native_debug_plan",
-    "prepare_root_cause_investigation",
-    "show_reproduction_record",
-    "prepare_commit_pr_text",
-    "show_evidence_ledger",
-    "prepare_git_repair_plan",
-    "show_pushed_state",
-    "prepare_db_change_plan",
-    "show_migration_readiness",
-    "prepare_security_event_response",
-    "show_event_closure",
-    "prepare_instruction_file_update",
-    "show_command_verification",
-    "prepare_iac_change_plan",
-    "show_apply_gate",
-    "prepare_pipeline_plan",
-    "show_replay_plan",
-    "prepare_finetune_decision",
-    "show_promotion_gate",
-    "prepare_compression_plan",
-    "show_compression_quality_gate",
-    "prepare_steering_plan",
-    "show_steering_damage_gate",
-    "prepare_mobile_release_plan",
-    "show_rollout_halt",
-    "prepare_control_test_plan",
-    "show_severity_grade",
-    "prepare_data_share_review",
-    "show_residual_scan",
-    "prepare_pre_spend_card",
-    "show_spend_ledger",
-    "prepare_release_plan",
-    "show_release_readiness",
+    *[action for action, _ in _DELIVERY_BUTTONS],
+) + (
     "show_frontend_handoff",
     "record_browser_capture",
     "record_accessibility_check",
@@ -1074,246 +1091,223 @@ _HUMAN_ACK_BODY_BY_SKILL = {
 }
 
 _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
-    "present_meta_route": ("present_meta_route", "Show workflow route"),
-    "present_plan": ("present_plan", "Show plan"),
-    "assess_loopability": ("assess_loopability", "Assess loopability"),
-    "prepare_visual_prompt_card": ("prepare_visual_prompt_card", "Prepare image card"),
-    "prepare_agent_ops_review": ("prepare_agent_ops_review", "Open ops review"),
-    "start_delivery_cycle": ("start_delivery_cycle", "Start delivery cycle"),
-    "audit_learning_readiness": ("audit_learning_readiness", "Audit learning"),
-    "run_omh_update": ("run_omh_update", "Run omh update"),
-    "run_omh_setup": ("run_omh_setup", "Run omh setup"),
-    "run_omh_doctor": ("run_omh_doctor", "Run omh doctor"),
-    "run_omh_uninstall": ("run_omh_uninstall", "Preview omh uninstall"),
-    "run_omh_install": ("run_omh_install", "Run omh install"),
-    "run_omh_list": ("run_omh_list", "Run omh list"),
-    "run_hermes_research": ("run_hermes_research", "Start research"),
-    "prepare_strategy_brief": ("prepare_strategy_brief", "Prepare strategy"),
-    "prepare_meeting_brief": ("prepare_meeting_brief", "Prepare brief"),
-    "triage_feedback": ("triage_feedback", "Triage feedback"),
-    "prepare_ops_review": ("prepare_ops_review", "Prepare ops review"),
-    "present_app_delivery_loop": ("present_app_delivery_loop", "Show delivery loop"),
-    "run_cto_loop": ("run_cto_loop", "Open team loop"),
-    "prepare_deploy_monitor_plan": ("prepare_deploy_monitor_plan", "Prepare deploy plan"),
-    "prepare_review_or_followup_handoff": ("prepare_review_or_followup_handoff", "Prepare review"),
-    "run_local_operator_check": ("run_local_operator_check", "Show local check"),
-    "apply_capability_toggle": ("apply_capability_toggle", "Show capability policy"),
-    "make_terminal_theme": ("make_terminal_theme", "Make the theme"),
-    "run_mobile_pair": ("run_mobile_pair", "Pair the phone"),
-    "show_running_work_board": ("show_running_work_board", "Show running work"),
-    "declare_plan_checklist": ("declare_plan_checklist", "Declare checklist"),
-    "show_achievements_summary": ("show_achievements_summary", "Show achievements"),
-    "prepare_wiki_blueprint": ("prepare_wiki_blueprint", "Prepare wiki blueprint"),
-    "run_setup_guide": ("run_setup_guide", "Start setup guide"),
-    "prepare_operating_workflow": ("prepare_operating_workflow", "Prepare workflow"),
-    "prepare_memory_review": ("prepare_memory_review", "Review memory"),
-    "prepare_project_terms_context": ("prepare_project_terms_context", "Align project terms"),
-    "prepare_coding_handoff": ("prepare_coding_handoff", "Prepare coding handoff"),
-    "prepare_coding_runtime_handoff": ("prepare_coding_runtime_handoff", "Prepare runtime handoff"),
-    "prepare_operating_record": ("prepare_operating_record", "Prepare rhythm"),
-    "prepare_report_package": ("prepare_report_package", "Prepare report"),
-    "prepare_reliability_review": ("prepare_reliability_review", "Review reliability"),
-    "prepare_scheduled_ops_blueprint": ("prepare_scheduled_ops_blueprint", "Prepare automation"),
-    "prepare_research_department_plan": ("prepare_research_department_plan", "Prepare research flow"),
-    "prepare_market_research": ("prepare_market_research", "Scope market analysis"),
-    "prepare_source_finder_plan": ("prepare_source_finder_plan", "Prepare sources"),
-    "prepare_learning_brief": ("prepare_learning_brief", "Confirm learning target"),
-    "prepare_repro_audit": ("prepare_repro_audit", "Prepare result audit"),
-    "prepare_systematic_review": ("prepare_systematic_review", "Prepare screening"),
-    "prepare_paper_learning": ("prepare_paper_learning", "Prepare paper learning"),
-    "prepare_workspace_audit": ("prepare_workspace_audit", "Prepare audit"),
-    "prepare_production_audit": ("prepare_production_audit", "Audit production"),
-    "prepare_verification_gate": ("prepare_verification_gate", "Prepare gate"),
-    "prepare_build_failure_triage": ("prepare_build_failure_triage", "Triage build failure"),
-    "prepare_agent_evaluation": ("prepare_agent_evaluation", "Prepare eval"),
-    "prepare_rules_distillation": ("prepare_rules_distillation", "Distill rules"),
-    "prepare_codebase_onboarding": ("prepare_codebase_onboarding", "Prepare onboarding"),
-    "prepare_codegraph_refresh": ("prepare_codegraph_refresh", "Refresh codegraph"),
-    "prepare_inference_serving": ("prepare_inference_serving", "Prepare serving"),
-    "prepare_tech_debt_audit": ("prepare_tech_debt_audit", "Audit tech debt"),
-    "prepare_refactor_plan": ("prepare_refactor_plan", "Plan refactor"),
-    "prepare_codebase_uml": ("prepare_codebase_uml", "Draw codebase"),
-    "prepare_agent_debug": ("prepare_agent_debug", "Prepare agent debug"),
-    "prepare_failure_signal_audit": ("prepare_failure_signal_audit", "Audit failure signals"),
-    "prepare_llm_app_build": ("prepare_llm_app_build", "Prepare LLM build"),
-    "prepare_instinct_ledger": ("prepare_instinct_ledger", "Prepare instincts"),
-    "prepare_skill_scout": ("prepare_skill_scout", "Prepare skill scout"),
-    "prepare_skill_health": ("prepare_skill_health", "Prepare skill health"),
-    "prepare_skill_eval": ("prepare_skill_eval", "Check the skill"),
-    "prepare_bot_template": ("prepare_bot_template", "Apply the template"),
-    "prepare_context_budget_review": ("prepare_context_budget_review", "Review context"),
-    "show_run_efficiency_report": ("show_run_efficiency_report", "Show run efficiency"),
-    "prepare_security_safety_review": ("prepare_security_safety_review", "Review safety"),
-    "prepare_application_threat_model": ("prepare_application_threat_model", "Model the threats"),
-    "prepare_live_incident_record": ("prepare_live_incident_record", "Command the incident"),
-    "show_incident_timeline": ("show_incident_timeline", "Show incident timeline"),
-    "show_recovery_verification": ("show_recovery_verification", "Show recovery check"),
-    "show_attack_scenarios": ("show_attack_scenarios", "Show attack scenarios"),
-    "show_control_tests": ("show_control_tests", "Show control tests"),
-    "prepare_material_package": ("prepare_material_package", "Prepare package"),
-    "prepare_apple_design_brief": ("prepare_apple_design_brief", "Prepare Apple design brief"),
-    "prepare_finance_analysis": ("prepare_finance_analysis", "Prepare finance analysis"),
-    "start_dag_run": ("start_dag_run", "Start graph run"),
-    "prepare_people_ops_brief": ("prepare_people_ops_brief", "Prepare people ops"),
-    "prepare_legal_compliance_review": ("prepare_legal_compliance_review", "Prepare legal review"),
-    "prepare_support_operations": ("prepare_support_operations", "Prepare support guidance"),
-    "prepare_curriculum_design": ("prepare_curriculum_design", "Prepare curriculum"),
-    "prepare_localization_review": ("prepare_localization_review", "Prepare localization review"),
-    "prepare_sales_development": ("prepare_sales_development", "Prepare sales brief"),
-    "prepare_decision_prototype": ("prepare_decision_prototype", "Prepare decision prototype"),
-    "prepare_typed_ask": ("prepare_typed_ask", "Prepare typed ask"),
-    "prepare_route_question_answer": ("prepare_route_question_answer", "Prepare route answer"),
-    "prepare_failure_next_move": ("prepare_failure_next_move", "Prepare failure next move"),
-    "prepare_review_flags": ("prepare_review_flags", "Prepare review flags"),
-    "prepare_action_hold_check": ("prepare_action_hold_check", "Prepare action check"),
-    "prepare_completion_objection_check": ("prepare_completion_objection_check", "Prepare completion check"),
-    "prepare_lifecycle_growth": ("prepare_lifecycle_growth", "Prepare lifecycle plan"),
-    "prepare_product_discovery_validation": ("prepare_product_discovery_validation", "Prepare discovery validation"),
-    "prepare_sales_pipeline_review": ("prepare_sales_pipeline_review", "Prepare pipeline review"),
-    "prepare_product_brief": ("prepare_product_brief", "Prepare product brief"),
-    "prepare_frontend_handoff": ("prepare_frontend_handoff", "Prepare frontend"),
-    "prepare_backend_handoff": ("prepare_backend_handoff", "Prepare backend contract"),
-    "prepare_rust_handoff": ("prepare_rust_handoff", "Prepare Rust contract"),
-    "prepare_native_debug_plan": ("prepare_native_debug_plan", "Prepare debug plan"),
-    "prepare_root_cause_investigation": ("prepare_root_cause_investigation", "Find the root cause"),
-    "show_reproduction_record": ("show_reproduction_record", "Show reproduction"),
-    "prepare_commit_pr_text": ("prepare_commit_pr_text", "Draft the text"),
-    "show_evidence_ledger": ("show_evidence_ledger", "Show evidence ledger"),
-    "prepare_git_repair_plan": ("prepare_git_repair_plan", "Plan the git repair"),
-    "show_pushed_state": ("show_pushed_state", "Show what is pushed"),
-    "prepare_db_change_plan": ("prepare_db_change_plan", "Plan the database change"),
-    "show_migration_readiness": ("show_migration_readiness", "Show migration readiness"),
-    "prepare_security_event_response": ("prepare_security_event_response", "Respond to the security event"),
-    "show_event_closure": ("show_event_closure", "Show event closure"),
-    "prepare_instruction_file_update": ("prepare_instruction_file_update", "Update the instruction file"),
-    "show_command_verification": ("show_command_verification", "Show command verification"),
-    "prepare_iac_change_plan": ("prepare_iac_change_plan", "Plan the infrastructure change"),
-    "show_apply_gate": ("show_apply_gate", "Show the apply gates"),
-    "prepare_pipeline_plan": ("prepare_pipeline_plan", "Plan the pipeline work"),
-    "show_replay_plan": ("show_replay_plan", "Show the replay plan"),
-    "prepare_finetune_decision": ("prepare_finetune_decision", "Decide on fine-tuning"),
-    "show_promotion_gate": ("show_promotion_gate", "Show the promotion gate"),
-    "prepare_compression_plan": ("prepare_compression_plan", "Plan the compression"),
-    "show_compression_quality_gate": ("show_compression_quality_gate", "Show the quality gate"),
-    "prepare_steering_plan": ("prepare_steering_plan", "Plan the steering"),
-    "show_steering_damage_gate": ("show_steering_damage_gate", "Show the damage gate"),
-    "prepare_mobile_release_plan": ("prepare_mobile_release_plan", "Plan the store release"),
-    "show_rollout_halt": ("show_rollout_halt", "Show the halt thresholds"),
-    "prepare_control_test_plan": ("prepare_control_test_plan", "Plan the control test"),
-    "show_severity_grade": ("show_severity_grade", "Show the severity criteria"),
-    "prepare_data_share_review": ("prepare_data_share_review", "Review the data share"),
-    "show_residual_scan": ("show_residual_scan", "Show the residual scan"),
-    "prepare_pre_spend_card": ("prepare_pre_spend_card", "Show the pre-spend card"),
-    "show_spend_ledger": ("show_spend_ledger", "Show the spend ledger"),
-    "prepare_release_plan": ("prepare_release_plan", "Plan the release"),
-    "show_release_readiness": ("show_release_readiness", "Show release readiness"),
-    "prepare_accessibility_audit": ("prepare_accessibility_audit", "Audit accessibility"),
-    "prepare_visual_qa": ("prepare_visual_qa", "Prepare visual QA"),
-    "prepare_show_reel": ("prepare_show_reel", "Prepare show reel"),
-    "prepare_sprite_forge": ("prepare_sprite_forge", "Prepare sprite frames"),
-    "prepare_geospatial_analysis": ("prepare_geospatial_analysis", "Prepare spatial computation"),
-    "prepare_biomedical_evidence": ("prepare_biomedical_evidence", "Prepare evidence reconciliation"),
-    "prepare_molecular_docking": ("prepare_molecular_docking", "Prepare standalone docking"),
-    "prepare_ai_job_search": ("prepare_ai_job_search", "Prepare career work"),
-    "prepare_deliverable_package": ("prepare_deliverable_package", "Prepare deliverable"),
-    "prepare_github_event_ops_card": ("prepare_github_event_ops_card", "Open event card"),
-    "prepare_app_work_intake_card": ("prepare_app_work_intake_card", "Open intake card"),
-    "prepare_github_issue_intake": ("prepare_github_issue_intake", "Open intake card"),
-    "prepare_long_document_reading": ("prepare_long_document_reading", "Plan page ranges"),
-    "show_chunk_ledger": ("show_chunk_ledger", "Show chunk ledger"),
-    "continue_next_range": ("continue_next_range", "Read next range"),
-    "show_direction_check": ("show_direction_check", "Show direction check"),
-    "confirm_issue_creation": ("confirm_issue_creation", "Confirm issue creation"),
-    "record_read_back": ("record_read_back", "Record read-back"),
-    "prepare_agent_board_card": ("prepare_agent_board_card", "Open agent board"),
-    "prepare_executor_runtime_readiness": ("prepare_executor_runtime_readiness", "Check runtime"),
-    "prepare_memory_new": ("prepare_memory_new", "Add memory"),
-    "prepare_memory_sync": ("prepare_memory_sync", "Review memory"),
-    "show_rejected_decision_recall": ("show_rejected_decision_recall", "Show rejected decisions"),
-    "prepare_gateway_intent_card": ("prepare_gateway_intent_card", "Open gateway card"),
-    "prepare_voice_operator_card": ("prepare_voice_operator_card", "Open voice card"),
-    "prepare_browser_operator_card": ("prepare_browser_operator_card", "Open browser card"),
-    "prepare_workspace_file_operator_card": ("prepare_workspace_file_operator_card", "Open file card"),
-    "prepare_command_operator_card": ("prepare_command_operator_card", "Open command card"),
-    "prepare_external_connector_readiness": (
-        "prepare_external_connector_readiness",
-        "Check connector readiness",
-    ),
-    "prepare_provider_profile_posture": ("prepare_provider_profile_posture", "Prepare provider profile"),
-    "audit_plugin_risk": ("audit_plugin_risk", "Audit plugin risk"),
-    "prepare_prompt_import_readiness": ("prepare_prompt_import_readiness", "Check prompt import"),
-    "audit_prompt_compatibility": ("audit_prompt_compatibility", "Audit prompt compatibility"),
-    "prepare_physical_device_readiness": (
-        "prepare_physical_device_readiness",
-        "Check device readiness",
-    ),
-    "prepare_connector_operator_card": ("prepare_connector_operator_card", "Open connector card"),
-    "prepare_live_info_operator_card": ("prepare_live_info_operator_card", "Open live info card"),
-    "prepare_content_operator_card": ("prepare_content_operator_card", "Open content card"),
-    "prepare_media_input_card": ("prepare_media_input_card", "Open media card"),
-    "prepare_data_analysis_card": ("prepare_data_analysis_card", "Open analysis card"),
-    "prepare_toolbelt_readiness": ("prepare_toolbelt_readiness", "Check toolbelt"),
-    "prepare_harness_session_inventory": ("prepare_harness_session_inventory", "Open inventory"),
-    "prepare_ops_observability_card": ("prepare_ops_observability_card", "Open observability"),
-    "prepare_ultraperf_loop": ("prepare_ultraperf_loop", "Prepare performance loop"),
-    "refresh_status": ("refresh_status", "Refresh status"),
+    button[0]: button
+    for button in (
+        ("present_meta_route", "Show workflow route"),
+        ("present_plan", "Show plan"),
+        ("assess_loopability", "Assess loopability"),
+        ("prepare_visual_prompt_card", "Prepare image card"),
+        ("prepare_agent_ops_review", "Open ops review"),
+        ("start_delivery_cycle", "Start delivery cycle"),
+        ("audit_learning_readiness", "Audit learning"),
+        ("run_omh_update", "Run omh update"),
+        ("run_omh_setup", "Run omh setup"),
+        ("run_omh_doctor", "Run omh doctor"),
+        ("run_omh_uninstall", "Preview omh uninstall"),
+        ("run_omh_install", "Run omh install"),
+        ("run_omh_list", "Run omh list"),
+        ("run_hermes_research", "Start research"),
+        ("prepare_strategy_brief", "Prepare strategy"),
+        ("prepare_meeting_brief", "Prepare brief"),
+        ("triage_feedback", "Triage feedback"),
+        ("prepare_ops_review", "Prepare ops review"),
+        ("present_app_delivery_loop", "Show delivery loop"),
+        ("run_cto_loop", "Open team loop"),
+        ("prepare_deploy_monitor_plan", "Prepare deploy plan"),
+        ("prepare_review_or_followup_handoff", "Prepare review"),
+        ("run_local_operator_check", "Show local check"),
+        ("apply_capability_toggle", "Show capability policy"),
+        ("make_terminal_theme", "Make the theme"),
+        ("run_mobile_pair", "Pair the phone"),
+        ("show_running_work_board", "Show running work"),
+        ("declare_plan_checklist", "Declare checklist"),
+        ("show_achievements_summary", "Show achievements"),
+        ("prepare_wiki_blueprint", "Prepare wiki blueprint"),
+        ("run_setup_guide", "Start setup guide"),
+        ("prepare_operating_workflow", "Prepare workflow"),
+        ("prepare_memory_review", "Review memory"),
+        ("prepare_project_terms_context", "Align project terms"),
+        ("prepare_coding_handoff", "Prepare coding handoff"),
+        ("prepare_coding_runtime_handoff", "Prepare runtime handoff"),
+        ("prepare_operating_record", "Prepare rhythm"),
+        ("prepare_report_package", "Prepare report"),
+        ("prepare_reliability_review", "Review reliability"),
+        ("prepare_scheduled_ops_blueprint", "Prepare automation"),
+        ("prepare_research_department_plan", "Prepare research flow"),
+        ("prepare_market_research", "Scope market analysis"),
+        ("prepare_source_finder_plan", "Prepare sources"),
+        ("prepare_learning_brief", "Confirm learning target"),
+        ("prepare_repro_audit", "Prepare result audit"),
+        ("prepare_systematic_review", "Prepare screening"),
+        ("prepare_paper_learning", "Prepare paper learning"),
+        ("prepare_workspace_audit", "Prepare audit"),
+        ("prepare_production_audit", "Audit production"),
+        ("prepare_verification_gate", "Prepare gate"),
+        ("prepare_build_failure_triage", "Triage build failure"),
+        ("prepare_agent_evaluation", "Prepare eval"),
+        ("prepare_rules_distillation", "Distill rules"),
+        ("prepare_codebase_onboarding", "Prepare onboarding"),
+        ("prepare_codegraph_refresh", "Refresh codegraph"),
+        ("prepare_inference_serving", "Prepare serving"),
+        ("prepare_tech_debt_audit", "Audit tech debt"),
+        ("prepare_refactor_plan", "Plan refactor"),
+        ("prepare_codebase_uml", "Draw codebase"),
+        ("prepare_agent_debug", "Prepare agent debug"),
+        ("prepare_failure_signal_audit", "Audit failure signals"),
+        ("prepare_llm_app_build", "Prepare LLM build"),
+        ("prepare_instinct_ledger", "Prepare instincts"),
+        ("prepare_skill_scout", "Prepare skill scout"),
+        ("prepare_skill_health", "Prepare skill health"),
+        ("prepare_skill_eval", "Check the skill"),
+        ("prepare_bot_template", "Apply the template"),
+        ("prepare_context_budget_review", "Review context"),
+        ("show_run_efficiency_report", "Show run efficiency"),
+        ("prepare_security_safety_review", "Review safety"),
+        ("prepare_application_threat_model", "Model the threats"),
+        ("prepare_live_incident_record", "Command the incident"),
+        ("show_incident_timeline", "Show incident timeline"),
+        ("show_recovery_verification", "Show recovery check"),
+        ("show_attack_scenarios", "Show attack scenarios"),
+        ("show_control_tests", "Show control tests"),
+        ("prepare_material_package", "Prepare package"),
+        ("prepare_apple_design_brief", "Prepare Apple design brief"),
+    ) + _DECISION_BUTTONS + _DELIVERY_BUTTONS + (
+        ("prepare_accessibility_audit", "Audit accessibility"),
+        ("prepare_visual_qa", "Prepare visual QA"),
+        ("prepare_show_reel", "Prepare show reel"),
+        ("prepare_sprite_forge", "Prepare sprite frames"),
+        ("prepare_geospatial_analysis", "Prepare spatial computation"),
+        ("prepare_biomedical_evidence", "Prepare evidence reconciliation"),
+        ("prepare_molecular_docking", "Prepare standalone docking"),
+        ("prepare_ai_job_search", "Prepare career work"),
+        ("prepare_deliverable_package", "Prepare deliverable"),
+        ("prepare_github_event_ops_card", "Open event card"),
+        ("prepare_app_work_intake_card", "Open intake card"),
+        ("prepare_github_issue_intake", "Open intake card"),
+        ("prepare_long_document_reading", "Plan page ranges"),
+        ("show_chunk_ledger", "Show chunk ledger"),
+        ("continue_next_range", "Read next range"),
+        ("show_direction_check", "Show direction check"),
+        ("confirm_issue_creation", "Confirm issue creation"),
+        ("record_read_back", "Record read-back"),
+        ("prepare_agent_board_card", "Open agent board"),
+        ("prepare_executor_runtime_readiness", "Check runtime"),
+        ("prepare_memory_new", "Add memory"),
+        ("prepare_memory_sync", "Review memory"),
+        ("show_rejected_decision_recall", "Show rejected decisions"),
+        ("prepare_gateway_intent_card", "Open gateway card"),
+        ("prepare_voice_operator_card", "Open voice card"),
+        ("prepare_browser_operator_card", "Open browser card"),
+        ("prepare_workspace_file_operator_card", "Open file card"),
+        ("prepare_command_operator_card", "Open command card"),
+        ("prepare_external_connector_readiness", "Check connector readiness"),
+        ("prepare_provider_profile_posture", "Prepare provider profile"),
+        ("audit_plugin_risk", "Audit plugin risk"),
+        ("prepare_prompt_import_readiness", "Check prompt import"),
+        ("audit_prompt_compatibility", "Audit prompt compatibility"),
+        ("prepare_physical_device_readiness", "Check device readiness"),
+        ("prepare_connector_operator_card", "Open connector card"),
+        ("prepare_live_info_operator_card", "Open live info card"),
+        ("prepare_content_operator_card", "Open content card"),
+        ("prepare_media_input_card", "Open media card"),
+        ("prepare_data_analysis_card", "Open analysis card"),
+        ("prepare_toolbelt_readiness", "Check toolbelt"),
+        ("prepare_harness_session_inventory", "Open inventory"),
+        ("prepare_ops_observability_card", "Open observability"),
+        ("prepare_ultraperf_loop", "Prepare performance loop"),
+        ("refresh_status", "Refresh status"),
+    )
 }
 
+
+def _secondary_option(action: str, label: str, *, disabled: bool = False, requires: str = "") -> dict[str, object]:
+    """Keep a conditional follow-up disabled until its own precondition is observed."""
+    option: dict[str, object] = {"id": action, "label": label, "style": "secondary"}
+    if disabled or requires:
+        option["enabled"] = False
+    if requires:
+        option["payload"] = {"requires": requires}
+    return option
+
+
+def _prepared_card(
+    kind: str,
+    primary_label: str,
+    *follow_ups: dict[str, object],
+    headline: str,
+    body: str,
+    recommended_flow: list[str],
+    evidence_not_observed: list[str],
+    artifact_schema: str = "",
+    next_action: str = "",
+    phase: str = "",
+    claim_boundary_suffix: str = "",
+    show_status: bool = True,
+) -> dict[str, object]:
+    """Build a workflow's static configuration once, preserving the order of its buttons and fields."""
+    action = next_action or f"prepare_{kind}"
+    card: dict[str, object] = {
+        "kind": kind,
+        "headline": headline,
+        "body": body,
+        "phase": phase or f"{kind}_prepared",
+        "next_action": action,
+        "artifact_schema": artifact_schema or f"{kind}_card/v1",
+    }
+    if claim_boundary_suffix:
+        card["claim_boundary_suffix"] = claim_boundary_suffix
+    actions = [{"id": action, "label": primary_label, "style": "primary"}, *follow_ups]
+    if show_status:
+        actions.append(_secondary_option("show_status", "Show status"))
+    card["actions"] = actions
+    card["recommended_flow"] = recommended_flow
+    card["evidence_not_observed"] = evidence_not_observed
+    return card
+
+
 _OPERATING_BRIEF_CHAT_CARDS: dict[str, dict[str, object]] = {
-    "context": {
-        "kind": "project_terms_context",
-        "headline": "I can align this repository's terminology before planning.",
-        "body": (
+    "context": _prepared_card(
+        "project_terms_context", "Align project terms",
+        _secondary_option("answer:clarify", "Review frontier"),
+        _secondary_option("show_status", "Show source status"),
+        show_status=False,
+        headline="I can align this repository's terminology before planning.",
+        body=(
             "I will inspect repository evidence, the optional project-terms source, and active reviewed terminology; "
             "answer settled lookups directly; and ask only dependency-ready unresolved decisions after you confirm "
             "interview entry. Staging, profile approval, planning, and coding handoff each require their own confirmation."
         ),
-        "phase": "project_terms_context_prepared",
-        "next_action": "prepare_project_terms_context",
-        "artifact_schema": "project_terms_context_card/v1",
-        "actions": [
-            {"id": "prepare_project_terms_context", "label": "Align project terms", "style": "primary"},
-            {"id": "answer:clarify", "label": "Review frontier", "style": "secondary"},
-            {"id": "show_status", "label": "Show source status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "inspect_repository_and_reviewed_terms",
             "answer_safe_lookup_directly",
             "confirm_candidate_staging_or_frontier_entry",
             "run_bounded_dependency_ready_frontier",
             "confirm_shared_understanding_before_plan_or_handoff",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "candidate staging",
             "profile approval",
             "model use",
             "planning handoff",
             "executor dispatch",
         ],
-    },
-    "ops-review": {
-        "kind": "ops_review",
-        "headline": "I can turn this into an operating review.",
-        "body": (
+    ),
+    "ops-review": _prepared_card(
+        "ops_review", "Prepare ops review",
+        _secondary_option("prepare_report_package", "Prepare report"),
+        headline="I can turn this into an operating review.",
+        body=(
             "I will prepare a compact operating review: observed status, customer signals, release risks, blockers, "
             "owners, and follow-up questions. Unknowns stay visible until source, owner, delivery, or runtime evidence "
             "is recorded."
         ),
-        "phase": "ops_review_prepared",
-        "next_action": "prepare_ops_review",
-        "artifact_schema": "ops_review_card/v1",
-        "actions": [
-            {"id": "prepare_ops_review", "label": "Prepare ops review", "style": "primary"},
-            {"id": "prepare_report_package", "label": "Prepare report", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "summarize_observed_status",
             "name_customer_and_release_risks",
             "separate_blockers_from_unknowns",
             "assign_follow_up_owners",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source status review",
             "customer signal review",
             "owner confirmation",
@@ -1323,36 +1317,26 @@ _OPERATING_BRIEF_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
-    "strategy-brief": {
-        "kind": "strategy_brief",
-        "headline": "I can shape this into strategy options.",
-        "body": (
+    ),
+    "strategy-brief": _prepared_card(
+        "strategy_brief", "Prepare strategy",
+        _secondary_option("prepare_meeting_brief", "Prepare meeting brief"),
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare coding handoff",
+            requires="accepted decision and scoped implementation work",
+        ),
+        headline="I can shape this into strategy options.",
+        body=(
             "I will prepare the strategy brief: decision frame, options, tradeoffs, assumptions, evidence gaps, "
             "decision owner, and open questions. Coding or delivery work stays disabled until a decision is accepted."
         ),
-        "phase": "strategy_brief_prepared",
-        "next_action": "prepare_strategy_brief",
-        "artifact_schema": "strategy_brief_card/v1",
-        "actions": [
-            {"id": "prepare_strategy_brief", "label": "Prepare strategy", "style": "primary"},
-            {"id": "prepare_meeting_brief", "label": "Prepare meeting brief", "style": "secondary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare coding handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "accepted decision and scoped implementation work"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "frame_decision",
             "list_options_and_tradeoffs",
             "name_evidence_gaps",
             "capture_decision_and_next_work",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source-backed market evidence",
             "accepted decision",
             "stakeholder approval",
@@ -1360,29 +1344,22 @@ _OPERATING_BRIEF_CHAT_CARDS: dict[str, dict[str, object]] = {
             "implementation",
             "verification",
         ],
-    },
-    "meeting-brief": {
-        "kind": "meeting_brief",
-        "headline": "I can prepare the meeting brief and follow-up slots.",
-        "body": (
+    ),
+    "meeting-brief": _prepared_card(
+        "meeting_brief", "Prepare brief",
+        _secondary_option("prepare_report_package", "Prepare report"),
+        headline="I can prepare the meeting brief and follow-up slots.",
+        body=(
             "I will prepare the agenda, context prompts, decision slots, owner follow-ups, and meeting record template. "
             "Prepared material is not evidence that the meeting happened or that owners accepted follow-ups."
         ),
-        "phase": "meeting_brief_prepared",
-        "next_action": "prepare_meeting_brief",
-        "artifact_schema": "meeting_brief_card/v1",
-        "actions": [
-            {"id": "prepare_meeting_brief", "label": "Prepare brief", "style": "primary"},
-            {"id": "prepare_report_package", "label": "Prepare report", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "prepare_agenda",
             "name_decision_slots",
             "assign_follow_up_slots",
             "separate_prepared_material_from_meeting_evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "meeting completion",
             "attendee approval",
             "decision acceptance",
@@ -1390,29 +1367,22 @@ _OPERATING_BRIEF_CHAT_CARDS: dict[str, dict[str, object]] = {
             "follow-up completion",
             "delivery",
         ],
-    },
-    "report-package": {
-        "kind": "report_package",
-        "headline": "I can package this into a report people can review.",
-        "body": (
+    ),
+    "report-package": _prepared_card(
+        "report_package", "Prepare report",
+        _secondary_option("prepare_material_package", "Prepare file package"),
+        headline="I can package this into a report people can review.",
+        body=(
             "I will prepare the report package: source inputs, narrative outline, missing numbers, reviewer checkpoints, "
             "export checklist, and delivery status. Binary export, visual QA, approval, and attachment remain observed-only."
         ),
-        "phase": "report_package_prepared",
-        "next_action": "prepare_report_package",
-        "artifact_schema": "report_package_card/v1",
-        "actions": [
-            {"id": "prepare_report_package", "label": "Prepare report", "style": "primary"},
-            {"id": "prepare_material_package", "label": "Prepare file package", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "collect_source_inputs",
             "draft_report_outline",
             "mark_missing_numbers",
             "prepare_export_and_delivery_checks",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source review completion",
             "stakeholder approval",
             "binary export",
@@ -1420,34 +1390,27 @@ _OPERATING_BRIEF_CHAT_CARDS: dict[str, dict[str, object]] = {
             "attachment or delivery",
             "publication",
         ],
-    },
+    ),
 }
 
 _OPERATING_BRIEF_CHAT_CARDS.update(
     {
-        "product-brief": {
-            "kind": "product_brief",
-            "headline": "I can turn this product evidence into a decision-ready PRD and roadmap brief.",
-            "body": (
+        "product-brief": _prepared_card(
+            "product_brief", "Prepare product brief",
+            _secondary_option("prepare_strategy_brief", "Prepare strategy"),
+            headline="I can turn this product evidence into a decision-ready PRD and roadmap brief.",
+            body=(
                 "I will prepare the problem, user, evidence, metric, goal, non-goal, requirements, prioritization options, "
                 "dependencies, risks, acceptance shape, and decision owner. A draft PRD is not stakeholder acceptance, "
                 "roadmap-system mutation, implementation, test evidence, delivery, or a market commitment."
             ),
-            "phase": "product_brief_prepared",
-            "next_action": "prepare_product_brief",
-            "artifact_schema": "product_brief_card/v1",
-            "actions": [
-                {"id": "prepare_product_brief", "label": "Prepare product brief", "style": "primary"},
-                {"id": "prepare_strategy_brief", "label": "Prepare strategy", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            recommended_flow=[
                 "frame_problem_user_and_evidence",
                 "write_requirements_risks_dependencies_and_acceptance_shape",
                 "compare_prioritization_options_and_tradeoffs",
                 "name_decision_owner_and_gated_downstream_route",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "stakeholder acceptance",
                 "Jira, Linear, or roadmap-system mutation",
                 "implementation",
@@ -1455,7 +1418,7 @@ _OPERATING_BRIEF_CHAT_CARDS.update(
                 "delivery",
                 "market commitment",
             ],
-        },
+        ),
     }
 )
 
@@ -1464,37 +1427,31 @@ _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION = {
 }
 
 _META_ROUTER_CHAT_CARDS: dict[str, dict[str, object]] = {
-    "meta-router": {
-        "kind": "meta_route",
-        "headline": "I can read the task and pick the right workflow(s) from the live catalog.",
-        "body": (
+    "meta-router": _prepared_card(
+        "meta_route", "Route to workflow",
+        _secondary_option("choose_skill", "Show workflow options"),
+        headline="I can read the task and pick the right workflow(s) from the live catalog.",
+        body=(
             "I will reason over the /omh task, consult the live OMH catalog with `omh recommend --json` "
             "(re-querying with rephrased stage descriptions when the shortlist is unclear), and select or chain the "
             "workflow(s) that fit — excluding meta-router itself. The routing decision names the workflow(s) to run "
             "and reports its evidence boundary; it is not execution, review, CI, or merge evidence."
         ),
-        "phase": "meta_route_prepared",
-        "next_action": "present_meta_route",
-        "artifact_schema": "meta_route_card/v1",
-        "actions": [
-            {"id": "present_meta_route", "label": "Route to workflow", "style": "primary"},
-            {"id": "choose_skill", "label": "Show workflow options", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="present_meta_route",
+        recommended_flow=[
             "read_the_omh_task",
             "consult_live_catalog_with_omh_recommend_json",
             "escalate_to_docs_workflows_json_if_unclear",
             "select_or_chain_workflows_excluding_meta_router",
             "present_decision_with_evidence_boundary",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "execution",
             "review",
             "CI",
             "merge",
         ],
-    },
+    ),
 }
 
 _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
@@ -1535,35 +1492,26 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "release readiness",
         ],
     },
-    "code-review": {
-        "kind": "review_check",
-        "headline": "I can review the claims before we call this done.",
-        "body": (
+    "code-review": _prepared_card(
+        "review_check", "Prepare review",
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare fix handoff",
+            requires="observed findings that require code changes",
+        ),
+        headline="I can review the claims before we call this done.",
+        body=(
             "I will prepare a review lane: claims to inspect, evidence to verify, missing tests, risk areas, and any "
             "follow-up fix handoff. Review preparation is not a completed review, fix, CI result, or merge decision."
         ),
-        "phase": "review_check_prepared",
-        "next_action": "prepare_review_or_followup_handoff",
-        "artifact_schema": "review_check_card/v1",
-        "claim_boundary_suffix": "It is not verification, CI, merge-readiness, or merge evidence.",
-        "actions": [
-            {"id": "prepare_review_or_followup_handoff", "label": "Prepare review", "style": "primary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare fix handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "observed findings that require code changes"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_review_or_followup_handoff",
+        claim_boundary_suffix="It is not verification, CI, merge-readiness, or merge evidence.",
+        recommended_flow=[
             "list_review_claims",
             "check_evidence",
             "separate_findings_from_fix_handoffs",
             "record_verification_gaps",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "completed review",
             "accepted findings",
             "fix implementation",
@@ -1572,37 +1520,27 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "merge readiness",
             "merge",
         ],
-    },
-    "reliability-review": {
-        "kind": "reliability_review",
-        "headline": "I can review reliability without declaring the system healthy.",
-        "body": (
+    ),
+    "reliability-review": _prepared_card(
+        "reliability_review", "Review reliability",
+        _secondary_option("prepare_review_or_followup_handoff", "Prepare follow-up review"),
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare remediation handoff",
+            requires="accepted remediation scope and observed reliability evidence",
+        ),
+        headline="I can review reliability without declaring the system healthy.",
+        body=(
             "I will prepare the reliability review: service boundary, incident or SLO context, error-budget questions, "
             "risk hypotheses, remediation options, and verification gates. Healthy status, closure, or remediation success "
             "stays unobserved until evidence is recorded."
         ),
-        "phase": "reliability_review_prepared",
-        "next_action": "prepare_reliability_review",
-        "artifact_schema": "reliability_review_card/v1",
-        "actions": [
-            {"id": "prepare_reliability_review", "label": "Review reliability", "style": "primary"},
-            {"id": "prepare_review_or_followup_handoff", "label": "Prepare follow-up review", "style": "secondary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare remediation handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "accepted remediation scope and observed reliability evidence"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "define_service_boundary",
             "capture_slo_or_incident_context",
             "separate_risks_from_observed_health",
             "prepare_remediation_handoff_if_needed",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "SLO pass",
             "healthy error budget",
             "incident closure",
@@ -1612,27 +1550,21 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
-    "live-incident-response": {
-        "kind": "live_incident_record",
-        "headline": "I can command this incident while it is still open.",
-        "body": (
+    ),
+    "live-incident-response": _prepared_card(
+        "live_incident_record", "Command the incident",
+        _secondary_option("show_incident_timeline", "Show incident timeline"),
+        _secondary_option("show_recovery_verification", "Show recovery check"),
+        headline="I can command this incident while it is still open.",
+        body=(
             "I will prepare the live incident record: severity declared with the observation that set it and the time it changed, a "
             "named commander plus operations, communications, and scribe, an append-only timeline of observations, actions, "
             "and decisions, every mitigation marked temporary or permanent with what removes it, and recovery verified "
             "against a named signal at its healthy value. A correction appends an entry; it never rewrites one."
         ),
-        "phase": "live_incident_record_prepared",
-        "next_action": "prepare_live_incident_record",
-        "artifact_schema": "live_incident_record/v1",
-        "claim_boundary_suffix": "Paging, status-page updates, and customer sends stay prepared until `connector-operator` returns a result.",
-        "actions": [
-            {"id": "prepare_live_incident_record", "label": "Command the incident", "style": "primary"},
-            {"id": "show_incident_timeline", "label": "Show incident timeline", "style": "secondary"},
-            {"id": "show_recovery_verification", "label": "Show recovery check", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="live_incident_record/v1",
+        claim_boundary_suffix="Paging, status-page updates, and customer sends stay prepared until `connector-operator` returns a result.",
+        recommended_flow=[
             "declare_severity_from_observed_blast_radius",
             "name_the_commander_then_the_remaining_roles",
             "open_the_append_only_timeline",
@@ -1640,7 +1572,7 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "verify_recovery_against_the_named_signal",
             "draft_the_customer_notice_and_keep_the_send_prepared",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "page delivery",
             "status page update",
             "customer notification",
@@ -1648,30 +1580,24 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "recovery",
             "incident closure",
         ],
-    },
-    "production-audit": {
-        "kind": "production_audit",
-        "headline": "I can prepare a production-readiness audit.",
-        "body": (
+    ),
+    "production-audit": _prepared_card(
+        "production_audit", "Audit production",
+        _secondary_option("prepare_reliability_review", "Review reliability"),
+        headline="I can prepare a production-readiness audit.",
+        body=(
             "I will prepare the production-readiness audit: release scope, build, test, CI, security, observability, "
             "rollback, support handoff, and a GO/HOLD/BLOCK verdict. Deploy and live-health claims still need observed evidence."
         ),
-        "phase": "production_audit_prepared",
-        "next_action": "prepare_production_audit",
-        "artifact_schema": "production_readiness_audit/v1",
-        "claim_boundary_suffix": "It is not deployment, live health, rollback readiness, support readiness, or release approval evidence.",
-        "actions": [
-            {"id": "prepare_production_audit", "label": "Audit production", "style": "primary"},
-            {"id": "prepare_reliability_review", "label": "Review reliability", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="production_readiness_audit/v1",
+        claim_boundary_suffix="It is not deployment, live health, rollback readiness, support readiness, or release approval evidence.",
+        recommended_flow=[
             "scope_release_surface",
             "check_build_test_ci_security_evidence",
             "review_observability_and_rollback",
             "record_go_hold_block_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "deployment",
             "live health check",
             "rollback readiness",
@@ -1679,66 +1605,51 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "release approval",
             "CI rerun",
         ],
-    },
-    "verification-gate": {
-        "kind": "verification_gate",
-        "headline": "I can prepare the verification gate before completion claims.",
-        "body": (
+    ),
+    "verification-gate": _prepared_card(
+        "verification_gate", "Prepare gate",
+        _secondary_option("prepare_review_or_followup_handoff", "Prepare review"),
+        headline="I can prepare the verification gate before completion claims.",
+        body=(
             "I will prepare required checks, observed result freshness, generated-output checks, CI/DCO boundaries, "
             "and a PASS/HOLD/BLOCK claim verdict before completion, release, or merge claims."
         ),
-        "phase": "verification_gate_prepared",
-        "next_action": "prepare_verification_gate",
-        "artifact_schema": "verification_gate/v1",
-        "claim_boundary_suffix": "It is not test execution, CI pass, review completion, merge-readiness, or merge evidence.",
-        "actions": [
-            {"id": "prepare_verification_gate", "label": "Prepare gate", "style": "primary"},
-            {"id": "prepare_review_or_followup_handoff", "label": "Prepare review", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="verification_gate/v1",
+        claim_boundary_suffix="It is not test execution, CI pass, review completion, merge-readiness, or merge evidence.",
+        recommended_flow=[
             "name_claims_to_verify",
             "list_required_checks",
             "record_observed_freshness",
             "issue_pass_hold_block_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "test execution",
             "CI pass",
             "review completion",
             "merge readiness",
             "merge",
         ],
-    },
-    "build-failure-triage": {
-        "kind": "build_failure_triage",
-        "headline": "I can triage the build failure before proposing a fix.",
-        "body": (
+    ),
+    "build-failure-triage": _prepared_card(
+        "build_failure_triage", "Triage build failure",
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare fix handoff",
+            requires="ranked root-cause evidence and accepted remediation scope",
+        ),
+        headline="I can triage the build failure before proposing a fix.",
+        body=(
             "I will prepare a failure-log digest, cluster likely failure modes, rank root-cause hypotheses, "
             "and outline a minimal fix handoff only when the evidence supports it. The build is not fixed until observed."
         ),
-        "phase": "build_failure_triage_prepared",
-        "next_action": "prepare_build_failure_triage",
-        "artifact_schema": "build_failure_triage_plan/v1",
-        "claim_boundary_suffix": "It is not log retrieval, root-cause proof, fix implementation, rerun success, CI pass, or merge evidence.",
-        "actions": [
-            {"id": "prepare_build_failure_triage", "label": "Triage build failure", "style": "primary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare fix handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "ranked root-cause evidence and accepted remediation scope"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="build_failure_triage_plan/v1",
+        claim_boundary_suffix="It is not log retrieval, root-cause proof, fix implementation, rerun success, CI pass, or merge evidence.",
+        recommended_flow=[
             "digest_failure_logs",
             "cluster_failure_modes",
             "rank_root_cause_hypotheses",
             "prepare_minimal_fix_handoff_when_supported",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "log retrieval",
             "root-cause proof",
             "fix implementation",
@@ -1746,58 +1657,46 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI pass",
             "merge",
         ],
-    },
-    "context-budget-review": {
-        "kind": "context_budget_review",
-        "headline": "I can prepare a context budget review.",
-        "body": (
+    ),
+    "context-budget-review": _prepared_card(
+        "context_budget_review", "Review context",
+        headline="I can prepare a context budget review.",
+        body=(
             "I will prepare the must-keep context, checkpoint cadence, budget risks, overflow recovery path, "
             "and provider-truth gaps. Exact billing or token usage still needs observed runtime or provider evidence."
         ),
-        "phase": "context_budget_review_prepared",
-        "next_action": "prepare_context_budget_review",
-        "artifact_schema": "context_budget_review/v1",
-        "claim_boundary_suffix": "It is not provider billing truth, exact token usage, compaction success, or future context-safety evidence.",
-        "actions": [
-            {"id": "prepare_context_budget_review", "label": "Review context", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="context_budget_review/v1",
+        claim_boundary_suffix="It is not provider billing truth, exact token usage, compaction success, or future context-safety evidence.",
+        recommended_flow=[
             "identify_must_keep_context",
             "set_checkpoint_cadence",
             "name_overflow_recovery_path",
             "separate_estimates_from_provider_truth",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "provider billing truth",
             "exact token usage",
             "compaction success",
             "future context safety",
         ],
-    },
-    "security-safety-review": {
-        "kind": "security_safety_review",
-        "headline": "I can prepare a redacted security and safety review.",
-        "body": (
+    ),
+    "security-safety-review": _prepared_card(
+        "security_safety_review", "Review safety",
+        _secondary_option("prepare_review_or_followup_handoff", "Prepare review"),
+        headline="I can prepare a redacted security and safety review.",
+        body=(
             "I will prepare threat surfaces, prompt-injection risks, tool permissions, secret/dependency/destructive-action gates, "
             "and safe remediation handoff options without exposing secrets."
         ),
-        "phase": "security_safety_review_prepared",
-        "next_action": "prepare_security_safety_review",
-        "artifact_schema": "security_safety_review/v1",
-        "claim_boundary_suffix": "It is not secret access, dependency audit completion, vulnerability proof, remediation, CI, or security sign-off evidence.",
-        "actions": [
-            {"id": "prepare_security_safety_review", "label": "Review safety", "style": "primary"},
-            {"id": "prepare_review_or_followup_handoff", "label": "Prepare review", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="security_safety_review/v1",
+        claim_boundary_suffix="It is not secret access, dependency audit completion, vulnerability proof, remediation, CI, or security sign-off evidence.",
+        recommended_flow=[
             "redact_sensitive_context",
             "map_prompt_injection_and_tool_risks",
             "check_secret_dependency_destructive_gates",
             "prepare_safe_remediation_handoff_options",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "secret access",
             "dependency audit completion",
             "vulnerability proof",
@@ -1805,68 +1704,55 @@ _REVIEW_QUALITY_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "security sign-off",
         ],
-    },
-    "application-threat-model": {
-        "kind": "application_threat_model",
-        "headline": "I can model this application's threats — its assets, not the agent's tool surface.",
-        "body": (
+    ),
+    "application-threat-model": _prepared_card(
+        "application_threat_model", "Model the threats",
+        _secondary_option("show_attack_scenarios", "Show attack scenarios"),
+        _secondary_option("show_control_tests", "Show control tests"),
+        headline="I can model this application's threats — its assets, not the agent's tool surface.",
+        body=(
             "I will prepare the application threat model: an asset register with a data class and one named loss each, trust "
             "boundaries stating what crosses and what authenticates the crossing, attack scenarios derived per boundary, one "
             "decision per scenario (mitigate, transfer, accept, eliminate) with an owner, and a security test per mitigating "
             "control naming the observable that fails without it. A control I cannot observe stays unverified."
         ),
-        "phase": "application_threat_model_prepared",
-        "next_action": "prepare_application_threat_model",
-        "artifact_schema": "application_threat_model/v1",
-        "claim_boundary_suffix": "It is not a scan, a penetration test, a compliance attestation, or proof that any control is deployed.",
-        "actions": [
-            {"id": "prepare_application_threat_model", "label": "Model the threats", "style": "primary"},
-            {"id": "show_attack_scenarios", "label": "Show attack scenarios", "style": "secondary"},
-            {"id": "show_control_tests", "label": "Show control tests", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="application_threat_model/v1",
+        claim_boundary_suffix="It is not a scan, a penetration test, a compliance attestation, or proof that any control is deployed.",
+        recommended_flow=[
             "map_components_data_flows_and_assets",
             "mark_trust_boundaries_and_what_authenticates_each",
             "derive_attack_scenarios_per_boundary",
             "decide_one_control_per_scenario_with_an_owner",
             "name_the_security_test_that_fails_without_each_control",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "control deployment",
             "scanner execution",
             "penetration test",
             "security test result",
             "compliance attestation",
         ],
-    },
+    ),
 }
 
 _REVIEW_QUALITY_CHAT_CARDS.update(
     {
-        "legal-compliance-review": {
-            "kind": "legal_compliance_review",
-            "headline": "I can prepare a scoped legal and compliance issue review before a decision or action.",
-            "body": (
+        "legal-compliance-review": _prepared_card(
+            "legal_compliance_review", "Prepare legal review",
+            _secondary_option("prepare_review_or_followup_handoff", "Prepare follow-up review"),
+            headline="I can prepare a scoped legal and compliance issue review before a decision or action.",
+            body=(
                 "I will prepare jurisdiction, document/version, authority, and evidence boundaries; a clause, control, or requirement "
                 "matrix; ranked risks; and counsel-escalation questions. This is not legal advice, counsel sign-off, compliance certification, "
                 "contract execution, filing, or regulator communication."
             ),
-            "phase": "legal_compliance_review_prepared",
-            "next_action": "prepare_legal_compliance_review",
-            "artifact_schema": "legal_compliance_review_card/v1",
-            "actions": [
-                {"id": "prepare_legal_compliance_review", "label": "Prepare legal review", "style": "primary"},
-                {"id": "prepare_review_or_followup_handoff", "label": "Prepare follow-up review", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            recommended_flow=[
                 "state_jurisdiction_authority_document_and_evidence_boundary",
                 "build_clause_control_or_requirement_matrix",
                 "rank_risks_and_counsel_questions",
                 "separate_prepared_review_from_legal_decision_or_action",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "legal advice",
                 "counsel sign-off",
                 "compliance certification",
@@ -1874,69 +1760,53 @@ _REVIEW_QUALITY_CHAT_CARDS.update(
                 "filing",
                 "regulator communication",
             ],
-        },
-        "localization-review": {
-            "kind": "localization_review",
-            "headline": "I can prepare locale-ready terminology, cultural-fit, and quality-review guidance.",
-            "body": (
+        ),
+        "localization-review": _prepared_card(
+            "localization_review", "Prepare localization review",
+            _secondary_option("prepare_visual_qa", "Prepare visual QA"),
+            headline="I can prepare locale-ready terminology, cultural-fit, and quality-review guidance.",
+            body=(
                 "I will prepare locale and source-version context, terminology choices, a string issue matrix, review ownership, and locale QA "
                 "criteria. This is not a locale-file change, translation upload, publication, rendered-build validation, or market approval."
             ),
-            "phase": "localization_review_prepared",
-            "next_action": "prepare_localization_review",
-            "artifact_schema": "localization_review_card/v1",
-            "actions": [
-                {"id": "prepare_localization_review", "label": "Prepare localization review", "style": "primary"},
-                {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            recommended_flow=[
                 "scope_locale_audience_context_and_source_version",
                 "prepare_glossary_and_localization_choices",
                 "rank_string_issues_and_review_owner",
                 "name_locale_qa_and_rendered_evidence_gaps",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "locale-file change",
                 "translation upload",
                 "publication",
                 "rendered-build validation",
                 "market approval",
             ],
-        },
+        ),
     }
 )
 
 _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
-    "idea-to-deploy": {
-        "kind": "app_delivery_loop",
-        "headline": "I can shape this into a product delivery loop.",
-        "body": (
+    "idea-to-deploy": _prepared_card(
+        "app_delivery_loop", "Show delivery loop",
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare implementation handoff",
+            requires="accepted product scope and implementation owner",
+        ),
+        headline="I can shape this into a product delivery loop.",
+        body=(
             "I will prepare the idea-to-deploy loop: product intent, plan lane, implementation boundary, release gate, "
             "monitoring checks, rollback questions, and owner handoffs. This is not implementation, deploy, monitoring, "
             "or customer-impact evidence."
         ),
-        "phase": "app_delivery_loop_prepared",
-        "next_action": "present_app_delivery_loop",
-        "artifact_schema": "app_delivery_loop_card/v1",
-        "actions": [
-            {"id": "present_app_delivery_loop", "label": "Show delivery loop", "style": "primary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare implementation handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "accepted product scope and implementation owner"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="present_app_delivery_loop",
+        recommended_flow=[
             "shape_product_intent",
             "prepare_plan_lane",
             "separate_implementation_from_release",
             "define_monitoring_and_rollback_checks",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "accepted product scope",
             "implementation",
             "deployment",
@@ -1945,39 +1815,29 @@ _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
             "customer impact",
             "CI",
         ],
-    },
-    "llm-app-dev": {
-        "kind": "llm_app_build",
-        "headline": "I can prepare the build handoff for this LLM feature.",
-        "body": (
+    ),
+    "llm-app-dev": _prepared_card(
+        "llm_app_build", "Prepare LLM build",
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare implementation handoff",
+            requires="decided rails and an implementation owner",
+        ),
+        headline="I can prepare the build handoff for this LLM feature.",
+        body=(
             "I will prepare the rails: one provider boundary with an exact model ID, the output schema and its "
             "validate-and-repair path, prompts as versioned files with system, task, and untrusted context kept apart, "
             "retrieval grounding when retrieval is in the path, and the eval suite -- golden set, task-level validators, "
             "and the paired baseline-vs-candidate comparison -- as a shipped deliverable. Model responses, eval results, "
             "token counts, and cost stay unobserved until a run reports them."
         ),
-        "phase": "llm_app_build_prepared",
-        "next_action": "prepare_llm_app_build",
-        "artifact_schema": "llm_app_build_card/v1",
-        "actions": [
-            {"id": "prepare_llm_app_build", "label": "Prepare LLM build", "style": "primary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare implementation handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "decided rails and an implementation owner"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "pin_provider_and_model_boundary",
             "declare_output_schema_and_repair_path",
             "lay_out_versioned_prompt_artifacts",
             "ground_retrieval_and_evaluate_it_first",
             "ship_the_eval_suite_as_a_deliverable",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "provider call",
             "eval run",
             "token and cost telemetry",
@@ -1986,37 +1846,28 @@ _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
-    "cto-loop": {
-        "kind": "cto_loop",
-        "headline": "I can run this as a leadership decision loop.",
-        "body": (
+    ),
+    "cto-loop": _prepared_card(
+        "cto_loop", "Open CTO loop",
+        _secondary_option("prepare_strategy_brief", "Prepare strategy"),
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare implementation handoff",
+            requires="accepted decision and scoped implementation work",
+        ),
+        headline="I can run this as a leadership decision loop.",
+        body=(
             "I will prepare the CTO loop: roadmap question, architecture tradeoffs, delivery risk, security or reliability "
             "questions, release readiness gates, and decision owners. It is not stakeholder approval, architecture sign-off, "
             "implementation, or release evidence."
         ),
-        "phase": "cto_loop_prepared",
-        "next_action": "run_cto_loop",
-        "artifact_schema": "cto_loop_card/v1",
-        "actions": [
-            {"id": "run_cto_loop", "label": "Open CTO loop", "style": "primary"},
-            {"id": "prepare_strategy_brief", "label": "Prepare strategy", "style": "secondary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare implementation handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "accepted decision and scoped implementation work"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="run_cto_loop",
+        recommended_flow=[
             "frame_leadership_question",
             "compare_architecture_tradeoffs",
             "name_delivery_and_release_risks",
             "capture_decision_before_execution",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "stakeholder approval",
             "architecture sign-off",
             "implementation",
@@ -2025,30 +1876,23 @@ _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
-    "deploy-and-monitor": {
-        "kind": "deploy_monitor_plan",
-        "headline": "I can prepare the deploy and monitor plan.",
-        "body": (
+    ),
+    "deploy-and-monitor": _prepared_card(
+        "deploy_monitor_plan", "Prepare deploy plan",
+        _secondary_option("run_local_operator_check", "Show local checks"),
+        headline="I can prepare the deploy and monitor plan.",
+        body=(
             "I will prepare release operations: deploy intent, preflight gates, rollback plan, health checks, monitoring "
             "signals, incident fallback, and post-deploy review. This does not mean deploy, rollback, health, monitoring, "
             "or incident response has been observed."
         ),
-        "phase": "deploy_monitor_plan_prepared",
-        "next_action": "prepare_deploy_monitor_plan",
-        "artifact_schema": "deploy_monitor_plan_card/v1",
-        "actions": [
-            {"id": "prepare_deploy_monitor_plan", "label": "Prepare deploy plan", "style": "primary"},
-            {"id": "run_local_operator_check", "label": "Show local checks", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "capture_release_intent",
             "list_preflight_gates",
             "define_health_signals",
             "separate_observed_deploy_from_plan",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "preflight pass",
             "deploy execution",
             "rollback readiness",
@@ -2057,30 +1901,23 @@ _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
             "incident response",
             "post-deploy approval",
         ],
-    },
-    "executor-runtime-readiness": {
-        "kind": "executor_runtime_readiness",
-        "headline": "I can check which coding path is ready.",
-        "body": (
+    ),
+    "executor-runtime-readiness": _prepared_card(
+        "executor_runtime_readiness", "Check coding path",
+        _secondary_option("choose_executor", "Choose coding agent"),
+        headline="I can check which coding path is ready.",
+        body=(
             "I will prepare a runtime readiness card: Codex, Claude Code, Hermes, and generic runtime options; required "
             "tools; missing setup; fallback path; and what a wrapper can ask next. This is not executor dispatch, session "
             "attachment, implementation, verification, or CI evidence."
         ),
-        "phase": "executor_runtime_readiness_prepared",
-        "next_action": "prepare_executor_runtime_readiness",
-        "artifact_schema": "executor_runtime_readiness_card/v1",
-        "actions": [
-            {"id": "prepare_executor_runtime_readiness", "label": "Check coding path", "style": "primary"},
-            {"id": "choose_executor", "label": "Choose coding agent", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "list_available_coding_paths",
             "check_missing_tools_without_dispatch",
             "choose_or_confirm_executor",
             "prepare_handoff_after_choice",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "executor dispatch",
             "session attachment",
             "implementation",
@@ -2089,36 +1926,33 @@ _DELIVERY_RUNTIME_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
+    ),
 }
 
 _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
-    "systematic-review": {
-        "kind": "systematic_review",
-        "headline": "Screen records against criteria you freeze first, with two blind reviewers.",
-        "body": "Agree the inclusion and exclusion criteria and exclusion codes, then I freeze them, prepare blind batches for reviewers A and B, merge their answers and show every conflict and pending record. Agreement is between reviewers, not accuracy.",
-        "phase": "systematic_review_prepared",
-        "next_action": "prepare_systematic_review",
-        "artifact_schema": "screening_merge/v1",
-        "actions": [{"id": "prepare_systematic_review", "label": "Prepare screening", "style": "primary"}],
-        "recommended_flow": ["freeze_criteria", "prepare_blind_batches", "dispatch_two_reviewers", "merge_and_resolve_conflicts"],
-        "evidence_not_observed": ["reviewer answers", "merge output", "adjudication", "review team verification"],
-    },
-    "repro-audit": {
-        "kind": "repro_audit",
-        "headline": "Compare existing evaluation records with reported conditions.",
-        "body": "Select acc or acc_norm and supply a local log. I can import selected claims and audit the conditions; human confirmation remains pending and no model runs.",
-        "phase": "repro_audit_prepared",
-        "next_action": "prepare_repro_audit",
-        "artifact_schema": "reprodiff.audit/v0.1",
-        "actions": [{"id": "prepare_repro_audit", "label": "Prepare result audit", "style": "primary"}],
-        "recommended_flow": ["select_metric", "import_selected_claims", "review_source_mapping", "audit_conditions"],
-        "evidence_not_observed": ["source review", "human confirmation", "completed evaluation", "scientific reproduction"],
-    },
-    "automation-blueprint": {
-        "kind": "automation_blueprint",
-        "headline": "I can turn this into a scheduled ops blueprint.",
-        "body": (
+    "systematic-review": _prepared_card(
+        "systematic_review", "Prepare screening",
+        show_status=False,
+        headline="Screen records against criteria you freeze first, with two blind reviewers.",
+        body="Agree the inclusion and exclusion criteria and exclusion codes, then I freeze them, prepare blind batches for reviewers A and B, merge their answers and show every conflict and pending record. Agreement is between reviewers, not accuracy.",
+        artifact_schema="screening_merge/v1",
+        recommended_flow=["freeze_criteria", "prepare_blind_batches", "dispatch_two_reviewers", "merge_and_resolve_conflicts"],
+        evidence_not_observed=["reviewer answers", "merge output", "adjudication", "review team verification"],
+    ),
+    "repro-audit": _prepared_card(
+        "repro_audit", "Prepare result audit",
+        show_status=False,
+        headline="Compare existing evaluation records with reported conditions.",
+        body="Select acc or acc_norm and supply a local log. I can import selected claims and audit the conditions; human confirmation remains pending and no model runs.",
+        artifact_schema="reprodiff.audit/v0.1",
+        recommended_flow=["select_metric", "import_selected_claims", "review_source_mapping", "audit_conditions"],
+        evidence_not_observed=["source review", "human confirmation", "completed evaluation", "scientific reproduction"],
+    ),
+    "automation-blueprint": _prepared_card(
+        "automation_blueprint", "Prepare automation",
+        _secondary_option("prepare_toolbelt_readiness", "Check toolbelt"),
+        headline="I can turn this into a scheduled ops blueprint.",
+        body=(
             "I will prepare the recurring workflow: schedule, source inputs, delivery target, silence policy, "
             "confirmation card, and status update rules. I can save it as a paused recurring intent, which only "
             "an approved runtime surface can activate later, with an approval reference and a recorded observer. "
@@ -2127,23 +1961,16 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "failures it pauses itself. "
             "Host cron creation, source retrieval, gateway delivery, and no-agent execution stay observed-only."
         ),
-        "phase": "automation_blueprint_prepared",
-        "next_action": "prepare_scheduled_ops_blueprint",
-        "artifact_schema": "automation_blueprint_card/v1",
-        "claim_boundary_suffix": "It is not host cron creation, automation enablement, source retrieval, delivery, or no-agent execution evidence.",
-        "actions": [
-            {"id": "prepare_scheduled_ops_blueprint", "label": "Prepare automation", "style": "primary"},
-            {"id": "prepare_toolbelt_readiness", "label": "Check toolbelt", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_scheduled_ops_blueprint",
+        claim_boundary_suffix="It is not host cron creation, automation enablement, source retrieval, delivery, or no-agent execution evidence.",
+        recommended_flow=[
             "capture_schedule",
             "define_source_inputs",
             "set_delivery_and_silence_policy",
             "save_paused_recurring_intent",
             "prepare_confirmation_card",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "host cron creation",
             "Hermes automation enablement",
             "source retrieval",
@@ -2151,32 +1978,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "no-agent execution",
             "recipient receipt",
         ],
-    },
-    "agent-board": {
-        "kind": "agent_board",
-        "headline": "I can prepare a board for multiple Hermes agents.",
-        "body": (
+    ),
+    "agent-board": _prepared_card(
+        "agent_board", "Open agent board",
+        _secondary_option("refresh_status", "Refresh status"),
+        headline="I can prepare a board for multiple Hermes agents.",
+        body=(
             "I will prepare the agent board: targets, roles, tasks, handoff lanes, heartbeat expectations, blocker "
             "states, and completion rules. For parallel coding splits, `omh coding fanout` freezes the unit split "
             "into a merge contract and `omh coding fanout show` is the live evidence view. Other agents accepting, "
             "working, heartbeat-ing, or completing work remains unobserved until target-specific evidence exists."
         ),
-        "phase": "agent_board_prepared",
-        "next_action": "prepare_agent_board_card",
-        "artifact_schema": "agent_board_card/v1",
-        "claim_boundary_suffix": "It is not target acceptance, agent heartbeat, task execution, blocker resolution, handoff receipt, or completion evidence.",
-        "actions": [
-            {"id": "prepare_agent_board_card", "label": "Open agent board", "style": "primary"},
-            {"id": "refresh_status", "label": "Refresh status", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_agent_board_card",
+        claim_boundary_suffix="It is not target acceptance, agent heartbeat, task execution, blocker resolution, handoff receipt, or completion evidence.",
+        recommended_flow=[
             "detect_targets",
             "assign_role_lanes",
             "record_task_and_handoff_states",
             "require_target_specific_heartbeat_evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "target acceptance",
             "agent heartbeat",
             "task execution",
@@ -2184,63 +2005,52 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "handoff receipt",
             "completion",
         ],
-    },
-    "frontend": {
-        "kind": "frontend_handoff",
-        "headline": "I can prepare the frontend handoff with visual QA gates.",
-        "body": (
+    ),
+    "frontend": _prepared_card(
+        "frontend_handoff", "Prepare frontend",
+        _secondary_option("prepare_visual_qa", "Prepare visual QA"),
+        _secondary_option("prepare_accessibility_audit", "Audit accessibility"),
+        headline="I can prepare the frontend handoff with visual QA gates.",
+        body=(
             "I will prepare the frontend brief: routes, states, responsive breakpoints, component inventory, design-system contract, "
             "implementation owner, and visual QA follow-up. Implementation and screenshots remain observed-only."
         ),
-        "phase": "frontend_handoff_prepared",
-        "next_action": "prepare_frontend_handoff",
-        "artifact_schema": "frontend_design_brief/v1",
-        "claim_boundary_suffix": "It is not frontend implementation, browser rendering, screenshot evidence, accessibility pass, or deployment evidence.",
-        "actions": [
-            {"id": "prepare_frontend_handoff", "label": "Prepare frontend", "style": "primary"},
-            {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
-            {"id": "prepare_accessibility_audit", "label": "Audit accessibility", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="frontend_design_brief/v1",
+        claim_boundary_suffix="It is not frontend implementation, browser rendering, screenshot evidence, accessibility pass, or deployment evidence.",
+        recommended_flow=[
             "define_routes_and_states",
             "prepare_component_inventory",
             "name_responsive_breakpoints",
             "attach_visual_qa_requirement",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "frontend implementation",
             "browser rendering",
             "screenshot capture",
             "accessibility pass",
             "deployment",
         ],
-    },
-    "backend": {
-        "kind": "backend_contract",
-        "headline": "I can prepare the backend service contract before any endpoint is written.",
-        "body": (
+    ),
+    "backend": _prepared_card(
+        "backend_contract", "Prepare backend contract",
+        _secondary_option("prepare_security_safety_review", "Review safety"),
+        _secondary_option("prepare_verification_gate", "Prepare gate"),
+        headline="I can prepare the backend service contract before any endpoint is written.",
+        body=(
             "I will prepare the service contract: callers and their trust level, the auth boundary, the error-path table, "
             "one response envelope for the surface, and the expand/backfill/switch/contract migration order when storage moves. "
             "Implementation, applied migrations, and integration runs remain observed-only."
         ),
-        "phase": "backend_contract_prepared",
-        "next_action": "prepare_backend_handoff",
-        "artifact_schema": "backend_service_contract/v1",
-        "claim_boundary_suffix": "It is not implementation, a running service, an applied migration, integration evidence, load evidence, or deployment evidence.",
-        "actions": [
-            {"id": "prepare_backend_handoff", "label": "Prepare backend contract", "style": "primary"},
-            {"id": "prepare_security_safety_review", "label": "Review safety", "style": "secondary"},
-            {"id": "prepare_verification_gate", "label": "Prepare gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_backend_handoff",
+        artifact_schema="backend_service_contract/v1",
+        claim_boundary_suffix="It is not implementation, a running service, an applied migration, integration evidence, load evidence, or deployment evidence.",
+        recommended_flow=[
             "name_callers_and_trust_level",
             "map_the_auth_boundary",
             "fill_the_error_path_table",
             "order_the_migration_steps",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "implementation",
             "running service",
             "applied migration",
@@ -2248,32 +2058,27 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "load evidence",
             "deployment",
         ],
-    },
-    "rust": {
-        "kind": "rust_contract",
-        "headline": "I can prepare the Rust change contract, starting with the UB escalation check.",
-        "body": (
+    ),
+    "rust": _prepared_card(
+        "rust_contract", "Prepare Rust contract",
+        _secondary_option("prepare_native_debug_plan", "Prepare debug plan"),
+        _secondary_option("prepare_verification_gate", "Prepare gate"),
+        headline="I can prepare the Rust change contract, starting with the UB escalation check.",
+        body=(
             "I will run the escalation check first — unsafe, raw pointers, FFI, MaybeUninit, or lock-free primitives escalate — "
             "then prepare the ownership shape, the error and API contract, and the exact gate commands. "
             "Compilation, clippy, tests, Miri, and sanitizers remain observed-only."
         ),
-        "phase": "rust_contract_prepared",
-        "next_action": "prepare_rust_handoff",
-        "artifact_schema": "rust_change_contract/v1",
-        "claim_boundary_suffix": "It is not compilation, clippy cleanliness, a passing test, a Miri run, a sanitizer run, or a loom-style concurrency run.",
-        "actions": [
-            {"id": "prepare_rust_handoff", "label": "Prepare Rust contract", "style": "primary"},
-            {"id": "prepare_native_debug_plan", "label": "Prepare debug plan", "style": "secondary"},
-            {"id": "prepare_verification_gate", "label": "Prepare gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_rust_handoff",
+        artifact_schema="rust_change_contract/v1",
+        claim_boundary_suffix="It is not compilation, clippy cleanliness, a passing test, a Miri run, a sanitizer run, or a loom-style concurrency run.",
+        recommended_flow=[
             "run_the_ub_escalation_check",
             "name_the_ownership_shape",
             "name_the_error_and_api_contract",
             "list_the_gate_commands",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "compilation",
             "clippy run",
             "test run",
@@ -2281,504 +2086,410 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "sanitizer run",
             "concurrency model check",
         ],
-    },
-    "relational-db": {
-        "kind": "db_change_plan",
-        "headline": "I can plan this database work with the checks that prove it safe to run.",
-        "body": (
+    ),
+    "relational-db": _prepared_card(
+        "db_change_plan", "Plan the database change",
+        _secondary_option("show_migration_readiness", "Show migration readiness"),
+        _secondary_option("prepare_backend_handoff", "Prepare backend contract"),
+        headline="I can plan this database work with the checks that prove it safe to run.",
+        body=(
             "I will state the engine, the version, and the table sizes, cite the observed query plan before proposing an index, "
             "and give every migration step the lock it takes, its `lock_timeout`, and its rollback. A migration plan reads ready "
             "only when no step lacks lock behaviour or a rollback. OMH never connects to the database."
         ),
-        "phase": "db_change_plan_prepared",
-        "next_action": "prepare_db_change_plan",
-        "artifact_schema": "online_migration_plan/v1",
-        "claim_boundary_suffix": "It is not a query plan, a built index, an applied migration, or a measured lock wait until the output is observed.",
-        "actions": [
-            {"id": "prepare_db_change_plan", "label": "Plan the database change", "style": "primary"},
-            {"id": "show_migration_readiness", "label": "Show migration readiness", "style": "secondary"},
-            {"id": "prepare_backend_handoff", "label": "Prepare backend contract", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="online_migration_plan/v1",
+        claim_boundary_suffix="It is not a query plan, a built index, an applied migration, or a measured lock wait until the output is observed.",
+        recommended_flow=[
             "state_engine_version_and_table_sizes",
             "cite_the_observed_query_plan",
             "size_the_index_and_its_write_cost",
             "give_every_migration_step_its_lock_and_rollback",
             "issue_the_readiness_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "query plan",
             "index build",
             "migration applied",
             "lock wait",
             "row count",
         ],
-    },
-    "release-cut": {
-        "kind": "release_plan",
-        "headline": "I can plan this release with its rollback decided before it is needed.",
-        "body": (
+    ),
+    "release-cut": _prepared_card(
+        "release_plan", "Plan the release",
+        _secondary_option("show_release_readiness", "Show release readiness"),
+        headline="I can plan this release with its rollback decided before it is needed.",
+        body=(
             "I will list what goes in and what is held, derive the version, and order the cut: freeze, bump every version "
             "surface, tag, run the release workflow, pass its approval, publish, and curate the notes. Each rollout stage gets "
             "a promotion criterion, and the plan reads ready only with a named rollback trigger and the exact command that "
             "performs it. OMH prepares; the host or CI executes."
         ),
-        "phase": "release_plan_prepared",
-        "next_action": "prepare_release_plan",
-        "artifact_schema": "release_plan/v1",
-        "claim_boundary_suffix": "It is not a pushed tag, a published release, a promoted canary, or a performed rollback until the output is observed.",
-        "actions": [
-            {"id": "prepare_release_plan", "label": "Plan the release", "style": "primary"},
-            {"id": "show_release_readiness", "label": "Show release readiness", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="release_plan/v1",
+        claim_boundary_suffix="It is not a pushed tag, a published release, a promoted canary, or a performed rollback until the output is observed.",
+        recommended_flow=[
             "list_contents_and_derive_the_version",
             "order_the_cut_with_the_branch_frozen",
             "stage_the_rollout_with_promotion_criteria",
             "name_the_rollback_trigger_and_command",
             "issue_the_readiness_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "tag pushed",
             "release published",
             "approval passed",
             "canary promoted",
             "rollback performed",
         ],
-    },
-    "agent-instructions": {
-        "kind": "instruction_file_update",
-        "headline": "I can write or update the agent instruction file inside its marked region.",
-        "body": (
+    ),
+    "agent-instructions": _prepared_card(
+        "instruction_file_update", "Update the instruction file",
+        _secondary_option("show_command_verification", "Show command verification"),
+        headline="I can write or update the agent instruction file inside its marked region.",
+        body=(
             "I will list the instruction files and who reads them, mark every build and test command verified with its observed "
             "run or unverified, map each generated file to its source, regenerate command, and gate, and record the pitfalls "
             "with what they cost. Only the text between the omh:agent-instructions markers changes, and I refuse counts and "
             "line numbers because they drift."
         ),
-        "phase": "instruction_file_update_prepared",
-        "next_action": "prepare_instruction_file_update",
-        "artifact_schema": "instruction_region_update/v1",
-        "claim_boundary_suffix": "It is not a run command, a written file, or a replaced region until the output is observed.",
-        "actions": [
-            {"id": "prepare_instruction_file_update", "label": "Update the instruction file", "style": "primary"},
-            {"id": "show_command_verification", "label": "Show command verification", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="instruction_region_update/v1",
+        claim_boundary_suffix="It is not a run command, a written file, or a replaced region until the output is observed.",
+        recommended_flow=[
             "inventory_the_instruction_files",
             "verify_each_command_or_mark_it_unverified",
             "map_generated_files_to_source_and_gate",
             "record_pitfalls_with_their_cost",
             "replace_only_the_marked_region",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "command run",
             "file written",
             "region replaced",
         ],
-    },
-    "data-pipelines": {
-        "kind": "pipeline_plan",
-        "headline": "I can plan this pipeline work so a rerun changes nothing twice.",
-        "body": (
+    ),
+    "data-pipelines": _prepared_card(
+        "pipeline_plan", "Plan the pipeline work",
+        _secondary_option("show_replay_plan", "Show the replay plan"),
+        headline="I can plan this pipeline work so a rerun changes nothing twice.",
+        body=(
             "I will find what makes a row unique at the sink, write the idempotency contract, map the lineage and the schema "
             "change's downstream impact, bound any replay or backfill by window and target, and name the data-quality gate each "
             "load must pass. I run no job and query no warehouse."
         ),
-        "phase": "pipeline_plan_prepared",
-        "next_action": "prepare_pipeline_plan",
-        "artifact_schema": "replay_backfill_plan/v1",
-        "claim_boundary_suffix": "It is not a job run, a backfill, or a passed quality check until the output is observed.",
-        "actions": [
-            {"id": "prepare_pipeline_plan", "label": "Plan the pipeline work", "style": "primary"},
-            {"id": "show_replay_plan", "label": "Show the replay plan", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="replay_backfill_plan/v1",
+        claim_boundary_suffix="It is not a job run, a backfill, or a passed quality check until the output is observed.",
+        recommended_flow=[
             "find_the_sink_key",
             "write_the_idempotency_contract",
             "map_lineage_and_schema_impact",
             "bound_the_replay_or_backfill",
             "gate_each_load_on_quality_checks",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "job run",
             "backfill performed",
             "quality check passed",
         ],
-    },
-    "model-finetuning": {
-        "kind": "finetune_plan",
-        "headline": "I can decide whether this needs fine-tuning, and plan it if it does.",
-        "body": (
+    ),
+    "model-finetuning": _prepared_card(
+        "finetune_plan", "Decide on fine-tuning",
+        _secondary_option("show_promotion_gate", "Show the promotion gate"),
+        headline="I can decide whether this needs fine-tuning, and plan it if it does.",
+        body=(
             "I will measure the untuned model and the cheaper fixes against a held-out eval first, and stop at "
             "`do_not_finetune` if one closes the gap; otherwise I choose SFT, DPO, or RLVR from the data you have, plan the "
             "data with a held-out split, and gate promotion on beating the untuned baseline. I train nothing and run no eval."
         ),
-        "phase": "finetune_plan_prepared",
-        "next_action": "prepare_finetune_decision",
-        "artifact_schema": "finetune_decision/v1",
-        "claim_boundary_suffix": "It is not a training run, an eval score, or a promoted checkpoint until the output is observed.",
-        "actions": [
-            {"id": "prepare_finetune_decision", "label": "Decide on fine-tuning", "style": "primary"},
-            {"id": "show_promotion_gate", "label": "Show the promotion gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_finetune_decision",
+        artifact_schema="finetune_decision/v1",
+        claim_boundary_suffix="It is not a training run, an eval score, or a promoted checkpoint until the output is observed.",
+        recommended_flow=[
             "measure_the_untuned_baseline_on_held_out_examples",
             "try_prompting_and_retrieval_first",
             "choose_the_method_from_the_data",
             "plan_the_data_with_a_held_out_split",
             "promote_only_a_checkpoint_that_beats_the_baseline",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "training run",
             "eval score",
             "checkpoint promoted",
         ],
-    },
-    "model-compression": {
-        "kind": "compression_plan",
-        "headline": "I can plan how to make this model smaller, and keep it only if it still does your task.",
-        "body": (
+    ),
+    "model-compression": _prepared_card(
+        "compression_plan", "Plan the compression",
+        _secondary_option("show_compression_quality_gate", "Show the quality gate"),
+        headline="I can plan how to make this model smaller, and keep it only if it still does your task.",
+        body=(
             "I will size the target from your hardware, memory budget and runtime, measure the uncompressed model on your "
             "held-out task examples, pick the cheapest method that fits (post-training quantization before pruning or "
             "distillation), plan calibration data kept apart from that eval, and keep a smaller model only within your "
             "stated tolerance. I compress nothing and run no eval."
         ),
-        "phase": "compression_plan_prepared",
-        "next_action": "prepare_compression_plan",
-        "artifact_schema": "compression_target/v1",
-        "claim_boundary_suffix": "It is not a compressed model, a measured size, or an eval score until the output is observed.",
-        "actions": [
-            {"id": "prepare_compression_plan", "label": "Plan the compression", "style": "primary"},
-            {"id": "show_compression_quality_gate", "label": "Show the quality gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="compression_target/v1",
+        claim_boundary_suffix="It is not a compressed model, a measured size, or an eval score until the output is observed.",
+        recommended_flow=[
             "size_the_target_from_hardware_and_runtime",
             "measure_the_uncompressed_baseline_on_the_task",
             "choose_the_cheapest_method_that_fits",
             "plan_calibration_data_apart_from_the_eval",
             "keep_only_a_candidate_within_tolerance",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "compressed model",
             "measured size",
             "eval score",
         ],
-    },
-    "mobile-release": {
-        "kind": "mobile_release_plan",
-        "headline": "I can plan this store release, with its halt planned before the rollout.",
-        "body": (
+    ),
+    "mobile-release": _prepared_card(
+        "mobile_release_plan", "Plan the store release",
+        _secondary_option("show_rollout_halt", "Show the halt thresholds"),
+        headline="I can plan this store release, with its halt planned before the rollout.",
+        body=(
             "I will check the signing assets and their expiry, compare the privacy manifest and the data safety form "
             "against the SDKs the build ships, plan the TestFlight or Play beta, stage the rollout behind crash-free and ANR "
             "halt thresholds, and reserve the hotfix build number. I build, sign, and submit nothing."
         ),
-        "phase": "mobile_release_plan_prepared",
-        "next_action": "prepare_mobile_release_plan",
-        "artifact_schema": "staged_rollout_plan/v1",
-        "claim_boundary_suffix": "It is not an uploaded build, an approved review, or an advanced rollout until the store console shows it.",
-        "actions": [
-            {"id": "prepare_mobile_release_plan", "label": "Plan the store release", "style": "primary"},
-            {"id": "show_rollout_halt", "label": "Show the halt thresholds", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="staged_rollout_plan/v1",
+        claim_boundary_suffix="It is not an uploaded build, an approved review, or an advanced rollout until the store console shows it.",
+        recommended_flow=[
             "check_signing_assets_and_expiry",
             "compare_privacy_declarations_with_shipped_sdks",
             "run_the_beta_channel",
             "stage_the_rollout_behind_halt_thresholds",
             "reserve_the_hotfix_build",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "build uploaded",
             "review approved",
             "rollout advanced",
         ],
-    },
-    "internal-audit": {
-        "kind": "control_test_plan",
-        "headline": "I can plan this control test and grade what it finds from stated criteria.",
-        "body": (
+    ),
+    "internal-audit": _prepared_card(
+        "control_test_plan", "Plan the control test",
+        _secondary_option("show_severity_grade", "Show the severity criteria"),
+        headline="I can plan this control test and grade what it finds from stated criteria.",
+        body=(
             "I will define the control and its population, check the population is complete, size the sample from the "
             "control's frequency, name the evidence each item must produce, plan the re-performance, and derive any "
             "severity grade from stated likelihood, magnitude and compensating controls. I read no ledger and sign off nothing."
         ),
-        "phase": "control_test_plan_prepared",
-        "next_action": "prepare_control_test_plan",
-        "artifact_schema": "deficiency_severity_grade/v1",
-        "claim_boundary_suffix": "It is not a pulled population, obtained evidence, or a re-performed control until the output is observed.",
-        "actions": [
-            {"id": "prepare_control_test_plan", "label": "Plan the control test", "style": "primary"},
-            {"id": "show_severity_grade", "label": "Show the severity criteria", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="deficiency_severity_grade/v1",
+        claim_boundary_suffix="It is not a pulled population, obtained evidence, or a re-performed control until the output is observed.",
+        recommended_flow=[
             "define_the_control_and_its_population",
             "check_population_completeness",
             "size_and_draw_the_sample",
             "request_evidence_and_reperform",
             "grade_from_stated_criteria",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "population pulled",
             "evidence obtained",
             "control re-performed",
         ],
-    },
-    "data-share-review": {
-        "kind": "data_share_review",
-        "headline": "I can get this file ready to leave the team and show what still remains in it.",
-        "body": (
+    ),
+    "data-share-review": _prepared_card(
+        "data_share_review", "Review the data share",
+        _secondary_option("show_residual_scan", "Show the residual scan"),
+        headline="I can get this file ready to leave the team and show what still remains in it.",
+        body=(
             "I will ask where it goes and what that destination needs, classify every field, drop what is not needed, "
             "pseudonymize what must stay joinable with the mapping kept on your side, and count each class left in the "
             "exact file that leaves. I upload nothing and keep no raw value."
         ),
-        "phase": "data_share_review_prepared",
-        "next_action": "prepare_data_share_review",
-        "artifact_schema": "residual_scan/v1",
-        "claim_boundary_suffix": "It is not a redacted file until a residual scan of the file that leaves is observed.",
-        "actions": [
-            {"id": "prepare_data_share_review", "label": "Review the data share", "style": "primary"},
-            {"id": "show_residual_scan", "label": "Show the residual scan", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="residual_scan/v1",
+        claim_boundary_suffix="It is not a redacted file until a residual scan of the file that leaves is observed.",
+        recommended_flow=[
             "name_the_destination_and_its_need",
             "inventory_and_classify_fields",
             "minimize_then_pseudonymize",
             "scan_the_shipped_file_per_class",
             "record_what_left",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "fields removed",
             "residual scan run",
             "file shared",
         ],
-    },
-    "spend-gate": {
-        "kind": "pre_spend_card",
-        "headline": "I can show what this spend will cost before any money moves.",
-        "body": (
+    ),
+    "spend-gate": _prepared_card(
+        "pre_spend_card", "Show the pre-spend card",
+        _secondary_option("show_spend_ledger", "Show the spend ledger"),
+        headline="I can show what this spend will cost before any money moves.",
+        body=(
             "I will read the payee, the total with fees, and the currency from the quote itself, check it against your cap, "
             "name the refund terms and whether it can be undone, and wait for your typed yes. Money moves only after your "
             "typed yes, through your own card fill, payment client, or page; I never keep your card details, and the spend "
             "counts as done only once its receipt is observed."
         ),
-        "phase": "pre_spend_card_prepared",
-        "next_action": "prepare_pre_spend_card",
-        "artifact_schema": "pre_spend_card/v1",
-        "claim_boundary_suffix": "It is not a confirmation, a payment, or a charge until the receipt is observed.",
-        "actions": [
-            {"id": "prepare_pre_spend_card", "label": "Show the pre-spend card", "style": "primary"},
-            {"id": "show_spend_ledger", "label": "Show the spend ledger", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="pre_spend_card/v1",
+        claim_boundary_suffix="It is not a confirmation, a payment, or a charge until the receipt is observed.",
+        recommended_flow=[
             "read_the_quote_from_its_source",
             "check_the_cap",
             "show_the_pre_spend_card",
             "wait_for_typed_confirmation",
             "observe_the_receipt",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "spend confirmed",
             "payment submitted",
             "receipt observed",
         ],
-    },
-    "iac-change": {
-        "kind": "iac_change_plan",
-        "headline": "I can plan this infrastructure change before it is applied.",
-        "body": (
+    ),
+    "iac-change": _prepared_card(
+        "iac_change_plan", "Plan the infrastructure change",
+        _secondary_option("show_apply_gate", "Show the apply gates"),
+        headline="I can plan this infrastructure change before it is applied.",
+        body=(
             "I will separate existing drift from the change, read the creates, replacements and destroys from the saved plan, "
             "give the cost delta or mark it unestimated, and stage the apply from the least exposed environment with a health "
             "gate and a rollback per stage. A stateful replacement waits for your approval, and I apply nothing."
         ),
-        "phase": "iac_change_plan_prepared",
-        "next_action": "prepare_iac_change_plan",
-        "artifact_schema": "staged_apply_plan/v1",
-        "claim_boundary_suffix": "It is not a plan run, an apply, a passed health gate, or a rollback until the output is observed.",
-        "actions": [
-            {"id": "prepare_iac_change_plan", "label": "Plan the infrastructure change", "style": "primary"},
-            {"id": "show_apply_gate", "label": "Show the apply gates", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="staged_apply_plan/v1",
+        claim_boundary_suffix="It is not a plan run, an apply, a passed health gate, or a rollback until the output is observed.",
+        recommended_flow=[
             "read_the_saved_plan",
             "separate_drift_from_the_change",
             "list_replacements_and_destroys",
             "estimate_the_cost_delta",
             "stage_the_apply_with_gates_and_rollbacks",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "plan run",
             "apply performed",
             "health gate passed",
             "rollback performed",
         ],
-    },
-    "security-event-response": {
-        "kind": "security_event_response",
-        "headline": "I can take this security event from triage to an observed close.",
-        "body": (
+    ),
+    "security-event-response": _prepared_card(
+        "security_event_response", "Respond to the security event",
+        _secondary_option("show_event_closure", "Show event closure"),
+        _secondary_option("prepare_security_safety_review", "Review safety"),
+        headline="I can take this security event from triage to an observed close.",
+        body=(
             "I will classify the event and its exposure window, call severity from the reachable path rather than the version "
             "number, and order containment. For a leaked secret the rotation and the old credential's observed rejection come "
             "before any history rewrite, and the event stays open until the rotation is observed. OMH never scans, contacts a "
             "registry, or rotates anything."
         ),
-        "phase": "security_event_response_prepared",
-        "next_action": "prepare_security_event_response",
-        "artifact_schema": "containment_plan/v1",
-        "claim_boundary_suffix": "It is not a scan, an advisory read, a rotation, a revocation, or a shipped fix until the output is observed.",
-        "actions": [
-            {"id": "prepare_security_event_response", "label": "Respond to the security event", "style": "primary"},
-            {"id": "show_event_closure", "label": "Show event closure", "style": "secondary"},
-            {"id": "prepare_security_safety_review", "label": "Review safety", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="containment_plan/v1",
+        claim_boundary_suffix="It is not a scan, an advisory read, a rotation, a revocation, or a shipped fix until the output is observed.",
+        recommended_flow=[
             "classify_the_event_and_exposure_window",
             "call_severity_from_reachability",
             "order_containment_rotation_before_rewrite",
             "record_each_step_observed",
             "issue_the_closure_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "advisory read",
             "reachability",
             "credential rotated",
             "old credential rejected",
             "fixed version shipped",
         ],
-    },
-    "git-workflow": {
-        "kind": "git_repair_plan",
-        "headline": "I can plan this git repair, starting with what is already pushed.",
-        "body": (
+    ),
+    "git-workflow": _prepared_card(
+        "git_repair_plan", "Plan the git repair",
+        _secondary_option("show_pushed_state", "Show what is pushed"),
+        _secondary_option("prepare_commit_pr_text", "Draft the text"),
+        headline="I can plan this git repair, starting with what is already pushed.",
+        body=(
             "I will list each branch with its local head, its remote head, and who may have fetched it, then order the steps "
             "for the conflict, the bisect, or the rewrite with a recovery point in front of every step that rewrites history. "
             "Every force-push uses `--force-with-lease`, and counted or generated files are re-derived rather than picked."
         ),
-        "phase": "git_repair_plan_prepared",
-        "next_action": "prepare_git_repair_plan",
-        "artifact_schema": "pushed_state_inventory/v1",
-        "claim_boundary_suffix": "It is not a resolved conflict, a bisect verdict, a rewritten history, or a push until the output is observed.",
-        "actions": [
-            {"id": "prepare_git_repair_plan", "label": "Plan the git repair", "style": "primary"},
-            {"id": "show_pushed_state", "label": "Show what is pushed", "style": "secondary"},
-            {"id": "prepare_commit_pr_text", "label": "Draft the text", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="pushed_state_inventory/v1",
+        claim_boundary_suffix="It is not a resolved conflict, a bisect verdict, a rewritten history, or a push until the output is observed.",
+        recommended_flow=[
             "inventory_what_is_already_pushed",
             "mark_every_rewriting_step",
             "name_the_recovery_point_before_each_rewrite",
             "force_push_only_with_force_with_lease",
             "report_each_step_from_observed_output",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "conflict resolution",
             "bisect verdict",
             "history rewrite",
             "force-push",
             "collaborator re-fetch",
         ],
-    },
-    "commit-pr-authoring": {
-        "kind": "commit_pr_draft",
-        "headline": "I can draft the commit message and PR body in this repository's own convention.",
-        "body": (
+    ),
+    "commit-pr-authoring": _prepared_card(
+        "commit_pr_draft", "Draft the text",
+        _secondary_option("show_evidence_ledger", "Show evidence ledger"),
+        _secondary_option("prepare_review_or_followup_handoff", "Review first"),
+        headline="I can draft the commit message and PR body in this repository's own convention.",
+        body=(
             "I will read the PR template and the recent log first, build an evidence ledger of every command with observed or "
             "not_observed, and draft the text from it: `Tested:` lists only commands observed to run, and everything prepared, "
             "planned, or skipped goes under `Not-tested:` with its reason. I will not commit, push, or open the PR."
         ),
-        "phase": "commit_pr_draft_prepared",
-        "next_action": "prepare_commit_pr_text",
-        "artifact_schema": "evidence_ledger/v1",
-        "claim_boundary_suffix": "It is not a commit, a push, an opened PR, a test pass, or CI evidence.",
-        "actions": [
-            {"id": "prepare_commit_pr_text", "label": "Draft the text", "style": "primary"},
-            {"id": "show_evidence_ledger", "label": "Show evidence ledger", "style": "secondary"},
-            {"id": "prepare_review_or_followup_handoff", "label": "Review first", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_commit_pr_text",
+        artifact_schema="evidence_ledger/v1",
+        claim_boundary_suffix="It is not a commit, a push, an opened PR, a test pass, or CI evidence.",
+        recommended_flow=[
             "read_the_template_and_recent_log",
             "build_the_evidence_ledger",
             "draft_subject_and_body_in_the_repo_convention",
             "project_tested_and_not_tested_from_the_ledger",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "commit",
             "push",
             "pull request opened",
             "test run",
             "CI run",
         ],
-    },
-    "app-debugging": {
-        "kind": "root_cause_investigation",
-        "headline": "I can take this to a demonstrated root cause before anyone changes the code.",
-        "body": (
+    ),
+    "app-debugging": _prepared_card(
+        "root_cause_investigation", "Find the root cause",
+        _secondary_option("show_reproduction_record", "Show reproduction"),
+        _secondary_option("prepare_verification_gate", "Prepare gate"),
+        headline="I can take this to a demonstrated root cause before anyone changes the code.",
+        body=(
             "I will record the reproduction first -- the command, the observed and expected output, and the hit rate -- then write "
             "at least three competing hypotheses on distinct axes and order the observations cheapest first by which hypotheses "
             "each one eliminates. No fix is prepared while the reproduction reads not_observed."
         ),
-        "phase": "root_cause_investigation_prepared",
-        "next_action": "prepare_root_cause_investigation",
-        "artifact_schema": "reproduction_record/v1",
-        "claim_boundary_suffix": "It is not a reproduction, a probe result, a root cause, or a fix until the executor's run is observed.",
-        "actions": [
-            {"id": "prepare_root_cause_investigation", "label": "Find the root cause", "style": "primary"},
-            {"id": "show_reproduction_record", "label": "Show reproduction", "style": "secondary"},
-            {"id": "prepare_verification_gate", "label": "Prepare gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="reproduction_record/v1",
+        claim_boundary_suffix="It is not a reproduction, a probe result, a root cause, or a fix until the executor's run is observed.",
+        recommended_flow=[
             "record_the_reproduction_with_its_hit_rate",
             "write_three_hypotheses_on_distinct_axes",
             "order_observations_cheapest_first",
             "record_which_hypotheses_each_observation_eliminates",
             "hand_off_the_fix_with_the_reproduction_as_its_regression_test",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "reproduction",
             "probe result",
             "root cause",
             "fix",
             "regression test pass",
         ],
-    },
-    "native-debugging": {
-        "kind": "native_debug_plan",
-        "headline": "I can prepare the native debugging plan before anyone guesses at the cause.",
-        "body": (
+    ),
+    "native-debugging": _prepared_card(
+        "native_debug_plan", "Prepare debug plan",
+        _secondary_option("prepare_rust_handoff", "Prepare Rust contract"),
+        _secondary_option("prepare_verification_gate", "Prepare gate"),
+        headline="I can prepare the native debugging plan before anyone guesses at the cause.",
+        body=(
             "I will state the fault as an observed symptom, write at least three hypotheses on distinct axes with the observation "
             "that refutes each, and plan the debugger session — adapter, breakpoints, watchpoints, threads, frames, and the values "
             "read at each stop. The executor drives the debugger; OMH executes nothing."
         ),
-        "phase": "native_debug_plan_prepared",
-        "next_action": "prepare_native_debug_plan",
-        "artifact_schema": "native_fault_statement/v1",
-        "claim_boundary_suffix": "It is not a reproduction, a breakpoint hit, a read value, a backtrace, a root cause, or a fix.",
-        "actions": [
-            {"id": "prepare_native_debug_plan", "label": "Prepare debug plan", "style": "primary"},
-            {"id": "prepare_rust_handoff", "label": "Prepare Rust contract", "style": "secondary"},
-            {"id": "prepare_verification_gate", "label": "Prepare gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="native_fault_statement/v1",
+        claim_boundary_suffix="It is not a reproduction, a breakpoint hit, a read value, a backtrace, a root cause, or a fix.",
+        recommended_flow=[
             "state_the_symptom_and_reproduction",
             "write_three_hypotheses_on_distinct_axes",
             "pair_each_with_its_refuting_observation",
             "plan_the_dap_debugger_session",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "reproduction",
             "breakpoint hit",
             "memory or register read",
@@ -2786,7 +2497,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "root cause",
             "fix",
         ],
-    },
+    ),
     "show-reel": {
         "kind": "show_reel",
         "headline": "I can shape an audience-specific motion showcase from verified sources to delivery.",
@@ -2878,31 +2589,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
         "claim_boundary_suffix": "This is preparation, not docking execution, ToolUniverse integration, affinity certainty, efficacy or safety evidence.",
         "actions": [{"id": "prepare_molecular_docking", "label": "Prepare standalone docking", "style": "primary"}],
     },
-    "visual-qa": {
-        "kind": "visual_qa",
-        "headline": "I can prepare rendered visual QA without pretending screenshots exist.",
-        "body": (
+    "visual-qa": _prepared_card(
+        "visual_qa", "Prepare visual QA",
+        _secondary_option("show_capture_package", "Show capture package"),
+        _secondary_option("prepare_message_attachment_projection", "Prepare attachments"),
+        _secondary_option("record_browser_capture", "Record capture"),
+        _secondary_option("record_multimodal_review", "Record multimodal review"),
+        _secondary_option("record_visual_qa_verdict", "Record verdict"),
+        _secondary_option("prepare_accessibility_audit", "Audit accessibility"),
+        headline="I can prepare rendered visual QA without pretending screenshots exist.",
+        body=(
             "I will prepare viewport captures, screenshot/diff slots, console and network health checks, click-path traces, "
             "accessibility keyboard trace, and a PASS/HOLD verdict. No visual pass exists until rendered evidence is recorded."
         ),
-        "phase": "visual_qa_prepared",
-        "next_action": "prepare_visual_qa",
-        "artifact_schema": "visual_qa_plan/v1",
-        "claim_boundary_suffix": (
+        artifact_schema="visual_qa_plan/v1",
+        claim_boundary_suffix=(
             "It is not screenshot capture, pixel-diff evidence, browser interaction proof, accessibility pass, visual PASS evidence, "
             "message attachment upload, platform delivery, or a multimodal model call by OMH."
         ),
-        "actions": [
-            {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "primary"},
-            {"id": "show_capture_package", "label": "Show capture package", "style": "secondary"},
-            {"id": "prepare_message_attachment_projection", "label": "Prepare attachments", "style": "secondary"},
-            {"id": "record_browser_capture", "label": "Record capture", "style": "secondary"},
-            {"id": "record_multimodal_review", "label": "Record multimodal review", "style": "secondary"},
-            {"id": "record_visual_qa_verdict", "label": "Record verdict", "style": "secondary"},
-            {"id": "prepare_accessibility_audit", "label": "Audit accessibility", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "prepare_web_visual_qa_package",
             "define_viewport_matrix",
             "project_captures_to_message_attachments",
@@ -2911,7 +2616,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "auto_route_by_cost_risk_and_observed_evidence",
             "record_pass_hold_verdict_only_after_rendered_evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "screenshot capture",
             "pixel diff",
             "browser interaction",
@@ -2922,30 +2627,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "platform delivery",
             "model called by OMH",
         ],
-    },
-    "accessibility-audit": {
-        "kind": "accessibility_audit",
-        "headline": "I can prepare an accessibility audit without overclaiming WCAG PASS.",
-        "body": (
+    ),
+    "accessibility-audit": _prepared_card(
+        "accessibility_audit", "Audit accessibility",
+        _secondary_option("prepare_visual_qa", "Prepare visual QA"),
+        headline="I can prepare an accessibility audit without overclaiming WCAG PASS.",
+        body=(
             "I will prepare WCAG criteria, semantic structure review, focus and keyboard trace slots, screen-reader map, "
             "target-size review, contrast/reflow checks, and the observed evidence needed before any PASS claim."
         ),
-        "phase": "accessibility_audit_prepared",
-        "next_action": "prepare_accessibility_audit",
-        "artifact_schema": "accessibility_audit_plan/v1",
-        "claim_boundary_suffix": "It is not automated scan completion, screen-reader evidence, keyboard trace evidence, WCAG PASS, remediation, or deployment evidence.",
-        "actions": [
-            {"id": "prepare_accessibility_audit", "label": "Audit accessibility", "style": "primary"},
-            {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="accessibility_audit_plan/v1",
+        claim_boundary_suffix="It is not automated scan completion, screen-reader evidence, keyboard trace evidence, WCAG PASS, remediation, or deployment evidence.",
+        recommended_flow=[
             "map_wcag_success_criteria",
             "review_semantic_structure",
             "prepare_focus_keyboard_and_screen_reader_slots",
             "separate_scan_output_from_pass_verdict",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "automated scan completion",
             "screen-reader evidence",
             "keyboard trace evidence",
@@ -2953,61 +2652,48 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "remediation",
             "deployment",
         ],
-    },
-    "memory-new": {
-        "kind": "memory_candidate",
-        "headline": "I can assess one bounded memory candidate.",
-        "body": (
+    ),
+    "memory-new": _prepared_card(
+        "memory_candidate", "Assess memory",
+        _secondary_option("show_memory_status", "Show memory status"),
+        headline="I can assess one bounded memory candidate.",
+        body=(
             "I will remember the durable fact as one bounded line through omh_memory capture, asking one question only "
             "when scope or durability is ambiguous; refuse secrets, raw logs, transcripts, prompt injection, or temporary "
             "progress; or defer uncertain fields and external provider/vector content to review."
         ),
-        "phase": "memory_candidate_prepared",
-        "next_action": "prepare_memory_new",
-        "artifact_schema": "memory_new_candidate/v1",
-        "claim_boundary_suffix": (
+        next_action="prepare_memory_new",
+        artifact_schema="memory_new_candidate/v1",
+        claim_boundary_suffix=(
             "A memory candidate is not an approved record or Hermes-native mutation. Hermes-native and external provider/vector "
             "context is not_omh_reviewed, can nominate a candidate only, and never inherits OMH approval."
         ),
-        "actions": [
-            {"id": "prepare_memory_new", "label": "Assess memory", "style": "primary"},
-            {"id": "show_memory_status", "label": "Show memory status", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        recommended_flow=[
             "ask_source_target_scope_and_retention_class",
             "remember_one_bounded_durable_candidate_or_refuse_or_defer",
             "review_candidate_without_inheriting_external_approval",
             "record_omh_local_target_write_only_when_observed",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "approved OMH project-memory record",
             "Hermes native-memory write",
             "provider or vector approval",
             "target write",
             "model-request delivery",
         ],
-    },
-    "memory-sync": {
-        "kind": "memory_curation",
-        "headline": "I can review Hermes memory candidates and prepare a write diff for your approval.",
-        "body": (
+    ),
+    "memory-sync": _prepared_card(
+        "memory_curation", "Review memory",
+        _secondary_option("show_memory_status", "Show memory status"),
+        headline="I can review Hermes memory candidates and prepare a write diff for your approval.",
+        body=(
             "I will review existing claims in English, with concise Korean help labels and preserved Korean routing. I can prepare "
             "a native write diff; no OMH surface invokes, applies, or observes a MEMORY.md or USER.md write — after your explicit "
             "approval the diff is applied by Hermes's own native memory tool and reported as an observed native write."
         ),
-        "phase": "memory_curation_prepared",
-        "next_action": "prepare_memory_sync",
-        "artifact_schema": "memory_curation_card/v1",
-        "claim_boundary_suffix": (
-            "It is prepared guidance only: no OMH surface invokes, applies, or observes a MEMORY.md/USER.md write, and an approved diff applied through Hermes's native memory tool is Hermes's own act, never OMH mutation evidence. It is not Hermes internal memory, MEMORY.md, USER.md, skill-file modification, or external source freshness evidence. Hermes-native and external provider/vector context is not_omh_reviewed and never inherits OMH approval."
-        ),
-        "actions": [
-            {"id": "prepare_memory_sync", "label": "Review memory", "style": "primary"},
-            {"id": "show_memory_status", "label": "Show memory status", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_memory_sync",
+        claim_boundary_suffix="It is prepared guidance only: no OMH surface invokes, applies, or observes a MEMORY.md/USER.md write, and an approved diff applied through Hermes's native memory tool is Hermes's own act, never OMH mutation evidence. It is not Hermes internal memory, MEMORY.md, USER.md, skill-file modification, or external source freshness evidence. Hermes-native and external provider/vector context is not_omh_reviewed and never inherits OMH approval.",
+        recommended_flow=[
             "extract_and_classify_existing_claims",
             "distinguish_omh_reviewed_vs_not_omh_reviewed_context",
             "prepare_native_write_diff_only",
@@ -3015,7 +2701,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "apply_approved_diff_via_native_memory_tool",
             "report_observed_native_write",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "prepared guidance only: no OMH surface invokes, applies, or observes a MEMORY.md/USER.md write",
             "native MEMORY.md write",
             "native USER.md write",
@@ -3023,32 +2709,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "skill-file modification",
             "external source freshness",
         ],
-    },
-    "skill-health": {
-        "kind": "skill_health",
-        "headline": "I can prepare a skill portfolio health dashboard.",
-        "body": (
+    ),
+    "skill-health": _prepared_card(
+        "skill_health", "Prepare skill health",
+        _secondary_option("record_skill_health_signal", "Record signal"),
+        headline="I can prepare a skill portfolio health dashboard.",
+        body=(
             "I will prepare the skill health dashboard: catalog and generated-skill surfaces, stale or duplicate guidance, "
             "observed failure-pattern signals, pending amendment review slots, and the top safe improvement actions. "
             "Install repair, skill mutation, model training, verification, CI, and future routing fixes stay observed-only."
         ),
-        "phase": "skill_health_prepared",
-        "next_action": "prepare_skill_health",
-        "artifact_schema": "skill_health_card/v1",
-        "claim_boundary_suffix": "It is not install/setup health, live skill execution success, automatic skill mutation, model training, verification, review, CI, or proof that future routing is fixed.",
-        "actions": [
-            {"id": "prepare_skill_health", "label": "Prepare skill health", "style": "primary"},
-            {"id": "record_skill_health_signal", "label": "Record signal", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not install/setup health, live skill execution success, automatic skill mutation, model training, verification, review, CI, or proof that future routing is fixed.",
+        recommended_flow=[
             "scope_skill_portfolio",
             "inventory_catalog_and_generated_surfaces",
             "separate_observed_failures_from_inferred_patterns",
             "queue_pending_amendments_for_review",
             "prepare_top_safe_actions",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "install/setup health",
             "live skill execution success",
             "automatic skill mutation",
@@ -3058,122 +2737,98 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "future routing fix",
         ],
-    },
-    "skill-eval": {
-        "kind": "skill_eval",
-        "headline": "I can check whether each agent host will load this skill.",
-        "body": (
+    ),
+    "skill-eval": _prepared_card(
+        "skill_eval", "Check the skill",
+        headline="I can check whether each agent host will load this skill.",
+        body=(
             "I will run `omh skill-eval` on the folder, offline, and read each host's row: loads, degraded or not "
             "loaded, with the finding behind it. Then I list the fixes at their source, not_loaded first. Whether the "
             "skill improves answers is a separate with/without run on your own model."
         ),
-        "phase": "skill_eval_prepared",
-        "next_action": "prepare_skill_eval",
-        "artifact_schema": "omh_skill_eval/v1",
-        "claim_boundary_suffix": "It is not a host verdict until the command output is observed, and a host verdict is not proof the skill improves results.",
-        "actions": [
-            {"id": "prepare_skill_eval", "label": "Check the skill", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="omh_skill_eval/v1",
+        claim_boundary_suffix="It is not a host verdict until the command output is observed, and a host verdict is not proof the skill improves results.",
+        recommended_flow=[
             "name_the_folder_and_install_root",
             "run_omh_skill_eval_offline",
             "read_each_host_row",
             "fix_findings_at_their_source",
             "measure_lift_with_and_without_only_on_request",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "host verdict",
             "skill file edit",
             "with/without lift",
         ],
-    },
-    "heretic": {
-        "kind": "steering_plan",
-        "headline": "I can plan a training-free edit of this model's behavior, and keep it only if it beats the baseline without damage.",
-        "body": (
+    ),
+    "heretic": _prepared_card(
+        "steering_plan", "Plan the steering",
+        _secondary_option("show_steering_damage_gate", "Show the damage gate"),
+        headline="I can plan a training-free edit of this model's behavior, and keep it only if it beats the baseline without damage.",
+        body=(
             "I will name the lane (a style behavior or refusals) and how it is scored, take your contrast prompt sets "
             "with a held-out split, score the unmodified model and your held-out task first, and keep a trial only when "
             "the behavior improves by your margin while KL and the task score stay inside budget. The weight edit runs "
             "in your own tool on your hardware; I edit no weights and run no model."
         ),
-        "phase": "steering_plan_prepared",
-        "next_action": "prepare_steering_plan",
-        "artifact_schema": "steering_target/v1",
-        "claim_boundary_suffix": "It is not an edited model, a behavior or refusal rate, a KL value, or a task score until the output is observed.",
-        "actions": [
-            {"id": "prepare_steering_plan", "label": "Plan the steering", "style": "primary"},
-            {"id": "show_steering_damage_gate", "label": "Show the damage gate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="steering_target/v1",
+        claim_boundary_suffix="It is not an edited model, a behavior or refusal rate, a KL value, or a task score until the output is observed.",
+        recommended_flow=[
             "name_the_lane_scorer_and_margin",
             "take_contrast_prompt_sets_with_a_held_out_split",
             "score_the_unmodified_baseline_and_task",
             "run_trials_in_the_persons_tool",
             "keep_only_a_trial_inside_the_damage_gate",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "edited model",
             "behavior or refusal rate",
             "kl divergence",
             "task score",
         ],
-    },
-    "bot-template": {
-        "kind": "bot_template",
-        "headline": "I can apply a bot template to this bot, with every schedule created paused.",
-        "body": (
+    ),
+    "bot-template": _prepared_card(
+        "bot_template", "Apply the template",
+        headline="I can apply a bot template to this bot, with every schedule created paused.",
+        body=(
             "I will read the template, check that each skill it uses is installed, add its persona to SOUL.md once "
             "you approve the write, and create its schedules paused. Webhooks and apps I only list. Nothing runs "
             "until you turn a schedule on."
         ),
-        "phase": "bot_template_prepared",
-        "next_action": "prepare_bot_template",
-        "artifact_schema": "bot_template/v1",
-        "claim_boundary_suffix": "A listed template is not a written persona or a created job until Hermes shows them.",
-        "actions": [
-            {"id": "prepare_bot_template", "label": "Apply the template", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="bot_template/v1",
+        claim_boundary_suffix="A listed template is not a written persona or a created job until Hermes shows them.",
+        recommended_flow=[
             "load_the_template_by_id",
             "preflight_every_listed_skill",
             "append_the_persona_after_approval",
             "create_each_schedule_paused",
             "list_webhooks_and_apps",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "SOUL.md write",
             "cron job created",
             "app connected",
         ],
-    },
-    "skill-scout": {
-        "kind": "skill_scout",
-        "headline": "I can scout existing skill candidates before creating a new one.",
-        "body": (
+    ),
+    "skill-scout": _prepared_card(
+        "skill_scout", "Prepare skill scout",
+        _secondary_option("record_skill_candidate", "Record candidate"),
+        headline="I can scout existing skill candidates before creating a new one.",
+        body=(
             "I will prepare the skill scout report: intended workflow, trigger keywords, local and external candidate "
             "sources, risk review gaps, and use/fork/create options. Installation, copying, external trust, file writes, "
             "and implementation stay observed-only."
         ),
-        "phase": "skill_scout_prepared",
-        "next_action": "prepare_skill_scout",
-        "artifact_schema": "skill_scout_recommendation/v1",
-        "claim_boundary_suffix": "It is not skill installation, external source trust, marketplace mutation, file copy, network retrieval, credential use, implementation, review, CI, or proof that a candidate is safe to adopt.",
-        "actions": [
-            {"id": "prepare_skill_scout", "label": "Prepare skill scout", "style": "primary"},
-            {"id": "record_skill_candidate", "label": "Record candidate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="skill_scout_recommendation/v1",
+        claim_boundary_suffix="It is not skill installation, external source trust, marketplace mutation, file copy, network retrieval, credential use, implementation, review, CI, or proof that a candidate is safe to adopt.",
+        recommended_flow=[
             "capture_skill_intent",
             "prepare_search_keywords",
             "inventory_local_candidates_when_observed",
             "review_external_candidate_risks_when_observed",
             "rank_use_fork_create_options",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "skill installation",
             "external source trust",
             "marketplace mutation",
@@ -3185,33 +2840,27 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "merge",
         ],
-    },
-    "agent-debug": {
-        "kind": "agent_debug",
-        "headline": "I can debug a stuck agent run without pretending to reset it.",
-        "body": (
+    ),
+    "agent-debug": _prepared_card(
+        "agent_debug", "Prepare agent debug",
+        _secondary_option("record_agent_failure_capture", "Record failure"),
+        headline="I can debug a stuck agent run without pretending to reset it.",
+        body=(
             "I will prepare the agent debug report: failure pattern, recent tool or command loop, goal drift, "
             "context pressure, environment assumptions, diagnosis hypothesis, smallest safe recovery action, "
             "and remaining blockers. Executor reset, hidden state mutation, tool repair, implementation, "
             "verification, CI, and future-loop fixes stay observed-only."
         ),
-        "phase": "agent_debug_prepared",
-        "next_action": "prepare_agent_debug",
-        "artifact_schema": "agent_debug_report/v1",
-        "claim_boundary_suffix": "It is not executor reset, hidden state mutation, tool repair, implementation, verification, review, CI, merge, or proof that future loops are fixed.",
-        "actions": [
-            {"id": "prepare_agent_debug", "label": "Prepare agent debug", "style": "primary"},
-            {"id": "record_agent_failure_capture", "label": "Record failure", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="agent_debug_report/v1",
+        claim_boundary_suffix="It is not executor reset, hidden state mutation, tool repair, implementation, verification, review, CI, merge, or proof that future loops are fixed.",
+        recommended_flow=[
             "capture_failure_state",
             "classify_failure_pattern",
             "verify_environment_assumptions",
             "choose_smallest_safe_recovery",
             "record_result_or_escalation",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "executor reset",
             "hidden state mutation",
             "tool repair",
@@ -3222,30 +2871,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "merge",
             "future loop fix",
         ],
-    },
-    "workspace-audit": {
-        "kind": "workspace_audit",
-        "headline": "I can prepare a read-only workspace audit.",
-        "body": (
+    ),
+    "workspace-audit": _prepared_card(
+        "workspace_audit", "Prepare audit",
+        _secondary_option("prepare_toolbelt_readiness", "Check toolbelt"),
+        headline="I can prepare a read-only workspace audit.",
+        body=(
             "I will prepare the workspace audit: repo, skill, prompt, plugin, MCP/tool, hook, config, docs, and runtime surfaces, "
             "with secrets redacted and any mutation routed to a separate follow-up workflow."
         ),
-        "phase": "workspace_audit_prepared",
-        "next_action": "prepare_workspace_audit",
-        "artifact_schema": "workspace_audit_report/v1",
-        "claim_boundary_suffix": "It is not config mutation, secret inspection, plugin installation, MCP load proof, runtime dispatch, or repair evidence.",
-        "actions": [
-            {"id": "prepare_workspace_audit", "label": "Prepare audit", "style": "primary"},
-            {"id": "prepare_toolbelt_readiness", "label": "Check toolbelt", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="workspace_audit_report/v1",
+        claim_boundary_suffix="It is not config mutation, secret inspection, plugin installation, MCP load proof, runtime dispatch, or repair evidence.",
+        recommended_flow=[
             "inventory_workspace_surfaces",
             "redact_secrets_and_credentials",
             "classify_stale_or_missing_configs",
             "route_repairs_to_follow_up_workflows",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "config mutation",
             "secret inspection",
             "plugin installation",
@@ -3253,59 +2896,49 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "runtime dispatch",
             "repair completion",
         ],
-    },
-    "agent-evaluation": {
-        "kind": "agent_evaluation",
-        "headline": "I can prepare a fair agent evaluation instead of anecdotal ranking.",
-        "body": (
+    ),
+    "agent-evaluation": _prepared_card(
+        "agent_evaluation", "Prepare eval",
+        _secondary_option("prepare_report_package", "Prepare report"),
+        headline="I can prepare a fair agent evaluation instead of anecdotal ranking.",
+        body=(
             "I will prepare tasks, fixtures, rubric, budgets, isolation, observed run matrix, and a scenario-specific recommendation. "
             "No agent is declared better until comparable run evidence exists."
         ),
-        "phase": "agent_evaluation_prepared",
-        "next_action": "prepare_agent_evaluation",
-        "artifact_schema": "agent_evaluation_plan/v1",
-        "claim_boundary_suffix": "It is not executor dispatch, benchmark execution, quality proof, cost truth, or final agent ranking evidence.",
-        "actions": [
-            {"id": "prepare_agent_evaluation", "label": "Prepare eval", "style": "primary"},
-            {"id": "prepare_report_package", "label": "Prepare report", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="agent_evaluation_plan/v1",
+        claim_boundary_suffix="It is not executor dispatch, benchmark execution, quality proof, cost truth, or final agent ranking evidence.",
+        recommended_flow=[
             "define_representative_tasks",
             "freeze_rubric_and_budgets",
             "isolate_executor_runs",
             "compare_observed_outputs_before_recommendation",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "executor dispatch",
             "benchmark execution",
             "quality proof",
             "provider cost truth",
             "final ranking",
         ],
-    },
-    "rules-distill": {
-        "kind": "rules_distill",
-        "headline": "I can distill repeated lessons into reviewed rule candidates.",
-        "body": (
+    ),
+    "rules-distill": _prepared_card(
+        "rules_distill", "Distill rules",
+        headline="I can distill repeated lessons into reviewed rule candidates.",
+        body=(
             "I will prepare source-linked rule candidates, duplicates, conflicts, scope, approval state, and implementation path. "
             "Nothing mutates AGENTS.md, skills, prompts, docs, or memory until approved and implemented."
         ),
-        "phase": "rules_distillation_prepared",
-        "next_action": "prepare_rules_distillation",
-        "artifact_schema": "rules_distillation_candidate_set/v1",
-        "claim_boundary_suffix": "It is not AGENTS.md mutation, skill mutation, prompt mutation, memory write, approval, or future-behavior evidence.",
-        "actions": [
-            {"id": "prepare_rules_distillation", "label": "Distill rules", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        phase="rules_distillation_prepared",
+        next_action="prepare_rules_distillation",
+        artifact_schema="rules_distillation_candidate_set/v1",
+        claim_boundary_suffix="It is not AGENTS.md mutation, skill mutation, prompt mutation, memory write, approval, or future-behavior evidence.",
+        recommended_flow=[
             "collect_source_failures",
             "dedupe_rule_candidates",
             "check_conflicts_and_scope",
             "wait_for_review_before_mutation",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "AGENTS.md mutation",
             "skill mutation",
             "prompt mutation",
@@ -3313,30 +2946,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "approval",
             "future behavior change",
         ],
-    },
-    "codebase-onboarding": {
-        "kind": "codebase_onboarding",
-        "headline": "I can prepare a codebase onboarding pack.",
-        "body": (
+    ),
+    "codebase-onboarding": _prepared_card(
+        "codebase_onboarding", "Prepare onboarding",
+        _secondary_option("prepare_workspace_audit", "Prepare audit"),
+        headline="I can prepare a codebase onboarding pack.",
+        body=(
             "I will prepare the observed repo map, reading path, glossary, risks, unknowns, and first-task runway. "
             "Setup, code edits, executor dispatch, and verification stay separate."
         ),
-        "phase": "codebase_onboarding_prepared",
-        "next_action": "prepare_codebase_onboarding",
-        "artifact_schema": "codebase_onboarding_pack/v1",
-        "claim_boundary_suffix": "It is not code inspection completion, setup, implementation, executor dispatch, verification, or CI evidence.",
-        "actions": [
-            {"id": "prepare_codebase_onboarding", "label": "Prepare onboarding", "style": "primary"},
-            {"id": "prepare_workspace_audit", "label": "Prepare audit", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="codebase_onboarding_pack/v1",
+        claim_boundary_suffix="It is not code inspection completion, setup, implementation, executor dispatch, verification, or CI evidence.",
+        recommended_flow=[
             "map_repo_surfaces",
             "prepare_reading_path",
             "record_glossary_risks_and_unknowns",
             "separate_onboarding_from_first_task_execution",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "code inspection completion",
             "setup",
             "implementation",
@@ -3344,188 +2971,152 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "verification",
             "CI",
         ],
-    },
-    "codebase-uml": {
-        "kind": "codebase_uml",
-        "headline": "I can draw the codebase as one diagram.",
-        "body": (
+    ),
+    "codebase-uml": _prepared_card(
+        "codebase_uml", "Draw codebase",
+        _secondary_option("prepare_codegraph_refresh", "Refresh codegraph"),
+        headline="I can draw the codebase as one diagram.",
+        body=(
             "I will scope the view (whole repo, one area, or module level), generate the PlantUML source from the "
             "actual tree, render it locally, and attach the picture with its omissions legend. "
             "The image counts only once the render is observed."
         ),
-        "phase": "codebase_uml_prepared",
-        "next_action": "prepare_codebase_uml",
-        "artifact_schema": "codebase_uml/v1",
-        "claim_boundary_suffix": "It is not a rendered image, an attachment, complete architecture, review, CI, or merge evidence.",
-        "actions": [
-            {"id": "prepare_codebase_uml", "label": "Draw codebase", "style": "primary"},
-            {"id": "prepare_codegraph_refresh", "label": "Refresh codegraph", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="codebase_uml/v1",
+        claim_boundary_suffix="It is not a rendered image, an attachment, complete architecture, review, CI, or merge evidence.",
+        recommended_flow=[
             "scope_view_package_focus_or_module",
             "generate_plantuml_source_from_tree",
             "render_with_plan_command_and_attach",
             "read_omissions_legend_back",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "render command result",
             "image attachment",
             "complete architecture",
             "review",
             "CI",
         ],
-    },
-    "refactor-plan": {
-        "kind": "refactor_plan",
-        "headline": "I can shape this refactor into phases.",
-        "body": (
+    ),
+    "refactor-plan": _prepared_card(
+        "refactor_plan", "Plan refactor",
+        _secondary_option("prepare_codegraph_refresh", "Refresh codegraph"),
+        headline="I can shape this refactor into phases.",
+        body=(
             "I will map affected files, boundaries, coupling, and blast radius from observed evidence, order the "
             "contracts-first phases with per-phase verification and rollback, ship the files table, and stop at "
             "the approval gate. No phase is implemented until the plan is approved."
         ),
-        "phase": "refactor_plan_prepared",
-        "next_action": "prepare_refactor_plan",
-        "artifact_schema": "refactor_phase_plan/v1",
-        "claim_boundary_suffix": "It is not implementation, migration, verification, review, CI, or merge evidence, and plan approval proves no phase ran.",
-        "actions": [
-            {"id": "prepare_refactor_plan", "label": "Plan refactor", "style": "primary"},
-            {"id": "prepare_codegraph_refresh", "label": "Refresh codegraph", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="refactor_phase_plan/v1",
+        claim_boundary_suffix="It is not implementation, migration, verification, review, CI, or merge evidence, and plan approval proves no phase ran.",
+        recommended_flow=[
             "map_recon_from_observed_evidence",
             "order_contracts_first_phases_with_rollback",
             "ship_files_table",
             "stop_at_approval_gate",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "implementation",
             "migration",
             "verification",
             "review",
             "CI",
         ],
-    },
-    "inference-serving": {
-        "kind": "inference_serving",
-        "headline": "I can prepare the serving process for this model.",
-        "body": (
+    ),
+    "inference-serving": _prepared_card(
+        "inference_serving", "Prepare serving",
+        _secondary_option("prepare_command_operator_card", "Prepare command card"),
+        headline="I can prepare the serving process for this model.",
+        body=(
             "I will decide engine and quantization from the tables, prepare the gated docker or Kubernetes "
             "runbook with its verification commands, and design the benchmark with metrics, load shape, and "
             "SLO. Every step stays prepared until its command result is observed."
         ),
-        "phase": "inference_serving_prepared",
-        "next_action": "prepare_inference_serving",
-        "artifact_schema": "inference_serving_plan/v1",
-        "claim_boundary_suffix": "It is not a running server, rollout evidence, a measured capacity claim, review, CI, or merge evidence.",
-        "actions": [
-            {"id": "prepare_inference_serving", "label": "Prepare serving", "style": "primary"},
-            {"id": "prepare_command_operator_card", "label": "Prepare command card", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="inference_serving_plan/v1",
+        claim_boundary_suffix="It is not a running server, rollout evidence, a measured capacity claim, review, CI, or merge evidence.",
+        recommended_flow=[
             "decide_engine_and_quantization_from_tables",
             "prepare_gated_runbook_with_verification",
             "design_benchmark_with_slo_and_load_shape",
             "report_each_step_prepared_or_observed",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "server rollout",
             "readiness or smoke result",
             "benchmark measurement",
             "review",
             "CI",
         ],
-    },
-    "tech-debt-audit": {
-        "kind": "tech_debt_audit",
-        "headline": "I can prepare the tech-debt ledger for this codebase.",
-        "body": (
+    ),
+    "tech-debt-audit": _prepared_card(
+        "tech_debt_audit", "Audit tech debt",
+        _secondary_option("prepare_command_operator_card", "Prepare command card"),
+        headline="I can prepare the tech-debt ledger for this codebase.",
+        body=(
             "I will orient from repo evidence (manifests, churn, largest files), audit the named debt "
             "dimensions with file:line citations, and rank findings by severity and effort into the ledger - "
             "quick wins, top fixes, and the looks-bad-but-fine list. On rerun I reconcile RESOLVED/NEW/CARRIED "
             "against the previous ledger."
         ),
-        "phase": "tech_debt_audit_prepared",
-        "next_action": "prepare_tech_debt_audit",
-        "artifact_schema": "tech_debt_ledger/v1",
-        "claim_boundary_suffix": "It is not a completed cleanup, a measured quality improvement, review, CI, or merge evidence.",
-        "actions": [
-            {"id": "prepare_tech_debt_audit", "label": "Audit tech debt", "style": "primary"},
-            {"id": "prepare_command_operator_card", "label": "Prepare command card", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="tech_debt_ledger/v1",
+        claim_boundary_suffix="It is not a completed cleanup, a measured quality improvement, review, CI, or merge evidence.",
+        recommended_flow=[
             "orient_from_repo_evidence",
             "audit_dimensions_from_reference",
             "rank_findings_by_severity_and_effort",
             "reconcile_with_prior_ledger",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "detection command runs",
             "cleanup or fixes",
             "quality improvement",
             "review",
             "CI",
         ],
-    },
-    "codegraph-refresh": {
-        "kind": "codegraph_refresh",
-        "headline": "I can prepare a CodeGraph refresh without claiming an index update.",
-        "body": (
+    ),
+    "codegraph-refresh": _prepared_card(
+        "codegraph_refresh", "Refresh codegraph",
+        _secondary_option("prepare_command_operator_card", "Prepare command card"),
+        headline="I can prepare a CodeGraph refresh without claiming an index update.",
+        body=(
             "I will prepare the repo root, sync/status command choice, staleness scope, file-write policy, and observed-only summary slots. "
             "Command execution and generated files stay separate until observed."
         ),
-        "phase": "codegraph_refresh_prepared",
-        "next_action": "prepare_codegraph_refresh",
-        "artifact_schema": "codegraph_refresh_plan/v1",
-        "claim_boundary_suffix": "It is not command execution, index sync, generated file write, code intelligence freshness, or handoff evidence.",
-        "actions": [
-            {"id": "prepare_codegraph_refresh", "label": "Refresh codegraph", "style": "primary"},
-            {"id": "prepare_command_operator_card", "label": "Prepare command card", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="codegraph_refresh_plan/v1",
+        claim_boundary_suffix="It is not command execution, index sync, generated file write, code intelligence freshness, or handoff evidence.",
+        recommended_flow=[
             "confirm_repo_root",
             "choose_status_or_sync_command",
             "scope_staleness_and_write_policy",
             "record_index_result_only_after_command_evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "command execution",
             "index sync",
             "generated file write",
             "code intelligence freshness",
             "handoff evidence",
         ],
-    },
-    "instinct-ledger": {
-        "kind": "instinct_ledger",
-        "headline": "I can turn repeated lessons into scoped instinct candidates.",
-        "body": (
+    ),
+    "instinct-ledger": _prepared_card(
+        "instinct_ledger", "Prepare instincts",
+        _secondary_option("record_instinct_candidate", "Record candidate"),
+        headline="I can turn repeated lessons into scoped instinct candidates.",
+        body=(
             "I will prepare the instinct ledger: atomic trigger/action candidates, source evidence, confidence, "
             "domain, project/global scope, promotion state, import/export review, and missing approvals. Hooks, "
             "raw observation capture, memory writes, skill mutation, global promotion, and future behavior changes "
             "stay observed-only."
         ),
-        "phase": "instinct_ledger_prepared",
-        "next_action": "prepare_instinct_ledger",
-        "artifact_schema": "instinct_ledger_plan/v1",
-        "claim_boundary_suffix": "It is not hook installation, automatic observation, model training, hidden memory mutation, skill mutation, prompt mutation, global promotion, import/export, or proof that future behavior changed.",
-        "actions": [
-            {"id": "prepare_instinct_ledger", "label": "Prepare instincts", "style": "primary"},
-            {"id": "record_instinct_candidate", "label": "Record candidate", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="instinct_ledger_plan/v1",
+        claim_boundary_suffix="It is not hook installation, automatic observation, model training, hidden memory mutation, skill mutation, prompt mutation, global promotion, import/export, or proof that future behavior changed.",
+        recommended_flow=[
             "scope_project_or_global_boundary",
             "redact_source_observations",
             "write_atomic_trigger_action_candidates",
             "score_confidence_and_domain",
             "review_promotion_or_export_when_requested",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "hook installation",
             "automatic observation",
             "model training",
@@ -3536,31 +3127,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "import/export",
             "future behavior change",
         ],
-    },
-    "gateway-intent-card": {
-        "kind": "gateway_intent",
-        "headline": "I can normalize this gateway intent before platform work.",
-        "body": (
+    ),
+    "gateway-intent-card": _prepared_card(
+        "gateway_intent", "Open gateway card",
+        _secondary_option("prepare_toolbelt_readiness", "Check toolbelt"),
+        headline="I can normalize this gateway intent before platform work.",
+        body=(
             "I will prepare the gateway intent: origin, thread key, delivery policy, silent updates, attachment rules, "
             "status-update behavior, and what the wrapper should ask next. Platform login, message sends, thread mutation, "
             "attachments, and delivery stay observed-only."
         ),
-        "phase": "gateway_intent_prepared",
-        "next_action": "prepare_gateway_intent_card",
-        "artifact_schema": "gateway_intent_card/v1",
-        "claim_boundary_suffix": "It is not platform login, message send, thread mutation, attachment upload, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_gateway_intent_card", "label": "Open gateway card", "style": "primary"},
-            {"id": "prepare_toolbelt_readiness", "label": "Check toolbelt", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_gateway_intent_card",
+        claim_boundary_suffix="It is not platform login, message send, thread mutation, attachment upload, or delivery evidence.",
+        recommended_flow=[
             "normalize_origin_and_thread",
             "choose_delivery_and_silence_policy",
             "separate_attachment_rules_from_upload_evidence",
             "prepare_status_update_contract",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "platform login",
             "message send",
             "thread mutation",
@@ -3568,31 +3153,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "delivery",
             "recipient acknowledgement",
         ],
-    },
-    "deliverable-package": {
-        "kind": "deliverable_package",
-        "headline": "I can prepare the deliverable package and its delivery trail.",
-        "body": (
+    ),
+    "deliverable-package": _prepared_card(
+        "deliverable_package", "Prepare deliverable",
+        _secondary_option("prepare_material_package", "Prepare source package"),
+        headline="I can prepare the deliverable package and its delivery trail.",
+        body=(
             "I will prepare the deliverable path: required files, generation owner, export steps, render or formula QA, "
             "approval points, attachment status, and delivery evidence slots. Generated binaries, uploads, attachments, "
             "and approvals stay observed-only."
         ),
-        "phase": "deliverable_package_prepared",
-        "next_action": "prepare_deliverable_package",
-        "artifact_schema": "deliverable_package_card/v1",
-        "claim_boundary_suffix": "It is not binary generation, render QA, formula recalculation, approval, upload, attachment, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_deliverable_package", "label": "Prepare deliverable", "style": "primary"},
-            {"id": "prepare_material_package", "label": "Prepare source package", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not binary generation, render QA, formula recalculation, approval, upload, attachment, or delivery evidence.",
+        recommended_flow=[
             "inventory_required_files",
             "assign_generation_owner",
             "prepare_export_and_qa_checks",
             "record_attachment_and_delivery_evidence_slots",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "binary generation",
             "render QA",
             "formula recalculation",
@@ -3601,31 +3179,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "attachment",
             "delivery",
         ],
-    },
-    "voice-operator": {
-        "kind": "voice_operator",
-        "headline": "I can turn the short request into a safe operator card.",
-        "body": (
+    ),
+    "voice-operator": _prepared_card(
+        "voice_operator", "Open voice card",
+        _secondary_option("answer:clarify", "Ask/answer clarification"),
+        headline="I can turn the short request into a safe operator card.",
+        body=(
             "I will normalize the voice or mobile-style request into a concise clarify, plan, status, handoff, or "
             "confirmation action. Speech recognition, notification delivery, platform action, and risky execution stay "
             "unobserved until explicitly confirmed."
         ),
-        "phase": "voice_operator_prepared",
-        "next_action": "prepare_voice_operator_card",
-        "artifact_schema": "voice_operator_card/v1",
-        "claim_boundary_suffix": "It is not speech recognition proof, mobile notification delivery, platform action, or accepted execution evidence.",
-        "actions": [
-            {"id": "prepare_voice_operator_card", "label": "Open voice card", "style": "primary"},
-            {"id": "answer:clarify", "label": "Ask/answer clarification", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_voice_operator_card",
+        claim_boundary_suffix="It is not speech recognition proof, mobile notification delivery, platform action, or accepted execution evidence.",
+        recommended_flow=[
             "normalize_short_input",
             "detect_risky_or_destructive_intent",
             "ask_one_confirmation_when_needed",
             "route_to_concrete_workflow_after_confirmation",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "speech recognition proof",
             "mobile notification delivery",
             "accepted execution",
@@ -3633,31 +3205,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "destructive approval",
             "workflow completion",
         ],
-    },
-    "browser-operator": {
-        "kind": "browser_operator",
-        "headline": "I can prepare the browser task without claiming the page was touched.",
-        "body": (
+    ),
+    "browser-operator": _prepared_card(
+        "browser_operator", "Open browser card",
+        _secondary_option("confirm_browser_action", "Confirm action", disabled=True),
+        headline="I can prepare the browser task without claiming the page was touched.",
+        body=(
             "I will prepare the browser task card: target URL, allowed clicks or form actions, auth boundary, "
             "destructive-action confirmation, observation slots, and stop condition. Browser launch, login, page "
             "mutation, screenshot, and form submission stay observed-only."
         ),
-        "phase": "browser_operator_prepared",
-        "next_action": "prepare_browser_operator_card",
-        "artifact_schema": "browser_task_card/v1",
-        "claim_boundary_suffix": "It is not browser launch, login, credential validation, page mutation, screenshot, scraping, or form submission evidence.",
-        "actions": [
-            {"id": "prepare_browser_operator_card", "label": "Open browser card", "style": "primary"},
-            {"id": "confirm_browser_action", "label": "Confirm action", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_browser_operator_card",
+        artifact_schema="browser_task_card/v1",
+        claim_boundary_suffix="It is not browser launch, login, credential validation, page mutation, screenshot, scraping, or form submission evidence.",
+        recommended_flow=[
             "record_target_url",
             "list_allowed_browser_actions",
             "separate_auth_and_destructive_boundaries",
             "record_observations_only after browser evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "browser launch",
             "credential validation",
             "page mutation",
@@ -3665,31 +3232,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "screenshot capture",
             "successful interaction",
         ],
-    },
-    "workspace-file-operator": {
-        "kind": "workspace_file_operator",
-        "headline": "I can prepare the file task without claiming files changed.",
-        "body": (
+    ),
+    "workspace-file-operator": _prepared_card(
+        "workspace_file_operator", "Open file card",
+        _secondary_option("confirm_file_operation", "Confirm file action", disabled=True),
+        headline="I can prepare the file task without claiming files changed.",
+        body=(
             "I will prepare the workspace file task card: path root, allowed file operations, excluded paths, "
             "destructive-action confirmation, observation slots, and stop condition. File reads, writes, moves, "
             "renames, deletes, archive changes, uploads, and downloads stay observed-only."
         ),
-        "phase": "workspace_file_operator_prepared",
-        "next_action": "prepare_workspace_file_operator_card",
-        "artifact_schema": "workspace_file_task_card/v1",
-        "claim_boundary_suffix": "It is not file read, write, copy, move, rename, delete, archive, upload, download, or permission-change evidence.",
-        "actions": [
-            {"id": "prepare_workspace_file_operator_card", "label": "Open file card", "style": "primary"},
-            {"id": "confirm_file_operation", "label": "Confirm file action", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_workspace_file_operator_card",
+        artifact_schema="workspace_file_task_card/v1",
+        claim_boundary_suffix="It is not file read, write, copy, move, rename, delete, archive, upload, download, or permission-change evidence.",
+        recommended_flow=[
             "record_path_root",
             "list_allowed_file_operations",
             "separate_excluded_paths_and_destructive_boundaries",
             "record_observations_only after file-operation evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "file read",
             "file write",
             "copy or move",
@@ -3698,31 +3260,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "upload or download",
             "permission change",
         ],
-    },
-    "command-operator": {
-        "kind": "command_operator",
-        "headline": "I can prepare the command task without claiming it ran.",
-        "body": (
+    ),
+    "command-operator": _prepared_card(
+        "command_operator", "Open command card",
+        _secondary_option("confirm_command_execution", "Confirm command", disabled=True),
+        headline="I can prepare the command task without claiming it ran.",
+        body=(
             "I will prepare the command task card: command text, working directory, environment assumptions, "
             "timeout, safety gate, result-evidence slots, and stop condition. Terminal launch, shell execution, "
             "stdout/stderr capture, exit-code success, package-manager effects, and filesystem mutations stay observed-only."
         ),
-        "phase": "command_operator_prepared",
-        "next_action": "prepare_command_operator_card",
-        "artifact_schema": "command_task_card/v1",
-        "claim_boundary_suffix": "It is not terminal launch, shell execution, test run, stdout/stderr, exit-code success, package-manager effect, filesystem mutation, network access, or destructive command evidence.",
-        "actions": [
-            {"id": "prepare_command_operator_card", "label": "Open command card", "style": "primary"},
-            {"id": "confirm_command_execution", "label": "Confirm command", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_command_operator_card",
+        artifact_schema="command_task_card/v1",
+        claim_boundary_suffix="It is not terminal launch, shell execution, test run, stdout/stderr, exit-code success, package-manager effect, filesystem mutation, network access, or destructive command evidence.",
+        recommended_flow=[
             "record_command_text",
             "record_working_directory_and_environment",
             "classify_safety_level_and_timeout",
             "record_results_only after command evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "terminal launch",
             "shell execution",
             "stdout or stderr",
@@ -3731,31 +3288,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "package-manager effect",
             "filesystem mutation",
         ],
-    },
-    "connector-operator": {
-        "kind": "connector_operator",
-        "headline": "I can prepare the external app action without claiming it ran.",
-        "body": (
+    ),
+    "connector-operator": _prepared_card(
+        "connector_operator", "Open connector card",
+        _secondary_option("confirm_connector_action", "Confirm connector action", disabled=True),
+        headline="I can prepare the external app action without claiming it ran.",
+        body=(
             "I will prepare the connector task card: provider, target object, allowed action, recipient or assignee, "
             "exact payload, credential boundary, confirmation gate, result-evidence slots, and stop condition. "
             "API calls, message sends, ticket mutations, external writes, webhook delivery, and connector success stay observed-only."
         ),
-        "phase": "connector_operator_prepared",
-        "next_action": "prepare_connector_operator_card",
-        "artifact_schema": "connector_task_card/v1",
-        "claim_boundary_suffix": "It is not connector availability, credential validation, API call, message send, ticket creation, external write, webhook delivery, or provider success evidence.",
-        "actions": [
-            {"id": "prepare_connector_operator_card", "label": "Open connector card", "style": "primary"},
-            {"id": "confirm_connector_action", "label": "Confirm connector action", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_connector_operator_card",
+        artifact_schema="connector_task_card/v1",
+        claim_boundary_suffix="It is not connector availability, credential validation, API call, message send, ticket creation, external write, webhook delivery, or provider success evidence.",
+        recommended_flow=[
             "record_provider_and_target",
             "record_allowed_connector_action",
             "separate_auth_payload_confirmation_and_dry_run_boundaries",
             "record_results_only after connector evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "connector availability",
             "credential validation",
             "API call",
@@ -3764,31 +3316,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "external write",
             "webhook delivery",
         ],
-    },
-    "live-info-operator": {
-        "kind": "live_info_operator",
-        "headline": "I can prepare the live information lookup without claiming the data was fetched.",
-        "body": (
+    ),
+    "live-info-operator": _prepared_card(
+        "live_info_operator", "Open live info card",
+        _secondary_option("record_live_info_result", "Record provider result", disabled=True),
+        headline="I can prepare the live information lookup without claiming the data was fetched.",
+        body=(
             "I will prepare the live information card: requested domain, location or symbol, time window, "
             "provider preference, freshness requirement, units, source-quality rule, result slots, and stop condition. "
             "Weather, price, score, exchange-rate, time-zone, map, and local-place answers stay observed-only."
         ),
-        "phase": "live_info_operator_prepared",
-        "next_action": "prepare_live_info_operator_card",
-        "artifact_schema": "live_info_task_card/v1",
-        "claim_boundary_suffix": "It is not provider availability, API access, live data retrieval, weather, market price, sports score, exchange-rate, time-zone, map, or place-result evidence.",
-        "actions": [
-            {"id": "prepare_live_info_operator_card", "label": "Open live info card", "style": "primary"},
-            {"id": "record_live_info_result", "label": "Record provider result", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_live_info_operator_card",
+        artifact_schema="live_info_task_card/v1",
+        claim_boundary_suffix="It is not provider availability, API access, live data retrieval, weather, market price, sports score, exchange-rate, time-zone, map, or place-result evidence.",
+        recommended_flow=[
             "record_domain_location_symbol_or_time_window",
             "record_provider_and_freshness_boundary",
             "separate_units_source_quality_and_result_evidence",
             "record_results_only after provider evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "provider availability",
             "API access",
             "live data retrieval",
@@ -3797,31 +3344,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "sports score",
             "map/place result",
         ],
-    },
-    "content-operator": {
-        "kind": "content_operator",
-        "headline": "I can prepare the content task without claiming it was published, sent, or approved.",
-        "body": (
+    ),
+    "content-operator": _prepared_card(
+        "content_operator", "Open content card",
+        _secondary_option("record_content_output", "Record output", disabled=True),
+        headline="I can prepare the content task without claiming it was published, sent, or approved.",
+        body=(
             "I will prepare the content operator card: source scope, audience, channel, language, tone, style guide, "
             "fact-risk, review gate, output slots, and stop condition. Source retrieval, fact verification, approval, "
             "publishing, sending, file export, and delivery stay observed-only."
         ),
-        "phase": "content_operator_prepared",
-        "next_action": "prepare_content_operator_card",
-        "artifact_schema": "content_task_card/v1",
-        "claim_boundary_suffix": "It is not source retrieval, fact verification, hallucination-free copy, stakeholder approval, publishing, email/message sending, file export, delivery, or accepted-final-copy evidence.",
-        "actions": [
-            {"id": "prepare_content_operator_card", "label": "Open content card", "style": "primary"},
-            {"id": "record_content_output", "label": "Record output", "style": "secondary", "enabled": False},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_content_operator_card",
+        artifact_schema="content_task_card/v1",
+        claim_boundary_suffix="It is not source retrieval, fact verification, hallucination-free copy, stakeholder approval, publishing, email/message sending, file export, delivery, or accepted-final-copy evidence.",
+        recommended_flow=[
             "record_source_scope_and_fact_risk",
             "record_audience_channel_tone_and_style",
             "separate_draft_review_publish_send_and_export_boundaries",
             "record_outputs_only after draft or approval evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source retrieval",
             "fact verification",
             "stakeholder approval",
@@ -3831,32 +3373,27 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "delivery",
             "accepted final copy",
         ],
-    },
-    "media-input-operator": {
-        "kind": "media_input",
-        "headline": "I can prepare the media input task without claiming media was accessed or transcribed.",
-        "body": (
+    ),
+    "media-input-operator": _prepared_card(
+        "media_input", "Open media card",
+        _secondary_option("record_transcript_boundary", "Record transcript boundary"),
+        headline="I can prepare the media input task without claiming media was accessed or transcribed.",
+        body=(
             "I will prepare the media input card: source location, media type, permission boundary, supplied transcript "
             "or extraction need, language, speaker, OCR/receipt field, and timestamp requirements, summary method, "
             "result slots, and stop condition. Media access, download, transcription, OCR output, screenshot text, "
             "receipt fields, timestamps, and summary correctness stay observed-only."
         ),
-        "phase": "media_input_prepared",
-        "next_action": "prepare_media_input_card",
-        "artifact_schema": "media_input_task_card/v1",
-        "claim_boundary_suffix": "It is not media access, file upload, download, transcript extraction, OCR output, screenshot text extraction, receipt fields, speech-to-text output, timestamp accuracy, copyright clearance, source retrieval, or media-summary correctness evidence.",
-        "actions": [
-            {"id": "prepare_media_input_card", "label": "Open media card", "style": "primary"},
-            {"id": "record_transcript_boundary", "label": "Record transcript boundary", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_media_input_card",
+        artifact_schema="media_input_task_card/v1",
+        claim_boundary_suffix="It is not media access, file upload, download, transcript extraction, OCR output, screenshot text extraction, receipt fields, speech-to-text output, timestamp accuracy, copyright clearance, source retrieval, or media-summary correctness evidence.",
+        recommended_flow=[
             "record_media_source_and_permission_boundary",
             "record_transcript_or_extraction_availability_language_and_speaker_needs",
             "choose_timestamp_or_summary_method",
             "record_results_only after media, transcript, or extraction evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "media access",
             "file upload",
             "download",
@@ -3869,32 +3406,27 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "copyright clearance",
             "media summary correctness",
         ],
-    },
-    "data-analysis": {
-        "kind": "data_analysis",
-        "headline": "I can prepare the data analysis without claiming results.",
-        "body": (
+    ),
+    "data-analysis": _prepared_card(
+        "data_analysis", "Open analysis card",
+        _secondary_option("record_dataset_scope", "Record scope"),
+        headline="I can prepare the data analysis without claiming results.",
+        body=(
             "I will prepare the data analysis task card: dataset or corpus source and scope, schema or extraction "
             "method, relationship-claim boundary, analysis plan, result-evidence slots, and stop condition. File "
             "extraction, query execution, chart generation, numeric findings, and causal claims stay observed-only."
         ),
-        "phase": "data_analysis_prepared",
-        "next_action": "prepare_data_analysis_card",
-        "artifact_schema": "data_analysis_task_card/v1",
-        "claim_boundary_suffix": "It is not file extraction, query execution, chart generation, statistical proof, data correctness, numeric finding, association, or causal evidence.",
-        "actions": [
-            {"id": "prepare_data_analysis_card", "label": "Open analysis card", "style": "primary"},
-            {"id": "record_dataset_scope", "label": "Record scope", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_data_analysis_card",
+        artifact_schema="data_analysis_task_card/v1",
+        claim_boundary_suffix="It is not file extraction, query execution, chart generation, statistical proof, data correctness, numeric finding, association, or causal evidence.",
+        recommended_flow=[
             "record_dataset_source_and_scope",
             "record_schema_corpus_or_extraction_method",
             "record_relationship_claim_boundary",
             "choose_analysis_method",
             "record_results_only after data or query evidence exists",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "file extraction",
             "query execution",
             "chart generation",
@@ -3902,31 +3434,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "data correctness",
             "numeric findings",
         ],
-    },
-    "toolbelt-readiness": {
-        "kind": "toolbelt_readiness",
-        "headline": "I can check the tools this workflow needs before claiming it can run.",
-        "body": (
+    ),
+    "toolbelt-readiness": _prepared_card(
+        "toolbelt_readiness", "Check toolbelt",
+        _secondary_option("run_omh_doctor", "Run doctor"),
+        headline="I can check the tools this workflow needs before claiming it can run.",
+        body=(
             "I will prepare the toolbelt readiness card: required MCP servers, CLIs, APIs, credentials, connectors, "
             "missing pieces, fallback mode, and safe setup next step. Installation, credential validation, API access, "
             "connector invocation, and workflow execution stay observed-only."
         ),
-        "phase": "toolbelt_readiness_prepared",
-        "next_action": "prepare_toolbelt_readiness",
-        "artifact_schema": "toolbelt_readiness_card/v1",
-        "claim_boundary_suffix": "It is not MCP installation, credential validation, API access, connector invocation, or successful workflow execution evidence.",
-        "actions": [
-            {"id": "prepare_toolbelt_readiness", "label": "Check toolbelt", "style": "primary"},
-            {"id": "run_omh_doctor", "label": "Run doctor", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not MCP installation, credential validation, API access, connector invocation, or successful workflow execution evidence.",
+        recommended_flow=[
             "list_required_tools",
             "separate_installed_from_unobserved",
             "name_missing_credentials_or_connectors",
             "choose_safe_fallback_or_setup_step",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "MCP installation",
             "credential validation",
             "API access",
@@ -3934,25 +3459,18 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "workflow execution",
             "external service success",
         ],
-    },
-    "prompt-import-readiness": {
-        "kind": "prompt_import_readiness",
-        "headline": "I can check prompt imports before exposing slash commands.",
-        "body": (
+    ),
+    "prompt-import-readiness": _prepared_card(
+        "prompt_import_readiness", "Check prompt import",
+        _secondary_option("prepare_security_safety_review", "Review safety"),
+        headline="I can check prompt imports before exposing slash commands.",
+        body=(
             "I will prepare the prompt import readiness card: prompt sources, agent family, file formats, argument "
             "interpolation, slash command collisions, trust review, and dry-run evidence slots. Prompt file reads, "
             "parser success, command registration, prompt mutation, command activation, and imported prompt trust stay observed-only."
         ),
-        "phase": "prompt_import_readiness_prepared",
-        "next_action": "prepare_prompt_import_readiness",
-        "artifact_schema": "prompt_import_readiness_card/v1",
-        "claim_boundary_suffix": "It is not prompt file access, prompt parsing success, slash command registration, prompt mutation, command activation, imported prompt trust, or dry-run evidence.",
-        "actions": [
-            {"id": "prepare_prompt_import_readiness", "label": "Check prompt import", "style": "primary"},
-            {"id": "prepare_security_safety_review", "label": "Review safety", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not prompt file access, prompt parsing success, slash command registration, prompt mutation, command activation, imported prompt trust, or dry-run evidence.",
+        recommended_flow=[
             "record_prompt_sources_and_agent_family",
             "classify_prompt_formats",
             "map_argument_interpolation",
@@ -3960,7 +3478,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "review_prompt_trust_and_safety",
             "record_import_manifest_only_after observed file or dry-run evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "prompt file access",
             "prompt parsing success",
             "slash command registration",
@@ -3969,26 +3487,19 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "imported prompt trust",
             "dry-run execution",
         ],
-    },
-    "physical-device-readiness": {
-        "kind": "physical_device_readiness",
-        "headline": "I can check physical device workflows before hardware actions.",
-        "body": (
+    ),
+    "physical-device-readiness": _prepared_card(
+        "physical_device_readiness", "Check device readiness",
+        _secondary_option("prepare_security_safety_review", "Review safety"),
+        headline="I can check physical device workflows before hardware actions.",
+        body=(
             "I will prepare the physical device readiness card: device scope, actuator hazards, sensor or camera gates, "
             "operator approval, dry-run or simulation policy, emergency stop, and device trial evidence slots. "
             "Heat commands, relay toggles, robot movement, print starts, camera inspections, sensor readings, and "
             "hardware trial success stay observed-only."
         ),
-        "phase": "physical_device_readiness_prepared",
-        "next_action": "prepare_physical_device_readiness",
-        "artifact_schema": "physical_device_readiness_card/v1",
-        "claim_boundary_suffix": "It is not device discovery, pairing, sensor/camera evidence, relay actuation, robot movement, heat command, print start, emergency stop success, or hardware trial evidence.",
-        "actions": [
-            {"id": "prepare_physical_device_readiness", "label": "Check device readiness", "style": "primary"},
-            {"id": "prepare_security_safety_review", "label": "Review safety", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not device discovery, pairing, sensor/camera evidence, relay actuation, robot movement, heat command, print start, emergency stop success, or hardware trial evidence.",
+        recommended_flow=[
             "record_device_scope_and_authority",
             "inventory_hazards_and_actuators",
             "record_sensor_camera_gate_policy",
@@ -3996,7 +3507,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "record_dry_run_and_emergency_stop_policy",
             "record_device_trial_only_after observed telemetry, capture, command, or operator evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "device discovery",
             "network pairing",
             "credential validation",
@@ -4010,26 +3521,20 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "emergency stop success",
             "hardware trial success",
         ],
-    },
-    "harness-session-inventory": {
-        "kind": "harness_session_inventory",
-        "headline": "I can inventory sessions, MCP configs, and worktrees without inventing runtime proof.",
-        "body": (
+    ),
+    "harness-session-inventory": _prepared_card(
+        "harness_session_inventory", "Open inventory",
+        _secondary_option("prepare_toolbelt_readiness", "Check toolbelt"),
+        headline="I can inventory sessions, MCP configs, and worktrees without inventing runtime proof.",
+        body=(
             "I will prepare a cross-harness inventory: Codex, Claude Code, Hermes, OpenCode, Cursor, wrapper sessions, "
             "MCP host configs, connector entries, worktree roots, stale or drifted slots, and the next safe observation "
             "step. Config files and prepared session records stay separate from host load, MCP tool-call, connector "
             "availability, executor dispatch, worktree cleanup, merge-conflict resolution, and session progress."
         ),
-        "phase": "harness_session_inventory_prepared",
-        "next_action": "prepare_harness_session_inventory",
-        "artifact_schema": "harness_session_inventory/v1",
-        "claim_boundary_suffix": "It is not host load, MCP tool-call, connector availability, executor dispatch, worktree cleanup, merge-conflict resolution, or session progress evidence.",
-        "actions": [
-            {"id": "prepare_harness_session_inventory", "label": "Open inventory", "style": "primary"},
-            {"id": "prepare_toolbelt_readiness", "label": "Check toolbelt", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="harness_session_inventory/v1",
+        claim_boundary_suffix="It is not host load, MCP tool-call, connector availability, executor dispatch, worktree cleanup, merge-conflict resolution, or session progress evidence.",
+        recommended_flow=[
             "scope_harnesses_and_wrappers",
             "redact_mcp_and_connector_configs",
             "resolve_mcp_tool_name_compatibility",
@@ -4037,7 +3542,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "record_worktree_snapshot_when_available",
             "report_drift_without_cleanup_or_runtime_claims",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "host load",
             "MCP tool-call",
             "connector availability",
@@ -4046,26 +3551,21 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "merge-conflict resolution",
             "session progress",
         ],
-    },
-    "ops-observability-card": {
-        "kind": "ops_observability",
-        "headline": "I can prepare observability without inventing provider truth.",
-        "body": (
+    ),
+    "ops-observability-card": _prepared_card(
+        "ops_observability", "Open observability",
+        _secondary_option("refresh_status", "Refresh status"),
+        headline="I can prepare observability without inventing provider truth.",
+        body=(
             "I will prepare a wrapper-safe observability card: token, cost, latency, run history, queue, failure modes, "
             "external metric-provider payloads, service-quality gaps, and evidence boundaries. Local estimates and supplied "
             "metric exports stay separate from provider billing, quota truth, live metric-provider access, full tracing, "
             "SLO pass, incident closure, remediation completion, performance proof, and workflow completion."
         ),
-        "phase": "ops_observability_prepared",
-        "next_action": "prepare_ops_observability_card",
-        "artifact_schema": "ops_service_quality_board/v1",
-        "claim_boundary_suffix": "It is not provider billing truth, provider quota truth, live metric-provider access, complete tracing, SLO pass, incident closure, remediation completion, performance proof, or workflow completion evidence.",
-        "actions": [
-            {"id": "prepare_ops_observability_card", "label": "Open observability", "style": "primary"},
-            {"id": "refresh_status", "label": "Refresh status", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_ops_observability_card",
+        artifact_schema="ops_service_quality_board/v1",
+        claim_boundary_suffix="It is not provider billing truth, provider quota truth, live metric-provider access, complete tracing, SLO pass, incident closure, remediation completion, performance proof, or workflow completion evidence.",
+        recommended_flow=[
             "collect_local_runtime_records",
             "accept_external_metric_provider_payloads",
             "separate_estimates_from_provider_truth",
@@ -4073,7 +3573,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "summarize_failure_modes",
             "mark_missing_trace_or_billing_evidence",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "provider billing truth",
             "provider quota truth",
             "live metric-provider access",
@@ -4085,31 +3585,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "workflow completion",
             "external telemetry fetch",
         ],
-    },
-    "operating-rhythm": {
-        "kind": "operating_rhythm",
-        "headline": "I can turn this into an operating rhythm record.",
-        "body": (
+    ),
+    "operating-rhythm": _prepared_card(
+        "operating_rhythm", "Prepare rhythm",
+        _secondary_option("prepare_report_package", "Prepare record package"),
+        headline="I can turn this into an operating rhythm record.",
+        body=(
             "I will prepare the operating rhythm: cadence, meeting topics, decisions, owners, follow-up slots, "
             "and what needs confirmation. Meeting outcomes, owner acceptance, and completed follow-ups stay unobserved "
             "until recorded."
         ),
-        "phase": "operating_rhythm_prepared",
-        "next_action": "prepare_operating_record",
-        "artifact_schema": "operating_rhythm_card/v1",
-        "claim_boundary_suffix": "It is not meeting completion, decision approval, owner acceptance, or follow-up evidence.",
-        "actions": [
-            {"id": "prepare_operating_record", "label": "Prepare rhythm", "style": "primary"},
-            {"id": "prepare_report_package", "label": "Prepare record package", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_operating_record",
+        claim_boundary_suffix="It is not meeting completion, decision approval, owner acceptance, or follow-up evidence.",
+        recommended_flow=[
             "capture_cadence",
             "list_meeting_topics",
             "separate_decisions_from_open_questions",
             "record_owner_follow_up_slots",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "meeting completion",
             "decision approval",
             "owner acceptance",
@@ -4117,31 +3611,25 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "source notes reviewed",
             "delivery",
         ],
-    },
-    "materials-package": {
-        "kind": "materials_package",
-        "headline": "I can prepare the material package without pretending files exist.",
-        "body": (
+    ),
+    "materials-package": _prepared_card(
+        "materials_package", "Prepare package",
+        _secondary_option("prepare_deliverable_package", "Prepare deliverable"),
+        headline="I can prepare the material package without pretending files exist.",
+        body=(
             "I will prepare the material package: source files, target formats, extraction needs, formulas or layout risks, "
             "export checklist, render QA, approval, and delivery steps. Binary files, uploads, render checks, and attachments "
             "remain observed-only."
         ),
-        "phase": "materials_package_prepared",
-        "next_action": "prepare_material_package",
-        "artifact_schema": "materials_package_card/v1",
-        "claim_boundary_suffix": "It is not binary export, render QA, upload, attachment, approval, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_material_package", "label": "Prepare package", "style": "primary"},
-            {"id": "prepare_deliverable_package", "label": "Prepare deliverable", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_material_package",
+        claim_boundary_suffix="It is not binary export, render QA, upload, attachment, approval, or delivery evidence.",
+        recommended_flow=[
             "inventory_source_files",
             "choose_target_formats",
             "name_extraction_or_layout_risks",
             "prepare_export_and_render_qa_checks",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source extraction",
             "binary export",
             "formula validation",
@@ -4150,32 +3638,26 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "attachment",
             "approval",
         ],
-    },
-    "research-department": {
-        "kind": "research_department",
-        "headline": "I can organize this into a research department flow.",
-        "body": (
+    ),
+    "research-department": _prepared_card(
+        "research_department", "Prepare research flow",
+        _secondary_option("run_hermes_research", "Start research"),
+        _secondary_option("prepare_report_package", "Prepare brief"),
+        headline="I can organize this into a research department flow.",
+        body=(
             "I will prepare Scout, Analyst, and Briefer lanes: source inbox, synthesis questions, briefing format, cadence, "
             "knowledge-store readiness, and delivery policy. Source retrieval, synthesis, verification, storage, and delivery "
             "stay unobserved until recorded."
         ),
-        "phase": "research_department_prepared",
-        "next_action": "prepare_research_department_plan",
-        "artifact_schema": "research_department_card/v1",
-        "claim_boundary_suffix": "It is not source retrieval, synthesis, verification, knowledge-store write, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_research_department_plan", "label": "Prepare research flow", "style": "primary"},
-            {"id": "run_hermes_research", "label": "Start research", "style": "secondary"},
-            {"id": "prepare_report_package", "label": "Prepare brief", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_research_department_plan",
+        claim_boundary_suffix="It is not source retrieval, synthesis, verification, knowledge-store write, or delivery evidence.",
+        recommended_flow=[
             "define_scout_sources",
             "prepare_analyst_questions",
             "choose_briefing_format",
             "separate_retrieval_from_synthesis_and_delivery",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "source retrieval",
             "source verification",
             "synthesis",
@@ -4183,30 +3665,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "brief delivery",
             "stakeholder approval",
         ],
-    },
-    "app-work-intake": {
-        "kind": "app_work_intake",
-        "headline": "I can turn this app item into work without claiming any of it happened.",
-        "body": (
+    ),
+    "app-work-intake": _prepared_card(
+        "app_work_intake", "Open intake card",
+        headline="I can turn this app item into work without claiming any of it happened.",
+        body=(
             "I will prepare the intake card: the item's app and id as read through the bot's own Hermes tool, the path it takes "
             "(spec to PR, inbox to work, or alert to fix), the skills that own each step, and the write-back with its exact text. "
             "App reads, plans, dispatch, PRs, threads, fixes, and every write to the app stay observed-only."
         ),
-        "phase": "app_work_intake_prepared",
-        "next_action": "prepare_app_work_intake_card",
-        "artifact_schema": "app_work_intake_card/v1",
-        "claim_boundary_suffix": "It is not an app read, a plan, a dispatch, a PR, a write-back, a thread, or a fix.",
-        "actions": [
-            {"id": "prepare_app_work_intake_card", "label": "Open intake card", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_app_work_intake_card",
+        claim_boundary_suffix="It is not an app read, a plan, a dispatch, a PR, a write-back, a thread, or a fix.",
+        recommended_flow=[
             "read_the_item_through_its_app_tool",
             "choose_spec_to_pr_inbox_to_work_or_alert_to_fix",
             "hand_each_step_to_its_owning_skill",
             "record_write_back_only_after_read_back",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "app read",
             "plan acceptance",
             "dispatch",
@@ -4215,38 +3691,29 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "thread or task",
             "fix",
         ],
-    },
-    "github-event-ops": {
-        "kind": "github_event_ops",
-        "headline": "I can prepare this GitHub event without claiming webhook work happened.",
-        "body": (
+    ),
+    "github-event-ops": _prepared_card(
+        "github_event_ops", "Open event card",
+        _secondary_option("prepare_review_or_followup_handoff", "Prepare review"),
+        _secondary_option(
+            "prepare_coding_handoff", "Prepare fix handoff",
+            requires="observed event context and accepted implementation scope",
+        ),
+        headline="I can prepare this GitHub event without claiming webhook work happened.",
+        body=(
             "I will prepare the GitHub event card: event type, issue or PR context, triage labels, review path, CI questions, "
             "docs-sync needs, and follow-up handoff. Webhook receipt, GitHub mutation, code changes, review, CI, and docs sync "
             "stay observed-only."
         ),
-        "phase": "github_event_ops_prepared",
-        "next_action": "prepare_github_event_ops_card",
-        "artifact_schema": "github_event_ops_card/v1",
-        "claim_boundary_suffix": "It is not webhook receipt, webhook delivery, GitHub mutation, code execution, review, CI, docs-sync, or merge evidence.",
-        "actions": [
-            {"id": "prepare_github_event_ops_card", "label": "Open event card", "style": "primary"},
-            {"id": "prepare_review_or_followup_handoff", "label": "Prepare review", "style": "secondary"},
-            {
-                "id": "prepare_coding_handoff",
-                "label": "Prepare fix handoff",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "observed event context and accepted implementation scope"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_github_event_ops_card",
+        claim_boundary_suffix="It is not webhook receipt, webhook delivery, GitHub mutation, code execution, review, CI, docs-sync, or merge evidence.",
+        recommended_flow=[
             "classify_github_event",
             "prepare_triage_or_review_path",
             "separate_ci_and_docs_questions",
             "prepare_follow_up_handoff_if_scope_is_accepted",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "webhook receipt",
             "GitHub mutation",
             "label application",
@@ -4256,27 +3723,21 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "docs sync",
             "merge",
         ],
-    },
-    "long-document-reading": {
-        "kind": "long_document_reading",
-        "headline": "I can read this document in page ranges without claiming pages I never read.",
-        "body": (
+    ),
+    "long-document-reading": _prepared_card(
+        "long_document_reading", "Plan page ranges",
+        _secondary_option("show_chunk_ledger", "Show chunk ledger"),
+        _secondary_option("continue_next_range", "Read next range"),
+        headline="I can read this document in page ranges without claiming pages I never read.",
+        body=(
             "I will prepare the long document card: the page count and scanned-page flags from a probe, page ranges "
             "sized to the read budget (about 60 pages per call), a chunk ledger with covered / next / missing page "
             "anchors, and a fixed per-range brief for delegated ranges above four. Every merged claim keeps its page "
             "anchor, and a resumed or compacted session continues from the ledger's next range."
         ),
-        "phase": "long_document_reading_prepared",
-        "next_action": "prepare_long_document_reading",
-        "artifact_schema": "long_document_card/v1",
-        "claim_boundary_suffix": "It is not page-count, extraction, scanned-page OCR, range delegation, or whole-document coverage evidence.",
-        "actions": [
-            {"id": "prepare_long_document_reading", "label": "Plan page ranges", "style": "primary"},
-            {"id": "show_chunk_ledger", "label": "Show chunk ledger", "style": "secondary"},
-            {"id": "continue_next_range", "label": "Read next range", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="long_document_card/v1",
+        claim_boundary_suffix="It is not page-count, extraction, scanned-page OCR, range delegation, or whole-document coverage evidence.",
+        recommended_flow=[
             "confirm_reading_goal",
             "probe_page_count_and_scanned_flags",
             "plan_page_ranges_to_read_budget",
@@ -4285,7 +3746,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "close_each_range_covered_next_missing",
             "merge_notes_in_page_order",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "page count",
             "text extraction",
             "scanned-page OCR",
@@ -4293,33 +3754,24 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "hosted OCR",
             "whole-document coverage",
         ],
-    },
-    "github-issue-intake": {
-        "kind": "github_issue_intake",
-        "headline": "I can prepare this GitHub issue without claiming anything was filed.",
-        "body": (
+    ),
+    "github-issue-intake": _prepared_card(
+        "github_issue_intake", "Open intake card",
+        _secondary_option("show_direction_check", "Show direction check"),
+        _secondary_option(
+            "confirm_issue_creation", "Confirm issue creation",
+            requires="confirmed direction check and authorized connector",
+        ),
+        headline="I can prepare this GitHub issue without claiming anything was filed.",
+        body=(
             "I will prepare the intake card: classification, a bounded interview of at most three decision-changing "
             "questions, duplicate search status, a direction check with observed evidence versus inference, and the "
             "scoped issue package. Issue creation runs only after your explicit confirmation through an authorized "
             "connector, and only its read-back counts as observed evidence."
         ),
-        "phase": "github_issue_intake_prepared",
-        "next_action": "prepare_github_issue_intake",
-        "artifact_schema": "github_issue_intake/v1",
-        "claim_boundary_suffix": "It is not issue creation, label application, GitHub mutation, coding, PR, merge, or deployment evidence.",
-        "actions": [
-            {"id": "prepare_github_issue_intake", "label": "Open intake card", "style": "primary"},
-            {"id": "show_direction_check", "label": "Show direction check", "style": "secondary"},
-            {
-                "id": "confirm_issue_creation",
-                "label": "Confirm issue creation",
-                "style": "secondary",
-                "enabled": False,
-                "payload": {"requires": "confirmed direction check and authorized connector"},
-            },
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        artifact_schema="github_issue_intake/v1",
+        claim_boundary_suffix="It is not issue creation, label application, GitHub mutation, coding, PR, merge, or deployment evidence.",
+        recommended_flow=[
             "classify_report",
             "run_bounded_interview",
             "search_duplicates",
@@ -4327,7 +3779,7 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "confirm_then_hand_off_to_authorized_connector",
             "verify_read_back",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "issue creation",
             "GitHub mutation",
             "label application",
@@ -4336,32 +3788,27 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "merge",
             "deployment",
         ],
-    },
-    "apple-design": {
-        "kind": "apple_design",
-        "headline": "I can prepare an Apple platform-aware design brief.",
-        "body": (
+    ),
+    "apple-design": _prepared_card(
+        "apple_design", "Prepare Apple design brief",
+        _secondary_option("prepare_accessibility_audit", "Prepare accessibility audit"),
+        _secondary_option("prepare_visual_qa", "Prepare visual QA"),
+        headline="I can prepare an Apple platform-aware design brief.",
+        body=(
             "I will prepare the mode, target platform and convention, current tokens, applicable source records, "
             "observed-versus-hypothesized findings, remediation owners, and missing checks. Implementation, accessibility "
             "PASS, visual QA, and Apple certification stay observed-only."
         ),
-        "phase": "apple_design_prepared",
-        "next_action": "prepare_apple_design_brief",
-        "artifact_schema": "apple_design_brief/v1",
-        "claim_boundary_suffix": "It is not implementation, accessibility PASS, visual QA, Apple certification, review, CI, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_apple_design_brief", "label": "Prepare Apple design brief", "style": "primary"},
-            {"id": "prepare_accessibility_audit", "label": "Prepare accessibility audit", "style": "secondary"},
-            {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        next_action="prepare_apple_design_brief",
+        artifact_schema="apple_design_brief/v1",
+        claim_boundary_suffix="It is not implementation, accessibility PASS, visual QA, Apple certification, review, CI, or delivery evidence.",
+        recommended_flow=[
             "scope_mode_platform_and_convention",
             "separate_observations_from_hypotheses",
             "prepare_platform_aware_remediation",
             "route_missing_checks_to_existing_owners",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "implementation",
             "accessibility PASS",
             "visual QA",
@@ -4370,126 +3817,98 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
             "delivery",
         ],
-    },
-    "external-connector-readiness": {
-        "kind": "external_connector_readiness",
-        "headline": "I can check what this external connector needs before use.",
-        "body": (
+    ),
+    "external-connector-readiness": _prepared_card(
+        "external_connector_readiness", "Check connector readiness",
+        headline="I can check what this external connector needs before use.",
+        body=(
             "I will prepare the readiness card: provider, credential and scope requirements, install and "
             "configuration steps, capability limits, and the fallback when the connector is unavailable. Connector "
             "installation, credential validation, provider access, and live API calls stay observed-only."
         ),
-        "phase": "external_connector_readiness_prepared",
-        "next_action": "prepare_external_connector_readiness",
-        "artifact_schema": "external_connector_readiness_card/v1",
-        "claim_boundary_suffix": "It is not connector installation, credential validation, provider access, API invocation, or live-data retrieval evidence.",
-        "actions": [
-            {"id": "prepare_external_connector_readiness", "label": "Check connector readiness", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not connector installation, credential validation, provider access, API invocation, or live-data retrieval evidence.",
+        recommended_flow=[
             "identify_provider_and_scope",
             "list_credential_requirements",
             "outline_install_steps",
             "define_unavailable_fallback",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "connector installation",
             "credential validation",
             "provider access",
             "API invocation",
             "live-data retrieval",
         ],
-    },
-    "failure-signal-audit": {
-        "kind": "failure_signal_audit",
-        "headline": "I can audit these failure signals before any fix.",
-        "body": (
+    ),
+    "failure-signal-audit": _prepared_card(
+        "failure_signal_audit", "Audit failure signals",
+        headline="I can audit these failure signals before any fix.",
+        body=(
             "I will prepare the audit: signal inventory, grouping by suspected cause, severity and blast radius, "
             "missing evidence, and the next diagnostic step per group. Remediation, code changes, runtime repair, "
             "and incident closure stay observed-only."
         ),
-        "phase": "failure_signal_audit_prepared",
-        "next_action": "prepare_failure_signal_audit",
-        "artifact_schema": "failure_signal_audit_card/v1",
-        "claim_boundary_suffix": "It is not remediation, code modification, runtime repair, incident closure, or verification evidence.",
-        "actions": [
-            {"id": "prepare_failure_signal_audit", "label": "Audit failure signals", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
+        claim_boundary_suffix="It is not remediation, code modification, runtime repair, incident closure, or verification evidence.",
+        recommended_flow=[
             "collect_failure_signals",
             "group_by_suspected_cause",
             "rank_severity_and_blast_radius",
             "name_next_diagnostic_step",
         ],
-        "evidence_not_observed": [
+        evidence_not_observed=[
             "remediation",
             "code modification",
             "runtime repair",
             "incident closure",
             "verification",
         ],
-    },
+    ),
 }
 
 _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
     {
-        "decision-recall": {
-            "kind": "decision_recall",
-            "headline": "I can show reviewed rejected decisions without treating them as approved memory.",
-            "body": (
+        "decision-recall": _prepared_card(
+            "decision_recall", "Show rejected decisions",
+            _secondary_option("show_memory_status", "Show memory status"),
+            show_status=False,
+            headline="I can show reviewed rejected decisions without treating them as approved memory.",
+            body=(
                 "I will prepare a scoped recall of reviewed rejected alternatives, matching query, scope, tags, and stale policy. "
                 "The result remains OMH-local context, not approved memory, Hermes memory, source freshness, or execution evidence."
             ),
-            "phase": "decision_recall_prepared",
-            "next_action": "show_rejected_decision_recall",
-            "artifact_schema": "rejected_decision_recall/v1",
-            "claim_boundary_suffix": "It is not approved memory, Hermes memory, source freshness, or execution evidence.",
-            "actions": [
-                {"id": "show_rejected_decision_recall", "label": "Show rejected decisions", "style": "primary"},
-                {"id": "show_memory_status", "label": "Show memory status", "style": "secondary"},
-            ],
-            "recommended_flow": ["scope_query", "match_rejected_candidates", "separate_recall_from_approved_memory"],
-            "evidence_not_observed": ["approved memory", "Hermes memory", "source freshness", "execution"],
-        },
-        "run-efficiency": {
-            "kind": "run_efficiency",
-            "headline": "I can show a local run efficiency report from supplied metadata.",
-            "body": (
+            next_action="show_rejected_decision_recall",
+            artifact_schema="rejected_decision_recall/v1",
+            claim_boundary_suffix="It is not approved memory, Hermes memory, source freshness, or execution evidence.",
+            recommended_flow=["scope_query", "match_rejected_candidates", "separate_recall_from_approved_memory"],
+            evidence_not_observed=["approved memory", "Hermes memory", "source freshness", "execution"],
+        ),
+        "run-efficiency": _prepared_card(
+            "run_efficiency", "Show run efficiency",
+            headline="I can show a local run efficiency report from supplied metadata.",
+            body=(
                 "I will prepare context utilization, surface counts, and supplied timing observations for this run. "
                 "Provider billing, cron activity, host behavior, and performance beyond supplied local metadata stay not observed."
             ),
-            "phase": "run_efficiency_prepared",
-            "next_action": "show_run_efficiency_report",
-            "artifact_schema": "run_efficiency_report/v1",
-            "claim_boundary_suffix": "It is not provider billing, cron, host, or performance proof beyond supplied local metadata.",
-            "actions": [
-                {"id": "show_run_efficiency_report", "label": "Show run efficiency", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["validate_run_metadata", "render_context_utilization", "show_not_observed_gaps"],
-            "evidence_not_observed": ["provider billing", "cron activity", "host behavior", "performance proof"],
-        },
-        "provider-profile-posture": {
-            "kind": "provider_profile_posture",
-            "headline": "I can prepare provider/profile posture without accessing a provider or secret.",
-            "body": (
+            next_action="show_run_efficiency_report",
+            artifact_schema="run_efficiency_report/v1",
+            claim_boundary_suffix="It is not provider billing, cron, host, or performance proof beyond supplied local metadata.",
+            recommended_flow=["validate_run_metadata", "render_context_utilization", "show_not_observed_gaps"],
+            evidence_not_observed=["provider billing", "cron activity", "host behavior", "performance proof"],
+        ),
+        "provider-profile-posture": _prepared_card(
+            "provider_profile_posture", "Prepare provider profile",
+            _secondary_option("prepare_external_connector_readiness", "Check connector readiness"),
+            headline="I can prepare provider/profile posture without accessing a provider or secret.",
+            body=(
                 "I will prepare requested capabilities, metadata-only secret presence, and allowed or prohibited actions. "
                 "Credential validation, provider connectivity, model routing, payment/wallet, and host execution remain unobserved."
             ),
-            "phase": "provider_profile_posture_prepared",
-            "next_action": "prepare_provider_profile_posture",
-            "artifact_schema": "provider_profile_posture/v1",
-            "claim_boundary_suffix": "It is not credential validation, provider connectivity, model routing, payment/wallet, or host execution evidence.",
-            "actions": [
-                {"id": "prepare_provider_profile_posture", "label": "Prepare provider profile", "style": "primary"},
-                {"id": "prepare_external_connector_readiness", "label": "Check connector readiness", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["scope_profile", "record_secret_presence", "separate_posture_from_connectivity"],
-            "evidence_not_observed": ["credential validation", "provider connectivity", "model routing", "payment/wallet", "host execution"],
-        },
+            artifact_schema="provider_profile_posture/v1",
+            claim_boundary_suffix="It is not credential validation, provider connectivity, model routing, payment/wallet, or host execution evidence.",
+            recommended_flow=["scope_profile", "record_secret_presence", "separate_posture_from_connectivity"],
+            evidence_not_observed=["credential validation", "provider connectivity", "model routing", "payment/wallet", "host execution"],
+        ),
     }
 )
 
@@ -4596,223 +4015,168 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
                 {"id": "declare_plan_checklist", "label": "Declare checklist", "style": "primary"},
             ],
         },
-        "achievements": {
-            "kind": "achievements_summary",
-            "headline": "I can summarize your Hermes badges, tiers, and progress.",
-            "body": (
+        "achievements": _prepared_card(
+            "achievements_summary", "Show achievements",
+            headline="I can summarize your Hermes badges, tiers, and progress.",
+            body=(
                 "I will read the locally recorded hermes-achievements artifacts and show unlocked badges, current "
                 "tiers, recent unlocks, and the badges closest to their next tier. A number those artifacts do not "
                 "record stays unavailable rather than zero, and a badge is never recomputed or granted here."
             ),
-            "phase": "achievements_summary_prepared",
-            "next_action": "show_achievements_summary",
-            "artifact_schema": "hermes_achievements_observation/v1",
-            "claim_boundary_suffix": (
+            next_action="show_achievements_summary",
+            artifact_schema="hermes_achievements_observation/v1",
+            claim_boundary_suffix=(
                 "It is not a session-history rescan, badge recomputation, unlock proof beyond those artifacts, "
                 "or productivity evidence."
             ),
-            "actions": [
-                {"id": "show_achievements_summary", "label": "Show achievements", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            recommended_flow=[
                 "read_local_achievement_artifacts",
                 "summarize_unlocked_badges_and_tiers",
                 "show_recent_unlocks_and_next_tier_progress",
                 "mark_unrecorded_metrics_unavailable",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "session-history rescan",
                 "badge recomputation",
                 "unlocks beyond the local artifacts",
                 "productivity",
             ],
-        },
-        "wiki": {
-            "kind": "wiki_blueprint",
-            "headline": "I can design a wiki you can start today, or file knowledge into the store you keep.",
-            "body": (
+        ),
+        "wiki": _prepared_card(
+            "wiki_blueprint", "Prepare wiki blueprint",
+            headline="I can design a wiki you can start today, or file knowledge into the store you keep.",
+            body=(
                 "I will size the structure to who reads and maintains it, propose one organization model with its "
                 "rationale, breaking conditions, and one alternative, then lay out the skeleton, entry points, "
                 "conventions, maintenance routine, and at most ten seed pages. For knowledge going into a store you "
                 "already keep, I will prepare destination-aware notes with a retrieval hint and a staleness warning. "
                 "Creating the store and writing its pages stay unobserved until a write is recorded."
             ),
-            "phase": "wiki_blueprint_prepared",
-            "next_action": "prepare_wiki_blueprint",
-            "artifact_schema": "wiki_blueprint/v1",
-            "claim_boundary_suffix": (
-                "It is not store creation, external write, connector run, or memory mutation evidence."
-            ),
-            "actions": [
-                {"id": "prepare_wiki_blueprint", "label": "Prepare wiki blueprint", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            artifact_schema="wiki_blueprint/v1",
+            claim_boundary_suffix="It is not store creation, external write, connector run, or memory mutation evidence.",
+            recommended_flow=[
                 "size_audience_and_maintainer",
                 "propose_model_with_breaking_conditions",
                 "lay_out_skeleton_conventions_and_seed_pages",
                 "prepare_destination_guidance",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "store creation",
                 "external write",
                 "connector run",
                 "memory mutation",
             ],
-        },
-        "ultraperf": {
-            "kind": "ultraperf_loop",
-            "headline": "I can find where this is actually slow, leaking, or expensive - then fix one measured hot path at a time.",
-            "body": (
+        ),
+        "ultraperf": _prepared_card(
+            "ultraperf_loop", "Prepare performance loop",
+            headline="I can find where this is actually slow, leaking, or expensive - then fix one measured hot path at a time.",
+            body=(
                 "I will record a baseline and evaluator command, profile and rank hot-path hypotheses, hand the smallest reversible fix "
                 "to the selected executor, re-measure, and set the regression budget. A declared single metric with a baseline and "
                 "benchmark command enters the same loop at the re-measure step, with the baseline you already have."
             ),
-            "phase": "ultraperf_loop_prepared",
-            "next_action": "prepare_ultraperf_loop",
-            "artifact_schema": "ultraperf_loop_card/v1",
-            "claim_boundary_suffix": "It is not profiling, benchmark execution, measurement proof, code change, regression-gate, review, CI, or merge evidence.",
-            "actions": [
-                {"id": "prepare_ultraperf_loop", "label": "Prepare performance loop", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["record_baseline_and_evaluator_command", "profile_and_rank_hot_path_hypotheses", "hand_off_the_smallest_reversible_fix", "re_measure_and_set_the_regression_budget"],
-            "evidence_not_observed": ["baseline measurement", "profile", "benchmark execution", "code change", "regression gate", "merge"],
-        },
+            claim_boundary_suffix="It is not profiling, benchmark execution, measurement proof, code change, regression-gate, review, CI, or merge evidence.",
+            recommended_flow=["record_baseline_and_evaluator_command", "profile_and_rank_hot_path_hypotheses", "hand_off_the_smallest_reversible_fix", "re_measure_and_set_the_regression_budget"],
+            evidence_not_observed=["baseline measurement", "profile", "benchmark execution", "code change", "regression gate", "merge"],
+        ),
     }
 )
 _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
     {
-        "dag-ulw": {
-            "kind": "dag_run",
-            "headline": "I can run this as a graph of small parts, in parallel where they allow, and check it against the goal.",
-            "body": (
+        "dag-ulw": _prepared_card(
+            "dag_run", "Start graph run",
+            headline="I can run this as a graph of small parts, in parallel where they allow, and check it against the goal.",
+            body=(
                 "I will plan the work as a graph, hand the ready parts to Hermes subagents, settle each part from its handoff, "
                 "verify the goal with a separate check, and repair what fails before I report. A planned graph is not execution, "
                 "verification, review, CI, or merge evidence."
             ),
-            "phase": "dag_run_prepared",
-            "next_action": "start_dag_run",
-            "artifact_schema": "omh_dag/v1",
-            "claim_boundary_suffix": "It is not execution, verification, review, CI, or merge evidence.",
-            "actions": [
-                {"id": "start_dag_run", "label": "Start graph run", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["define_graph", "dispatch_ready_nodes", "settle_from_handoffs", "verify_goal_and_repair"],
-            "evidence_not_observed": ["dispatch", "execution", "verification", "review", "CI", "merge"],
-        },
+            next_action="start_dag_run",
+            artifact_schema="omh_dag/v1",
+            claim_boundary_suffix="It is not execution, verification, review, CI, or merge evidence.",
+            recommended_flow=["define_graph", "dispatch_ready_nodes", "settle_from_handoffs", "verify_goal_and_repair"],
+            evidence_not_observed=["dispatch", "execution", "verification", "review", "CI", "merge"],
+        ),
     }
 )
 _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
     {
-        "finance-analysis": {
-            "kind": "finance_analysis",
-            "headline": "I can prepare a decision-ready finance variance, cash, and close-risk brief.",
-            "body": (
+        "finance-analysis": _prepared_card(
+            "finance_analysis", "Prepare finance analysis",
+            _secondary_option("prepare_strategy_brief", "Prepare strategy"),
+            headline="I can prepare a decision-ready finance variance, cash, and close-risk brief.",
+            body=(
                 "I will prepare the period and source boundary, actual-versus-plan narrative, calculation assumptions, cash or close risks, "
                 "decision questions, and next review route. This is not authoritative accounting, an ERP or ledger action, payment, tax, filing, or approval evidence."
             ),
-            "phase": "finance_analysis_prepared",
-            "next_action": "prepare_finance_analysis",
-            "artifact_schema": "finance_analysis_card/v1",
-            "claim_boundary_suffix": "It is not authoritative calculation, ERP, bank, ledger, tax, payment, filing, approval, or decision evidence.",
-            "actions": [
-                {"id": "prepare_finance_analysis", "label": "Prepare finance analysis", "style": "primary"},
-                {"id": "prepare_strategy_brief", "label": "Prepare strategy", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["state_period_and_source_boundary", "analyze_variance_and_assumptions", "register_cash_close_and_control_risks", "name_decision_questions_and_next_route"],
-            "evidence_not_observed": ["source validation", "authoritative calculation", "ERP or ledger action", "payment or filing", "decision approval"],
-        },
-        "people-ops": {
-            "kind": "people_ops",
-            "headline": "I can prepare a fair recruiting or people-operations brief.",
-            "body": (
+            claim_boundary_suffix="It is not authoritative calculation, ERP, bank, ledger, tax, payment, filing, approval, or decision evidence.",
+            recommended_flow=["state_period_and_source_boundary", "analyze_variance_and_assumptions", "register_cash_close_and_control_risks", "name_decision_questions_and_next_route"],
+            evidence_not_observed=["source validation", "authoritative calculation", "ERP or ledger action", "payment or filing", "decision approval"],
+        ),
+        "people-ops": _prepared_card(
+            "people_ops", "Prepare people ops",
+            _secondary_option("prepare_legal_compliance_review", "Prepare legal review"),
+            headline="I can prepare a fair recruiting or people-operations brief.",
+            body=(
                 "I will prepare role outcomes, must-have and trainable criteria, a structured interview scorecard, an evidence-based debrief, "
                 "process owners, and inclusion, privacy, policy, and evidence gaps. This is not candidate contact, evaluation, hiring, rejection, ATS, or HRIS evidence."
             ),
-            "phase": "people_ops_prepared",
-            "next_action": "prepare_people_ops_brief",
-            "artifact_schema": "people_ops_brief_card/v1",
-            "claim_boundary_suffix": "It is not candidate contact, evaluation, hiring, rejection, ATS, HRIS, or employment-status evidence.",
-            "actions": [
-                {"id": "prepare_people_ops_brief", "label": "Prepare people ops", "style": "primary"},
-                {"id": "prepare_legal_compliance_review", "label": "Prepare legal review", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["define_role_outcomes_and_criteria", "prepare_structured_scorecard_and_debrief", "name_process_and_decision_owners", "surface_inclusion_privacy_policy_and_evidence_gaps"],
-            "evidence_not_observed": ["candidate contact", "candidate evaluation", "hiring decision", "ATS mutation", "HRIS mutation"],
-        },
-        "support-operations": {
-            "kind": "support_operations",
-            "headline": "I can prepare a customer-safe reply, severity path, and owned support next step.",
-            "body": (
+            next_action="prepare_people_ops_brief",
+            artifact_schema="people_ops_brief_card/v1",
+            claim_boundary_suffix="It is not candidate contact, evaluation, hiring, rejection, ATS, HRIS, or employment-status evidence.",
+            recommended_flow=["define_role_outcomes_and_criteria", "prepare_structured_scorecard_and_debrief", "name_process_and_decision_owners", "surface_inclusion_privacy_policy_and_evidence_gaps"],
+            evidence_not_observed=["candidate contact", "candidate evaluation", "hiring decision", "ATS mutation", "HRIS mutation"],
+        ),
+        "support-operations": _prepared_card(
+            "support_operations", "Prepare support guidance",
+            _secondary_option("prepare_review_or_followup_handoff", "Prepare follow-up review"),
+            headline="I can prepare a customer-safe reply, severity path, and owned support next step.",
+            body=(
                 "I will prepare a reply draft with stated facts and unknowns, an issue/severity/impact matrix, escalation ownership, and missing repro, account, entitlement, or approval evidence. "
                 "This is not a sent reply, ticket change, refund, account action, or customer outcome."
             ),
-            "phase": "support_operations_prepared",
-            "next_action": "prepare_support_operations",
-            "artifact_schema": "support_operations_card/v1",
-            "claim_boundary_suffix": "It is not a sent reply, ticket mutation, refund, account action, escalation completion, or customer outcome evidence.",
-            "actions": [
-                {"id": "prepare_support_operations", "label": "Prepare support guidance", "style": "primary"},
-                {"id": "prepare_review_or_followup_handoff", "label": "Prepare follow-up review", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["state_customer_safe_facts_and_unknowns", "classify_issue_severity_impact_and_escalation", "draft_reply_and_internal_owner_handoff", "list_missing_case_evidence"],
-            "evidence_not_observed": ["message send", "ticket mutation", "refund", "account action", "customer outcome"],
-        },
-        "curriculum-design": {
-            "kind": "curriculum_design",
-            "headline": "I can prepare a teachable curriculum, assessment plan, and learner-ready sequence.",
-            "body": (
+            claim_boundary_suffix="It is not a sent reply, ticket mutation, refund, account action, escalation completion, or customer outcome evidence.",
+            recommended_flow=["state_customer_safe_facts_and_unknowns", "classify_issue_severity_impact_and_escalation", "draft_reply_and_internal_owner_handoff", "list_missing_case_evidence"],
+            evidence_not_observed=["message send", "ticket mutation", "refund", "account action", "customer outcome"],
+        ),
+        "curriculum-design": _prepared_card(
+            "curriculum_design", "Prepare curriculum",
+            _secondary_option("prepare_material_package", "Prepare materials package"),
+            headline="I can prepare a teachable curriculum, assessment plan, and learner-ready sequence.",
+            body=(
                 "I will prepare learner and prerequisite assumptions, outcomes, scope and sequence, module rationale, formative and summative assessments, "
                 "accessibility, adaptation, and source-rights questions. This is not LMS creation, enrollment, grading, certification, publication, or learning-outcome evidence."
             ),
-            "phase": "curriculum_design_prepared",
-            "next_action": "prepare_curriculum_design",
-            "artifact_schema": "curriculum_design_card/v1",
-            "claim_boundary_suffix": "It is not LMS creation, enrollment, grading, certification, material publication, or learning-outcome evidence.",
-            "actions": [
-                {"id": "prepare_curriculum_design", "label": "Prepare curriculum", "style": "primary"},
-                {"id": "prepare_material_package", "label": "Prepare materials package", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["scope_learners_prerequisites_outcomes_and_constraints", "build_scope_and_sequence", "prepare_assessment_rubric_and_completion_evidence", "surface_accessibility_adaptation_and_rights_gaps"],
-            "evidence_not_observed": ["LMS creation", "learner enrollment", "grading", "certification", "learning outcome"],
-        },
-        "jit-learn": {
-            "kind": "jit_learn",
-            "headline": "I can find the one thing worth learning for this problem right now.",
-            "body": (
+            claim_boundary_suffix="It is not LMS creation, enrollment, grading, certification, material publication, or learning-outcome evidence.",
+            recommended_flow=["scope_learners_prerequisites_outcomes_and_constraints", "build_scope_and_sequence", "prepare_assessment_rubric_and_completion_evidence", "surface_accessibility_adaptation_and_rights_gaps"],
+            evidence_not_observed=["LMS creation", "learner enrollment", "grading", "certification", "learning outcome"],
+        ),
+        "jit-learn": _prepared_card(
+            "jit_learn", "Confirm learning target",
+            _secondary_option("answer:clarify", "Answer the question"),
+            headline="I can find the one thing worth learning for this problem right now.",
+            body=(
                 "I will ask one confirmation question before any research - even when the request already looks complete - to settle why this "
                 "matters now, what you already know, and where the learning gets applied. Then I confirm the target as `Learn X now so I can "
                 "do/decide Y in context Z by T.` and prepare a source-gated Markdown brief with Books, Podcasts, Creators, and Courses ranked by "
                 "fit, authority, currency, time to first value, and direct transfer instead of popularity. An empty section says why nothing "
                 "qualified rather than padding the list."
             ),
-            "phase": "learning_target_confirmation",
-            "next_action": "prepare_learning_brief",
-            "artifact_schema": "jit_learn_brief_card/v1",
-            "claim_boundary_suffix": (
+            phase="learning_target_confirmation",
+            next_action="prepare_learning_brief",
+            artifact_schema="jit_learn_brief_card/v1",
+            claim_boundary_suffix=(
                 "A confirmed target is an interview decision, not research; recommendations stay prepared until the sources "
                 "behind them are observed."
             ),
-            "actions": [
-                {"id": "prepare_learning_brief", "label": "Confirm learning target", "style": "primary"},
-                {"id": "answer:clarify", "label": "Answer the question", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": [
+            recommended_flow=[
                 "review_supplied_and_approved_context",
                 "ask_one_confirmation_question",
                 "confirm_the_immediate_learning_target",
                 "scope_source_gated_research",
                 "prepare_the_application_first_learning_brief",
             ],
-            "evidence_not_observed": [
+            evidence_not_observed=[
                 "source retrieval",
                 "link or currency verification",
                 "source consumption",
@@ -4820,195 +4184,111 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
                 "application of the recommendation",
                 "blocker resolution",
             ],
-        },
-        "sales-development": {
-            "kind": "sales_development",
-            "headline": "I can prepare a focused account discovery, qualification, and next-step brief.",
-            "body": (
+        ),
+        "sales-development": _prepared_card(
+            "sales_development", "Prepare sales brief",
+            _secondary_option("run_hermes_research", "Start research"),
+            headline="I can prepare a focused account discovery, qualification, and next-step brief.",
+            body=(
                 "I will prepare account and buyer hypotheses, evidence gaps, discovery and qualification questions, value and objection framing, outreach-draft outline, "
                 "and an owned next-step plan. This is not current fact retrieval, prospect contact, CRM mutation, meeting booking, or revenue evidence."
             ),
-            "phase": "sales_development_prepared",
-            "next_action": "prepare_sales_development",
-            "artifact_schema": "sales_development_card/v1",
-            "claim_boundary_suffix": "It is not observed company research, prospect contact, CRM mutation, opportunity creation, meeting booking, revenue, or progress evidence.",
-            "actions": [
-                {"id": "prepare_sales_development", "label": "Prepare sales brief", "style": "primary"},
-                {"id": "run_hermes_research", "label": "Start research", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["scope_account_segment_buyer_and_evidence_gaps", "prepare_discovery_and_qualification_questions", "draft_value_and_objection_hypotheses", "name_owned_non_executing_next_steps"],
-            "evidence_not_observed": ["company fact retrieval", "prospect contact", "CRM mutation", "meeting booking", "revenue progress"],
-        },
-        "jev-ask": {
-            "kind": "typed_ask",
-            "headline": "I can send your typed question to Jev once you ask for it.",
-            "body": "I will write independent yes/no, pick-one, or scored questions over the text you give, tell you what leaves the machine, and report Jev's probabilities with the served model and cost. Jev writes no text, and its numbers are not review, approval, or verification evidence.",
-            "phase": "typed_ask_prepared",
-            "next_action": "prepare_typed_ask",
-            "artifact_schema": "typed_ask_card/v1",
-            "claim_boundary_suffix": "Jev's probabilities are typed answers only; a non-answer status is never an answer.",
-            "actions": [
-                {"id": "prepare_typed_ask", "label": "Prepare typed ask", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["confirm_consent_this_turn", "name_what_state_carries", "send_independent_typed_questions", "report_numbers_with_model_and_cost"],
-            "evidence_not_observed": ["Jev reply", "served model", "account billing"],
-        },
-        "jev-route": {
-            "kind": "route_question_answer",
-            "headline": "I can ask Jev which workflow fits this undecidable route and record its pick.",
-            "body": "I will send the route question unchanged with your message, show Jev's pick as a question to you, and record the answer. The deterministic route stays in force and nothing is dispatched on Jev's pick alone.",
-            "phase": "route_question_answer_prepared",
-            "next_action": "prepare_route_question_answer",
-            "artifact_schema": "route_question_answer_card/v1",
-            "claim_boundary_suffix": "A recorded route answer changes no route and dispatches nothing.",
-            "actions": [
-                {"id": "prepare_route_question_answer", "label": "Prepare route answer", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["confirm_route_question_and_consent", "send_block_unchanged", "offer_pick_as_clarification", "record_with_ask_id"],
-            "evidence_not_observed": ["Jev reply", "route change", "dispatch"],
-        },
-        "jev-failure-triage": {
-            "kind": "failure_next_move",
-            "headline": "I can ask Jev which next move fits this failing run.",
-            "body": "I will send the failing command and an error excerpt with the retry count, and report OMH's fixed-rule next move beside Jev's answers. The fix stays with the ordinary triage workflow, and any rerun still needs your approval.",
-            "phase": "failure_next_move_prepared",
-            "next_action": "prepare_failure_next_move",
-            "artifact_schema": "failure_next_move_card/v1",
-            "claim_boundary_suffix": "A failure_triage/v1 outcome is advisory; it is not a root cause, a fix, or approval to rerun.",
-            "actions": [
-                {"id": "prepare_failure_next_move", "label": "Prepare failure next move", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["name_what_leaves_the_machine", "send_failure_triage_preset", "report_outcome_and_rule", "hand_fix_to_triage_workflow"],
-            "evidence_not_observed": ["Jev reply", "root cause", "fix", "rerun approval"],
-        },
-        "jev-review-gate": {
-            "kind": "review_flags",
-            "headline": "I can add Jev's typed review flags for this diff.",
-            "body": "I will name the files and the cost first, send one file's diff per ask, and add the flags to the review as advisory lines. Flags never approve a merge.",
-            "phase": "review_flags_prepared",
-            "next_action": "prepare_review_flags",
-            "artifact_schema": "review_flags_card/v1",
-            "claim_boundary_suffix": "Review flags are advisory; no_flags is not an approval or a review verdict.",
-            "actions": [
-                {"id": "prepare_review_flags", "label": "Prepare review flags", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["name_files_and_cost", "send_review_flags_per_file", "report_union_of_flags", "keep_review_verdict_with_code_review"],
-            "evidence_not_observed": ["Jev reply", "review verdict", "merge approval"],
-        },
-        "jev-action-check": {
-            "kind": "action_hold_check",
-            "headline": "I can ask Jev to screen this command before it runs; it can only add a hold.",
-            "body": "I will send the command, working directory, and your stated task, and report hold, refuse_recommended, or no_extra_hold with its rule before anything runs. A failure is a labelled hold, and no_extra_hold is never an approval.",
-            "phase": "action_hold_check_prepared",
-            "next_action": "prepare_action_hold_check",
-            "artifact_schema": "action_hold_check_card/v1",
-            "claim_boundary_suffix": "An action_check/v1 outcome can only add a hold; the host's normal approval still applies.",
-            "actions": [
-                {"id": "prepare_action_hold_check", "label": "Prepare action check", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["name_what_leaves_the_machine", "send_action_check_preset", "report_outcome_before_running", "keep_host_approval"],
-            "evidence_not_observed": ["Jev reply", "command execution", "approval"],
-        },
-        "jev-done-check": {
-            "kind": "completion_objection_check",
-            "headline": "I can ask Jev whether the observed evidence supports each completion claim.",
-            "body": "I will send each claim with an excerpt of observed output and the goal, and report any objection with its rule. Jev can only object; no_objection never marks work done.",
-            "phase": "completion_objection_check_prepared",
-            "next_action": "prepare_completion_objection_check",
-            "artifact_schema": "completion_objection_check_card/v1",
-            "claim_boundary_suffix": "A done_check/v1 outcome can only object; it is not verification or completion evidence.",
-            "actions": [
-                {"id": "prepare_completion_objection_check", "label": "Prepare completion check", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["name_what_leaves_the_machine", "send_done_check_per_claim", "report_objections", "fix_or_withdraw_objected_claims"],
-            "evidence_not_observed": ["Jev reply", "verification", "completion"],
-        },
-        "decision-prototype": {
-            "kind": "decision_prototype",
-            "headline": "I can prepare one bounded prototype to answer a decision before planning.",
-            "body": "I will frame one falsifiable question, the smallest disposable experiment, a scratch-workspace boundary, budgets, stop conditions, and a receipt that separates observed results from interpretation. This does not run an experiment, approve a plan, promote prototype code, or establish implementation, validation, review, CI, or merge evidence.",
-            "phase": "decision_prototype_prepared",
-            "next_action": "prepare_decision_prototype",
-            "artifact_schema": "decision_prototype_card/v1",
-            "claim_boundary_suffix": "It is not execution, cleanup, approval, implementation, validation, review, CI, or merge evidence.",
-            "actions": [
-                {"id": "prepare_decision_prototype", "label": "Prepare decision prototype", "style": "primary"},
-                {"id": "prepare_context_budget_review", "label": "Review experiment boundary", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["frame_one_falsifiable_decision", "bound_disposable_experiment_and_workspace", "prepare_measurement_and_stop_conditions", "record_receipt_for_later_planning"],
-            "evidence_not_observed": ["executor dispatch", "prototype execution", "workspace cleanup", "observed result", "plan acceptance", "implementation or production promotion"],
-        },
-        "market-research": {
-            "kind": "market_research",
-            "headline": "I can scope the market analysis and its evidence requirements.",
-            "body": "I will frame the decision, buyer segment, geography, units, period, source cutoff and budget, then select sizing, customer/JTBD or comparable competitor/pricing methods. Sources, calculation results, interviews and validation remain unobserved until evidence is recorded.",
-            "phase": "market_research_prepared",
-            "next_action": "prepare_market_research",
-            "artifact_schema": "market_research_card/v1",
-            "claim_boundary_suffix": "It is not retrieval, calculation, customer validation, outreach, payment, scheduling or investment approval evidence.",
-            "actions": [
-                {"id": "prepare_market_research", "label": "Scope market analysis", "style": "primary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["frame_scope_units_cutoff_and_budget", "register_sources_and_assumptions", "apply_requested_market_methods", "report_contrary_evidence_and_verification_needs"],
-            "evidence_not_observed": ["source retrieval", "calculation results", "customer evidence", "customer validation", "outreach, payments or scheduling", "investment approval"],
-        },
-        "lifecycle-growth": {
-            "kind": "lifecycle_growth",
-            "headline": "I can prepare an evidence-bounded lifecycle journey and experiment plan.",
-            "body": "I will define the target behavior and baseline, eligible audience and exclusions, consent and frequency policy, treatment and holdout, measurement readout, approval gate, and stop decision. This does not identify users, send a message, schedule work, change a flag, launch an experiment, or prove delivery, exposure, outcome, or causality.",
-            "phase": "lifecycle_growth_prepared",
-            "next_action": "prepare_lifecycle_growth",
-            "artifact_schema": "lifecycle_growth_card/v1",
-            "claim_boundary_suffix": "It is not consent confirmation, a send, schedule, feature-flag change, launch, delivery, exposure, outcome, or causal evidence.",
-            "actions": [
-                {"id": "prepare_lifecycle_growth", "label": "Prepare lifecycle plan", "style": "primary"},
-                {"id": "prepare_data_analysis_card", "label": "Prepare baseline analysis", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["define_target_behavior_baseline_and_owner", "bound_audience_consent_suppression_and_frequency", "design_treatment_holdout_and_actual_exposure", "prepare_approval_gated_readout_and_disposition"],
-            "evidence_not_observed": ["audience eligibility", "consent or suppression confirmation", "message send or schedule", "feature-flag mutation or experiment launch", "delivery, display, action, outcome, or causality"],
-        },
-        "product-discovery-validation": {
-            "kind": "product_discovery_validation",
-            "headline": "I can prepare evidence-bounded product discovery before a PRD or delivery plan.",
-            "body": "I will frame the problem and segment, classify evidence, rank the riskiest assumptions, prepare customer-evidence re-entry and bounded tests, and record a kill, pivot, persevere, or inconclusive decision. This does not recruit or contact participants, create a survey, validate demand, build a prototype, approve a PRD, write code, or launch a product.",
-            "phase": "product_discovery_validation_prepared",
-            "next_action": "prepare_product_discovery_validation",
-            "artifact_schema": "product_discovery_validation_card/v1",
-            "claim_boundary_suffix": "It is not customer contact, customer validation, product-market-fit, PRD acceptance, prototype execution, implementation, or launch evidence.",
-            "actions": [
-                {"id": "prepare_product_discovery_validation", "label": "Prepare discovery validation", "style": "primary"},
-                {"id": "prepare_product_brief", "label": "Prepare product brief", "style": "secondary", "enabled": False},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["frame_problem_segment_owner_and_learning_boundary", "classify_evidence_and_prepare_customer_reentry", "rank_assumptions_and_precommit_tests", "record_decision_before_a_prd"],
-            "evidence_not_observed": ["customer recruitment or contact", "customer evidence re-entry", "validated problem or demand", "product-market fit", "PRD acceptance", "prototype, implementation, or launch"],
-        },
-        "sales-pipeline-review": {
-            "kind": "sales_pipeline_review",
-            "headline": "I can prepare an evidence-bounded pipeline health, forecast, and follow-up review.",
-            "body": "I will validate the supplied snapshot's freshness and definitions, separate stage, seller forecast, scenario, and buyer commitment, then prepare aging, slips, concentration, calibration limits, and owned proposed follow-ups. This does not retrieve CRM data, mutate CRM records, create a seller commitment, book revenue, send outreach, or establish a financial forecast.",
-            "phase": "sales_pipeline_review_prepared",
-            "next_action": "prepare_sales_pipeline_review",
-            "artifact_schema": "sales_pipeline_review_card/v1",
-            "claim_boundary_suffix": "It is not CRM retrieval or mutation, seller commitment, outreach, revenue, authoritative forecast, approval, or customer outcome evidence.",
-            "actions": [
-                {"id": "prepare_sales_pipeline_review", "label": "Prepare pipeline review", "style": "primary"},
-                {"id": "prepare_sales_development", "label": "Prepare account follow-up", "style": "secondary"},
-                {"id": "show_status", "label": "Show status", "style": "secondary"},
-            ],
-            "recommended_flow": ["validate_snapshot_freshness_and_definitions", "assess_movement_aging_slips_and_concentration", "separate_seller_forecast_scenarios_and_commitment", "prepare_owned_followups_without_crm_mutation"],
-            "evidence_not_observed": ["CRM retrieval or mutation", "source freshness confirmation", "buyer commitment", "seller forecast calibration", "outreach or follow-up completion", "revenue or customer outcome"],
-        },
+            claim_boundary_suffix="It is not observed company research, prospect contact, CRM mutation, opportunity creation, meeting booking, revenue, or progress evidence.",
+            recommended_flow=["scope_account_segment_buyer_and_evidence_gaps", "prepare_discovery_and_qualification_questions", "draft_value_and_objection_hypotheses", "name_owned_non_executing_next_steps"],
+            evidence_not_observed=["company fact retrieval", "prospect contact", "CRM mutation", "meeting booking", "revenue progress"],
+        ),
+        "jev-ask": _prepared_card(
+            "typed_ask", "Prepare typed ask",
+            headline="I can send your typed question to Jev once you ask for it.",
+            body="I will write independent yes/no, pick-one, or scored questions over the text you give, tell you what leaves the machine, and report Jev's probabilities with the served model and cost. Jev writes no text, and its numbers are not review, approval, or verification evidence.",
+            claim_boundary_suffix="Jev's probabilities are typed answers only; a non-answer status is never an answer.",
+            recommended_flow=["confirm_consent_this_turn", "name_what_state_carries", "send_independent_typed_questions", "report_numbers_with_model_and_cost"],
+            evidence_not_observed=["Jev reply", "served model", "account billing"],
+        ),
+        "jev-route": _prepared_card(
+            "route_question_answer", "Prepare route answer",
+            headline="I can ask Jev which workflow fits this undecidable route and record its pick.",
+            body="I will send the route question unchanged with your message, show Jev's pick as a question to you, and record the answer. The deterministic route stays in force and nothing is dispatched on Jev's pick alone.",
+            claim_boundary_suffix="A recorded route answer changes no route and dispatches nothing.",
+            recommended_flow=["confirm_route_question_and_consent", "send_block_unchanged", "offer_pick_as_clarification", "record_with_ask_id"],
+            evidence_not_observed=["Jev reply", "route change", "dispatch"],
+        ),
+        "jev-failure-triage": _prepared_card(
+            "failure_next_move", "Prepare failure next move",
+            headline="I can ask Jev which next move fits this failing run.",
+            body="I will send the failing command and an error excerpt with the retry count, and report OMH's fixed-rule next move beside Jev's answers. The fix stays with the ordinary triage workflow, and any rerun still needs your approval.",
+            claim_boundary_suffix="A failure_triage/v1 outcome is advisory; it is not a root cause, a fix, or approval to rerun.",
+            recommended_flow=["name_what_leaves_the_machine", "send_failure_triage_preset", "report_outcome_and_rule", "hand_fix_to_triage_workflow"],
+            evidence_not_observed=["Jev reply", "root cause", "fix", "rerun approval"],
+        ),
+        "jev-review-gate": _prepared_card(
+            "review_flags", "Prepare review flags",
+            headline="I can add Jev's typed review flags for this diff.",
+            body="I will name the files and the cost first, send one file's diff per ask, and add the flags to the review as advisory lines. Flags never approve a merge.",
+            claim_boundary_suffix="Review flags are advisory; no_flags is not an approval or a review verdict.",
+            recommended_flow=["name_files_and_cost", "send_review_flags_per_file", "report_union_of_flags", "keep_review_verdict_with_code_review"],
+            evidence_not_observed=["Jev reply", "review verdict", "merge approval"],
+        ),
+        "jev-action-check": _prepared_card(
+            "action_hold_check", "Prepare action check",
+            headline="I can ask Jev to screen this command before it runs; it can only add a hold.",
+            body="I will send the command, working directory, and your stated task, and report hold, refuse_recommended, or no_extra_hold with its rule before anything runs. A failure is a labelled hold, and no_extra_hold is never an approval.",
+            claim_boundary_suffix="An action_check/v1 outcome can only add a hold; the host's normal approval still applies.",
+            recommended_flow=["name_what_leaves_the_machine", "send_action_check_preset", "report_outcome_before_running", "keep_host_approval"],
+            evidence_not_observed=["Jev reply", "command execution", "approval"],
+        ),
+        "jev-done-check": _prepared_card(
+            "completion_objection_check", "Prepare completion check",
+            headline="I can ask Jev whether the observed evidence supports each completion claim.",
+            body="I will send each claim with an excerpt of observed output and the goal, and report any objection with its rule. Jev can only object; no_objection never marks work done.",
+            claim_boundary_suffix="A done_check/v1 outcome can only object; it is not verification or completion evidence.",
+            recommended_flow=["name_what_leaves_the_machine", "send_done_check_per_claim", "report_objections", "fix_or_withdraw_objected_claims"],
+            evidence_not_observed=["Jev reply", "verification", "completion"],
+        ),
+        "decision-prototype": _prepared_card(
+            "decision_prototype", "Prepare decision prototype",
+            _secondary_option("prepare_context_budget_review", "Review experiment boundary"),
+            headline="I can prepare one bounded prototype to answer a decision before planning.",
+            body="I will frame one falsifiable question, the smallest disposable experiment, a scratch-workspace boundary, budgets, stop conditions, and a receipt that separates observed results from interpretation. This does not run an experiment, approve a plan, promote prototype code, or establish implementation, validation, review, CI, or merge evidence.",
+            claim_boundary_suffix="It is not execution, cleanup, approval, implementation, validation, review, CI, or merge evidence.",
+            recommended_flow=["frame_one_falsifiable_decision", "bound_disposable_experiment_and_workspace", "prepare_measurement_and_stop_conditions", "record_receipt_for_later_planning"],
+            evidence_not_observed=["executor dispatch", "prototype execution", "workspace cleanup", "observed result", "plan acceptance", "implementation or production promotion"],
+        ),
+        "market-research": _prepared_card(
+            "market_research", "Scope market analysis",
+            headline="I can scope the market analysis and its evidence requirements.",
+            body="I will frame the decision, buyer segment, geography, units, period, source cutoff and budget, then select sizing, customer/JTBD or comparable competitor/pricing methods. Sources, calculation results, interviews and validation remain unobserved until evidence is recorded.",
+            claim_boundary_suffix="It is not retrieval, calculation, customer validation, outreach, payment, scheduling or investment approval evidence.",
+            recommended_flow=["frame_scope_units_cutoff_and_budget", "register_sources_and_assumptions", "apply_requested_market_methods", "report_contrary_evidence_and_verification_needs"],
+            evidence_not_observed=["source retrieval", "calculation results", "customer evidence", "customer validation", "outreach, payments or scheduling", "investment approval"],
+        ),
+        "lifecycle-growth": _prepared_card(
+            "lifecycle_growth", "Prepare lifecycle plan",
+            _secondary_option("prepare_data_analysis_card", "Prepare baseline analysis"),
+            headline="I can prepare an evidence-bounded lifecycle journey and experiment plan.",
+            body="I will define the target behavior and baseline, eligible audience and exclusions, consent and frequency policy, treatment and holdout, measurement readout, approval gate, and stop decision. This does not identify users, send a message, schedule work, change a flag, launch an experiment, or prove delivery, exposure, outcome, or causality.",
+            claim_boundary_suffix="It is not consent confirmation, a send, schedule, feature-flag change, launch, delivery, exposure, outcome, or causal evidence.",
+            recommended_flow=["define_target_behavior_baseline_and_owner", "bound_audience_consent_suppression_and_frequency", "design_treatment_holdout_and_actual_exposure", "prepare_approval_gated_readout_and_disposition"],
+            evidence_not_observed=["audience eligibility", "consent or suppression confirmation", "message send or schedule", "feature-flag mutation or experiment launch", "delivery, display, action, outcome, or causality"],
+        ),
+        "product-discovery-validation": _prepared_card(
+            "product_discovery_validation", "Prepare discovery validation",
+            _secondary_option("prepare_product_brief", "Prepare product brief", disabled=True),
+            headline="I can prepare evidence-bounded product discovery before a PRD or delivery plan.",
+            body="I will frame the problem and segment, classify evidence, rank the riskiest assumptions, prepare customer-evidence re-entry and bounded tests, and record a kill, pivot, persevere, or inconclusive decision. This does not recruit or contact participants, create a survey, validate demand, build a prototype, approve a PRD, write code, or launch a product.",
+            claim_boundary_suffix="It is not customer contact, customer validation, product-market-fit, PRD acceptance, prototype execution, implementation, or launch evidence.",
+            recommended_flow=["frame_problem_segment_owner_and_learning_boundary", "classify_evidence_and_prepare_customer_reentry", "rank_assumptions_and_precommit_tests", "record_decision_before_a_prd"],
+            evidence_not_observed=["customer recruitment or contact", "customer evidence re-entry", "validated problem or demand", "product-market fit", "PRD acceptance", "prototype, implementation, or launch"],
+        ),
+        "sales-pipeline-review": _prepared_card(
+            "sales_pipeline_review", "Prepare pipeline review",
+            _secondary_option("prepare_sales_development", "Prepare account follow-up"),
+            headline="I can prepare an evidence-bounded pipeline health, forecast, and follow-up review.",
+            body="I will validate the supplied snapshot's freshness and definitions, separate stage, seller forecast, scenario, and buyer commitment, then prepare aging, slips, concentration, calibration limits, and owned proposed follow-ups. This does not retrieve CRM data, mutate CRM records, create a seller commitment, book revenue, send outreach, or establish a financial forecast.",
+            claim_boundary_suffix="It is not CRM retrieval or mutation, seller commitment, outreach, revenue, authoritative forecast, approval, or customer outcome evidence.",
+            recommended_flow=["validate_snapshot_freshness_and_definitions", "assess_movement_aging_slips_and_concentration", "separate_seller_forecast_scenarios_and_commitment", "prepare_owned_followups_without_crm_mutation"],
+            evidence_not_observed=["CRM retrieval or mutation", "source freshness confirmation", "buyer commitment", "seller forecast calibration", "outreach or follow-up completion", "revenue or customer outcome"],
+        ),
     }
 )
 
@@ -5117,7 +4397,6 @@ def build_chat_interaction_payload(
     )
     if paths is not None:
         _record_accepted_owner_choice(payload, paths)
-        _record_in_message_named_owner(payload, paths)
         # The one seam every chat surface with an OMH home passes through, so
         # `off` withholds the question on the plugin tool, the CLI, and a
         # wrapper session alike. `shadow` and `unknown` leave the payload as
@@ -5192,13 +4471,17 @@ def _build_tracker_interaction_payload(
 
 
 def _record_accepted_owner_choice(payload: Mapping[str, object], paths: OmhPaths) -> None:
-    """Persist a safe explicit picker acceptance after routing has completed."""
+    """Record the accepted picker choice or the CLI the user explicitly named.
+
+    Only the picker advances the learning streak. Message naming needs an
+    external owner and its matching routing cue, and stores no message prose.
+    """
     resolution = payload.get("executor_resolution")
     decision = payload.get("coding_route_decision")
     delegation = payload.get("delegation")
     if (
         not isinstance(resolution, Mapping)
-        or resolution.get("source") != "explicit"
+        or (source := resolution.get("source")) not in ("explicit", "message_mention")
         or not isinstance(decision, Mapping)
         or decision.get("source") != "request_named_executor"
         or decision.get("owner_preference_reason_code") != "owner_named_in_request"
@@ -5209,60 +4492,28 @@ def _record_accepted_owner_choice(payload: Mapping[str, object], paths: OmhPaths
     route_family = str(decision.get("owner_preference_route_family", "") or "")
     if not selected_owner or selected_owner != resolution.get("resolved_executor_target") or not route_family:
         return
-    updated = record_accepted_explicit_choice(
-        read_owner_preference(paths),
-        route_family=route_family,
-        selected_owner=selected_owner,
-        occurred_at=datetime.now(timezone.utc).isoformat(),
-    )
-    write_owner_preference(paths, updated)
-
-
-def _record_in_message_named_owner(payload: Mapping[str, object], paths: OmhPaths) -> None:
-    """Persist an in-message CLI naming as explicit-choice provenance.
-
-    Naming is choosing: when routing resolved an external coding CLI because
-    the user named that CLI in their own message, the naming is recorded by
-    the in-message explicit-choice writer at the resolution site, so no card
-    or prepared handoff ever carries an external owner without recorded
-    explicit-choice provenance. Only the routing cue (for example
-    ``named_executor:codex``) is stored — never the message prose.
-    """
-    resolution = payload.get("executor_resolution")
-    decision = payload.get("coding_route_decision")
-    delegation = payload.get("delegation")
-    if (
-        not isinstance(resolution, Mapping)
-        or resolution.get("source") != "message_mention"
-        or not isinstance(decision, Mapping)
-        or decision.get("source") != "request_named_executor"
-        or decision.get("owner_preference_reason_code") != "owner_named_in_request"
-        or not isinstance(delegation, Mapping)
-    ):
-        return
-    selected_owner = str(delegation.get("selected_executor_profile", "") or "")
-    route_family = str(decision.get("owner_preference_route_family", "") or "")
-    if (
-        selected_owner not in EXTERNAL_CLI_PROFILES
-        or selected_owner != resolution.get("resolved_executor_target")
-        or not route_family
-    ):
-        return
-    matched_cues = decision.get("matched_cues")
-    cues = matched_cues if isinstance(matched_cues, (list, tuple)) else ()
-    naming_cue = next(
-        (str(cue) for cue in cues if str(cue) == f"named_executor:{selected_owner}"),
-        "",
-    )
-    if not naming_cue:
-        return
-    updated = record_in_message_explicit_naming(
-        read_owner_preference(paths),
-        route_family=route_family,
-        selected_owner=selected_owner,
-        naming_cue=naming_cue,
-        occurred_at=datetime.now(timezone.utc).isoformat(),
-    )
+    if source == "explicit":
+        updated = record_accepted_explicit_choice(
+            read_owner_preference(paths),
+            route_family=route_family,
+            selected_owner=selected_owner,
+            occurred_at=datetime.now(timezone.utc).isoformat(),
+        )
+    else:
+        if selected_owner not in EXTERNAL_CLI_PROFILES:
+            return
+        matched_cues = decision.get("matched_cues")
+        cues = matched_cues if isinstance(matched_cues, (list, tuple)) else ()
+        naming_cue = next((str(cue) for cue in cues if str(cue) == f"named_executor:{selected_owner}"), "")
+        if not naming_cue:
+            return
+        updated = record_in_message_explicit_naming(
+            read_owner_preference(paths),
+            route_family=route_family,
+            selected_owner=selected_owner,
+            naming_cue=naming_cue,
+            occurred_at=datetime.now(timezone.utc).isoformat(),
+        )
     write_owner_preference(paths, updated)
 
 
@@ -6388,9 +5639,7 @@ def _route_requires_coding_owner(route_payload: dict[str, object], route_respons
     policy_next_action = str(_nested(route_response, "state").get("policy_next_action", ""))
     if _route_is_coding_status_request(route_payload) and not _executor_target_from_message(message):
         return False
-    if selected in _CODING_OWNER_WORKFLOWS:
-        return True
-    if policy_next_action in _CODING_OWNER_NEXT_ACTIONS:
+    if selected in _CODING_OWNER_WORKFLOWS or policy_next_action in _CODING_OWNER_NEXT_ACTIONS:
         return True
     if selected in _CODING_OWNER_WHEN_CODE_SHAPED:
         return is_coding_shaped_task(message)
@@ -6705,81 +5954,59 @@ def _card_chat_response(
     )
 
 
-def _operating_brief_chat_response(
+def _configured_chat_response(
     *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
     action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
-    if selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
-        return None
-    workflow = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
-    if not workflow:
-        return None
-    extra_updates: dict[str, object] = {}
-    if workflow == "context":
-        extra_updates["frontier_policy"] = decision_frontier_policy()
-    if workflow == "visual-qa":
-        extra_updates.update(build_prepared_web_visual_qa_chat_state())
-    return _card_chat_response(
-        workflow=workflow, config=_OPERATING_BRIEF_CHAT_CARDS[workflow], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared operating card is not observed work evidence.",
-        extra_updates=extra_updates,
-    )
-
-
-def _review_quality_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _REVIEW_QUALITY_CHAT_CARDS:
-        return None
-    extra_updates = build_prepared_web_visual_qa_chat_state() if selected == "visual-qa" else None
-    return _card_chat_response(
-        workflow=selected, config=_REVIEW_QUALITY_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared review card is not observed review evidence.",
-        apply_claim_suffix=True, extra_updates=extra_updates,
-    )
-
-
-def _meta_router_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _META_ROUTER_CHAT_CARDS:
-        return None
-    return _card_chat_response(
-        workflow=selected, config=_META_ROUTER_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence.",
-    )
-
-
-def _delivery_runtime_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected not in _DELIVERY_RUNTIME_CHAT_CARDS:
-        return None
-    return _card_chat_response(
-        workflow=selected, config=_DELIVERY_RUNTIME_CHAT_CARDS[selected], policy_next_action=policy_next_action,
-        policy=policy, decision=decision, action=action, thread_key=thread_key,
-        workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared delivery/runtime card is not observed execution evidence.",
-        ensure_not_execution=True,
-    )
-
-
-def _workflow_operations_chat_response(
-    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
-    action: str, thread_key: str, workflow_explanation_reason: str,
-) -> dict[str, object] | None:
+    """Choose one card in routing order, then render it with that family's evidence rules."""
+    # The operating brief can also match the next action, unless the selected
+    # workflow owns an operations card. The other families match by name only.
+    brief = ""
     if selected not in _WORKFLOW_OPERATIONS_CHAT_CARDS:
+        brief = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
+
+    apply_claim_suffix = False
+    ensure_not_execution = False
+    actions = None
+    extra_updates: dict[str, object] = {}
+    if brief:
+        if brief == "context":
+            extra_updates["frontier_policy"] = decision_frontier_policy()
+        if brief == "visual-qa":
+            extra_updates.update(build_prepared_web_visual_qa_chat_state())
+        config = _OPERATING_BRIEF_CHAT_CARDS[brief]
+        default_boundary = "This prepared operating card is not observed work evidence."
+    elif selected in _META_ROUTER_CHAT_CARDS:
+        config = _META_ROUTER_CHAT_CARDS[selected]
+        default_boundary = "A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence."
+    elif selected in _REVIEW_QUALITY_CHAT_CARDS:
+        if selected == "visual-qa":
+            extra_updates = build_prepared_web_visual_qa_chat_state()
+        config = _REVIEW_QUALITY_CHAT_CARDS[selected]
+        default_boundary = "This prepared review card is not observed review evidence."
+        apply_claim_suffix = True
+    elif selected in _DELIVERY_RUNTIME_CHAT_CARDS:
+        config = _DELIVERY_RUNTIME_CHAT_CARDS[selected]
+        default_boundary = "This prepared delivery/runtime card is not observed execution evidence."
+        ensure_not_execution = True
+    elif selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
+        config = _WORKFLOW_OPERATIONS_CHAT_CARDS[selected]
+        actions, extra_updates = _workflow_operations_details(selected, config, decision)
+        default_boundary = "This prepared workflow operations card is not observed work evidence."
+        apply_claim_suffix = True
+    else:
         return None
-    config = _WORKFLOW_OPERATIONS_CHAT_CARDS[selected]
+    return _card_chat_response(
+        workflow=brief or selected, config=config, policy_next_action=policy_next_action, policy=policy,
+        decision=decision, action=action, thread_key=thread_key, workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary=default_boundary, apply_claim_suffix=apply_claim_suffix, ensure_not_execution=ensure_not_execution,
+        actions=actions, extra_updates=extra_updates,
+    )
+
+
+def _workflow_operations_details(
+    selected: str, config: dict[str, object], decision: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
     actions = [_action_from_spec(spec) for spec in config.get("actions", []) if isinstance(spec, dict)]
     if selected == "agent-board":
         agent_board_payloads: dict[str, dict[str, object]] = {
@@ -6820,12 +6047,7 @@ def _workflow_operations_chat_response(
             "realtime voice trial execution", "spoken turn observation", "spoken tool action",
             *list(config.get("evidence_not_observed", [])),
         ]
-    return _card_chat_response(
-        workflow=selected, config=config, policy_next_action=policy_next_action, policy=policy, decision=decision,
-        action=action, thread_key=thread_key, workflow_explanation_reason=workflow_explanation_reason,
-        default_boundary="This prepared workflow operations card is not observed work evidence.",
-        apply_claim_suffix=True, actions=actions, extra_updates=extra_updates,
-    )
+    return actions, extra_updates
 
 
 def build_chat_response_from_route(
@@ -6955,7 +6177,7 @@ def build_chat_response_from_route(
                     ],
                 },
             )
-        operating_brief_response = _operating_brief_chat_response(
+        response = _configured_chat_response(
             selected=selected,
             policy_next_action=policy_next_action,
             policy=policy,
@@ -6964,52 +6186,15 @@ def build_chat_response_from_route(
             thread_key=thread_key,
             workflow_explanation_reason=workflow_explanation_reason,
         )
-        if operating_brief_response:
-            return operating_brief_response
-        meta_router_response = _meta_router_chat_response(
-            selected=selected,
-            policy_next_action=policy_next_action,
-            policy=policy,
-            decision=decision,
-            action=action,
-            thread_key=thread_key,
-            workflow_explanation_reason=workflow_explanation_reason,
-        )
-        if meta_router_response:
-            return meta_router_response
-        review_quality_response = _review_quality_chat_response(
-            selected=selected,
-            policy_next_action=policy_next_action,
-            policy=policy,
-            decision=decision,
-            action=action,
-            thread_key=thread_key,
-            workflow_explanation_reason=workflow_explanation_reason,
-        )
-        if review_quality_response:
-            return review_quality_response
-        delivery_runtime_response = _delivery_runtime_chat_response(
-            selected=selected,
-            policy_next_action=policy_next_action,
-            policy=policy,
-            decision=decision,
-            action=action,
-            thread_key=thread_key,
-            workflow_explanation_reason=workflow_explanation_reason,
-        )
-        if delivery_runtime_response:
-            return delivery_runtime_response
-        workflow_operations_response = _workflow_operations_chat_response(
-            selected=selected,
-            policy_next_action=policy_next_action,
-            policy=policy,
-            decision=decision,
-            action=action,
-            thread_key=thread_key,
-            workflow_explanation_reason=workflow_explanation_reason,
-        )
-        if workflow_operations_response:
-            return workflow_operations_response
+        if response:
+            return response
+        route_state: dict[str, object] = {
+            "route_action": action,
+            "confidence": decision.get("confidence", "low"),
+            "selected_workflow": selected,
+            "workflow_explanation_reason": workflow_explanation_reason,
+            "policy_next_action": policy_next_action,
+        }
         if selected == "loop" or policy_next_action == "start_goal_loop":
             evidence_boundary = str(policy.get("evidence_boundary", "")) or "A goal loop is orchestration state only."
             body = str(policy.get("wrapper_guidance", "")) or (
@@ -7083,11 +6268,7 @@ def build_chat_response_from_route(
                 actions=loop_actions,
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "loop_invocation": loop_invocation,
                     "role_pipeline": loop_start_card.get("role_pipeline", []),
                     "core_skills": loop_start_card.get("core_skills", []),
@@ -7131,11 +6312,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "coding_status_request": True,
                     "handoff_status": "prepared_not_observed",
                     "evidence_not_observed": [
@@ -7172,11 +6349,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "cycle_policy": "single_cycle",
                     "continues_after_feedback": False,
                     "process_stages": [
@@ -7225,11 +6398,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "visual_prompt_card/v1",
                     "observation_schema": "visual_observation/v1",
                     "generation_receipt_schema": "visual_generation_receipt/v1",
@@ -7288,11 +6457,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "paper_learning_card/v1",
                     "source_state_schema": "paper_source_state/v1",
                     "coverage_ledger_schema": "paper_coverage_ledger/v1",
@@ -7333,11 +6498,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "source_finder_plan/v1",
                     "candidate_schema": "source_candidate_set/v1",
                     "acquisition_status_schema": "source_acquisition_status/v1",
@@ -7358,11 +6519,7 @@ def build_chat_response_from_route(
             evidence_boundary = str(policy.get("evidence_boundary", "")) or "A web research card is not source retrieval evidence."
             copy = chat_copy("web_research", locale=copy_locale)
             research_state: dict[str, object] = {
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "selected_workflow": selected,
-                "workflow_explanation_reason": workflow_explanation_reason,
-                "policy_next_action": policy_next_action,
+                **route_state,
                 "artifact_schema": "web_research_brief/v1",
                 "observation_schema": "source_observation/v1",
                 "research_scope": "source_backed_current_evidence",
@@ -7424,11 +6581,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "setup_guide_card/v1",
                     "setup_contract": [
                         "prerequisite check",
@@ -7471,11 +6624,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": "doctor_health_card/v1",
                     "local_operator_check": True,
                     "evidence_not_observed": [
@@ -7517,11 +6666,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "artifact_schema": card["schema_version"],
                     "status_card_schema": status_card.get("schema_version", ""),
                     "agent_ops_review": card,
@@ -7575,11 +6720,7 @@ def build_chat_response_from_route(
                 ],
                 claim_boundary=evidence_boundary,
                 extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "workflow_explanation_reason": workflow_explanation_reason,
-                    "policy_next_action": policy_next_action,
+                    **route_state,
                     "learning_intent": "missed_route" if missed_route_feedback else "readiness_audit",
                     "primary_learning_action": primary_learning_action,
                     "artifact_schemas": [
@@ -7641,31 +6782,19 @@ def build_chat_response_from_route(
             thread_key=thread_key,
             actions=_ack_actions_for_next_action(next_action),
             claim_boundary=evidence_boundary,
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "selected_workflow": selected,
-                "workflow_explanation_reason": workflow_explanation_reason,
-                "policy_next_action": policy_next_action,
-            },
+            extra_state=route_state,
         )
+    next_action = "answer_clarification"
+    primary_action = "answer:clarify"
+    primary_label = "Answer clarification"
+    claim_boundary = "No execution has started."
+    lookup_kind = ""
     if action == "clarify":
         copy = chat_copy("clarify", locale=copy_locale)
         body = domain_expert_question_body(domain_routing_context)
         if body is None:
             body = copy.body if localized_copy else str(decision.get("clarification") or copy.body)
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_clarification",
-            thread_key=thread_key,
-            actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="No execution has started.",
-            extra_state={"route_action": action, "confidence": decision.get("confidence", "low")},
-        )
-    if action == "fallback" and _is_file_lookup_fallback(decision):
+    elif action == "fallback" and _is_file_lookup_fallback(decision):
         copy = chat_copy("file_lookup", locale=copy_locale)
         # The card copy in every locale, not only the localized ones. The
         # router's clarification for this fallback is a constant addressed to
@@ -7674,61 +6803,44 @@ def build_chat_response_from_route(
         # Hermes through `routing_instruction` and the route explanation, which
         # is where an instruction belongs.
         body = copy.body
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_file_lookup",
-            thread_key=thread_key,
-            actions=[
-                _action("answer:file_lookup", "Answer file lookup", "primary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="No OMH workflow, execution, or file inspection has started.",
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "lookup_kind": "file_or_text",
-                "routing_instruction": decision.get("routing_instruction", ""),
-            },
-        )
-    if action == "fallback" and _is_direct_answer_fallback(decision):
+        lookup_kind = "file_or_text"
+        next_action = "answer_file_lookup"
+        primary_action = "answer:file_lookup"
+        primary_label = "Answer file lookup"
+        claim_boundary = "No OMH workflow, execution, or file inspection has started."
+    elif action == "fallback" and _is_direct_answer_fallback(decision):
         copy = chat_copy("direct_answer", locale=copy_locale)
         # Same as the file-lookup fallback above: this decision's clarification
         # is a constant instruction to Hermes, not a sentence for the reader.
         body = copy.body
-        return _chat_response(
-            kind="clarification",
-            headline=copy.headline,
-            body=body,
-            phase="clarifying",
-            next_action="answer_directly",
-            thread_key=thread_key,
-            actions=[
-                _action("answer:direct", "Answer directly", "primary"),
-                _action("cancel", "Cancel", "secondary"),
-            ],
-            claim_boundary="No OMH workflow, picker, handoff, execution, or file inspection has started.",
-            extra_state={
-                "route_action": action,
-                "confidence": decision.get("confidence", "low"),
-                "lookup_kind": "direct_answer",
-                "routing_instruction": decision.get("routing_instruction", ""),
-            },
-        )
-    copy = chat_copy("generic_clarify", locale=copy_locale)
-    body = domain_expert_question_body(domain_routing_context) or copy.body
-    return _chat_response(
+        lookup_kind = "direct_answer"
+        next_action = "answer_directly"
+        primary_action = "answer:direct"
+        primary_label = "Answer directly"
+        claim_boundary = "No OMH workflow, picker, handoff, execution, or file inspection has started."
+    else:
+        copy = chat_copy("generic_clarify", locale=copy_locale)
+        body = domain_expert_question_body(domain_routing_context) or copy.body
+    response = _chat_response
+    headline = copy.headline
+    actions = [
+        _action(primary_action, primary_label, "primary"),
+        _action("cancel", "Cancel", "secondary"),
+    ]
+    state = {"route_action": action, "confidence": decision.get("confidence", "low")}
+    if lookup_kind:
+        state["lookup_kind"] = lookup_kind
+        state["routing_instruction"] = decision.get("routing_instruction", "")
+    return response(
         kind="clarification",
-        headline=copy.headline,
+        headline=headline,
         body=body,
         phase="clarifying",
-        next_action="answer_clarification",
+        next_action=next_action,
         thread_key=thread_key,
-        actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-        claim_boundary="No execution has started.",
-        extra_state={"route_action": action, "confidence": decision.get("confidence", "low")},
+        actions=actions,
+        claim_boundary=claim_boundary,
+        extra_state=state,
     )
 
 
@@ -7898,12 +7010,6 @@ def _task_card_rails(task_card: dict[str, object]) -> list[str]:
             if skill:
                 rails.append(skill)
     return rails
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item)]
 
 
 def _display_items(items: list[str]) -> list[str]:
@@ -8477,50 +7583,36 @@ def build_chat_response_from_delegation(delegation_payload: dict[str, object], *
     if action == "clarify":
         workflow = str(delegation.get("recommended_workflow", ""))
         policy_state = _delegation_policy_state(delegation_payload)
+        next_action = "answer_clarification"
         if workflow in _RETAINED_DELEGATION_SKILLS:
-            return _chat_response(
-                kind="clarification",
-                headline="I need one clarification before starting this Hermes workflow.",
-                body="This stays with Hermes; I will clarify scope and evidence boundaries before preparing the retained brief.",
-                phase="clarifying",
-                next_action="answer_clarification",
-                thread_key=thread_key,
-                actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-                claim_boundary="Retained Hermes guidance is not observed work.",
-                extra_state={
-                    "delegation_action": action,
-                    "intent": delegation.get("intent", "unknown"),
-                    "recommended_workflow": workflow,
-                },
-            )
-        return _chat_response(
-            kind="clarification",
-            headline="I need one clarification before sending this to an executor.",
-            body="The request looks like coding work, but the handoff is not specific enough yet.",
-            phase="clarifying",
-            next_action="answer_clarification",
-            thread_key=thread_key,
-            actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-            claim_boundary="No executor handoff is dispatchable.",
-            extra_state={
-                "delegation_action": action,
-                "intent": delegation.get("intent", "unknown"),
-                **policy_state,
-            },
-        )
+            headline = "I need one clarification before starting this Hermes workflow."
+            body = "This stays with Hermes; I will clarify scope and evidence boundaries before preparing the retained brief."
+            claim_boundary = "Retained Hermes guidance is not observed work."
+            fields = {"recommended_workflow": workflow}
+        else:
+            headline = "I need one clarification before sending this to an executor."
+            body = "The request looks like coding work, but the handoff is not specific enough yet."
+            claim_boundary = "No executor handoff is dispatchable."
+            fields = policy_state
+    else:
+        fields = None
+        next_action = "route_coding_request"
+        headline = "I need to route this before coding delegation."
+        body = "I will ask for the missing outcome before preparing an executor handoff."
+        claim_boundary = "No executor handoff is dispatchable."
     return _chat_response(
         kind="clarification",
-        headline="I need to route this before coding delegation.",
-        body="I will ask for the missing outcome before preparing an executor handoff.",
+        headline=headline,
+        body=body,
         phase="clarifying",
-        next_action="route_coding_request",
+        next_action=next_action,
         thread_key=thread_key,
         actions=[_action("answer:clarify", "Answer clarification", "primary"), _action("cancel", "Cancel", "secondary")],
-        claim_boundary="No executor handoff is dispatchable.",
+        claim_boundary=claim_boundary,
         extra_state={
             "delegation_action": action,
             "intent": delegation.get("intent", "unknown"),
-            **_delegation_policy_state(delegation_payload),
+            **(fields if fields is not None else _delegation_policy_state(delegation_payload)),
         },
     )
 
@@ -9797,9 +8889,7 @@ def _message_gate_follow_ups(response: dict[str, object]) -> tuple[str, ...]:
 def _resolve_mode(mode: str, route: dict[str, object], *, message: str = "") -> str:
     if mode != "auto":
         return mode
-    if _is_command_preview_invocation(message):
-        return "route"
-    if _is_skill_catalog_question(message):
+    if _is_command_preview_invocation(message) or _is_skill_catalog_question(message):
         return "route"
     action = str(route.get("action", "fallback"))
     if action != "dispatch":
@@ -10095,9 +9185,7 @@ def _is_skill_picker_invocation(message: str) -> bool:
 @lru_cache(maxsize=4096)
 def _is_command_preview_invocation(message: str) -> bool:
     token = _first_token(message).lower()
-    if not token:
-        return False
-    if len(message.strip().split(maxsplit=1)) > 1:
+    if not token or len(message.strip().split(maxsplit=1)) > 1:
         return False
     for prefix in _COMMAND_PREVIEW_PREFIXES:
         if not token.startswith(prefix):
@@ -10492,12 +9580,6 @@ def _catalog_capability_summary_cached() -> dict[str, object]:
         "direct_response_guidance": _as_string_list(summary.get("direct_response_guidance", [])),
         "evidence_boundary": _as_string_list(summary.get("evidence_boundary", [])),
     }
-
-
-def _as_dict_list(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _clone_static_dict(value: dict[str, object]) -> dict[str, object]:
@@ -11637,9 +10719,7 @@ def _is_markdown_separator_line(line: str) -> bool:
         return False
     for cell in cells:
         marker = cell.replace(":", "").replace("-", "").strip()
-        if marker:
-            return False
-        if cell.count("-") < 3:
+        if marker or cell.count("-") < 3:
             return False
     return True
 
@@ -11941,9 +11021,7 @@ def _numbered_list_text(stripped: str) -> str:
         if character in {".", ")"} and index > 0:
             marker = stripped[: index + 1]
         break
-    if not marker:
-        return ""
-    if len(stripped) <= len(marker) or not stripped[len(marker)].isspace():
+    if not marker or (len(stripped) <= len(marker) or not stripped[len(marker)].isspace()):
         return ""
     rest = stripped[len(marker) :].strip()
     return rest
@@ -12135,8 +11213,3 @@ def _default_overclaim_guard() -> list[str]:
         "Review, verification, CI, and merge status require separate observed evidence.",
         "Hermes orchestrates; selected coding executors perform main coding work.",
     ]
-
-
-def _nested(payload: dict[str, Any], key: str) -> dict[str, Any]:
-    value = payload.get(key)
-    return value if isinstance(value, dict) else {}

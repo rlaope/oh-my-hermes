@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+import itertools
+import sys
+import unicodedata
 import unittest
+from unittest.mock import patch
 
-from omh.tui import slash
-from omh.tui.fuzzy import subsequence_score, subsequence_tail
-from omh.tui.keys import CHAR, Key
+from omh.tui import fuzzy, slash
+from omh.tui.fuzzy import search_key, subsequence_score, subsequence_tail
+from omh.tui.keys import BACKSPACE, CHAR, Key, Paste
 from omh.tui.model_picker import ModelPicker, ModelRow
 from omh.tui.rewind_picker import RewindPicker, RewindRow
 from omh.tui.session_picker import SessionPicker, SessionRow
+from omh.tui.theme import DEFAULT_THEME
+from omh.tui.width import cell_width, line_width
+from _tui_lines import line_text
+
+
+# A stored text and a query it holds, in another case where the script has one.
+UNICODE_CASES = (("한글 검색 고치기", "검색"), ("ガイドを書く", "ガイド"), ("The Café list", "CAFÉ"),
+                 ("cheer 👨‍👩‍👧 on", "👨‍👩‍👧"), ("tiếng Việt", "VIỆT"))
+FORMS = tuple(itertools.product(("NFC", "NFD"), repeat=2))
+
+
+class SearchKeyTests(unittest.TestCase):
+    def test_every_character_has_one_key_in_every_canonical_form_and_the_key_is_its_own(self) -> None:
+        for point in range(sys.maxunicode + 1):
+            char = chr(point)
+            key = search_key(char)
+            if not (key == search_key(unicodedata.normalize("NFD", char)) == search_key(key)):
+                self.fail(f"U+{point:04X} has more than one search key")
+
+    def test_ranking_is_the_same_whichever_form_the_text_and_the_needle_are_in(self) -> None:
+        rows = ["고친 검은 색", "새 검색", "검색 고치기", "검사", "색 검사"]
+        for stored, asked in FORMS:
+            with self.subTest(stored=stored, asked=asked):
+                written = [unicodedata.normalize(stored, row) for row in rows]
+                needle = unicodedata.normalize(asked, "검색")
+                self.assertEqual([subsequence_score(needle, row) for row in written],
+                                 [subsequence_score("검색", row) for row in rows])
+                found = subsequence_tail(written, needle, lambda row: (row,))
+                self.assertEqual(found, [written[1], written[2], written[0]])
+
+    def test_a_needle_that_cannot_match_is_never_scored(self) -> None:
+        with patch.object(fuzzy, "SEGMENT_BREAKS", None):  # what the scoring asks of every hit
+            self.assertIsNone(subsequence_score("a pasted line " * 40 + "zq", "a pasted line " * 80))
 
 
 class SubsequenceScoreTests(unittest.TestCase):
@@ -95,6 +132,17 @@ class ModelPickerTests(unittest.TestCase):
 
         self.assertIn("no model matches", " ".join(line_text(line) for line in chooser.lines(70, DEFAULT_THEME, 6)))
 
+    def test_a_long_paste_keeps_its_end_in_view_and_backspace_takes_a_whole_glyph(self) -> None:
+        picker = ModelPicker(list(self.ROWS), current="")
+        picker.handle_key(Paste("한" * 60 + unicodedata.normalize("NFD", "끝")))
+        row, caret = picker._render_search_row(30, DEFAULT_THEME, "")
+        text = line_text(row)
+        self.assertTrue(text.startswith(" ⌕ …한") and text.endswith("한끝"), text)
+        self.assertEqual(caret, cell_width(text))
+        self.assertLess(caret, 30)
+        picker.handle_key(Key(BACKSPACE))
+        self.assertEqual(picker.query, "한" * 60)
+
     def test_an_empty_query_lists_every_row_in_order(self) -> None:
         self.assertEqual(self.picker("").visible(), self.ROWS)
 
@@ -121,6 +169,59 @@ class SessionPickerTests(unittest.TestCase):
             chooser.handle_key(Key(CHAR, char))
         self.assertEqual([row.id for row in chooser.visible()], ["c"])
 
+    def test_equivalent_text_matches_in_both_session_lists_and_every_field(self) -> None:
+        for (text, query), (stored, asked), profiles in itertools.product(UNICODE_CASES, FORMS, (None, ("",))):
+            written, typed = unicodedata.normalize(stored, text), unicodedata.normalize(asked, query)
+            for field in ("title", "preview"):
+                with self.subTest(text=text, stored=stored, asked=asked, profiles=profiles, field=field):
+                    row = SessionRow("s", **{"title": "", "preview": "", field: written}, started_at=0.0, message_count=1)
+                    chooser = SessionPicker([row, *self.ROWS], current="", profiles=profiles)
+                    chooser.handle_key(Paste(typed))
+                    self.assertEqual(chooser.visible(), [row])
+                    self.assertEqual(getattr(chooser.selected(), field), written)
+
+    def test_exact_prefix_and_inner_titles_rank_the_same_in_every_form(self) -> None:
+        titles = ("새 검색", "검은 색", "검색 고치기", "검색")
+        for (stored, asked), profiles in itertools.product(FORMS, (None, ("",))):
+            with self.subTest(stored=stored, asked=asked, profiles=profiles):
+                rows = [SessionRow(str(at), unicodedata.normalize(stored, title), "", 0.0, 1)
+                        for at, title in enumerate(titles)]
+                chooser = SessionPicker(rows, current="", profiles=profiles, query=unicodedata.normalize(asked, "검색"))
+                self.assertEqual([row.id for row in chooser.visible()], ["3", "2", "0", "1"])
+
+    def test_the_table_cache_is_shared_by_equivalent_queries_and_dropped_by_a_rename(self) -> None:
+        chooser = SessionPicker([SessionRow("a", "한글", "", 0.0, 1)], current="", profiles=("",), query="한글")
+        found = chooser.visible()
+        chooser.query = unicodedata.normalize("NFD", "한글")
+        self.assertIs(chooser.visible(), found)
+        chooser.query = "하"
+        self.assertEqual(chooser.visible(), [])
+        chooser.query = "한글"
+        chooser.renamed("a", "other")
+        self.assertEqual(chooser.visible(), [])
+
+    def test_backspace_takes_a_whole_glyph_from_the_filter_and_the_new_title(self) -> None:
+        for glyph in ("한", "ガ", "é", "👨‍👩‍👧"):
+            with self.subTest(glyph=glyph):
+                typed = Paste(unicodedata.normalize("NFD", glyph))
+                chooser = SessionPicker(list(self.ROWS), current="")
+                chooser.handle_key(typed)
+                chooser.handle_key(Key(BACKSPACE))
+                self.assertEqual(chooser.query, "")
+                title = chooser.selected().title
+                for event in (Key(CHAR, "r", ctrl=True), typed, Key(BACKSPACE)):
+                    chooser.handle_key(event)
+                self.assertEqual(chooser.title, title)
+
+    def test_the_card_search_box_cuts_a_long_paste_between_glyphs(self) -> None:
+        chooser = SessionPicker(list(self.ROWS), current="")
+        chooser.handle_key(Paste("👨‍👩‍👧" * 30))
+        box, caret = chooser._search_box(40, DEFAULT_THEME, False)
+        text = line_text(box[1])
+        self.assertEqual(text[text.index("…") + 1:].rstrip(" │"), "👨‍👩‍👧" * 14)
+        self.assertEqual({line_width(line) for line in box}, {38})
+        self.assertLess(caret, 37)
+
     def test_no_match_stays_empty(self) -> None:
         self.assertEqual(SessionPicker(list(self.ROWS), current="", query="zzq").visible(), [])
 
@@ -131,6 +232,18 @@ class RewindPickerTests(unittest.TestCase):
     def test_scattered_letters_find_a_prompt_and_substring_stays_first(self) -> None:
         self.assertEqual([row.row_id for row in RewindPicker(list(self.ROWS), query="fxr").visible()], [1])
         self.assertEqual([row.row_id for row in RewindPicker(list(self.ROWS), query="zzq").visible()], [])
+
+
+    def test_equivalent_text_matches_and_backspace_takes_a_whole_glyph(self) -> None:
+        for (text, query), (stored, asked) in itertools.product(UNICODE_CASES, FORMS):
+            with self.subTest(text=text, stored=stored, asked=asked):
+                row = RewindRow(3, unicodedata.normalize(stored, text), 3, 6, 0.0)
+                chooser = RewindPicker([row, *self.ROWS])
+                chooser.handle_key(Paste(unicodedata.normalize(asked, query)))
+                self.assertEqual(chooser.visible(), [row])
+                chooser.handle_key(Paste(unicodedata.normalize("NFD", "한")))
+                chooser.handle_key(Key(BACKSPACE))
+                self.assertEqual(chooser.query, unicodedata.normalize(asked, query))
 
 
 class TailTests(unittest.TestCase):

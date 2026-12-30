@@ -26,9 +26,7 @@ import re
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _platform_golden import (
     FIXED_ACTIONS, FIXED_ATTACHMENTS, FIXED_BODY, FIXTURE_CLAIM_BOUNDARY,

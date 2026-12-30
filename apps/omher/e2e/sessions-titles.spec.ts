@@ -2,6 +2,8 @@
 // else the agent's own title, else a summary of the first message, else the folder), line 2 the folder and the
 // agent. Double-click the name or right-click › Rename to name it; Enter saves, Esc cancels, empty = automatic.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,11 +14,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const CLAUDE_SESSION = "11111111-2222-4333-8444-555555555555"; // the mock Claude Code's session id
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK);
+  await opened;
   const out = await new Promise<{ result?: Record<string, unknown> }>((res) => {
     ws.onmessage = (m) => res(JSON.parse(String(m.data)));
     ws.send(JSON.stringify({ id: "x1", op, ...params }));
@@ -30,37 +29,29 @@ async function open(page: Page, saved: Record<string, string> = {}) {
     localStorage.removeItem("omher.sessions.recent");
     localStorage.setItem("omher.sessions.titles", JSON.stringify(titles));
   }, saved);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 /** A New session chat on `agent` in `folder`, started by its first message `first` (default: a slash command,
  *  which names nothing, so the session starts unnamed). */
 async function start(page: Page, agent: string, folder: string, first = "/status") {
   await page.evaluate((f) => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = f), folder);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
+  await draftSession(page, agent);
   // a draft is "New session" until it starts, and cannot be renamed yet
   await expect(rows(page).first().getByTestId("session-name")).toHaveText("New session");
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, first);
   await expect(page.getByTestId("session-chat")).not.toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
 async function say(page: Page, text: string) {
-  await page.getByTestId("composer").fill(text);
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, text);
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
 }
 
 const rows = (page: Page) => page.locator("[data-testid=session-list] .ss-row");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a first message names the session as it starts it (a draft is New session until then)", async ({ page }) => {
   await open(page);
@@ -82,8 +73,7 @@ test("a row shows a summary of the first message, and the folder moves to line 2
   await expect(row.getByTestId("session-sub")).toHaveText("Claude Code");
 
   // a slash command names nothing
-  await page.getByTestId("composer").fill("/approve");
-  await page.keyboard.press("Enter");
+  await sendWithKeyboard(page, "/approve");
   await page.getByTestId("card-approval").getByRole("button", { name: "Deny" }).click();
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
   await expect(row.getByTestId("session-name")).toHaveText("web-app");

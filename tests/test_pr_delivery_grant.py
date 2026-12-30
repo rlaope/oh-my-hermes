@@ -29,11 +29,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _assertions import assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _module_patch import patch_modules
-
-load_local_package()
 
 from omh.commands import pr_delivery as pr_delivery_cli  # noqa: E402
 from omh.plugin_bundle.omh import pr_delivery  # noqa: E402
@@ -105,9 +103,7 @@ class _Home(unittest.TestCase):
 class GrantStoreTests(_Home):
     def test_default_is_off(self):
         status = self.state()
-        self.assertEqual(status["state"], "off")
-        self.assertEqual(status["reason"], "no_grant_recorded")
-        self.assertEqual(status["allowed_actions"], [])
+        assert_fields(self, status, state="off", reason="no_grant_recorded", allowed_actions=[])
 
     def test_every_doubt_reads_as_off(self):
         self.grant_on()
@@ -186,8 +182,7 @@ class CliTests(_Home):
         path = pr_delivery.grant_path(self.home, self.hermes)
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(document["schema_version"], pr_delivery.GRANT_SCHEMA_VERSION)
-        self.assertEqual(document["state"], "on")
-        self.assertEqual(document["branch_prefix"], "omh-bot/")
+        assert_fields(self, document, state="on", branch_prefix="omh-bot/")
         self.assertEqual(document["hermes_home"], pr_delivery.profile_key(self.hermes))
         self.assertTrue(document["granted_at"].endswith("Z"))
         self.assertEqual(document["allowed_actions"], list(pr_delivery.ALLOWED_ACTIONS))
@@ -397,6 +392,32 @@ class AttendedSessionTests(_Home):
         with mock.patch.dict(os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "1"}):
             self.assertTrue(gate.nobody_can_answer("standalone"))
             self.assertFalse(session_attendance.escalation_can_reach_a_person("standalone"))
+
+    def test_a_turn_the_gateway_admitted_as_finite_is_held(self):
+        # Hermes 1.1.1 runs `chat -q` and Kanban workers through the gateway: platform `cli`, no
+        # single-query variable, the fact only on the admission.
+        host = SimpleNamespace(finite_turn_required=lambda: True)
+        with patch_modules({"gateway.session_context": None, "gateway.session_finite": host}):
+            session_attendance.note_session_platform(SESSION, "cli")
+            self.assertTrue(gate.nobody_can_answer("a session no turn was noted for"))
+        # The tool hook can run on a thread without the turn's context.
+        with patch_modules({"gateway.session_context": None, "gateway.session_finite": None}):
+            self.assertFalse(session_attendance.escalation_can_reach_a_person(SESSION))
+            for command in ("gh repo delete acme/widgets --yes", "gh pr merge 42", "git push origin HEAD:main",
+                            "git push origin HEAD:refs/heads/bot/x"):
+                with self.subTest(command=command):
+                    self.assertEqual(self.terminal(command)["action"], "block")
+
+    def test_a_person_who_resumes_a_single_query_session_is_there_again(self):
+        def admitted(finite):
+            host = SimpleNamespace(finite_turn_required=lambda: finite)
+            with patch_modules({"gateway.session_context": None, "gateway.session_finite": host}):
+                session_attendance.note_session_platform(SESSION, "cli")
+                return gate.nobody_can_answer(SESSION)
+
+        self.assertEqual([admitted(True), admitted(False), admitted(True)], [True, False, True])
+        # Without a gateway's word an earlier answer stays.
+        self.assertTrue(admitted(None))
 
     def test_an_empty_gateway_context_does_not_hide_the_process_marker(self):
         context = SimpleNamespace(get_session_env=lambda name, default: default)
@@ -807,8 +828,15 @@ class UnattendedMatrixTests(_Home):
             self.assertEqual(self.terminal(command)["action"], "block")
 
     def test_comments_substitution_and_credentials_fail_closed(self):
-        for command in ("git status # note", "git status $(echo x)", "echo $GITHUB_TOKEN", "cat ~/.config/gh/hosts.yml",
-                        "cat ~/.git-credentials"):
+        for command in (
+            "git push origin HEAD:refs/heads/bot/x # note",
+            "git status # note; git push origin main",
+            "git status # note\ngit push origin main",
+            "git status $(echo x)",
+            "echo $GITHUB_TOKEN",
+            "cat ~/.config/gh/hosts.yml",
+            "cat ~/.git-credentials",
+        ):
             self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.UNCLASSIFIED, command)
 
     def test_every_unattended_kind_is_held_the_same_way(self):
@@ -1022,7 +1050,9 @@ class UnattendedMatrixTests(_Home):
                         "rg --pre ./x url .git/config", "less .git/config", "more .git/config",
                         "find .git -name config", "LESSCLOSE='|x' cat .git/config", "PAGER=x cat .git/config",
                         "GIT_PAGER=x cat .git/config", "env LESS=x cat .git/config", "LANG=C cat .git/config",
-                        "export LESSOPEN='|gh pr merge 42'; cat README.md", "grep 'git push' notes.md",
+                        "export LESSOPEN='|gh pr merge 42'; cat README.md",
+                        "grep 'git push' notes.md | sh",
+                        "grep 'git push' notes.md > /tmp/run.sh && sh /tmp/run.sh",
                         "cat .git/config | sh"):
             with self.subTest(command=command):
                 self.assertEqual(self.terminal(command)["action"], "block")
@@ -1713,8 +1743,7 @@ class GraphqlForkAndAdoptTests(_Home):
         payload = json.loads(first.stdout)
         self.assertFalse(payload["already_recorded"])
         self.assertEqual(payload["url"], URL)
-        self.assertEqual(payload["repository"], "github.com/acme/widgets")
-        self.assertEqual(payload["number"], 42)
+        assert_fields(self, payload, repository="github.com/acme/widgets", number=42)
         self.assertIn(("github.com/acme/widgets", 42), pr_delivery.opened_prs(self.home, self.hermes))
 
         # Re-adopting the same URL is idempotent.
@@ -1994,6 +2023,232 @@ class GraphqlForkAndAdoptTests(_Home):
             with self.subTest(allowed=command):
                 self.assertEqual(gate.classify_command(command, prefix="bot/"), expected)
                 self.assertIsNone(self.terminal(command))
+
+
+class Issue4229NarrowingAndTriggerTests(_Home):
+    """Regression coverage for #4229: allow safe everyday commands, keep risky ones refused, name triggers."""
+
+    ALLOWED_ROWS = (
+        ("terminal", "EDITOR=true make lint"),
+        ("terminal", "PAGER=cat git log -2"),
+        ("terminal", "command -v zsh"),
+        ("terminal", "gh auth status --active"),
+        ("terminal", "git show HEAD # just looking"),
+        ("terminal", "grep -c 'git push' guide.txt"),
+        ("terminal", "git commit -m 'drop the 10$ rebate'"),
+        ("terminal", 'echo "at $(git rev-parse HEAD)"'),
+        ("execute_code", "files=['git','x']; label='a'; print(files, label)"),
+    )
+    DOCUMENTED_REFUSED_ROWS = (
+        ("terminal", "export HOME=/tmp/empty; make test", ("Trigger:", "HOME")),
+        (
+            "execute_code",
+            "open('n.txt','w').write('git notes: merge and rebase')",
+            ("Trigger:", "execute_code", "git", "merge", "write_file"),
+        ),
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        session_attendance.note_session_platform(SESSION, "webhook")
+
+    def directive(self, tool: str, text: str) -> dict | None:
+        key = "code" if tool == "execute_code" else "command"
+        return gate.delivery_directive(
+            tool_name=tool,
+            tool_input={key: text},
+            session_id=SESSION,
+            omh_home=str(self.home),
+            hermes_home=str(self.hermes),
+        )
+
+    def test_issue_4229_safe_rows_are_allowed(self):
+        for tool, text in self.ALLOWED_ROWS:
+            with self.subTest(tool=tool, text=text):
+                self.assertIsNone(self.directive(tool, text))
+                key = "code" if tool == "execute_code" else "command"
+                self.assertEqual(gate._tool_class(tool, {key: text}, "bot/", OPENED), gate.LOCAL)
+
+    def test_issue_4229_kept_refusal_rows_name_triggers_and_are_documented(self):
+        doc = (ROOT / "docs/PR-DELIVERY-GRANT.md").read_text(encoding="utf-8")
+        for needle in ("export HOME=/tmp/empty; make test", "open('n.txt','w').write('git notes: merge and rebase')"):
+            self.assertIn(needle, doc)
+        for tool, text, expected_terms in self.DOCUMENTED_REFUSED_ROWS:
+            with self.subTest(tool=tool, text=text):
+                verdict = self.directive(tool, text)
+                self.assertIsNotNone(verdict)
+                self.assertEqual(verdict["action"], "block")
+                for term in expected_terms:
+                    self.assertIn(term, verdict["message"])
+
+    def test_issue_4229_adversarial_bypasses_stay_refused(self):
+        # Keep the PR delivery grant ON so an UNCLASSIFIED bypass cannot silently downgrade to a grant-covered class.
+        self.grant_on()
+        terminal_bypasses = (
+            # Env var / wrapper / preload injections
+            "GIT_SSH_COMMAND='evil' git fetch",
+            "GIT_SSH_COMMAND='evil' make test",
+            "GH_HOST=evil.example gh pr view 1",
+            "GH_TOKEN=secret make test",
+            "PATH=/evil:$PATH make test",
+            "LD_PRELOAD=/tmp/evil.so make lint",
+            "DYLD_INSERT_LIBRARIES=/tmp/evil.dylib make lint",
+            "EDITOR='sh -c \"git push\"' git commit",
+            "EDITOR='sh -c \"git push\"' make lint",
+            "EDITOR=/tmp/evil.sh make lint",
+            "EDITOR=true",
+            "PAGER+=cat git log -2",
+            "PAGER=cat cat .git/config",
+            "PAGER='cat; git push' git log -2",
+            "PAGER=cat git push origin HEAD:main",
+            "export GIT_ASKPASS=/tmp/x; git fetch",
+            "export EDITOR=true; git commit",
+            "env -S 'git push origin main'",
+            # `command` bypasses
+            "command git push origin HEAD:main",
+            "command -p git push origin HEAD:main",
+            "command -- -v git push origin HEAD:main",
+            "command -v zsh; git push origin HEAD:main",
+            "command -v $(git push origin main)",
+            "command -v git push",
+            'command -v "git push"',
+            "command -v .git/config",
+            "command -x -v git push",
+            # `gh auth` bypasses
+            "gh auth status -t",
+            "gh auth status --show-token",
+            "gh auth status -at",
+            "gh auth status --active -t",
+            "gh auth status -h -t",
+            "gh auth status --unknown",
+            "gh auth token",
+            "gh auth login --with-token",
+            "gh auth refresh -s delete_repo",
+            # Comment bypasses
+            "git show HEAD # comment; git push origin main",
+            "git show HEAD # comment\ngit push origin main",
+            "git show HEAD # 'unclosed",
+            "git show HEAD # $(git push)",
+            "git push origin HEAD:refs/heads/bot/x # note",
+            "echo $'a\\' # ' && git push origin main",
+            r"FOO=\ # git push -f origin HEAD:main #",
+            "FOO=\\\t# git push -f origin HEAD:main #",
+            r"env -u \ # gh pr merge 42 #",
+            # `grep` bypasses
+            "grep -c 'git push' f && git push origin main",
+            "grep 'git push' f | sh",
+            "grep 'git push' f | xargs sh -c",
+            "grep 'git push' f > /tmp/run.sh && sh /tmp/run.sh",
+            "grep 'git push' ~/.config/gh/hosts.yml",
+            "grep 'git push' $(git push origin main)",
+            "GREP_OPTIONS=x grep 'git push' f",
+            "PAGER=cat grep 'git push' f",
+            # `$` quoting and nested recursion bypasses
+            'git commit -m "drop $(git push)"',
+            'git commit -m "drop $BRANCH"',
+            "git push origin 'HEAD:refs/heads/bot/$X'",
+            "git push origin $'+HEAD:refs/heads/bot/x'",
+            "git rebase -x 'git push origin HEAD:$BRANCH' HEAD~1",
+            "git rebase -ix 'git push origin HEAD:$BRANCH' HEAD~1",
+            "git rebase -ix 'git push -f origin HEAD:main' HEAD~1",
+            "git submodule foreach 'git push origin HEAD:$BRANCH'",
+            # Command substitution & printf -v bypasses
+            'echo "$(git rev-parse HEAD)" "${X:-"\'"}$(gh auth token)\'\'" "${Y:-"\'"}"',
+            'echo "$(git rev-parse HEAD)" "${X:-"\'"}$(git -c core.sshCommand=evil fetch)\'\'" "${Y:-"\'"}"',
+            'printf -v HOME "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v PATH "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v GIT_SSH_COMMAND "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v HOME /tmp/empty',
+            'echo "at $(git push)"',
+            'echo "at $(git push origin HEAD:main)"',
+            'echo "at $(git push origin HEAD:refs/heads/bot/x)"',
+            'echo "at $(gh pr merge 42)"',
+            'echo "$(gh auth token)"',
+            'echo "at $(git rev-parse HEAD)" | sh',
+            'echo "at $(git rev-parse HEAD)" > /tmp/x.sh',
+            'echo "at $(git rev-parse HEAD); git push"',
+            'echo "at \'$(git push origin main)\'"',
+            "SHA=$(git rev-parse HEAD)",
+            "git status $(echo x)",
+            "$(printf git) push origin main",
+        )
+        for command in terminal_bypasses:
+            with self.subTest(tool="terminal", command=command):
+                verdict = self.directive("terminal", command)
+                self.assertIsNotNone(verdict, f"expected block for {command!r}")
+                self.assertEqual(verdict["action"], "block")
+                self.assertIn("Trigger:", verdict["message"])
+
+        code_bypasses = (
+            "import subprocess; subprocess.run(['git', 'push'])",
+            "import os; os.system('gh pr create')",
+            "exec('git push')",
+            "eval('gh pr merge')",
+            "getattr(__builtins__, 'eval')('git push')",
+            "print = eval; eval = 1; print('git push')",
+            "x = terminal; terminal = 'git'; label = 'a'",
+            "x = 'git'; y = 'push'; print(x, y)",
+            "p = '.git/config'; label = 'a'; print(p, label)",
+            "tok = 'GH_TOKEN'; x = 'git'; label = 'a'; print(tok, x, label)",
+            'x: eval("git push")',
+            'x: exec("git push") = 1',
+            'exec("import os; os.system(\'git push -f origin HEAD:main\')")[0]: int',
+            'x = 0\nx[exec("import subprocess; subprocess.run([\'gh\',\'pr\',\'merge\',\'42\'])")]: int',
+            'open(".git/hooks/pre-push", "w")[0]: int',
+            'terminal("git push -f origin HEAD:main")[0]: int',
+        )
+        for code in code_bypasses:
+            with self.subTest(tool="execute_code", code=code):
+                verdict = self.directive("execute_code", code)
+                self.assertIsNotNone(verdict, f"expected block for {code!r}")
+                self.assertEqual(verdict["action"], "block")
+                self.assertIn("Trigger:", verdict["message"])
+
+    def test_refusal_messages_name_triggers_and_redact_secrets(self):
+        cases = (
+            ("terminal", "export HOME=/tmp/empty; make test", ("HOME",)),
+            ("terminal", "GIT_SSH_COMMAND='super_secret_token_999' git fetch", ("GIT_SSH_COMMAND",)),
+            ("terminal", "gh auth status -t", ("-t",)),
+            ("terminal", 'echo "at $(git push)"', ("command substitution", "git push")),
+            ("terminal", "git show HEAD # 'unclosed", ("unbalanced quote",)),
+            ("terminal", "git push origin HEAD:refs/heads/bot/x # note", ("shell comment",)),
+            ("terminal", 'git commit -m "drop $BRANCH"', ("shell variable expansion",)),
+            ("terminal", "git push origin HEAD:main", ("git push",)),
+            ("terminal", "gh pr merge 42", ("gh pr merge",)),
+            ("execute_code", "import os; os.system('gh pr create')", ("execute_code", "gh", "pr")),
+        )
+        for tool, text, expected in cases:
+            with self.subTest(tool=tool, text=text):
+                message = self.directive(tool, text)["message"]
+                self.assertIn("Trigger:", message)
+                for term in expected:
+                    self.assertIn(term, message)
+
+        secret_cmd = "GIT_SSH_COMMAND='super_secret_token_999' git fetch"
+        secret_msg = self.directive("terminal", secret_cmd)["message"]
+        self.assertNotIn("super_secret_token_999", secret_msg)
+
+        token_value = "ghp_" + "123456789012345678901234567890123456"
+        token_msg = self.directive("terminal", f"GH_TOKEN={token_value} make test")["message"]
+        self.assertIn("GH_TOKEN", token_msg)
+        self.assertNotIn(token_value, token_msg)
+
+        # URL credentials and raw positional arguments must never leak into Trigger: or audit logs.
+        for cmd in (
+            "git push https://x:MY_RAW_SECRET_99@github.com/other/repo HEAD:refs/heads/bot/x",
+            "git config url.https://u:MY_RAW_SECRET_99@github.com/.insteadOf https://github.com/",
+            "gh pr create --repo https://u:MY_RAW_SECRET_99@github.com/o/r --head bot/x",
+            "gh auth status MY_RAW_SECRET_99",
+            "$env:GIT_SSH_COMMAND:MY_RAW_SECRET_99",
+        ):
+            with self.subTest(redacted_cmd=cmd):
+                msg = self.directive("terminal", cmd)["message"]
+                self.assertIn("Trigger:", msg)
+                self.assertNotIn("MY_RAW_SECRET_99", msg)
+
+        # Single-line trailing newline/CRLF works for process_manage write and Windows CRLF inputs.
+        self.assertEqual(gate.classify_command("git show HEAD # just looking\n", prefix="bot/"), gate.LOCAL)
+        self.assertEqual(gate.classify_command('echo "at $(git rev-parse HEAD)"\r\n', prefix="bot/"), gate.LOCAL)
 
 
 if __name__ == "__main__":

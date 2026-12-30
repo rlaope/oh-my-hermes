@@ -4,27 +4,17 @@
 // otherwise). On the base commit there is no fold and no Gemini CLI: "more" scrolls the menu to its end and "signin"
 // shows OpenCode's signed-out turn for comparison.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, chooseSessionFolder } from "./chat-actions";
+import { mockAck, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
 const TAG = process.env.OMHER_SHOT_TAG || "after";
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...args }));
-  });
-  ws.close();
-}
+const mock = mockAck(mockPort(), "x1", "with-params");
 
 test.beforeEach(async ({ page }) => {
   test.skip(!SHOTS, "set OMHER_SHOTS to take the shots");
@@ -41,8 +31,7 @@ async function open(page: Page, theme: string) {
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omo", "omh", "opencode", "gemini"];
   }, theme);
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
 }
 
 async function menu(page: Page) {
@@ -84,8 +73,7 @@ for (const theme of ["dark", "light"]) {
     const gemini = page.getByTestId("session-agent-gemini");
     const agent = (await gemini.count()) ? "gemini" : "opencode";
     await page.getByTestId(`session-agent-${agent}`).click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await chooseSessionFolder(page);
     await page.getByTestId("composer").fill(agent === "gemini" ? "Add a dark mode toggle to the settings page" : "/signedout");
     await page.keyboard.press("Enter");
     if (agent === "gemini") await expect(page.getByTestId("session-ended")).toBeVisible({ timeout: 10_000 });

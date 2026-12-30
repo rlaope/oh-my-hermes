@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import assert_contains
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,9 +77,7 @@ class FlushHookTests(unittest.TestCase):
     def setUp(self) -> None:
         memory_flush.reset_windows()
         self.addCleanup(memory_flush.reset_windows)
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         patcher = mock.patch.object(memory_flush, "_hermes_home", return_value=self.home)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -105,9 +104,7 @@ class FlushHookTests(unittest.TestCase):
 
     def test_prompt_is_short_and_names_no_reply(self) -> None:
         self.assertLessEqual(len(FLUSH_PROMPT), 1200)
-        self.assertIn("NO_REPLY", FLUSH_PROMPT)
-        self.assertIn("omh_memory", FLUSH_PROMPT)
-        self.assertIn("action=capture", FLUSH_PROMPT)
+        assert_contains(self, FLUSH_PROMPT, "NO_REPLY", "omh_memory", "action=capture")
 
     def test_no_token_no_fork(self) -> None:
         ctx = FakeCtx()
@@ -312,8 +309,7 @@ class FlushHookTests(unittest.TestCase):
 class FlushRegistrationTests(unittest.TestCase):
     def test_manifest_declares_hook_and_capability(self) -> None:
         manifest = Path(memory_flush.__file__).with_name("plugin.yaml").read_text(encoding="utf-8")
-        self.assertIn("capabilities:\n  - llm.session_fork\n", manifest)
-        self.assertIn("  - post_llm_call\n", manifest)
+        assert_contains(self, manifest, "capabilities:\n  - llm.session_fork\n", "  - post_llm_call\n")
 
 
 if __name__ == "__main__":

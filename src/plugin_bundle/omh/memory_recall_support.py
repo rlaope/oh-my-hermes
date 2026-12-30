@@ -5,7 +5,7 @@ Extracted from the control-plane facade. No store mutation or host imports.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from itertools import chain
 import hashlib
@@ -255,8 +255,8 @@ def _attach_recall_ranking(
     now = now if now is not None else datetime.now(timezone.utc)
     recency_weight = recency_weight if recency_weight is not None else _RECALL_RRF_WEIGHTS["recency"]
     def _times_recalled(item: dict[str, object]) -> int:
-        entry = usage.get(str(item.get("record_id", "")), {})
-        times = entry.get("times_recalled", 0)
+        entry = usage.get(str(item.get("record_id", "")))
+        times = entry.get("times_recalled", 0) if entry is not None else 0
         return times if isinstance(times, int) and not isinstance(times, bool) else 0
 
     def _score(item: dict[str, object]) -> int:
@@ -267,6 +267,21 @@ def _attach_recall_ranking(
 
     def _coverage(item: dict[str, object]) -> int:
         return int(covered.get(str(item.get("record_id", "")), 0))
+
+    # A broad query can leave an entire import tied. Each rank then starts
+    # at one, even for temporal queries. Rank a single representative only
+    # if every other input to the projection matches too.
+    tied = None
+    if len(items) > 1 and not usage and not pins:
+        def inputs(item: dict[str, object]) -> tuple[int, int, str, str, str]:
+            return (
+                _score(item), _coverage(item), str(item.get("approved_at") or ""),
+                str(item.get("admission_mode", "")), str(item.get("attention_tier", "")),
+            )
+
+        first = inputs(items[0])
+        if all(inputs(item) == first for item in items):
+            tied, items = items, items[:1]
 
     # Coverage leads, the score orders within it (`MemoryRelevance`). For a
     # temporal query the score is banded against the best score of the same
@@ -292,7 +307,12 @@ def _attach_recall_ranking(
 
     relevance = _competition_ranks(items, _relevance_key)
     approvals = {str(item.get("record_id", "")): approval(str(item.get("approved_at") or "")) for item in items}
-    recency = _competition_ranks(items, lambda item: approvals[str(item.get("record_id", ""))])
+    # A single distinct timestamp makes every record rank first, even
+    # when all dates are missing. Different spellings still use the
+    # instant-based ordering below.
+    recency = {} if approval.cache_info().misses == 1 else _competition_ranks(
+        items, lambda item: approvals[str(item.get("record_id", ""))],
+    )
 
     def usage_signal(item: dict[str, object]) -> int:
         bucket = _usage_bucket(_times_recalled(item))
@@ -305,23 +325,26 @@ def _attach_recall_ranking(
         return 0 if age == 2 else max(0, bucket - age)
 
     usage_ranks = _competition_ranks(items, usage_signal) if usage else {}
-    for item in items:
-        record_id = str(item.get("record_id", ""))
+
+    def ranking(
+        relevance_rank: int, recency_rank: int, usage_rank: int, approved: datetime | None,
+        mode: str, attention: str, times: int, pinned: bool, coverage: int,
+    ) -> dict[str, int | bool]:
         fused = (
-            _RECALL_RRF_WEIGHTS["relevance"] / (_RECALL_RRF_K + relevance[record_id])
-            + recency_weight / (_RECALL_RRF_K + recency[record_id])
-            + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + usage_ranks.get(record_id, 1))
+            _RECALL_RRF_WEIGHTS["relevance"] / (_RECALL_RRF_K + relevance_rank)
+            + recency_weight / (_RECALL_RRF_K + recency_rank)
+            + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + usage_rank)
         )
-        tier = _age_tier_at(approvals[record_id][1], now=now)
-        veracity_pct = _ADMISSION_VERACITY_WEIGHT_PCT.get(str(item.get("admission_mode", "")), _ADMISSION_VERACITY_DEFAULT_PCT)
+        tier = _age_tier_at(approved, now=now)
+        veracity_pct = _ADMISSION_VERACITY_WEIGHT_PCT.get(mode, _ADMISSION_VERACITY_DEFAULT_PCT)
         # The attention rank is an ordering key, not a score input: it never
         # touches the fused score, so a tier change reorders records without
         # rewriting the relevance/recency/usage evidence that explains them.
         attention_rank = _MEMORY_ATTENTION_RANK.get(
-            str(item.get("attention_tier", "")) or DEFAULT_MEMORY_ATTENTION_TIER,
+            attention or DEFAULT_MEMORY_ATTENTION_TIER,
             _MEMORY_ATTENTION_RANK[DEFAULT_MEMORY_ATTENTION_TIER],
         )
-        item["ranking"] = {
+        return {
             # rrf_score_micro is undecayed rank fusion under THIS pack's
             # weights (a temporal query raises the recency weight, so scores
             # compare within a pack, not across packs); age decay and
@@ -329,16 +352,34 @@ def _attach_recall_ranking(
             # uses.
             "rrf_score_micro": round(fused * 1_000_000),
             "decayed_score_micro": round(fused * _AGE_TIER_WEIGHTS[tier] * (veracity_pct / 100) * 1_000_000),
-            "relevance_rank": relevance[record_id],
-            "recency_rank": recency[record_id],
-            "usage_rank": usage_ranks.get(record_id, 1),
-            "times_recalled": _times_recalled(item),
+            "relevance_rank": relevance_rank,
+            "recency_rank": recency_rank,
+            "usage_rank": usage_rank,
+            "times_recalled": times,
             "age_tier": tier,
             "attention_rank": attention_rank,
-            "pinned": record_id in pins,
+            "pinned": pinned,
             "veracity_weight_pct": veracity_pct,
-            "coverage": _coverage(item),
+            "coverage": coverage,
         }
+
+    # Bulk imports often tie across all three ranks. Only memoize inside
+    # this selection, where the clock and weights are fixed. Distinct
+    # approval times imply distinct recency ranks, so avoid caching a
+    # mostly unique store. Later hybrid and graph passes mutate each row.
+    reuse = approval.cache_info().hits > len(items) // 2
+    project = lru_cache(maxsize=128)(ranking) if reuse else ranking
+    for item in items:
+        record_id = str(item.get("record_id", ""))
+        row = project(
+            relevance[record_id], recency.get(record_id, 1), usage_ranks.get(record_id, 1),
+            approvals[record_id][1], str(item.get("admission_mode", "")), str(item.get("attention_tier", "")),
+            _times_recalled(item) if usage else 0, record_id in pins, int(covered.get(record_id, 0)),
+        )
+        item["ranking"] = row.copy() if reuse else row
+    if tied is not None:
+        for item in tied[1:]:
+            item["ranking"] = items[0]["ranking"].copy()
 
 def _usage_bucket(times_recalled: int) -> int:
     """Saturating ordinal for the usage signal: 0, 1-2, 3-9, 10+.
@@ -695,11 +736,15 @@ def _freshness_warnings(
     advisory: list[dict[str, object]] = []
     seen: set[str] = set()
     for delivered, entry in chain(((True, item) for item in included), ((False, item) for item in excluded)):
-        record_id = str(entry.get("record_id", ""))
-        staleness = entry.get("staleness") if isinstance(entry.get("staleness"), dict) else {}
-        state = str(staleness.get("state", ""))
         reason_code = str(entry.get("eligibility_reason", "") or "")
         known_reason = reason_code in _FRESHNESS_REASON_TEXT
+        raw = entry.get("staleness")
+        # The compact live receipt omits staleness for fresh exclusions.
+        # An explicit freshness reason still warrants a warning.
+        if not known_reason and not isinstance(raw, dict):
+            continue
+        staleness = raw if isinstance(raw, dict) else {}
+        state = str(staleness.get("state", ""))
         staleness_reason = str(staleness.get("reason", "") or "")
         if staleness_reason == "unresolved":
             # The verdict says `open/unresolved`; the pack's advisory
@@ -717,6 +762,7 @@ def _freshness_warnings(
             reason_code, known_reason = staleness_reason, True
         if not known_reason and state in {"", "fresh", "not_checked"}:
             continue
+        record_id = str(entry.get("record_id", ""))
         if not record_id or record_id in seen:
             continue
         seen.add(record_id)
@@ -759,6 +805,9 @@ def _recall_evidence_fields(value: Any) -> dict[str, object]:
     evidence = value if isinstance(value, dict) else {}
     safe_evidence = _redact_nested_metadata(evidence)
     evidence = safe_evidence if isinstance(safe_evidence, dict) else {}
+    # A private replay memo can hold a checked label for ranking. Its
+    # presence must never change the evidence exposed by a warm selection.
+    evidence.pop("_checked_label", None)
     return {
         "revision": int(evidence.get("revision", 0) or 0),
         "admission_mode": str(evidence.get("admission_mode") or ""),
@@ -784,6 +833,8 @@ def _normalize_evaluator_timestamps(artifact: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 def _parse_utc_naive_as_utc(value: str) -> datetime | None:
+    if value == "":
+        return None
     try:
         parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
@@ -1042,11 +1093,14 @@ class LiveTerms:
 
     def __init__(self, *, packed: bool = False) -> None:
         self._packed: dict[bytes, bytes] | None = {} if packed else None
-        self._rows: dict[int, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...], str]] = {}
+        self._rows: dict[int, tuple[dict[str, Any], tuple[tuple[str, ...], tuple[str, ...], str]]] = {}
+        self._summary_keys: dict[str, str] = {}
         self._words: dict[str, str] = {}
         self._remaining = 32 * 1024 * 1024 if packed else 262144
 
-    def lookup(self, record: dict[str, Any], text: str) -> tuple[tuple[str, ...], tuple[str, ...], str] | None:
+    def lookup(
+        self, record: dict[str, Any], text: str, *, _stem: Callable[[str], str] | None = None,
+    ) -> tuple[tuple[str, ...], tuple[str, ...], str] | None:
         if self._packed is not None:
             # Restoring a page creates new objects. Bind only the two
             # lexical inputs and retain no reference to a restored row.
@@ -1071,7 +1125,7 @@ class LiveTerms:
             return words, stems, tags
         cached = self._rows.get(id(record))
         if cached is not None and cached[0] is record:
-            return cached[1], cached[2], cached[3]
+            return cached[1]
         if self._remaining <= 0 or len(text) > 2048:
             return None
         tokens = _memory_token_list(text)
@@ -1081,10 +1135,30 @@ class LiveTerms:
             self._remaining = 0
             return None
         self._remaining -= cost
-        words = tuple(self._words.setdefault(token, token) for token in tokens)
-        stems = tuple(self._words.setdefault(word, word) for word in map(_stem_memory_token, words))
-        self._rows[id(record)] = (record, words, stems, tags)
-        return words, stems, tags
+        words = tuple(map(self._words.setdefault, tokens, tokens))
+        # Borrow the selection's stem memo while filling decoded rows. Packed
+        # rows keep their own string identities for marshal's byte accounting.
+        stem = _stem if _stem is not None else _stem_memory_token
+        stems = tuple(self._words.setdefault(word, word) for word in map(stem, words))
+        projection = words, stems, tags
+        self._rows[id(record)] = (record, projection)
+        return projection
+
+    def summary_key(self, text: str) -> str:
+        """Share exact duplicate keys only within this bounded decoded window."""
+        if self._packed is not None or len(text) > 500:
+            return normalized_summary_key(text)
+        cached = self._summary_keys.get(text)
+        if cached is not None:
+            return cached
+        key = normalized_summary_key(text)
+        # Charge both strings at the same per-character rate as a lexical
+        # row. If no space remains, keep the tokenizer's existing entries.
+        cost = 1 + (len(text) + len(key)) // 16
+        if cost <= self._remaining:
+            self._remaining -= cost
+            self._summary_keys[text] = key
+        return key
 
 
 def _query_documents(
@@ -1116,11 +1190,25 @@ def _query_documents(
         return {"summary": Counter(hits), "tags": short_field(tag_text)[0],
                 "record_type": short_field(record_type)[0]}
 
+    # Many rows have identical query evidence. Keep the frequency cache
+    # independent of length and exactness so scoring can still share it.
+    # All three memos belong to this selection alone.
+    @lru_cache(maxsize=256)
+    def document(
+        length: int, exact: bool, hits: tuple[str, ...], tag_text: str, record_type: str,
+    ) -> _QueryDocument:
+        return _QueryDocument(length, exact, projection(hits, tag_text, record_type))
+
+    @lru_cache(maxsize=128)
+    def absent(length: int) -> _QueryDocument:
+        return _QueryDocument(length, False, None)
+
     acronyms = {token for token in query_tokens if 2 <= len(token) <= 4 and token.isascii() and token.isalpha()}
+    matches = terms.__contains__
     documents = []
     for record in records:
         text = str(record.get("summary", ""))
-        indexed = index.lookup(record, text) if index is not None else None
+        indexed = index.lookup(record, text, _stem=stem) if index is not None else None
         if indexed is not None:
             summary, stems, tag_text = indexed
         else:
@@ -1135,12 +1223,12 @@ def _query_documents(
                 summary = (*summary, *extra)
         tags, tag_match = short_field(tag_text)
         if not tags and terms.isdisjoint(stems):
-            documents.append(_QueryDocument(length, False, None))
+            documents.append(absent(length))
             continue
-        hits = tuple(term for term in stems if term in terms)
-        documents.append(_QueryDocument(
-            length, tag_match or not query_tokens.isdisjoint(summary),
-            projection(hits, tag_text if tags else "", str(record.get("record_type", ""))),
+        hits = tuple(filter(matches, stems))
+        documents.append(document(
+            length, tag_match or not query_tokens.isdisjoint(summary), hits,
+            tag_text if tags else "", str(record.get("record_type", "")),
         ))
     return documents
 
@@ -1232,6 +1320,7 @@ def _store_common_terms(
     documents: list[_QueryDocument],
     query_terms: list[str],
     live: list[bool] | None,
+    *, index_terms: LiveTerms | None = None,
 ) -> frozenset[str]:
     """The query terms most of the servable candidates hold; none when the rule is off.
 
@@ -1262,16 +1351,24 @@ def _store_common_terms(
     if (len(query_terms) < 2 or len(records) < _RECALL_COMMON_TERM_MIN_CANDIDATES
             or not any(document.fields for document in documents)):
         return frozenset()
+    # Identical projections that cover the whole query cannot suppress
+    # a term. Every live subset and every distinct summary holds them all.
+    # Partial matches still need the ordinary distinct-summary count.
+    first = documents[0].fields
+    if (first and all(first["summary"][term] or first["tags"][term] for term in query_terms)
+            and all(doc.fields is first for doc in documents)):
+        return frozenset()
     # Keep one reference per distinct summary. Equal hit patterns share
     # the same immutable set. Only duplicate summaries with different tags
     # need a union. Nonmatches still count in the denominator.
     held_by_record: dict[str | int, frozenset[str]] = {}
     empty: frozenset[str] = frozenset()
     held_by_projection: dict[int, frozenset[str]] = {}
+    summary_key = index_terms.summary_key if index_terms else normalized_summary_key
     for index, (record, document) in enumerate(zip(records, documents)):
         if live is not None and not live[index]:
             continue
-        key = normalized_summary_key(str(record.get("summary", ""))) or index
+        key = summary_key(str(record.get("summary", ""))) or index
         fields = document.fields
         held = empty
         if fields:
@@ -1504,7 +1601,7 @@ def _memory_relevance(
     listed_terms = sorted({_stem_memory_token(token) for token in listed_tokens} - set(query_terms))
     all_terms = [*query_terms, *listed_terms]
     documents = _query_documents(records, set(query_tokens), set(all_terms), index=index_terms)
-    common = _store_common_terms(records, documents, query_terms, live)
+    common = _store_common_terms(records, documents, query_terms, live, index_terms=index_terms)
     count = len(documents)
     total_length = sum(document.length for document in documents)
     scores: list[int] = []
@@ -1773,11 +1870,9 @@ def _memory_token_list(
             folded = "".join(char for char in unicodedata.normalize("NFKD", word) if not unicodedata.combining(char))
             if len(folded) >= 3:
                 tokens.append(folded)
-    tokens.extend(
-        token
-        for token in _MEMORY_SHORT_ASCII_TOKEN.findall(lowered)
-        if token not in _MEMORY_SHORT_STOPWORDS and not (query and token in _QUERY_DROPPED_WORDS and token not in kept)
-    )
+    for token in _MEMORY_SHORT_ASCII_TOKEN.findall(lowered):
+        if token not in _MEMORY_SHORT_STOPWORDS and not (query and token in _QUERY_DROPPED_WORDS and token not in kept):
+            tokens.append(token)
     for run in _MEMORY_CJK_RUN.findall(lowered):
         if not query:
             segments = [run]
@@ -1791,9 +1886,11 @@ def _memory_token_list(
         else:
             segments = _cut_cjk_function_words(run)
         for segment in segments:
-            if len(segment) > 2:
+            if len(segment) >= 2:
                 tokens.append(segment)
-            tokens.extend(segment[index : index + 2] for index in range(len(segment) - 1))
+            if len(segment) > 2:
+                for index in range(len(segment) - 1):
+                    tokens.append(segment[index : index + 2])
     return tokens
 
 

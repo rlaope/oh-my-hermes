@@ -27,12 +27,14 @@ export function makeFakeBundle(layout = "bundle") {
   for (const f of ["server.mjs", "relay.mjs", "access.mjs", "push.mjs", "wire.js", "phone.js"]) {
     fs.writeFileSync(path.join(dir, "remote", f), `// ${f}\n`);
   }
-  fs.writeFileSync(path.join(dir, "remote", "phone-local.json"), "[]\n");
+  fs.writeFileSync(path.join(dir, "remote", "phone-allow.json"), fs.readFileSync(new URL("./phone-allow.json", import.meta.url)));
   for (const f of ["manifest.webmanifest", "sw.js", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]) {
     fs.writeFileSync(path.join(dir, "remote/pwa", f), "x");
   }
   fs.writeFileSync(path.join(dir, "dist/index.html"), "<!doctype html><head></head><body></body>");
   fs.writeFileSync(path.join(dir, "dist/remote-host.html"), "<!doctype html><body></body>");
+  fs.mkdirSync(path.join(dir, "dist/phone"));
+  fs.writeFileSync(path.join(dir, "dist/phone/phone.html"), "<!doctype html><head></head><body></body>");
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "omher", version: "1.3.7" }) + "\n");
   if (layout === "bundle") {
     fs.mkdirSync(path.join(dir, "bin"), { recursive: true });

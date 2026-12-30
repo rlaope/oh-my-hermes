@@ -1,3 +1,4 @@
+import { quietBridge } from "../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildResume, continuesItself, forBots, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
 import { allDrafts, cancelRoomDraftRestore, clearDrafts, getDraft, loadDrafts, roomDraftKey, setDraft } from "./drafts";
@@ -40,6 +41,15 @@ describe("resume snapshot", () => {
       ["s3", "codex", "/w/old", false, null],
     ]);
     expect(back.sessions[0].messages).toEqual([{ id: "m1", role: "user", text: "fix the 502s", ts: 1 }]);
+  });
+
+  it("keeps where the open plan was asked for, none for a TERMINALS session's, and drops one it cannot read", () => {
+    const runLink = { from: { bot: "kami", thread: null }, on: { bot: "kami", thread: "s1" } };
+    const snap = buildResume(input({ runId: "build", runLink }), T);
+    expect(parseResume(JSON.stringify(snap))).toMatchObject({ runId: "build", runLink });
+    expect(parseResume(JSON.stringify(buildResume(input({ runLink: null }), T)))!.runLink).toBeNull();
+    for (const bad of [undefined, "kami", { from: runLink.from }, { ...runLink, on: { bot: "kami" } }])
+      expect(parseResume(JSON.stringify({ ...snap, runLink: bad }))).not.toHaveProperty("runLink");
   });
 
   it("keeps every session, however many; only the newest 20 keep their chat's messages", () => {
@@ -299,15 +309,6 @@ describe("drafts", () => {
 });
 
 // ---- SESSIONS restore against the mock host ---------------------------------------------------
-
-function quietBridge(): BridgeLike {
-  return {
-    connect: async () => {},
-    onAny: () => () => {},
-    onStatus: () => () => {},
-    request: (async () => ({})) as BridgeLike["request"],
-  };
-}
 
 const saved = (): ResumeSnap["sessions"] => [
   { id: "s2", agent: "claude", cwd: "/w/web-app", startedAt: T, view: "chat", running: true, agentSession: "11111111-2222-4333-8444-555555555555", account: "work", messages: [{ id: "m1", role: "user", text: "fix it", ts: 1 }] },

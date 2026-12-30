@@ -2,25 +2,9 @@
 // "<bot> · <watch>", unread 1, one Dock badge call; a silent run leaves nothing; 40 answers that came in while
 // omher was closed -> one summary notification and unread 40. "Not useful" sends exactly one chat message.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "w1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "w1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(mockPort(), "w1", "result");
 
 /** Notifications and Dock badge calls are recorded; kami is open, friren is listed but not open. `seen`: when the
  *  person last saw friren's automation answers (unix s), or none recorded. */
@@ -60,9 +44,7 @@ const notes = (page: Page) => page.evaluate(() => (window as any).__notes.map((n
 const badgeCalls = (page: Page) => page.evaluate(() => [...(window as any).__badgeCalls]);
 const unread = (page: Page, bot: string) => page.getByTestId(`bot-${bot}`).getByTestId("unread");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a hit on a bot that is not open: one notification, unread 1, one badge call; click opens that bot", async ({ page }) => {
   await setup(page);
@@ -106,8 +88,7 @@ test("a silent run: no notification, no unread, no badge call, no line", async (
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("timeline")).toBeVisible();
-  await expect(page.getByTestId("watch-line")).toHaveCount(0);
-  await expect(page.getByTestId("routine-line")).toHaveCount(0);
+  for (const id of ["watch-line", "routine-line"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("40 answers that came in while omher was closed: one summary notification, unread 9+ (40 in its tooltip)", async ({ page }) => {

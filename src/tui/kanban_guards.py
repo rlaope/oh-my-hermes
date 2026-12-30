@@ -100,9 +100,7 @@ def _has_forbidden_flag(args: Sequence[str]) -> str | None:
 
 
 def _claim_matches(expected: str, actual: str) -> bool:
-    if expected == actual:
-        return True
-    if expected == "claimed" and actual.startswith("run:"):
+    if expected == actual or (expected == "claimed" and actual.startswith("run:")):
         return True
     return False
 
@@ -211,6 +209,32 @@ class TypedReceipt:
     @property
     def is_partial(self) -> bool:
         return self.outcome == "partial"
+
+
+def _write_refusal(
+    action: str,
+    board: str,
+    task_id: str,
+    outcome: str,
+    message: str,
+    *,
+    conflict_code: str | None = None,
+    before: Mapping[str, Any] | None = None,
+) -> TypedReceipt:
+    """Report a definite refusal. A timeout or ambiguous write must stay unknown."""
+    return TypedReceipt(
+        False,  # ok
+        outcome,
+        action,
+        board,
+        task_id,
+        message,
+        conflict_code,
+        before,
+        db_committed=False,
+        comment_written=False,
+    )
+
 
 def build_stock_capability_probe() -> CapabilityProbe:
     """Return capabilities supported directly by stock Hermes CLI."""
@@ -500,16 +524,10 @@ class GuardedHermesClient:
         """Re-read SQLite right before submitting to catch stale UI snapshots."""
         before_doc = self.show_snapshot(board, task_id)
         if before_doc is None:
-            return None, TypedReceipt(
-                ok=False,
-                outcome="not_found",
-                action=action,
-                board=board,
-                task_id=task_id,
+            return None, _write_refusal(
+                action, board, task_id, "not_found",
+                f"Ticket {task_id} was not found on board {board!r}.",
                 conflict_code="task_not_found",
-                message=f"Ticket {task_id} was not found on board {board!r}.",
-                db_committed=False,
-                comment_written=False,
             )
         before_snap = before_doc.get("snapshot")
         if not isinstance(before_snap, Mapping):
@@ -517,66 +535,38 @@ class GuardedHermesClient:
         current_pin = PreconditionPin.from_snapshot(before_snap)
 
         if pin.expected_status is not None and current_pin.expected_status != pin.expected_status:
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
+            return before_snap, _write_refusal(
+                action, board, task_id, "conflict",
+                f"Ticket status changed ({pin.expected_status!r} -> {current_pin.expected_status!r}); "
+                "refresh before retrying.",
                 conflict_code="status_mismatch",
-                message=(
-                    f"Ticket status changed ({pin.expected_status!r} -> {current_pin.expected_status!r}); "
-                    "refresh before retrying."
-                ),
                 before=before_snap,
-                db_committed=False,
-                comment_written=False,
             )
         if (
             pin.expected_claim is not None
             and current_pin.expected_claim is not None
             and not _claim_matches(pin.expected_claim, current_pin.expected_claim)
         ):
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
+            return before_snap, _write_refusal(
+                action, board, task_id, "conflict",
+                f"Ticket claim changed ({pin.expected_claim!r} -> {current_pin.expected_claim!r}); "
+                "refresh before retrying.",
                 conflict_code="claim_mismatch",
-                message=(
-                    f"Ticket claim changed ({pin.expected_claim!r} -> {current_pin.expected_claim!r}); "
-                    "refresh before retrying."
-                ),
                 before=before_snap,
-                db_committed=False,
-                comment_written=False,
             )
         if pin.expected_parents and tuple(sorted(current_pin.expected_parents)) != tuple(sorted(pin.expected_parents)):
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
+            return before_snap, _write_refusal(
+                action, board, task_id, "conflict",
+                "Ticket parent links changed; refresh before retrying.",
                 conflict_code="parents_mismatch",
-                message="Ticket parent links changed; refresh before retrying.",
                 before=before_snap,
-                db_committed=False,
-                comment_written=False,
             )
         if pin.expected_revision is not None and current_pin.expected_revision != pin.expected_revision:
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
+            return before_snap, _write_refusal(
+                action, board, task_id, "conflict",
+                "Ticket changed since it was loaded; refresh before retrying.",
                 conflict_code="revision_mismatch",
-                message="Ticket changed since it was loaded; refresh before retrying.",
                 before=before_snap,
-                db_committed=False,
-                comment_written=False,
             )
         return before_snap, None
 
@@ -611,48 +601,26 @@ class GuardedHermesClient:
         probe = self.probe_capabilities()
         refusal = probe.refusal_reason(action)
         if refusal is not None:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=refusal,
-                db_committed=False,
-                comment_written=False,
-            )
+            return _write_refusal(action, board, task_id, "unsupported", refusal)
         if not (SLUG.fullmatch(board) and TASK_ID.fullmatch(task_id) and pin.expected_revision and pin.expected_status):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Mutation requires a full board, ticket ID, and pinned ticket snapshot.",
-                db_committed=False,
-                comment_written=False,
+            return _write_refusal(
+                action, board, task_id, "invalid_argument",
+                "Mutation requires a full board, ticket ID, and pinned ticket snapshot.",
             )
         forbidden = _has_forbidden_flag(args)
         if forbidden is not None:
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=f"Flag {forbidden!r} is disallowed from OMH Kanban actions.",
-                db_committed=False,
-                comment_written=False,
+            return _write_refusal(
+                action, board, task_id, "invalid_argument",
+                f"Flag {forbidden!r} is disallowed from OMH Kanban actions.",
             )
 
         before_snap, conflict = self._verify_pin(board, action, task_id, pin)
         if conflict is not None:
             return conflict
         if action == "attach-rm" and not self._owns_attachment(board, task_id, args):
-            return TypedReceipt(
-                ok=False, outcome="invalid_argument", action=action, board=board, task_id=task_id,
-                message="The attachment ID does not belong to this ticket on the pinned board.",
-                db_committed=False, comment_written=False,
+            return _write_refusal(
+                action, board, task_id, "invalid_argument",
+                "The attachment ID does not belong to this ticket on the pinned board.",
             )
         if (gated_tool := _LIFECYCLE_GATED.get(action)) is not None:
             # On demand: the gate pulls in the evidence runner, which browsing never needs.
@@ -662,40 +630,18 @@ class GuardedHermesClient:
                 omh_home=self.omh_home, hermes_home=self.root, board=board, task_id=task_id, tool_name=gated_tool,
             )
             if not allowed:
-                return TypedReceipt(
-                    ok=False, outcome="unsupported", action=action, board=board, task_id=task_id,
+                return _write_refusal(
+                    action, board, task_id, "unsupported",
+                    f"OMH verification gate refused {action} ({code}): {detail}. "
+                    f"Run `omh coding verify-task --board {board} --task-id {task_id}` first.",
                     conflict_code=code,
-                    message=(f"OMH verification gate refused {action} ({code}): {detail}. "
-                             f"Run `omh coding verify-task --board {board} --task-id {task_id}` first."),
-                    before=before_snap, db_committed=False, comment_written=False,
+                    before=before_snap,
                 )
 
         try:
             proc = self._run_raw("--board", board, action, *args)
-        except PermissionError as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=str(exc),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
-        except FileNotFoundError as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=str(exc),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+        except (PermissionError, FileNotFoundError) as exc:
+            return _write_refusal(action, board, task_id, "unsupported", str(exc), before=before_snap)
         except subprocess.TimeoutExpired:
             return TypedReceipt(
                 ok=False,

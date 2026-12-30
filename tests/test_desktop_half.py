@@ -26,6 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _standalone_bundle import bundle_dir
 from omh.install.plugin_pack import install_plugin_bundle
 from omh.maintenance.doctor import DESKTOP_HALF_FILES, doctor_ok, run_doctor
@@ -458,8 +459,7 @@ plugin.register({
     onLocaleChange: () => () => {}
   }
 })
-report.korean = {}
-for (const name of koreanScenarios) {
+function renderLocalized(name, entries) {
   const scenario = scenarios[name]
   globalThis.__omh.gateway = scenario.gateway
   globalThis.__omh.busy = false
@@ -472,7 +472,12 @@ for (const name of koreanScenarios) {
   globalThis.__omh.tips = []
   replay(scenario)
   const byId = {}
-  for (const c of koContributions) byId[c.id] = text(c.render())
+  for (const c of entries) byId[c.id] = text(c.render())
+  return byId
+}
+report.korean = {}
+for (const name of koreanScenarios) {
+  const byId = renderLocalized(name, koContributions)
   report.korean[name] = { byId, tips: [...globalThis.__omh.tips] }
 }
 for (const dispose of koDisposers) dispose()
@@ -503,19 +508,7 @@ report.redesign = {
   renders: {}
 }
 for (const name of ['no_todo_declared', 'global_idle']) {
-  const scenario = scenarios[name]
-  globalThis.__omh.gateway = scenario.gateway
-  globalThis.__omh.busy = false
-  globalThis.__omh.stored = scenario.stored
-  globalThis.__omh.query = { data: scenario.data, error: null }
-  globalThis.__omh.usage = scenario.usage || null
-  globalThis.__omh.focused = scenario.focused || ''
-  globalThis.__omh.context = { data: scenario.breakdown, error: null }
-  globalThis.__omh.stats = { data: scenario.stats, error: null }
-  globalThis.__omh.tips = []
-  replay(scenario)
-  const byId = {}
-  for (const c of portalContributions) byId[c.id] = text(c.render())
+  const byId = renderLocalized(name, portalContributions)
   report.redesign.renders[name] = byId
 }
 for (const dispose of portalDisposers) dispose()
@@ -678,6 +671,12 @@ MAESTRO_PAYLOAD = {
     "display": {"line": "[omh] vunknown | plugin:ready", "widget_lines": ["[OMH] idle"], "todo_lines": []},
 }
 
+OPEN_SESSION = {
+    "gateway": "open",
+    "stored": "20260924_101010_abc123",
+    "model": "openai/gpt-5.6",
+    "usage": None,
+}
 SCENARIOS = {
     "open_with_payload": {
         "gateway": "open",
@@ -687,17 +686,11 @@ SCENARIOS = {
         "data": ESTABLISHED_PAYLOAD,
     },
     "maestro_and_board": {
-        "gateway": "open",
-        "stored": "20260924_101010_abc123",
-        "model": "openai/gpt-5.6",
-        "usage": None,
+        **OPEN_SESSION,
         "data": MAESTRO_PAYLOAD,
     },
     "no_todo_declared": {
-        "gateway": "open",
-        "stored": "20260924_101010_abc123",
-        "model": "openai/gpt-5.6",
-        "usage": None,
+        **OPEN_SESSION,
         "data": {
             "version": "2.0.5",
             "privacy": "metadata_only",
@@ -711,17 +704,11 @@ SCENARIOS = {
     # Desktop draws those items in its own composer status stack, so the pane
     # keeps only the reason omh_todo recorded, or no PLAN section at all.
     "native_held_waiting": {
-        "gateway": "open",
-        "stored": "20260924_101010_abc123",
-        "model": "openai/gpt-5.6",
-        "usage": None,
+        **OPEN_SESSION,
         "data": {**ESTABLISHED_PAYLOAD, "todo": {**ESTABLISHED_PAYLOAD["todo"], "source": "todo_list"}},
     },
     "native_held_quiet": {
-        "gateway": "open",
-        "stored": "20260924_101010_abc123",
-        "model": "openai/gpt-5.6",
-        "usage": None,
+        **OPEN_SESSION,
         "data": {
             **ESTABLISHED_PAYLOAD,
             "todo": {
@@ -949,30 +936,23 @@ FANOUT_GRAPH = {
 FANOUT_GRAPH.pop("dag_topology")
 # The same run beside a ledger child no node of it owns: flagged `outside_dag`, kept out of the run's edges and
 # layers, drawn under its own Outside DAG block below them.
-OUTSIDE_DAG_GRAPH = {
-    **_dag_graph(
-        [
-            _dag_lane("a", "Write a.txt", state="done", status="accepted", model="anthropic/claude-haiku-5-5",
-                      elapsed_seconds=47),
-            _dag_lane("b", "Write b.txt", state="running", status="running", model="anthropic/claude-haiku-5-5",
-                      elapsed_seconds=31),
-        ],
-        [],
-        ["Write a.txt"],
-        [],
-    ),
-    "nodes": [
-        *[{ "id": "root", "kind": "root", "title": "main", "state": "running" }],
+OUTSIDE_DAG_GRAPH = _dag_graph(
+    [
         _dag_lane("a", "Write a.txt", state="done", status="accepted", model="anthropic/claude-haiku-5-5",
                   elapsed_seconds=47),
         _dag_lane("b", "Write b.txt", state="running", status="running", model="anthropic/claude-haiku-5-5",
                   elapsed_seconds=31),
-        {"id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "glm-5.3-flash",
-         "effort": "low", "state": "done", "status": "done", "order": 3, "group": "wave 2 · 14:02", "waits_on": 0,
-         "session_tail": "a3f9c1e2", "outside_dag": True, "elapsed_seconds": 9,
-         "usage": {"input": 500, "cache_read": 300, "cache_write": 100, "output": 40, "cost_usd": 0.004}},
     ],
-}
+    [],
+    ["Write a.txt"],
+    [],
+)
+OUTSIDE_DAG_GRAPH["nodes"].append({
+    "id": "s:sa-free", "kind": "lane", "title": "Fix the typo", "category": "?", "model": "deepseek-flash",
+    "effort": "low", "state": "done", "status": "done", "order": 3, "group": "wave 2 · 14:02", "waits_on": 0,
+    "session_tail": "a3f9c1e2", "outside_dag": True, "elapsed_seconds": 9,
+    "usage": {"input": 500, "cache_read": 300, "cache_write": 100, "output": 40, "cost_usd": 0.004},
+})
 # A large run under way: three layers done, the fourth running, eight more waiting.
 WORKING_DAG_GRAPH = _dag_graph(
     [_dag_lane(f"n{at}", f"Step {at}", state="done", status="accepted") if at < 3
@@ -1196,7 +1176,7 @@ MODEL_MARK_CASES = [
     ("anthropic/claude-opus-5-5", "og", "claude"),
     ("gpt-6.1-sol", "openai", "openai"),
     ("x-ai/grok-4.7", "openrouter", "grok"),
-    ("z-ai/glm-5.3-ultrafast", "og", "zhipu"),
+    ("z-ai/glm-5.3", "og", "zhipu"),
     ("deepseek/deepseek-v4.1-flash-ultrafast", "og", "deepseek"),
     ("moonshotai/kimi-k3-ultrafast", "og", "kimi"),
     ("gemini-3-pro", "", "gemini"),
@@ -1436,6 +1416,23 @@ def _rewrite_specifiers(source: str, shim_urls: dict[str, str]) -> str:
         lambda m: f"{m.group(1)}{m.group(2)}{shim_urls.get(m.group(3), m.group(3))}{m.group(2)}",
         source,
     )
+
+
+def _write_desktop_plugin(
+    root: Path, *, sdk: str = SDK_SHIM, react: str = REACT_SHIM, jsx_name: str = "jsx.mjs",
+) -> tuple[Path, Path]:
+    """Wire one uncompiled plugin to this host's SDK and React shims."""
+    urls = {}
+    for specifier, filename, source in [
+        ("@hermes/plugin-sdk", "sdk.mjs", sdk),
+        ("react", "react.mjs", react),
+        ("react/jsx-runtime", jsx_name, JSX_SHIM),
+    ]:
+        (root / filename).write_text(source, encoding="utf-8")
+        urls[specifier] = (root / filename).as_uri()
+    plugin = root / "plugin.mjs"
+    plugin.write_text(_rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), urls), encoding="utf-8")
+    return plugin, root / "sdk.mjs"
 
 
 def _reader_scenarios(root: Path) -> dict:
@@ -1900,6 +1897,18 @@ KOREAN_SECTION_LABELS = ("사용량", "잡아낸 실수", "계획", "DAG", "에�
 UNAVAILABLE = ["Not available: the OMH backend did not answer"]
 
 
+def _active_agent_rows() -> list[str]:
+    return [
+        "2 subagents · ● 1", "2", "This session", "All sessions",
+        "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
+        "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
+    ]
+
+
+def _agents_in_dag(summary: str) -> list[str]:
+    return ["This session", "All sessions", summary, "Subagents outside the DAG and OMH routes appear here."]
+
+
 def _split_at_dag(render: dict) -> tuple[list[dict], list[dict]]:
     """The pane's nodes above the DAG block (the usage board among them) and from its `DAG` header on."""
     nodes = render["structure"]
@@ -1932,16 +1941,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
             return cls._report
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "sdk.mjs").write_text(SDK_SHIM, encoding="utf-8")
-            (root / "react.mjs").write_text(REACT_SHIM, encoding="utf-8")
-            (root / "jsx-runtime.mjs").write_text(JSX_SHIM, encoding="utf-8")
-            shim_urls = {
-                "@hermes/plugin-sdk": (root / "sdk.mjs").as_uri(),
-                "react": (root / "react.mjs").as_uri(),
-                "react/jsx-runtime": (root / "jsx-runtime.mjs").as_uri(),
-            }
-            plugin = root / "plugin.mjs"
-            plugin.write_text(_rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), shim_urls), encoding="utf-8")
+            plugin, _ = _write_desktop_plugin(root, jsx_name="jsx-runtime.mjs")
             harness = root / "harness.mjs"
             harness.write_text(HARNESS, encoding="utf-8")
             scenarios = root / "scenarios.json"
@@ -2033,11 +2033,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         ])
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
-        self.assertEqual(sections["AGENTS"], [
-            "2 subagents · ● 1", "2", "This session", "All sessions",
-            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
-            "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
-        ])
+        self.assertEqual(sections["AGENTS"], _active_agent_rows())
         # A running subagent is in the host's composer with its own ticking clock, so its row here says its tokens
         # there; a finished one, gone from the host's list, keeps its time. The header's clock is the turn's.
         self.assertNotIn("4m 2s", sections["AGENTS"])
@@ -2311,23 +2307,11 @@ class DesktopPluginNodeTests(unittest.TestCase):
         # When every native subagent is already drawn in DAG above, Agents must say so
         # instead of contradicting DAG with "No subagents or routes in this session/chat".
         single = self._sections("all_in_dag_single")
-        self.assertEqual(single["AGENTS"], [
-            "This session", "All sessions",
-            "1 subagent shown in DAG above",
-            "Subagents outside the DAG and OMH routes appear here.",
-        ])
+        self.assertEqual(single["AGENTS"], _agents_in_dag("1 subagent shown in DAG above"))
         settled = self._sections("all_in_dag_settled")
-        self.assertEqual(settled["AGENTS"], [
-            "This session", "All sessions",
-            "2 subagents shown in DAG above",
-            "Subagents outside the DAG and OMH routes appear here.",
-        ])
+        self.assertEqual(settled["AGENTS"], _agents_in_dag("2 subagents shown in DAG above"))
         failed = self._sections("failed_without_running")
-        self.assertEqual(failed["AGENTS"], [
-            "This session", "All sessions",
-            "2 subagents shown in DAG above",
-            "Subagents outside the DAG and OMH routes appear here.",
-        ])
+        self.assertEqual(failed["AGENTS"], _agents_in_dag("2 subagents shown in DAG above"))
         ko_settled = self._sections("all_in_dag_settled", korean=True)
         self.assertEqual(ko_settled["에이전트"], [
             "이 세션", "모든 세션",
@@ -2340,26 +2324,13 @@ class DesktopPluginNodeTests(unittest.TestCase):
             ["This session", "All sessions", "No subagents or routes in this session"],
         )
         # Counts-only and layered-cut native DAG graphs include executed hidden lanes in inGraph.
-        self.assertEqual(self._sections("counts_only_no_rows")["AGENTS"], [
-            "This session", "All sessions",
-            "500 subagents shown in DAG above",
-            "Subagents outside the DAG and OMH routes appear here.",
-        ])
-        self.assertEqual(self._sections("cut_settled_no_rows")["AGENTS"], [
-            "This session", "All sessions",
-            "6 subagents shown in DAG above",
-            "Subagents outside the DAG and OMH routes appear here.",
-        ])
-        self.assertEqual(self._sections("inactive_lanes")["AGENTS"], [
-            "2 subagents · ● 1", "2", "This session", "All sessions",
-            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
-            "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
-        ])
+        self.assertEqual(self._sections("counts_only_no_rows")["AGENTS"], _agents_in_dag("500 subagents shown in DAG above"))
+        self.assertEqual(self._sections("cut_settled_no_rows")["AGENTS"], _agents_in_dag("6 subagents shown in DAG above"))
+        self.assertEqual(self._sections("inactive_lanes")["AGENTS"], _active_agent_rows())
 
     def test_skipped_steps_have_their_own_glyph_state_and_worked_progress(self) -> None:
         report = self._drive()
-        self.assertEqual(report["formatters"]["itemGlyph"], ["✓", "–", "●", "○"])
-        self.assertEqual(report["formatters"]["itemState"], ["skipped"])
+        assert_fields(self, report, "formatters", itemGlyph=["✓", "–", "●", "○"], itemState=["skipped"])
         self.assertEqual(report["formatters"]["planProgress"], [
             {"worked": 1, "total": 2, "percent": 50, "allDone": True},
             {"worked": 0, "total": 0, "percent": 0, "allDone": False},
@@ -2427,11 +2398,9 @@ class DesktopPluginNodeTests(unittest.TestCase):
         settled = self._sections("settled_lanes")["DAG"]
         self.assertEqual(settled[:3], ["1/2", "View", "Pane refresh · ▲ 1"])
         # Finished, the lanes stay inspectable rather than collapsing into the line.
-        self.assertIn("Settled child", settled)
-        self.assertIn("Failed child", settled)
+        assert_contains(self, settled, "Settled child", "Failed child")
         live = self._sections("catches_and_lanes")["DAG"]
-        self.assertIn("Pane refresh · ● 1", live)
-        self.assertIn("Graph-drawn child", live)
+        assert_contains(self, live, "Pane refresh · ● 1", "Graph-drawn child")
 
     def test_every_graph_is_drawn_as_cards_and_never_as_text(self) -> None:
         """Mutation: fall back to the backend's text drawing for a graph without topology, past a lane count, or on
@@ -2583,8 +2552,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_a_failed_lane_is_its_own_word_in_the_header_and_the_status_bar(self) -> None:
         renders = self._drive()["renders"]
         failed = renders["failed_lane"]
-        self.assertEqual(failed["tally"]["failed"], 1)
-        self.assertEqual(failed["tally"]["blocked"], 0)
+        assert_fields(self, failed, "tally", failed=1, blocked=0)
         self.assertEqual(failed["byId"]["hud"][:3], ["OMH", "1 running", "1 failed"])
         self.assertEqual(failed["byId"]["status"], ["OMH", "1 running", "1 failed"])
         segments = [node for node in failed["structure"] if "omh-pane-state-seg" in node["className"]]
@@ -2648,25 +2616,19 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_a_korean_host_reads_state_words_in_korean(self) -> None:
         korean = self._drive()["korean"]
         lanes = " ".join(korean["catches_and_lanes"]["byId"]["hud"])
-        self.assertIn("에이전트", lanes)
-        self.assertIn("Pane refresh · ● 1", lanes)
+        assert_contains(self, lanes, "에이전트", "Pane refresh · ● 1")
         self.assertNotIn("1 running", lanes)
         board = korean["maestro_and_board"]["byId"]["hud"]
         for english in ("running", "review", "completed", "failed"):
             self.assertNotIn(english, board)
-        self.assertIn("검토", board)
-        self.assertIn("1개 실행 중", board)
+        assert_contains(self, board, "검토", "1개 실행 중")
         # A settled lane reads from its glyph; the wait keeps its Korean word beside it.
-        self.assertIn("✓", korean["maestro_unnamed"]["byId"]["hud"])
-        self.assertIn("○ 대기", korean["maestro_unnamed"]["byId"]["hud"])
+        assert_contains_at(self, korean, ("maestro_unnamed", "byId", "hud"), "✓", "○ 대기")
         self.assertIn("Pane refresh · ▲ 1", korean["settled_lanes"]["byId"]["hud"])
         self.assertEqual(korean["gateway_closed"]["byId"]["hud"][:2], ["OMH", "게이트웨이 연결 중"])
         tips = " ".join(self._tip_texts(korean["maestro_and_board"]))
-        self.assertIn("0 토큰", tips)
-        self.assertIn("$0.0000 (포함)", tips)
-        self.assertIn("kanban/미배정(gpt-5.6:medium)", tips)
-        self.assertNotIn(" tok", tips)
-        self.assertNotIn("included", tips)
+        assert_contains(self, tips, "0 토큰", "$0.0000 (포함)", "kanban/미배정(gpt-5.6:medium)")
+        assert_excludes(self, tips, " tok", "included")
 
     @staticmethod
     def _classed(render: dict, name: str) -> list[str]:
@@ -2715,19 +2677,17 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_an_outside_lane_draws_under_its_own_block_never_as_a_start_node(self) -> None:
         """A child the drawn run does not own (`outside_dag`): below the layers, labelled, and never in them."""
         render = self._drive()["renders"]["dag_outside_cards"]
-        self.assertIn("Outside DAG", render["byId"]["hud"])
-        self.assertIn("Fix the typo", render["byId"]["hud"])
+        assert_contains_at(self, render, ("byId", "hud"), "Outside DAG", "Fix the typo")
         classes = {name for node in render["structure"] for name in node["className"].split()}
         self.assertIn("omh-pane-dv-outside", classes)
         model = self._drive()["formatters"]["outsideLanes"][0]
-        self.assertEqual(model["layers"], [["d:r:a", "d:r:b"]])
-        self.assertEqual(model["lanes"], ["d:r:a", "d:r:b"])
+        assert_fields(self, model, layers=[["d:r:a", "d:r:b"]], lanes=["d:r:a", "d:r:b"])
         self.assertEqual(model["outside"], [["s:sa-free", "Fix the typo", "done", None]])
         # The aggregates keep the whole roster: the outside lane's tokens, cost and time count like an inside
         # lane's do (47 + 31 + 9 seconds, the one priced lane its 940 tokens), even though its card is outside.
         self.assertEqual((model["total"], model["counted"], model["priced"]), (940, 1, 1))
         self.assertEqual((model["seconds"], model["timed"]), (87, 3))
-        self.assertEqual(model["models"], [["glm-5.3-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
+        self.assertEqual(model["models"], [["deepseek-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
 
     def test_agents_lists_a_running_child_the_drawn_run_does_not_bind(self) -> None:
         """Seen live: DAG drew `Outside DAG 1 ●` while AGENTS said it had no subagents. The child is AGENTS' row."""
@@ -2742,9 +2702,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_agents_can_list_every_chat_each_row_naming_its_chat(self) -> None:
         """The choice is read from the pane's local storage; every chat is one unscoped read, polled only then."""
         render = self._drive()["renders"]["agents_every_chat"]
-        self.assertEqual(render["allChats"]["enabled"], True)
-        self.assertEqual(render["allChats"]["queryKey"], ["omh", "hud-all"])
-        self.assertEqual(render["allChats"]["asked"], ["/hud"])
+        assert_fields(self, render, "allChats", enabled=True, queryKey=["omh", "hud-all"], asked=["/hud"])
         # The pane's own read stays this chat's.
         self.assertEqual(render["queryKey"][2], "20260924_101010_abc123")
         agents = self._sections("agents_every_chat")["AGENTS"]
@@ -2757,8 +2715,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_agents_for_this_chat_reads_no_other_chat(self) -> None:
         """Mutation: poll every chat while AGENTS shows this one, or label this chat's rows with a chat."""
         render = self._drive()["renders"]["open_with_payload"]
-        self.assertEqual(render["allChats"]["enabled"], False)
-        self.assertEqual(render["allChats"]["asked"], [])
+        assert_fields(self, render, "allChats", enabled=False, asked=[])
         self.assertEqual(self._classed(render, "omh-agent-chat"), [])
 
     def test_every_chat_says_pending_or_unavailable_rather_than_none(self) -> None:
@@ -2921,10 +2878,8 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertTrue(shell)
         self.assertEqual(formatters["redesignedShell"], [False], "no root mark, no redesigned shell")
         classic = formatters["subagentSummary"][0]
-        self.assertIn(" · ", classic)
-        self.assertIn("●", classic)
-        self.assertNotIn("·", subagents)
-        self.assertNotIn("●", subagents)
+        assert_contains(self, classic, " · ", "●")
+        assert_excludes(self, subagents, "·", "●")
         self.assertIn(", 2 running", subagents)
         # the run's line: its name, a colon, the counts in words; the classic line keeps the TUI's marks
         plain = formatters["delegationView"][2]["summary"]
@@ -3198,8 +3153,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(idle["queryKey"], ["omh", "context", "rt-1", 4, 1], "a call or a compression asks again")
         self.assertTrue(idle["enabled"])
         self.assertEqual(idle["requests"], [["session.context_breakdown", {"session_id": "rt-1"}]])
-        self.assertTrue(idle["keepsOwnChat"])
-        self.assertTrue(idle["dropsOtherChat"])
+        assert_each_field(self.assertTrue, idle, "keepsOwnChat", "dropsOtherChat")
         self.assertFalse(renders["usage_board_busy"]["context"]["enabled"], "an estimate mid-turn is stale as it lands")
         self.assertFalse(renders["open_with_payload"]["context"]["enabled"], "no chat is named, so there is nothing to ask about")
 
@@ -3351,8 +3305,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
                 self.assertNotIn("overflow-x", rule)
         # A control is 32px tall on touch and reaches 44px through its padding box's pseudo-element.
         coarse = next(line for line in view if line.startswith("@media (pointer:coarse),(max-width:640px)"))
-        self.assertIn("height:32px", coarse)
-        self.assertIn("inset:-7px -5px", coarse)
+        assert_contains(self, coarse, "height:32px", "inset:-7px -5px")
 
     def test_a_korean_host_reads_the_dag_view_in_korean(self) -> None:
         report = self._drive()["korean"]["dag_cards"]
@@ -4004,8 +3957,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertTrue(model["truncated"])
         listed = self._drive()["list"]["listed"]
         self.assertEqual([row["run"] for row in listed["rows"]], ["feat", "paused-one", "old-done", "stopped-one", "gone"])
-        self.assertEqual(listed["captions"], ["Live 2", "Earlier 3"])
-        self.assertEqual(listed["sub"], ["2 live · 5 listed"])
+        assert_fields(self, listed, captions=["Live 2", "Earlier 3"], sub=["2 live · 5 listed"])
         self.assertEqual((listed["title"], listed["root"]), (["DAG"], "omh-pane omh-pane-page"))
         # glyph, title, done/total, which chat, the state where the glyph does not say it, when
         self.assertEqual(listed["rows"][0]["text"], ["●", "Run feat", "1/4", "this session", "26m"])
@@ -4097,18 +4049,14 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         # window, so a click on a node showed nothing; and the page link squeezed the pane's View menu to "Vie".
         css = PLUGIN_JS.read_text(encoding="utf-8")
         node = re.search(r"\n\.omh-pane-page-node\{([^}]*)\}", css).group(1)
-        self.assertIn("position:sticky;bottom:0", node)
-        self.assertIn("overflow-y:auto", node)
-        self.assertIn("background:var(--background)", node)
+        assert_contains(self, node, "position:sticky;bottom:0", "overflow-y:auto", "background:var(--background)")
         wide = css[css.index("@container (min-width:660px){.omh-pane-page-work[data-node=true]") :]
         self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
         self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
         self.assertIn(".omh-pane-dag-open{flex:none;", css)
         # Wrapped dependency names need more than the single-line chip's fixed height.
         link = re.search(r"\n\.omh-pane-relations \.omh-pane-dv-link\{([^}]*)\}", css).group(1)
-        self.assertIn("height:auto;", link)
-        self.assertIn("max-width:100%;", link)
-        self.assertIn("text-align:left;", link)
+        assert_contains(self, link, "height:auto;", "max-width:100%;", "text-align:left;")
         self.assertIn(".omh-pane-relations .omh-pane-dv-chip-t{white-space:normal;overflow-wrap:anywhere}", css)
         self.assertIn(".omh-pane-relations .omh-pane-dv-link{min-height:32px}", css)
 
@@ -4135,12 +4083,10 @@ class DesktopDagPageNodeTests(unittest.TestCase):
                                             "opened https://github.com/acme/app/pull/42"]])
         # the handoff is preformatted text, its lines and indentation as written
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
-        self.assertEqual(node["notes"], [])
-        self.assertEqual(node["actions"], ["Open child session"])
-        self.assertEqual(report["childOpened"], {"sessions": ["20261202_100500_child001"], "notified": []})
-        self.assertEqual(
-            report["childRefused"],
-            [{"kind": "error", "message": "The child session did not open: Session open was superseded"}],
+        assert_fields(self, node, notes=[], actions=["Open child session"])
+        assert_fields(self, report,
+            childOpened={"sessions": ["20261202_100500_child001"], "notified": []},
+            childRefused=[{"kind": "error", "message": "The child session did not open: Session open was superseded"}],
         )
         withNode = report["main"]["withNode"]
         self.assertEqual(withNode["work"], ["true"])
@@ -4175,8 +4121,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
             [{"href": "https://github.com/acme/app/pull/42", "label": "github.com/acme/app/pull/42"}, None, None, None, None, None, None],
         )
         source = PLUGIN_JS.read_text(encoding="utf-8")
-        self.assertNotIn("window.open", source)
-        self.assertNotIn("location.href", source)
+        assert_excludes(self, source, "window.open", "location.href")
 
     def test_a_parked_node_shows_its_handle_its_wake_and_every_attempt(self) -> None:
         node = self._drive()["nodes"]["a"]
@@ -4196,8 +4141,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
 
     def test_a_node_not_handed_out_says_so_and_says_it_has_no_handoff(self) -> None:
         node = self._drive()["nodes"]["b"]
-        self.assertEqual(node["attempts"], [])
-        self.assertEqual(node["handoff"], [])
+        assert_fields(self, node, attempts=[], handoff=[])
         self.assertEqual(
             node["notes"],
             ["Not handed out yet.", "No handoff to show: none was written yet, or the run keeps its handoffs on another machine."],
@@ -4245,8 +4189,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(poll["nextTick"], {"reads": ["/runs", "/runs"], "timers": [2000, 5000], "heard": [2, 2, 2]})
         self.assertEqual(poll["hiddenAgain"], {"cleared": 1, "timers": 2})
         # a closed gateway is not asked; the feed looks again at the floor
-        self.assertEqual(poll["gatewayClosed"], {"reads": 2, "timers": [2000, 5000, 5000]})
-        self.assertEqual(poll["left"], {"listening": 0})
+        assert_fields(self, poll, gatewayClosed={"reads": 2, "timers": [2000, 5000, 5000]}, left={"listening": 0})
         self.assertEqual(self._drive()["afterDispose"], ["reading…"])
 
     def test_an_omh_dag_event_reads_everything_again_now_and_slows_the_page_s_timer(self) -> None:
@@ -4256,16 +4199,14 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(push["name"], "plugin.omh.dag.changed", "the wire name Hermes gives omh's `dag.changed`")
         self.assertEqual(push["listeners"], {"full": 1, "no_rows": 1, "no_navigate": 1})
         # before any event the page polls as the pane does; once one arrived its timer is the slow floor
-        self.assertEqual(push["before"], [2000, 5000])
-        self.assertEqual(push["after"], [15000, 15000])
+        assert_fields(self, push, before=[2000, 5000], after=[15000, 15000])
         # the pane's and the picked run's reads are the host's queries: told stale by key prefix, never by payload
         self.assertEqual(push["noReader"], {"reads": [], "invalidated": [["omh", "hud"], ["omh", "run"]], "timers": 0,
                                             "refetch": ["active", "active"]})
         self.assertEqual(push["waiting"], {"reads": 1, "timers": [15000]})
         self.assertEqual(push["fired"], {"reads": 2, "cleared": 1}, "the list is read at the event, not at the tick")
         self.assertEqual(push["inFlight"], 2, "an event during a read starts no second read beside it")
-        self.assertEqual(push["settled"], {"reads": 3, "timers": [15000, 15000], "cleared": 1})
-        self.assertEqual(push["hidden"], 3)
+        assert_fields(self, push, settled={"reads": 3, "timers": [15000, 15000], "cleared": 1}, hidden=3)
         # Mutation: leave the refetch mode out: a hidden window reads the pane and the run again at every event.
         self.assertEqual(push["hiddenRefetch"], ["none", "none"], "a hidden window marks its queries old and reads none")
         self.assertEqual(push["withoutClient"], {"invalidated": 0, "after": 15000})

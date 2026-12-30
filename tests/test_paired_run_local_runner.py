@@ -10,12 +10,9 @@ import textwrap
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _paired_run_local_support import FAKE_HERMES as _FAKE_HERMES
 from _paired_run_local_support import git as _git
 from _paired_run_local_support import recorded_calls as _recorded_calls
-
-load_local_package()
 
 from omh.quality.paired_run_decision import build_paired_run_decision  # noqa: E402
 from omh.quality.paired_run_model import (  # noqa: E402
@@ -215,13 +212,20 @@ class PairedRunLocalRunnerTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
             execution = payload["execution"]
-            self.assertTrue(execution["fan_in_ready"])
+            # Names the failing cell's state and crash reason; "False" says neither.
+            shown = json.dumps([
+                {key: cell[key] for key in (
+                    "workspace_id", "state", "authenticated", "cleanup_succeeded", "crash_reason",
+                )}
+                for cell in execution["cells"]
+            ], indent=2)
+            self.assertTrue(execution["fan_in_ready"], shown)
             self.assertEqual(len(execution["cells"]), 2)
             self.assertTrue(
-                all(cell["authenticated"] for cell in execution["cells"])
+                all(cell["authenticated"] for cell in execution["cells"]), shown
             )
             self.assertTrue(
-                all(cell["cleanup_succeeded"] for cell in execution["cells"])
+                all(cell["cleanup_succeeded"] for cell in execution["cells"]), shown
             )
             self.assertFalse(
                 any(repo.parent.glob(f"{repo.name}-paired-run-*"))

@@ -7,39 +7,19 @@
 // 4. reduced motion: no glyph animates (getAnimations().length === 0);
 // 5. x -> confirm -> the row goes (thread.remove); Cancel keeps it and sends nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> threads-{menu,states-dark,states-light,confirm}.png
+import { execFileSync } from "node:child_process";
+import { captureThreadShots } from "./screenshots";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "x1", "checked-result");
+const emit = (events: Record<string, unknown>[]) => mock("mock.emit", { events });
 const SHOTS = process.env.OMHER_SHOTS || "";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
 type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(200);
-  await page.screenshot({ path: join(SHOTS, `threads-${name}.png`), caret: "initial" });
-}
+const shot = captureThreadShots(SHOTS, "threads");
 
 async function setup(page: Page, theme: "dark" | "light" = "dark") {
   await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
@@ -65,28 +45,118 @@ async function seed(page: Page) {
   const ids = threads as string[];
   const [notes, nightly, slack, docs, og] = ids;
   // running: a turn starts on the 502 thread; needs you: the docs thread asks; done / failed: turns ended
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: og },
-      { event: "tool.start", bot: "kami", session: og, tool_id: "t1", name: "terminal", detail: "rg 502 gateway.log" },
-      { event: "turn.start", bot: "kami", session: docs },
-      { event: "approval.request", bot: "kami", session: docs, request_id: "ap-docs", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
-      { event: "turn.start", bot: "kami", session: slack },
-      { event: "message", bot: "kami", session: slack, id: "m-slack", text: "알림 문구를 세 가지로 다듬었어요." },
-      { event: "turn.end", bot: "kami", session: slack, outcome: "done" },
-      { event: "turn.start", bot: "kami", session: nightly },
-      { event: "turn.end", bot: "kami", session: nightly, outcome: "error", error: "gateway timeout" },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: og },
+    { event: "tool.start", bot: "kami", session: og, tool_id: "t1", name: "terminal", detail: "rg 502 gateway.log" },
+    { event: "turn.start", bot: "kami", session: docs },
+    { event: "approval.request", bot: "kami", session: docs, request_id: "ap-docs", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
+    { event: "turn.start", bot: "kami", session: slack },
+    { event: "message", bot: "kami", session: slack, id: "m-slack", text: "알림 문구를 세 가지로 다듬었어요." },
+    { event: "turn.end", bot: "kami", session: slack, outcome: "done" },
+    { event: "turn.start", bot: "kami", session: nightly },
+    { event: "turn.end", bot: "kami", session: nightly, outcome: "error", error: "gateway timeout" },
+  ]);
   return { notes, nightly, slack, docs, og };
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
+test.beforeEach(mockResetHook(mock));
+test.afterEach(restoreKamiHook(mock));
+
+test("a direct thread handover is not a chat send or a draft replay", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await mock("mock.projects", { bot: "kami", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });
+  await setup(page);
+  await page.getByTestId("composer").fill("untouched");
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handov");
+  await expect(page.locator(".sk-row").filter({ hasText: "handover" }).first()).toBeVisible({ timeout: 2500 });
+  await box.press("Enter");
+  await box.pressSequentially("Use B for save and regression only.");
+  await box.press("Enter");
+  await expect(page.getByTestId("handover-receipt").first()).toBeVisible();
+  await expect(box).toHaveValue("");
+  const sent = async () => (await calls("thread.handover")).filter((x) => x.params.text);
+  expect((await sent()).map((x) => x.params.text)).toEqual(["/handover Use B for save and regression only."]);
+  expect(await calls("chat.send")).toHaveLength(0);
+  await box.fill("/handover A draft");
+  await page.getByTestId("thread-back").click();
+  await expect(page.getByTestId("composer")).toHaveValue("untouched");
+  await page.getByTestId(`thread-row-${id}`).click();
+  await box.press("Enter");
+  expect(await sent()).toHaveLength(1);
 });
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
+
+test("a remote thread cannot send /handover as an ordinary message", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await setup(page);
+  await page.evaluate(async () => {
+    const source = "/src/app/remote.ts";
+    (await import(source)).noteServerMode({ mode: "remote" });
+  });
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handover Verify only");
+  await box.press("Enter");
+  await expect(box).toHaveValue("/handover Verify only");
+  expect(await calls("thread.handover")).toHaveLength(0);
+  expect(await calls("chat.send")).toHaveLength(0);
 });
+
+test("a bound thread receipt opens the confirmed card", async ({ page }) => {
+  const { threads: [id] } = await mock("mock.threads", { bot: "default", threads: [{ title: "Plan", cwd: "/work/demo" }] });
+  await mock("mock.projects", { bot: "default", projects: [{ id: "demo", name: "Demo", path: "/work/demo", folders: ["/work/demo"] }], session_projects: { [id]: "demo" } });
+  let receipt = { state: "filed", project: "Demo", task: "t_abc01234", title: "Atomic save and reload regression only", board: "default", status: "ready" };
+  let body = "Exclude A and UI changes";
+  let sent = 0;
+  const opened: string[] = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${mockPort()}/**`, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const p = JSON.parse(String(raw));
+      const answer = (result: unknown) => ws.send(JSON.stringify({ id: p.id, ok: true, result }));
+      if (p.op === "thread.handover") {
+        if (p.text) {
+          sent++;
+          if (process.env.OMH_TEST_HERMES_STOCK_REPO) {
+            const result = runStock(p);
+            receipt = result.receipt;
+            body = result.body;
+            expect(result.cards).toBe(1);
+            expect(result.submissions).toBe(1);
+            expect(body).toContain(id);
+            expect(body).toContain("because writes race");
+          }
+          return answer({ state: "checking" });
+        }
+        return answer(receipt);
+      }
+      if (p.op === "kanban.show") {
+        opened.push(`${p.bot}/${p.board}/${p.task}`);
+        return answer({ board: receipt.board, task: { id: receipt.task, title: receipt.title, body, status: receipt.status,
+          assignee: "default", events: [], comments: [], parents: [], children: [] } });
+      }
+      server.send(raw);
+    });
+  });
+  await setup(page);
+  await page.getByTestId("bot-default").click();
+  await page.getByTestId(`thread-row-${id}`).click();
+  const box = page.getByTestId("thread-chat").getByTestId("composer");
+  await box.fill("/handover Use B for save and regression only.");
+  await box.press("Enter");
+  const line = page.getByTestId("handover-receipt");
+  await line.getByText("Check receipt").click();
+  await line.getByText(/Atomic save/).click();
+  await expect(page.getByRole("dialog").getByText(/Exclude A and UI changes/).first()).toBeVisible();
+  expect(opened).toContain(`default/default/${receipt.task}`);
+  expect(sent).toBe(1);
+});
+
+function runStock(frame: unknown) {
+  const script = "import sys,json; from tests.test_omher_thread_handover import native; print(json.dumps(native(json.load(sys.stdin))))";
+  return JSON.parse(execFileSync("python3", ["-c", script], { cwd: "../..", input: JSON.stringify(frame), encoding: "utf8", timeout: 65000 }));
+}
 
 test.describe("shots", () => {
   // 2x, so the 1px connector and its rounded elbows read in the pictures as on a Retina screen
@@ -110,21 +180,37 @@ test.describe("shots", () => {
     await setup(page, "light");
     // the reloaded app has read its threads before the events come
     await expect(page.getByTestId(`thread-row-${ids.nightly}`)).toBeVisible();
-    await mock("mock.emit", {
-      events: [
-        { event: "turn.start", bot: "kami", session: ids.og },
-        { event: "turn.start", bot: "kami", session: ids.docs },
-        { event: "approval.request", bot: "kami", session: ids.docs, request_id: "ap-docs2", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
-        { event: "turn.start", bot: "kami", session: ids.slack },
-        { event: "turn.end", bot: "kami", session: ids.slack, outcome: "done" },
-        { event: "turn.start", bot: "kami", session: ids.nightly },
-        { event: "turn.end", bot: "kami", session: ids.nightly, outcome: "interrupted" },
-      ],
-    });
+    await emit([
+      { event: "turn.start", bot: "kami", session: ids.og },
+      { event: "turn.start", bot: "kami", session: ids.docs },
+      { event: "approval.request", bot: "kami", session: ids.docs, request_id: "ap-docs2", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
+      { event: "turn.start", bot: "kami", session: ids.slack },
+      { event: "turn.end", bot: "kami", session: ids.slack, outcome: "done" },
+      { event: "turn.start", bot: "kami", session: ids.nightly },
+      { event: "turn.end", bot: "kami", session: ids.nightly, outcome: "interrupted" },
+    ]);
     await expect(page.getByTestId(`thread-row-${ids.nightly}`)).toHaveAttribute("data-state", "failed");
     await page.mouse.move(900, 600);
     await shot(page, "states-light");
   });
+});
+
+test("the open thread is removed elsewhere while the person types: the words are kept, and Enter sends none of them", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("composer").fill("old draft");
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await page.getByTestId("row-menu").getByTestId("row-new-thread").click();
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat).toHaveAttribute("data-thread", /^(?!pending-)/);
+  const id = (await chat.getAttribute("data-thread"))!;
+  await page.keyboard.type("private words");
+  await mock("thread.remove", { bot: "kami", thread: id });
+  await expect(chat).toHaveCount(0);
+  await expect(page.getByText("The thread you had open was removed")).toBeVisible();
+  await page.keyboard.type(" and more");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("composer")).toHaveValue("old draft\nprivate words");
+  expect(((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "chat.send")).toEqual([]);
 });
 
 test("New thread · Kami opens an empty thread under Kami; a send lands on that thread id", async ({ page }) => {
@@ -138,6 +224,8 @@ test("New thread · Kami opens an empty thread under Kami; a send lands on that 
   const tree = page.getByTestId("threads-kami");
   const row = tree.getByRole("treeitem");
   await expect(row).toHaveCount(1);
+  // the row shows at the press under an id of its own; the created thread's takes its place
+  await expect(row).not.toHaveAttribute("data-thread", /^pending-/);
   const id = await row.getAttribute("data-thread");
   expect(id).toBeTruthy();
   await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", id!);
@@ -433,12 +521,10 @@ test("a thread row's ask and its bridge preview show plain text, no markdown mar
   const [ask, said] = threads as string[];
   await expect(page.getByTestId(`thread-row-${said}`).getByTestId("thread-sub")).toHaveText("You: Draft the release notes from CHANGELOG.md");
   await mock("mock.manual", { bot: "kami" });
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: ask },
-      { event: "approval.request", bot: "kami", session: ask, request_id: "fix5-ask", title: "Allow `pnpm build:docs`?", command: "pnpm build:docs", choices: ["once", "deny"] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: ask },
+    { event: "approval.request", bot: "kami", session: ask, request_id: "fix5-ask", title: "Allow `pnpm build:docs`?", command: "pnpm build:docs", choices: ["once", "deny"] },
+  ]);
   await expect(page.getByTestId(`thread-row-${ask}`)).toHaveAttribute("data-state", "needs_you");
   await expect(page.getByTestId(`thread-row-${ask}`).getByTestId("thread-sub")).toHaveText("Allow pnpm build:docs?");
 });
@@ -466,15 +552,13 @@ test("a thread waiting on a background process shows waiting instead of a done c
   // A live turn ending with bg_waiting: 1 enters waiting and suppresses the done check
   await mock("mock.manual", { bot: "kami" });
   const liveRow = page.getByTestId(`thread-row-${live}`);
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: live },
-      { event: "tool.start", bot: "kami", session: live, tool_id: "bg1", name: "terminal", detail: "watch ci" },
-      { event: "tool.end", bot: "kami", session: live, tool_id: "bg1", name: "terminal", ok: true, ms: 4000 },
-      { event: "message", bot: "kami", session: live, id: "m-wait", text: "Watching CI in background." },
-      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 1 },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: live },
+    { event: "tool.start", bot: "kami", session: live, tool_id: "bg1", name: "terminal", detail: "watch ci" },
+    { event: "tool.end", bot: "kami", session: live, tool_id: "bg1", name: "terminal", ok: true, ms: 4000 },
+    { event: "message", bot: "kami", session: live, id: "m-wait", text: "Watching CI in background." },
+    { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 1 },
+  ]);
   await expect(liveRow).toHaveAttribute("data-state", "waiting");
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "waiting");
   await expect(liveRow.getByTestId("thread-done")).toHaveCount(0);
@@ -487,15 +571,13 @@ test("a thread waiting on a background process shows waiting instead of a done c
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
 
   // A follow-up turn finishing with bg_waiting: 0 then records the green done mark
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: live },
-      { event: "tool.start", bot: "kami", session: live, tool_id: "bg2", name: "terminal", detail: "merge pr" },
-      { event: "tool.end", bot: "kami", session: live, tool_id: "bg2", name: "terminal", ok: true, ms: 4000 },
-      { event: "message", bot: "kami", session: live, id: "m-done", text: "Merged and cleaned up." },
-      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 0 },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: live },
+    { event: "tool.start", bot: "kami", session: live, tool_id: "bg2", name: "terminal", detail: "merge pr" },
+    { event: "tool.end", bot: "kami", session: live, tool_id: "bg2", name: "terminal", ok: true, ms: 4000 },
+    { event: "message", bot: "kami", session: live, id: "m-done", text: "Merged and cleaned up." },
+    { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 0 },
+  ]);
   await expect(liveRow).toHaveAttribute("data-state", "done");
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
   await expect(liveRow.getByTestId("thread-done")).toHaveCount(1);

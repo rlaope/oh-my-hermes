@@ -490,12 +490,13 @@ pub fn script_sha12(script: &[u8]) -> String {
     hex(&Sha256::digest(script))[..12].to_string()
 }
 
-/// The POSIX sh script the remote runs. Its only inputs are the sha (hex), the script size, the remote port and the
-/// token (hex), all made here; it holds no backslash, so the single-quote wrapping in [`ssh_args`] reads the same in
+/// The POSIX sh script the remote runs. Its only inputs are the sha (hex), the script size and the remote port, all
+/// made here. The token is not one of them: this text is an argument of ssh here and of the shells there, and `ps`
+/// shows those. The bridge reads it from stdin once `OMHER_PEER_TOKEN` says that `head`, which may read past the
+/// script, is done with the pipe. It holds no backslash, so the single-quote wrapping in [`ssh_args`] reads the same in
 /// sh, bash, zsh and fish login shells.
-pub fn remote_script(sha12: &str, size: usize, remote_port: u16, token: &str) -> String {
+pub fn remote_script(sha12: &str, size: usize, remote_port: u16) -> String {
     debug_assert!(sha12.len() == 12 && sha12.bytes().all(|c| c.is_ascii_hexdigit()));
-    debug_assert!(token.bytes().all(|c| c.is_ascii_hexdigit()));
     // no `!` anywhere (csh history), no backslash (fish single quotes)
     let check = r#"import hashlib,sys;h=hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:12];sys.exit(0 if h==sys.argv[2] else 1)"#;
     format!(
@@ -512,7 +513,8 @@ else
   t="$f.part.$$"
   if head -c {size} > "$t" && "$py" -c '{check}' "$t" {sha12}; then mv -f "$t" "$f"; else rm -f "$t"; echo OMHER_PEER_BAD_COPY; exit 5; fi
 fi
-OMHER_BRIDGE_TOKEN={token} exec "$py" "$f" --port {remote_port} --app --exit-on-stdin-eof"#,
+echo OMHER_PEER_TOKEN
+exec "$py" "$f" --port {remote_port} --app --token-stdin --exit-on-stdin-eof"#,
         discover = DISCOVER_PYTHON,
     )
 }
@@ -897,7 +899,7 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstr
     let remote_port = random_remote_port();
     let token = new_token().map_err(|e| fail(FailKind::Bridge, e.to_string()))?;
     let remote = match bootstrap {
-        Bootstrap::Posix => remote_script(&script_sha12(script), script.len(), remote_port, &token),
+        Bootstrap::Posix => remote_script(&script_sha12(script), script.len(), remote_port),
         Bootstrap::Windows => windows_script(script, remote_port),
     };
     let args = ssh_args(host, port, local, remote_port, &remote, bootstrap);
@@ -923,6 +925,7 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstr
         Boot,
         Have,
         Need,
+        Token,
         Python(String),
         PyVer(String),
         Ready(u16),
@@ -937,6 +940,8 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstr
                 Line::Have
             } else if line.trim() == "OMHER_PEER_NEED" {
                 Line::Need
+            } else if line.trim() == "OMHER_PEER_TOKEN" {
+                Line::Token
             } else if let Some(p) = line.strip_prefix("OMHER_PEER_PYTHON ") {
                 Line::Python(p.trim().to_string())
             } else if let Some(v) = line.strip_prefix("OMHER_PEER_PYVER ") {
@@ -951,12 +956,13 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstr
         }
     });
     let script_preview = match bootstrap {
-        Bootstrap::Posix => remote.replace(&token, "<token>"),
+        Bootstrap::Posix => remote.clone(),
         Bootstrap::Windows => format!("{remote}\n# Python loader sent over stdin:\n{}", String::from_utf8_lossy(WINDOWS_LOADER)),
     };
     let mut found = Found { python: String::new(), pyver: String::new(), command: shown_command(&args), script: script_preview };
     let mut booted = bootstrap.is_posix();
     let mut copied = false;
+    let mut handed = !bootstrap.is_posix(); // the Windows loader gets the token in its own frame
     let deadline = Instant::now() + READY_TIMEOUT;
     let stop = |child: &mut Child, stdin: &mut Option<ChildStdin>| {
         stdin.take();
@@ -990,7 +996,18 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstr
                     return Err(fail(kind, "could not send omher's bridge script".into()));
                 }
             }
-            Ok(Line::Ready(_)) if !copied => {
+            Ok(Line::Token) if copied && !handed => {
+                handed = true;
+                if let Err(kind) = send_frame(&mut stdin, format!("{token}\n").into_bytes(), deadline) {
+                    stop(&mut child, &mut stdin);
+                    return Err(fail(kind, "could not hand the bridge its token".into()));
+                }
+            }
+            Ok(Line::Token) => {
+                stop(&mut child, &mut stdin);
+                return Err(fail(FailKind::Bridge, "unexpected token request".into()));
+            }
+            Ok(Line::Ready(_)) if !copied || !handed => {
                 stop(&mut child, &mut stdin);
                 return Err(fail(FailKind::Bridge, "unexpected bridge handshake".into()));
             }
@@ -1830,15 +1847,15 @@ mod tests {
 
     #[test]
     fn the_remote_script_writes_only_under_omher_peer_and_has_no_backslash() {
-        let s = remote_script("0123456789ab", 1234, 40002, "deadbeef");
+        let s = remote_script("0123456789ab", 1234, 40002);
         assert!(!s.contains('\\'), "a backslash would read differently inside fish's single quotes");
         assert!(s.contains("d=\"$HOME/.omher/peer\""));
         assert!(s.contains("f=\"$d/omher_bridge-0123456789ab.py\""));
         assert!(s.contains("head -c 1234 > \"$t\""));
-        // the token rides the environment, never the remote process list
+        // the token comes over stdin after the marker: this text shows in the process list on both computers
         // `--app`: the person pressed Connect, so this bridge may change that computer's Hermes (BOUNDARY rule 97)
-        assert!(s.ends_with("OMHER_BRIDGE_TOKEN=deadbeef exec \"$py\" \"$f\" --port 40002 --app --exit-on-stdin-eof"));
-        assert!(!s.contains("--token") && !s.contains('!'));
+        assert!(s.ends_with("echo OMHER_PEER_TOKEN\nexec \"$py\" \"$f\" --port 40002 --app --token-stdin --exit-on-stdin-eof"));
+        assert!(!s.contains("--token ") && !s.contains("OMHER_BRIDGE_TOKEN") && !s.contains('!'));
         assert!(!s.contains(".hermes/peer") && !s.contains("> \"$h"), "never writes under the Hermes home");
         // every redirect or move targets $t or $f, both under ~/.omher/peer
         for w in s.split_whitespace().filter(|w| w.starts_with('>')) {
@@ -1858,13 +1875,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remote_python_discovery_follows_the_local_order() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("omher-peer-sh-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exe = |p: &Path| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, "#!/bin/sh\necho 3.14.9\n").unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(p, "#!/bin/sh\necho 3.14.9\n");
         };
         let run = |home: &Path, env: &[(&str, &str)]| -> String {
             let mut c = Command::new("/bin/sh");
@@ -1937,13 +1952,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remote_python_discovery_reads_a_windows_hermes_home() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("omher-peer-win-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let exe = |p: &Path, body: &str| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, body).unwrap();
-            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(p, body);
         };
         let fake_bin = root.join("fakebin");
         exe(&fake_bin.join("uname"), "#!/bin/sh\necho MINGW64_NT-10.0-26200\n");
@@ -2038,34 +2051,43 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_remote_script_copies_once_and_reuses_a_matching_file() {
-        use std::os::unix::fs::PermissionsExt;
         let Ok(py3) = which("python3") else { return };
         let home = std::env::temp_dir().join(format!("omher-peer-run-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let venv = home.join(".hermes/hermes-agent/venv/bin/python");
         std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
         // a "python" that runs real python3 for -c and prints its args for the bridge
-        std::fs::write(&venv, format!("#!/bin/sh\nif [ \"$1\" = -c ]; then exec {} \"$@\"; fi\necho \"BRIDGE $* token=$OMHER_BRIDGE_TOKEN\"\n", py3.display())).unwrap();
-        std::fs::set_permissions(&venv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&venv, format!("#!/bin/sh\nif [ \"$1\" = -c ]; then exec {} \"$@\"; fi\nIFS= read -r token\necho \"BRIDGE $* token=$token\"\n", py3.display()));
         let body = b"print('omher bridge')\n".to_vec();
         let sha = script_sha12(&body);
-        let script = remote_script(&sha, body.len(), 40123, "abcdef01");
+        let script = remote_script(&sha, body.len(), 40123);
         let go = |input: &[u8]| -> String {
             // exactly what ssh hands the remote login shell: `sh -c '<script>'`, parsed once more by a shell
             let mut c = Command::new("/bin/sh");
             c.arg("-c").arg(format!("sh -c {}", sh_quote(&script))).env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin");
             c.stdin(Stdio::piped()).stdout(Stdio::piped());
             let mut ch = c.spawn().unwrap();
-            ch.stdin.take().unwrap().write_all(input).unwrap();
-            String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
+            // as omher does: the token only after the marker, for `head` may read past the script
+            let mut pipe = ch.stdin.take().unwrap();
+            pipe.write_all(input).unwrap();
+            let mut pipe = Some(pipe).filter(|_| !input.starts_with(b"print('evil')"));
+            let mut out = String::new();
+            for line in BufReader::new(ch.stdout.take().unwrap()).lines().map_while(Result::ok) {
+                if line == "OMHER_PEER_TOKEN" {
+                    pipe.take().unwrap().write_all(b"abcdef01\n").unwrap();
+                }
+                out += &format!("{line}\n");
+            }
+            ch.wait().unwrap();
+            out
         };
         let first = go(&body);
         assert!(first.contains("OMHER_PEER_NEED"), "{first}");
         let stored = home.join(format!(".omher/peer/omher_bridge-{sha}.py"));
         assert_eq!(std::fs::read(&stored).unwrap(), body);
-        assert!(first.contains(&format!("BRIDGE {} --port 40123 --app --exit-on-stdin-eof token=abcdef01", stored.display())), "{first}");
+        assert!(first.contains(&format!("BRIDGE {} --port 40123 --app --token-stdin --exit-on-stdin-eof token=abcdef01", stored.display())), "{first}");
         let second = go(b"");
-        assert!(second.contains("OMHER_PEER_HAVE") && !second.contains("NEED"), "{second}");
+        assert!(second.contains("OMHER_PEER_HAVE") && !second.contains("NEED") && second.contains("token=abcdef01"), "{second}");
         // a corrupt copy is never kept
         std::fs::remove_file(&stored).unwrap();
         let bad = go(b"print('evil')\n");

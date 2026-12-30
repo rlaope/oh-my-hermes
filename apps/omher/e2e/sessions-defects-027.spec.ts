@@ -4,27 +4,14 @@
 // string); an edit Codex hands to its subagent opens to its diff (it had none). Streams: src-tauri/tests/fixtures/real
 // claude-14-plan-*.jsonl and codex-15-sub-edit*.jsonl.
 import { expect, test, type Page } from "@playwright/test";
+import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockAck(mockPort(), "x1", "op-only");
 
-async function mock(op: string): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op }));
-  });
-  ws.close();
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 async function session(page: Page, agent: "claude" | "codex", first: string) {
   await page.addInitScript(() => {
@@ -32,12 +19,8 @@ async function session(page: Page, agent: "claude" | "codex", first: string) {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/calc";
   });
   await page.goto("/");
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, agent);
+  await sendWithKeyboard(page, first);
 }
 
 test("a Codex session that closed in order says Ended, without its start-up warning as the reason", async ({ page }) => {

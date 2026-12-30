@@ -26,9 +26,7 @@ def diagnostic_outcome_supports_claim(outcome: DiagnosticCheckOutcome, claim: st
     build, and so is the one supportable claim for every outcome except a
     fresh `ok`.
     """
-    if claim not in LANGUAGE_DIAGNOSTIC_SUPPORTABLE_CLAIMS:
-        return False
-    if outcome.outcome != "ok":
+    if claim not in LANGUAGE_DIAGNOSTIC_SUPPORTABLE_CLAIMS or outcome.outcome != "ok":
         return False
     if not (outcome.workspace_id and outcome.revision and outcome.provider_id):
         return False

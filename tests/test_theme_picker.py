@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at
 from _cli_harness import run_cli
 from omh.commands.main import main
 from _platform_support import requires_posix_select
@@ -90,8 +91,7 @@ class PickerNavigationTests(unittest.TestCase):
         opening = frames[0]
         for theme in SKIN_THEMES:
             self.assertIn(theme.short_name, opening)
-        self.assertIn("[*] crimson", opening)
-        self.assertIn("> [ ] sky", opening)
+        assert_contains(self, opening, "[*] crimson", "> [ ] sky")
 
     def test_moving_repaints_in_place_instead_of_appending_a_new_block(self) -> None:
         _, frames = _drive([KEY_DOWN, KEY_ENTER])
@@ -135,8 +135,7 @@ class PickerPreviewTests(unittest.TestCase):
     def test_the_plain_preview_names_the_theme_and_the_semantic_row(self) -> None:
         lines = preview_lines(SKIN_THEMES[2], use_color=False)
         self.assertIn("crimson", lines[0])
-        self.assertIn("ok", lines[2])
-        self.assertIn("error", lines[2])
+        assert_contains_at(self, lines, (2,), "ok", "error")
 
 
 class TerminalKeyReaderTests(unittest.TestCase):
@@ -270,8 +269,7 @@ class PickerCommandIntegrationTests(unittest.TestCase):
             ):
                 status, out, _ = run_cli([*self._homes(tmp), "theme"], output_json=False)
             self.assertEqual(status, 0)
-            self.assertIn("OMH theme: crimson", out)
-            self.assertIn("the next time you run `omh`", out)
+            assert_contains(self, out, "OMH theme: crimson", "the next time you run `omh`")
             self.assertEqual(read_theme_choice(Path(tmp) / "omh"), SKIN_THEMES[2])
             # The OMH TUI's theme, not Hermes': nothing lands in the Hermes home.
             self.assertEqual(self._config_text(tmp), "")

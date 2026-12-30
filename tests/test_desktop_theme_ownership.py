@@ -14,9 +14,7 @@ from omh.install import desktop_themes as themes
 
 class DesktopThemeOwnershipTests(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = self.root / "custom"
         self.folder = self.home / "desktop-plugins" / "omh-celestials"
         self.plugin = self.folder / "plugin.js"

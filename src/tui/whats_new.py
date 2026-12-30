@@ -36,6 +36,27 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "7.0.3": (
+        "OMH flags stale tests and failures hidden by shell pipelines",
+        "Single-query runs can suggest related files from earlier reads",
+        "Interrupted coding runs get recovery guidance on the next turn",
+        "The code graph now indexes JavaScript, Rust and Go",
+        "Press Ctrl+E in /sessions or /resume to change a session’s project",
+    ),
+    "7.0.2": (
+        "Handover replaces /persistent outcome for measured goals",
+        "Review the measurement and token budget before approving a goal",
+        "Project memory reuses checks within a lookup",
+        "The code graph follows TypeScript and TSX imports",
+        "DAG checks can compare a failing test with a passing control",
+    ),
+    "7.0.1": (
+        "The code graph follows TypeScript and TSX imports",
+        "DAG checks can compare a failing test with a passing control",
+        "Focused local editing can flag Python patches that break a constraint",
+        "Handover can track a measured goal within a token budget",
+        "Handover replaces /persistent outcome for measured goals",
+    ),
     "7.0.0": (
         "Ctrl+S opens Places: Inbox, Signals, Artifacts, Board and Bots",
         "omh handover on gives project work to a worker; your chat stays free",

@@ -1,11 +1,13 @@
-//! Remote web mode file download for a terminal file link (BOUNDARY rules 60 and 88).
+//! File downloads: remote web terminal file reads (BOUNDARY rules 60 and 88) and desktop Save-dialog
+//! writes (BOUNDARY rule 87).
 //!
 //! Kept outside `file_links.rs` so `file_links.rs` remains metadata-only. Reads bytes only when
 //! remote web mode is active (`remote_web::is_on`), only for paths approved by
 //! `file_links::resolve_openable`, opened without following symlinks (`O_NOFOLLOW` on Unix), and
-//! bounded to [`MAX_BYTES`].
+//! bounded to [`MAX_BYTES`]. Desktop saves write only to a path the person picked in the system
+//! Save dialog, bounded to [`MAX_BYTES`], refusing symlinks (`O_NOFOLLOW` on Unix) and directories.
 use std::fs::OpenOptions;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use serde::Serialize;
@@ -100,6 +102,57 @@ pub fn read_link(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) ->
     Ok(result)
 }
 
+/// Write downloaded attachment bytes to a destination the person picked in the system Save dialog,
+/// bounded to [`MAX_BYTES`] and refusing symlinks (`O_NOFOLLOW` on Unix) and directories.
+pub fn save_bytes_to_path(path: &Path, data: &[u8]) -> Result<(), String> {
+    if data.is_empty() {
+        return Err("file is empty".into());
+    }
+    if (data.len() as u64) > MAX_BYTES {
+        return Err(format!("file is larger than {} MiB", MAX_BYTES / (1024 * 1024)));
+    }
+    let existed = match path.symlink_metadata() {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("refusing to write through a symlink".into());
+            }
+            if meta.is_dir() {
+                return Err("cannot overwrite a folder".into());
+            }
+            if !meta.is_file() {
+                return Err("not a regular file".into());
+            }
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("cannot inspect save destination: {e}")),
+    };
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(path).map_err(|e| format!("cannot open save destination: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("cannot stat save destination: {e}"))?;
+    if !meta.is_file() {
+        return Err("not a regular file".into());
+    }
+    if let Err(e) = file
+        .set_len(0)
+        .and_then(|()| file.write_all(data))
+        .and_then(|()| file.flush())
+    {
+        drop(file);
+        if !existed {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(format!("cannot write file: {e}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +215,52 @@ mod tests {
         let sessions = Sessions::new();
         let err = read_link(&sessions, 1, "/tmp/notes.txt", None).expect_err("desktop mode must refuse");
         assert!(err.contains("remote web"), "err: {err}");
+    }
+
+    #[test]
+    fn saves_bytes_to_new_and_existing_regular_file() {
+        let dir = tmp_dir("save-regular");
+        let dest = dir.join("report.pdf");
+        save_bytes_to_path(&dest, b"first version").expect("new file saves");
+        assert_eq!(fs::read(&dest).unwrap(), b"first version");
+
+        save_bytes_to_path(&dest, b"second").expect("existing regular file overwrites cleanly");
+        assert_eq!(fs::read(&dest).unwrap(), b"second");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_empty_and_oversize_save_payloads() {
+        let dir = tmp_dir("save-bounds");
+        let dest = dir.join("out.bin");
+
+        let empty_err = save_bytes_to_path(&dest, b"").expect_err("empty payload refused");
+        assert!(empty_err.contains("empty"), "err: {empty_err}");
+        assert!(!dest.exists());
+
+        let huge = vec![0u8; (MAX_BYTES as usize) + 1];
+        let big_err = save_bytes_to_path(&dest, &huge).expect_err("oversize payload refused");
+        assert!(big_err.contains("25") || big_err.contains("large"), "err: {big_err}");
+        assert!(!dest.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_saving_to_directory_or_symlink() {
+        let dir = tmp_dir("save-refuse");
+        let err = save_bytes_to_path(&dir, b"hello").expect_err("directory refused");
+        assert!(err.contains("folder"), "err: {err}");
+
+        #[cfg(unix)]
+        {
+            let target = dir.join("target.txt");
+            fs::write(&target, b"keep").unwrap();
+            let link = dir.join("alias.txt");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let link_err = save_bytes_to_path(&link, b"overwrite").expect_err("symlink refused");
+            assert!(link_err.contains("symlink"), "err: {link_err}");
+            assert_eq!(fs::read(&target).unwrap(), b"keep");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

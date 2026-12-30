@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { MockHost, TauriHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore, folderKey, type BridgeLike } from "../state/store";
+import type { BridgeEvent } from "../lib/protocol";
 import { buildResume, parseResume, type SavedSession } from "../app/resume";
 
 const T = 1_800_000_000_000;
@@ -15,8 +16,9 @@ const LINK = "abcdefgh23";
 type Req = { op: string; params: Record<string, unknown> };
 
 /** A bridge that answers `folder.open` / `folder.resume` as the real one does, and records every request. */
-function bridge(resume: (p: Record<string, unknown>) => unknown, opened: Record<string, unknown> = {}): BridgeLike & { reqs: Req[] } {
+function bridge(resume: (p: Record<string, unknown>) => unknown, opened: Record<string, unknown> = {}): BridgeLike & { reqs: Req[]; emit: (ev: BridgeEvent) => void } {
   const reqs: Req[] = [];
+  const listeners = new Set<(ev: BridgeEvent) => void>();
   const request = (async (op: string, params: Record<string, unknown> = {}) => {
     reqs.push({ op, params });
     if (op === "bots.list") return { bots: [] };
@@ -25,7 +27,21 @@ function bridge(resume: (p: Record<string, unknown>) => unknown, opened: Record<
     if (op === "folder.open") return { session: "f-new", stored: "stored-new", cwd: params.cwd, model: "m", provider: "p", reasoning: "high", ...opened };
     return {};
   }) as BridgeLike["request"];
-  return { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request, reqs };
+  return {
+    connect: async () => undefined,
+    onAny: (h) => {
+      listeners.add(h);
+      return () => {
+        listeners.delete(h);
+      };
+    },
+    onStatus: () => () => {},
+    request,
+    reqs,
+    emit: (ev) => {
+      for (const h of listeners) h(ev);
+    },
+  };
 }
 
 function setup(resume: (p: Record<string, unknown>) => unknown, more: Record<string, unknown> = {}, opened: Record<string, unknown> = {}) {
@@ -293,5 +309,63 @@ describe("the snapshot keeps an oh-my-hermes row's stored id and link", () => {
       ["omh", "stored-folder-0", LINK, "kami"],
       ["omh", undefined, LINK, undefined],
     ]);
+  });
+});
+
+describe("folder chat replay-gap resync", () => {
+  it("serializes overlapping chat.resync events and preserves a live turn started while folder.resume is in flight", async () => {
+    let resumeCalls = 0;
+    let releaseFirstResync!: () => void;
+    const firstResyncHeld = new Promise<void>((r) => {
+      releaseFirstResync = r;
+    });
+    let firstResyncStarted!: () => void;
+    const sawFirstResync = new Promise<void>((r) => {
+      firstResyncStarted = r;
+    });
+
+    const { ss, store, b } = setup(async () => {
+      resumeCalls += 1;
+      if (resumeCalls === 1) {
+        return { session: "f-1", stored: "stored-folder-0", cwd: "/w/web-app", messages: [{ id: "m1", role: "user", text: "hi", ts: 100 }], running: false, model: "m", provider: "p", reasoning: "high" };
+      }
+      if (resumeCalls === 2) {
+        firstResyncStarted();
+        await firstResyncHeld;
+        return { session: "f-1", stored: "stored-folder-0", cwd: "/w/web-app", messages: [{ id: "m1", role: "user", text: "hi", ts: 100 }], running: false, model: "m", provider: "p", reasoning: "high" };
+      }
+      return {
+        session: "f-1",
+        stored: "stored-folder-0",
+        cwd: "/w/web-app",
+        messages: [
+          { id: "m1", role: "user", text: "hi", ts: 100 },
+          { id: "m2", role: "assistant", text: "second resync answer", ts: 105 },
+        ],
+        running: false,
+        model: "m",
+        provider: "p",
+        reasoning: "high",
+      };
+    });
+
+    ss.restore([omhChat({ id: "s3", agentSession: "stored-folder-0" })]);
+    await store.actions.init();
+    await wait(30);
+    expect(resumeCalls).toBe(1);
+
+    // First chat.resync starts folder.resume #2; a brand-new turn starts and a second chat.resync arrives mid-flight.
+    b.emit({ event: "chat.resync", bot: "kami", session: "f-1" });
+    await sawFirstResync;
+    await wait(5);
+    b.emit({ event: "turn.start", bot: "kami", session: "f-1" });
+    b.emit({ event: "chat.resync", bot: "kami", session: "f-1" });
+    // Release #2: because `since` was captured before folderResume, turn.start survives #2, then #3 runs serially.
+    releaseFirstResync();
+    await wait(30);
+
+    expect(resumeCalls).toBe(3);
+    const key = folderKey("kami", "f-1");
+    expect(store.getState().chats[key]?.items.some((i) => i.kind === "assistant" && i.text === "second resync answer")).toBe(true);
   });
 });

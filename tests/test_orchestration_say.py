@@ -25,9 +25,7 @@ import time
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.catalogs.model_chain_table import MODEL_DISPLAY_LABELS as CORE_MODEL_LABELS  # noqa: E402
 from omh.plugin_bundle.omh import agent_board_bridge  # noqa: E402
@@ -157,7 +155,7 @@ class RouteSayTests(unittest.TestCase):
         _assert_plain(self, str(say))
 
     def test_an_exhausted_chain_has_its_own_sentence(self) -> None:
-        say = route_say({"status": "exhausted_to_inherit", "category": "quick", "from": "glm-5.3-flash"})
+        say = route_say({"status": "exhausted_to_inherit", "category": "quick", "from": "gemini-helium"})
         self.assertEqual(say, EXHAUSTED_ROUTE_SAY)
         for word in ("chain", "tier", "inherit", "exhausted", "fallback"):
             self.assertNotIn(word, str(say).lower())
@@ -177,9 +175,7 @@ class RouteSayTests(unittest.TestCase):
 
 class RouteHandlerTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         self.enterContext(patch_modules({"hermes_constants": None}))
 
@@ -195,15 +191,14 @@ class RouteHandlerTests(unittest.TestCase):
 
     def test_set_fallback_and_exhaustion_each_carry_a_sentence(self) -> None:
         routed = self.call(action="set", category="quick")
-        self.assertEqual(routed["say"], "This part will run on GLM 5.3 Flash for short tasks.")
-        fell_back = self.call(action="fallback", category="quick")
-        self.assertEqual(fell_back["status"], "fell_back")
-        self.assertEqual(fell_back["say"], "This part moves to the next model in line: Gemini 3.5 Flash-Lite for short tasks.")
-        statuses = []
-        for _ in range(4):
-            statuses.append(self.call(action="fallback", category="quick"))
-        self.assertEqual(statuses[-1]["status"], "exhausted_to_inherit")
-        self.assertEqual(statuses[-1]["say"], EXHAUSTED_ROUTE_SAY)
+        self.assertEqual(routed["say"], "This part will run on DeepSeek V4.1 Flash for short tasks.")
+        for model in ("Claude Sonnet 5.6", "Gemini Helium"):
+            fell_back = self.call(action="fallback", category="quick")
+            self.assertEqual(fell_back["status"], "fell_back")
+            self.assertEqual(fell_back["say"], f"This part moves to the next model in line: {model} for short tasks.")
+        exhausted = self.call(action="fallback", category="quick")
+        self.assertEqual(exhausted["status"], "exhausted_to_inherit")
+        self.assertEqual(exhausted["say"], EXHAUSTED_ROUTE_SAY)
 
     def test_reads_clears_and_errors_carry_no_sentence(self) -> None:
         self.assertNotIn("say", self.call(action="status"))

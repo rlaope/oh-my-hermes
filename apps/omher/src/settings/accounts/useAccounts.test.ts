@@ -16,7 +16,8 @@ vi.mock("../../state/store", () => ({
   getStore: () => ({
     actions: {
       accounts: async () => ({ groups }),
-      setActiveAccount: async (cli: string, id: string) => {
+      setActiveAccount: async (cli: string, id: string, auto?: boolean) => {
+        expect(auto).toBe(true); // so the bridge can refuse a second one, and tell the other pages
         switched.push(`${cli}:${id}`);
         onSwitch(cli, id);
       },
@@ -203,16 +204,16 @@ describe("auto-switch at the threshold", () => {
 
   it.each(["while the read still runs", "after it"])("Claude Code: a limited account moves once, though the switch itself has the accounts read again (%s)", async (when) => {
     vi.resetModules();
-    const { accountGroups, accountsChanged, reloadAccounts } = await import("./useAccounts");
+    const { accountGroups, reloadAccounts } = await import("./useAccounts");
     disk.set("omher.resetfirst", JSON.stringify({ claude: true }));
     limitedFirst("a");
     let again: Promise<void> | undefined;
     onSwitch = (_, id) => {
       limitedFirst(id);
-      if (when !== "after it") again = accountsChanged();
+      if (when !== "after it") again = reloadAccounts(true);
     };
     await reloadAccounts();
-    if (when === "after it") again = accountsChanged();
+    if (when === "after it") again = reloadAccounts(true);
     await again;
     expect(switched).toEqual(["claude:b"]);
     expect(notes).toHaveLength(1);
@@ -224,7 +225,7 @@ describe("auto-switch at the threshold", () => {
 
   it("Claude Code: another ask that waits behind a switch does not switch again either, and a refused switch leaves no trace", async () => {
     vi.resetModules();
-    const { accountsChanged, reloadAccounts } = await import("./useAccounts");
+    const { reloadAccounts } = await import("./useAccounts");
     disk.set("omher.resetfirst", JSON.stringify({ claude: true }));
     limitedFirst("a");
     onSwitch = () => {
@@ -237,7 +238,7 @@ describe("auto-switch at the threshold", () => {
       limitedFirst(id);
       again = reloadAccounts(); // a sign-in that ends just now
     };
-    await accountsChanged(); // someone else's change: checked in full
+    await reloadAccounts();
     await again;
     expect(switched).toEqual(["claude:b", "claude:b"]);
     expect(notes).toHaveLength(1);

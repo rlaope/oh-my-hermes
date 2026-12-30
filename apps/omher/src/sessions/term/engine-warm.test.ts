@@ -66,7 +66,7 @@ vi.mock("./engine-image", () => ({
   loadImages: () => Promise.resolve(class {}),
   virtualImages: () => null,
 }));
-vi.mock("./look", () => ({ GPU_OPTIONS: {}, snapBlockGlyphs: () => false, seeThroughCells: () => {}, trueOpacity: () => {} }));
+vi.mock("./look", () => ({ GPU_OPTIONS: {}, snapBlockGlyphs: () => false, seeThroughCells: () => {}, trueOpacity: () => {}, emptyCanvas: () => {} }));
 
 import {
   afterOpen,

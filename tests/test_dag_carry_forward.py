@@ -9,22 +9,29 @@ was carried and from which run.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import os
+from pathlib import Path
 import unittest
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
+from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_tool import FEATURE, call, handoff, node, slots_table  # noqa: E402
 
 GOAL = "Ship the export feature"
 BASE = "a5649293b"
+OTHER = "20261020_140200_other"
+
+
+def other_session(**arguments: object) -> dict:
+    return json.loads(dag_tool.omh_dag_handler(arguments, session_id=OTHER))
 
 
 def finish(home, run: str, nodes: list, *, base: str | None = BASE, goal: str = GOAL,
@@ -60,9 +67,147 @@ class CarryForwardTests(unittest.TestCase):
         cwd.start()
         self.addCleanup(cwd.stop)
 
-    def test_exact_match_carries_every_non_verify_node_and_hands_out_only_verify(self) -> None:
-        with homes() as home:
+    def test_a_new_run_does_not_carry_from_the_run_it_replaces(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
             slots_table(home)
+            self.assertEqual(finish(home, "feat1", FEATURE)["state"], "done")
+            again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            self.assertEqual(again["carry_forward"]["carried"], [])
+            self.assertEqual(offered(again), ["api", "ui"])
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat1").exists())
+
+    def test_later_verifier_still_reads_the_original_reports_after_retention(self) -> None:
+        nodes = [*FEATURE[:-1], node("late"), dict(FEATURE[-1], depends_on=["api", "ui", "docs", "late"])]
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 3):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            finish(home, "unrelated", [node("other")], base=None)
+            again = call(action="define", run="feat2", goal=GOAL, nodes=nodes, carry_forward=BASE)
+            self.assertEqual(offered(again), ["late"])
+            self.assertEqual(call(action="define", run="next", nodes=[node("work")])["status"], "ok")
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "unrelated").exists())
+            reuse = call(action="define", run="feat1", nodes=[node("api")])
+            self.assertEqual(reuse.get("reason"), "run_exists", reuse)
+            handoff(home, "feat2", "late")
+            ready = call(action="settle", run="feat2", node="late", outcome="accepted")
+            self.assertEqual(offered(ready), ["verify"])
+            self.assertEqual([item["id"] for item in ready["carried"]], ["api", "ui", "docs"])
+            for item in ready["carried"]:
+                self.assertIn(item["handoff"], ready["calls"][0]["tasks"][0]["context"])
+                self.assertEqual(Path(item["handoff"]).read_text(encoding="utf-8"), f"feat1/{item['id']} done")
+
+    def test_a_finished_reader_in_another_session_can_still_extend_until_cancelled(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            again = other_session(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            report = Path(again["carried"][0]["handoff"])
+            dag_run.handoff_path(home.omh, OTHER, "feat2", "verify").write_text("checked", encoding="utf-8")
+            done = other_session(action="settle", run="feat2", node="verify", outcome="accepted")
+            self.assertEqual(done["state"], "done", done)
+            replacement = dict(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(call(**replacement).get("reason"), "too_many_runs")
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "next").exists())
+            extra = other_session(action="extend", run="feat2", nodes=[node("csv", depends_on=("api",))])
+            self.assertIn(str(report), extra["calls"][0]["tasks"][0]["context"])
+            self.assertEqual(report.read_text(encoding="utf-8"), "feat1/api done")
+            other_session(action="cancel", run="feat2")
+            self.assertEqual(call(**replacement)["status"], "ok")
+            self.assertFalse(report.exists())
+
+    def test_a_carry_and_retirement_in_different_sessions_serialize_in_either_order(self) -> None:
+        reader = partial(other_session, action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+        replacement = partial(call, action="define", run="next", nodes=[node("work")])
+        publish = dag_run.publish_run
+        with mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), ThreadPoolExecutor(1) as pool:
+            for reader_first in (True, False):
+                with self.subTest(reader_first=reader_first), homes() as home:
+                    slots_table(home)
+                    finish(home, "feat1", FEATURE)
+                    first, second = (reader, replacement) if reader_first else (replacement, reader)
+
+                    def compete(path, record, retiring):
+                        # The reader has picked its reports or the writer its victim. Neither is visible yet.
+                        with mock.patch.object(dag_run, "publish_run", publish), mock.patch.object(
+                                dag_run, "LOCK_SECONDS", 0):
+                            blocked = pool.submit(second).result(timeout=10)
+                        self.assertEqual(blocked.get("reason"), "dag_store_unavailable", blocked)
+                        publish(path, record, retiring)
+
+                    with mock.patch.object(dag_run, "publish_run", compete):
+                        result = first()
+                    self.assertEqual(result["status"], "ok", result)
+                    retry = second()
+                    if reader_first:
+                        self.assertEqual(retry.get("reason"), "too_many_runs", retry)
+                        self.assertEqual(offered(result), ["verify"])
+                        self.assertTrue(all(Path(item["handoff"]).is_file() for item in result["carried"]))
+                    else:
+                        self.assertEqual(retry["carry_forward"]["carried"], [])
+                        self.assertEqual(offered(retry), ["api", "ui"])
+
+    def test_an_incomplete_search_does_not_release_a_report(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "feat1", FEATURE)
+            again = other_session(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            reader = dag_run.record_path(home.omh, OTHER, "feat2")
+            original = Path.read_text
+
+            def unreadable(path, *args, **kwargs):
+                if path.name == reader.name:
+                    raise PermissionError("reader busy")
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", unreadable):
+                refused = call(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(refused.get("reason"), "dag_store_unreadable")
+            self.assertTrue(all(Path(item["handoff"]).is_file() for item in again["carried"]))
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "next").exists())
+            with mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 2):
+                finish(home, "ordinary", [node("other")], base=None)
+                with mock.patch.object(Path, "read_text", unreadable):
+                    accepted = call(action="define", run="next", nodes=[node("work")])
+                self.assertEqual(accepted["status"], "ok", accepted)
+                self.assertFalse(dag_run.record_path(home.omh, PARENT, "ordinary").exists())
+
+    def test_retiring_a_same_named_reader_releases_only_its_source(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            finish(home, "same", FEATURE)
+            again = other_session(action="define", run="same", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            self.assertEqual(offered(again), ["verify"])
+            dag_run.handoff_path(home.omh, OTHER, "same", "verify").write_text("checked", encoding="utf-8")
+            done = other_session(action="settle", run="same", node="verify", outcome="accepted")
+            self.assertEqual(done["state"], "done", done)
+            replacement = dict(action="define", run="next", nodes=[node("work")])
+            self.assertEqual(call(**replacement).get("reason"), "too_many_runs")
+            self.assertEqual(other_session(**replacement)["status"], "ok")
+            self.assertEqual(call(**replacement)["status"], "ok")
+
+    def test_only_possible_sources_need_a_home_scan_and_matching_reuses_it(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            other_session(action="define", run="outside", nodes=[node("work")])
+            reads = []
+            read = dag_run.read_run
+
+            def counted(path):
+                if path.name == "outside.json":
+                    reads.append(path)
+                return read(path)
+
+            with mock.patch.object(dag_run, "read_run", counted):
+                finish(home, "plain", [node("work")], base=None)
+                finish(home, "another", [node("work")], base=None)
+                self.assertEqual(len(reads), 0)
+                finish(home, "feat1", FEATURE)
+                self.assertEqual(len(reads), 1)
+                call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+                self.assertEqual(len(reads), 2)
+
+    def test_exact_match_carries_every_non_verify_node_and_hands_out_only_verify(self) -> None:
+        with homes(with_slots=True) as home:
             first = finish(home, "feat1", FEATURE)
             self.assertEqual(first["state"], "done", first)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
@@ -84,8 +229,7 @@ class CarryForwardTests(unittest.TestCase):
             self.assertEqual(view["counts"]["carried"], 3)
 
     def test_dependents_read_the_prior_handoff_and_verify_is_told_what_was_carried(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
             earlier = {key: str(dag_run.handoff_path(home.omh, PARENT, "feat1", key)) for key in ("api", "ui", "docs")}
@@ -107,8 +251,7 @@ class CarryForwardTests(unittest.TestCase):
     def test_changed_prompt_is_not_carried_and_its_dependents_run_again(self) -> None:
         changed = [dict(item) for item in FEATURE]
         changed[0]["prompt"] = changed[0]["prompt"] + "\nAlso export JSON."
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=changed, carry_forward=BASE)
         self.assertEqual([item["id"] for item in again["carry_forward"]["carried"]], ["ui"])
@@ -119,8 +262,7 @@ class CarryForwardTests(unittest.TestCase):
     def test_changed_write_scope_is_not_carried(self) -> None:
         changed = [dict(item) for item in FEATURE]
         changed[1]["write_scope"] = ["src/ui.py", "src/ui_theme.py"]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=changed, carry_forward=BASE)
         self.assertEqual(not_carried(again)["ui"], "write_scope_changed")
@@ -128,8 +270,7 @@ class CarryForwardTests(unittest.TestCase):
         self.assertEqual(offered(again), ["ui"])
 
     def test_changed_base_carries_nothing(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward="b7c8d9e0f")
             record = json.loads(dag_run.record_path(home.omh, PARENT, "feat2").read_text(encoding="utf-8"))
@@ -141,16 +282,14 @@ class CarryForwardTests(unittest.TestCase):
         self.assertEqual(record["carry_base"], "b7c8d9e0f")  # a later run at this base can carry from it
 
     def test_a_prior_run_defined_without_a_base_is_never_carried_from(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE, base=None)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
         self.assertEqual(again["carry_forward"]["carried"], [])
         self.assertEqual(offered(again), ["api", "ui"])
 
     def test_another_goal_carries_nothing(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal="Ship the import feature", nodes=FEATURE,
                          carry_forward=BASE)
@@ -158,8 +297,7 @@ class CarryForwardTests(unittest.TestCase):
 
     def test_a_prior_failed_or_blocked_node_is_not_carried(self) -> None:
         for outcome in ("failed", "blocked"):
-            with self.subTest(outcome=outcome), homes() as home:
-                slots_table(home)
+            with self.subTest(outcome=outcome), homes(with_slots=True) as home:
                 finish(home, "feat1", FEATURE[:2] + [node("verify", depends_on=("api", "ui"), role="verify")],
                        outcomes={"ui": outcome})
                 again = call(action="define", run="feat2", goal=GOAL,
@@ -170,8 +308,7 @@ class CarryForwardTests(unittest.TestCase):
             self.assertEqual(offered(again), ["ui"])
 
     def test_a_prior_handoff_that_is_gone_is_not_carried(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             dag_run.handoff_path(home.omh, PARENT, "feat1", "ui").unlink()
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
@@ -179,16 +316,14 @@ class CarryForwardTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in again["carry_forward"]["carried"]], ["api", "docs"])
 
     def test_a_verify_node_is_never_carried_even_when_it_passed_unchanged(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
         self.assertEqual(rows(again)["verify"]["state"], "handed_out")
         self.assertEqual(not_carried(again)["verify"], "verify_runs_again")
 
     def test_flag_off_runs_every_node_and_keeps_the_record_as_before(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE)
             record = json.loads(dag_run.record_path(home.omh, PARENT, "feat2").read_text(encoding="utf-8"))
@@ -201,15 +336,13 @@ class CarryForwardTests(unittest.TestCase):
 
     def test_a_bad_base_is_refused_and_nothing_is_written(self) -> None:
         for bad in ("", "has space", "x" * 65, 7):
-            with self.subTest(bad=bad), homes() as home:
-                slots_table(home)
+            with self.subTest(bad=bad), homes(with_slots=True) as home:
                 refused = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=bad)
                 self.assertEqual(refused["reason"], "invalid_carry_forward")
                 self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat2").exists())
 
     def test_carried_nodes_count_for_the_verdict_only_once_the_verify_node_passes(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
             record = json.loads(dag_run.record_path(home.omh, PARENT, "feat2").read_text(encoding="utf-8"))
@@ -222,8 +355,7 @@ class CarryForwardTests(unittest.TestCase):
         self.assertEqual(open_verdict[0], "unverified")
         self.assertIn("verification_open:verify", open_verdict[1])
         self.assertEqual(failed["state"], "needs_repair")
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
             handoff(home, "feat2", "verify", "checked")
@@ -232,8 +364,7 @@ class CarryForwardTests(unittest.TestCase):
         self.assertIn("carried 3 of 4 nodes from feat1", passed["status_line"])
 
     def test_a_carried_node_cannot_be_settled(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
             refused = call(action="settle", run="feat2", node="api", outcome="accepted")
@@ -241,8 +372,7 @@ class CarryForwardTests(unittest.TestCase):
 
     def test_a_graph_without_a_verify_node_is_refused_and_nothing_is_written(self) -> None:
         single = [node("api", scope=("src/api.py",))]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", single + [node("verify", depends_on=("api",), role="verify")])
             refused = call(action="define", run="feat2", goal=GOAL, nodes=single, carry_forward=BASE)
             written = dag_run.record_path(home.omh, PARENT, "feat2").exists()
@@ -253,8 +383,7 @@ class CarryForwardTests(unittest.TestCase):
 
     def test_with_a_verify_node_the_verify_node_is_handed_out(self) -> None:
         graph = [node("api", scope=("src/api.py",)), node("verify", depends_on=("api",), role="verify")]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", graph)
             again = call(action="define", run="feat2", goal=GOAL, nodes=graph, carry_forward=BASE)
         self.assertEqual([item["id"] for item in again["carry_forward"]["carried"]], ["api"])
@@ -276,8 +405,7 @@ class CarryForwardTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in same["carry_forward"]["carried"]], ["api", "ui", "docs"])
 
     def test_an_unknown_workspace_root_carries_nothing(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             finish(home, "feat1", FEATURE)
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop("TERMINAL_CWD")

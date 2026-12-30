@@ -28,7 +28,8 @@ When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on old
 
 - **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘N` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
 - **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
-- **Connections** (Settings › Connections): one read-only list of what the bots and this computer are signed in to, with what needs you first, one detail per service and Check again; it starts no bot, unlocks nothing and is not on a phone ([rule 122](../../docs/OMHER-BOUNDARY.md)).
+- **Connections** (Settings › Connections): one read-only list of what the bots and this computer are signed in to, with what needs you first, one detail per service and Check again; it starts no bot, unlocks nothing and is not on a phone ([rule 122](../../docs/OMHER-BOUNDARY.md)). **Site logins** of a running bot, from the same page: add, change and remove the logins its Hermes fills in, and turn 1Password or Bitwarden on or off, unlock and lock it; omher keeps no copy. Recent use, read from the bot's chat history when you open it, says when a login was last filled in and on which site ([rule 124](../../docs/OMHER-BOUNDARY.md)).
+- **Model keys** of a running bot (Settings › Connections): save, replace or remove the key its Hermes keeps for a model provider, with the address it is sent to beside the field. omher keeps no copy, never shows a saved key and does not try it ([rule 126](../../docs/OMHER-BOUNDARY.md)). **App keys**, from the same page: add an app by its address and set its key; an address that Hermes would fill a stored key into is refused ([rule 127](../../docs/OMHER-BOUNDARY.md)).
 - **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
 - **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
 - **Your computer (remote agents)** (opt-in, default **Off**): lets connected remote or Hermes Cloud agents ask to run tools on this computer through omher's Rust execution authority with per-action consent cards, single-use/chat-scoped grants, stripped secret env vars, and an instant **Revoke all & Stop** kill-switch ([rule 92](../../docs/OMHER-BOUNDARY.md)).
@@ -111,9 +112,12 @@ Check a download against `SHA256SUMS.txt` on the same release:
 ### Where omher looks for Hermes
 
 1. `OMHER_HERMES_PYTHON`, if set (any Python that can import Hermes).
-2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set.
-3. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
+2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set to a home of your own.
+3. The Hermes desktop app your `hermes` command belongs to (macOS and Linux): the app keeps
+   `~/.local/bin/hermes` a link into itself, and omher reads that link.
+4. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
    `%LOCALAPPDATA%\hermes\hermes-agent\venv\Scripts\python.exe` on Windows.
+5. `Hermes Agent.app` in `/Applications` or `~/Applications` (macOS), if it never made that link.
 
 ### No Hermes here: connect to a server
 
@@ -128,22 +132,40 @@ Terminals stay this computer's own, apart from a terminal opened on that server 
 
 omher includes an opt-in Remote Web Mode (`apps/omher/remote/server.mjs` and `relay.mjs`) so you can reach your running
 omher instance from a phone or tablet browser and install it as a standalone `omher` PWA (over a tunnel such as
-Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
+Cloudflare Tunnel or Tailscale; the web server itself listens on this computer only).
+
+> **Without Cloudflare Access there is no sign-in.** With `OMHER_ACCESS=off`, which Tailscale needs today, the web server
+> gives the page and its token to everyone who can open the address. They can read the chats, talk to the bots and approve
+> what a bot asks to run on your computer. So use Tailscale Serve only in a Tailscale network that is yours alone, share
+> this computer with nobody there, and never turn on Tailscale Funnel, which puts the address on the public internet.
 
 - **Coexist or headless host**: launch the desktop app with `OMHER_REMOTE_RELAY` (and `OMHER_REMOTE_COEXIST=1` to keep
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
   Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
   deleted immediately after capture ([rule 113](../../docs/OMHER-BOUNDARY.md)).
-- **Hardened phone boundary**: Rust `phone_gate` refuses all 41 desktop-only Tauri commands on phone webviews, and both
-  `remote/server.mjs` and `bridge/omher_bridge.py` refuse 8 destructive/host-privilege bridge ops (`bots.routes_set`,
-  `bots.delete`, `computer.toggle`, `computer.install`, `computer.grant`, `machines.set`, `device.authorize`,
-  `device.exec`).
-- **Mobile workspace & terminal UX**: responsive `< 700px` layout with Home dashboard, swipe drawer, mobile terminal
-  key bar (`TermKeys`), `TermChat` conversational view + ordered `term_queue`, offline message outbox, self-hosted
-  RFC 8030/8291/8292 Web Push notifications (no third-party webhooks; [rule 114](../../docs/OMHER-BOUNDARY.md)),
-  loopback-only sandboxed Web Preview reverse proxy ([rule 115](../../docs/OMHER-BOUNDARY.md)), safe Git worktree
-  create/remove ([rule 116](../../docs/OMHER-BOUNDARY.md)), and strictly read-only Workspace Files, Extended Diff, and
-  Pull Request inspection ([rule 117](../../docs/OMHER-BOUNDARY.md), [rule 118](../../docs/OMHER-BOUNDARY.md)).
+- **A page for bots only**: every browser at the remote address, on a computer too, gets the phone's own page
+  (`src/phone`, built by `vite.phone.config.ts`) and not the desktop page. It has four things:
+  the bots and their chats and threads, what needs your answer, Rooms to read and reply in, and settings. Terminals,
+  coding agents, files, diffs, previews, accounts and bot setup stay on the computer. Opening the page starts, stops or
+  resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
+  file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
+  list too; omher on the computer makes that connection.
+- **Logins and codes**: typing a site login or a one-time code on a phone is coming soon. For now you enter them on the
+  computer, whichever way the phone comes in, and no notice about them goes to the phone. While omher is open on the
+  computer, the phone says that a bot waits for one, not for which site. A password manager's password, a skill's key and
+  the sudo password are always entered on the computer ([rule 121](../../docs/OMHER-BOUNDARY.md)).
+- **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
+  with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
+  cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
+  (`/goal gate`) or pick a folder. The slash commands it has are `/new`, `/clear`, `/stop`, `/status`, `/usage`, `/help`,
+  `/undo`, `/context`, `/title`, `/btw`, `/deny`, `/compress` and `/goal` with plain words, `status`, `show`, `pause` or
+  `clear`; a bot's skills work by name. Everything else, a new Hermes command too, is for the computer. It writes in a
+  bot's chat and threads, not in a chat you opened in a folder. A login, code, key or password a bot asks for is entered
+  on the computer. It can still have a bot run things: by asking in a chat,
+  where a bot can also be asked to add an automation, and by allowing a command once or for the session. Give the
+  address and sign-in only to people you would let do that ([rule 113](../../docs/OMHER-BOUNDARY.md)).
+- **Notifications**: self-hosted Web Push tells of a bot's approvals, questions, failures and finished turns, and a tap
+  opens that chat. No third-party webhooks ([rule 114](../../docs/OMHER-BOUNDARY.md)).
 
 ## Command line
 
@@ -471,7 +493,7 @@ Rules the code keeps:
   calls Hermes' own `image.attach_bytes` or, for a PDF or any other file, `file.attach` in the chat it is sent in (the main chat or
   one of the bot's threads), then `chat.send` sends the text there. 20 files, 100 MB each; if one attach fails, nothing is sent.
 - **Loopback only.** The bridge listens on 127.0.0.1 and talks to the gateway Hermes itself runs on this machine.
-- **No model calls of its own.** Every model call is Hermes'. omher has no API key. Its one HTTP use is voice
+- **No model calls of its own.** Every model call is Hermes'. omher keeps no API key: one you type in Settings › Connections goes to Hermes (rules 126 and 127 of [the boundary](../../docs/OMHER-BOUNDARY.md)). Its one HTTP use is voice
   (above): Hermes' own two audio routes on the bot's own gateway, on loopback, which use the provider its config names.
 - **Sessions run only allow-listed agents.** Only when you start one, only `claude`, `codex`, `omo`, `dsh`, `omh`, `pi`,
   `omp`, `grok`, `opencode`, `gemini`, `qwen`, `kimi`, `copilot`, `cline` or `agy` (Antigravity), with no arguments besides the fixed chat mode and a conversation id to continue, in the folder you
@@ -488,7 +510,8 @@ Rules the code keeps:
   its MCP catalog in December 2026: without one the page shows the `hermes mcp add` command for a new server, and an
   older Hermes that has it also lists its entries with Connect (`mcp install`). A plugin's server is managed on the
   Plugins page; the sign-in is Hermes' own browser page,
-  a value an install asks for is typed in a terminal, and omher never sees a key or a token. A server that has only an
+  a value an install asks for is typed in a terminal, and this page never sees a key or a token (an app's own key can be
+  typed in Settings › Connections, rule 127). A server that has only an
   address may need a sign-in Hermes can set up: its card shows the `hermes mcp login` command. Skills only show their
   state.
 - **Computer use through Hermes' own commands.** Settings › Computer (`src/settings/computer/`) says whether a bot may

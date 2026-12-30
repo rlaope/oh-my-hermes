@@ -51,7 +51,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
               "draft you left back"),
     ("Ctrl+N / Ctrl+P", "Move down / up in lists, menus, pickers and prompts; scroll one line in pagers, including /dag. "
                          "Also work in CLI theme, model-chain and setup pickers"),
-    ("Ctrl+R", "Searches the input history; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, "
+    ("Ctrl+R", "Searches the input history, showing the matching line of a prompt with several; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, "
                "Esc leaves the composer as it was"),
     ("Ctrl+X", "Opens the all-profile sessions table"),
     ("Alt+P", "Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends"),
@@ -143,6 +143,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                              "row (switch to that session, put that prompt in the composer to send "
                                              "again, or switch this session to that model), or close it; typing "
                                              "filters the list"),
+    ("Ctrl+E, Tab", "In /sessions or /resume on a shared gateway, Ctrl+E opens projects for an editable session. "
+                    "Enter assigns or removes a project, Tab toggles moving the working folder too, Esc goes back."),
     ("Ctrl+R, Ctrl+D", "In /sessions, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks "
                        "on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost "
                        "turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes "

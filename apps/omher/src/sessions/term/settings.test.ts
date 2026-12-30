@@ -1,14 +1,11 @@
+import { mapStorage } from "../../lib/__fixtures__/storage";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cleanTermFont, onTermSettings, parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, TERM_SCROLLBACKS, writeTermSettings, shellIntegrationDefault } from "./settings";
 
 describe("terminal settings", () => {
   beforeEach(() => {
     const kept = new Map<string, string>();
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => void kept.set(k, v),
-      removeItem: (k: string) => void kept.delete(k),
-    };
+    (globalThis as { localStorage?: unknown }).localStorage = mapStorage(kept);
     resetTermSettings();
   });
 

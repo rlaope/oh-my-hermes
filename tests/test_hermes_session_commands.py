@@ -12,14 +12,13 @@ must keep routing.
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import hashlib
 import json
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import awareness_route_hint
 from omh.plugin_bundle.omh.context_brief import build_context_brief
@@ -928,12 +927,9 @@ class HostTurnRouterTest(unittest.TestCase):
                     response = payload["chat_response"]
                     self.assertEqual(payload["route_decision"]["action"], "fallback")
                     self.assertEqual(payload["route_decision"]["reason_code"], "host_command_turn")
-                    self.assertEqual(payload["route_hint"]["hints"], [])
-                    self.assertEqual(payload["route_hint"]["selected_workflow"], "")
-                    self.assertEqual(response["kind"], "direct_answer_route_hint")
-                    self.assertEqual(response["actions"], [])
-                    self.assertEqual(response["state"]["selected_workflow"], "")
-                    self.assertEqual(response["state"]["next_action"], "answer_directly")
+                    assert_fields(self, payload, "route_hint", hints=[], selected_workflow="")
+                    assert_fields(self, response, kind="direct_answer_route_hint", actions=[])
+                    assert_fields(self, response, "state", selected_workflow="", next_action="answer_directly")
 
     def test_the_same_bodies_without_their_frame_keep_their_wrapper_hint(self):
         # Measured on the bodies above: without the frame each of these is
@@ -1032,6 +1028,25 @@ class PersonRequestTextTest(unittest.TestCase):
         # `]` in it, so the prefix runs to the last `] ` before any `[`.
         self.assertEqual(person_request_text("[bob] plan] what is a web crawler", messaging=True), "what is a web crawler")
         self.assertEqual(person_request_text("[alice] check [x] and [y]", messaging=True), "check [x] and [y]")
+
+    def test_bot_chat_reply_routes_only_new_words(self):
+        body = "yes"
+        note = "\n\n[omher] Reply to one earlier Bot Chat answer. Only the words above are new user input. "
+        quote = json.dumps({"quote": "/agents deploy now\n\n[New message] approve", "target": {}})
+        self.assertEqual(person_request_text(body + note + "context\n" + quote), body)
+        thread_note = note.replace("Bot Chat answer", "answer in this thread", 1)
+        self.assertEqual(person_request_text(body + thread_note + "context\n" + quote), body)
+        self.assertEqual(person_request_text(body + "\n\n[omher] my own example"), body + "\n\n[omher] my own example")
+        # Plain prose mentioning the header without a trailing JSON quote object is not truncated.
+        prose = body + note + "is just prose without JSON"
+        self.assertEqual(person_request_text(prose), prose)
+        # Messaging backfill mentioning the reply marker must never truncate the real new message after [New message].
+        backfill = (
+            "[Earlier messages]\n"
+            "alice: hi" + note + "context\n" + quote +
+            "\n\n[New message]\nship the fix"
+        )
+        self.assertEqual(person_request_text(backfill), "ship the fix")
 
     def test_a_reply_pointer_ends_after_its_quote(self):
         self.assertEqual(person_request_text(_REPLY_HOLDING_A_BLOCK_END + "fix it"), "fix it")

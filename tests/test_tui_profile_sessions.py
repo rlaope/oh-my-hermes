@@ -5,12 +5,12 @@ from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text
-from test_tui_modes import answer, make_app, type_text
+from test_tui_modes import answer, make_app, submit_text, type_text
 from test_tui_resume_feedback import reply
 
 from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT, LOCAL_RESUME_WAIT_SECONDS
@@ -52,7 +52,7 @@ def insert(db: sqlite3.Connection, sid: str, title: str, *, source: str = "local
 
 class ProfileSessionsTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = self.enterContext(TemporaryDirectory(dir=Path.cwd(), prefix=".test-profile-sessions-"))
+        temp = self.enterContext(make_test_tempdir(".test-profile-sessions-"))
         self.root = Path(temp) / ".hermes"
         self.default = self.root / "state.db"
         self.named = self.root / "profiles" / "night" / "state.db"
@@ -67,8 +67,7 @@ class ProfileSessionsTests(unittest.TestCase):
         if command == "ctrl+x":
             app._on_input(Key(CHAR, "x", ctrl=True))
         else:
-            type_text(app, command)
-            app._on_input(Key(ENTER))
+            submit_text(app, command)
         expected = {"limit": 100, "incremental": True} if shared else {"limit": 100}
         self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         self.assertEqual(client.calls[0], ("session.list", expected))
@@ -252,7 +251,7 @@ class ProfileSessionsTests(unittest.TestCase):
                 for n in range(10_000)]
         picker = SessionPicker(rows, current="", profiles=("default", "night"), query="rtn")
         self.assertEqual(len(picker.visible()), 10_000)  # non-contiguous match
-        with patch("omh.tui.session_picker._matches", side_effect=AssertionError("repeated filter")):
+        with patch("omh.tui.session_picker.is_subsequence", side_effect=AssertionError("repeated filter")):
             picker.handle_key(Key(DOWN))
             picker.lines(80, DEFAULT_THEME, 20, 12_000)
             self.assertIn("Enter switches", picker.keys()[0])
@@ -680,8 +679,7 @@ class ProfileSessionsTests(unittest.TestCase):
         app.launch_profile = "night"
         app.shared_gateway = True
         app.stored_id = "cur-1"
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         self.assertEqual(client.calls[0][0], "session.list")
         self.assertEqual(client.calls[1], ("session.active_list", {"current_session_id": "cur-1", "profile": "night"}))
         reply(app, client, {"sessions": [
@@ -802,15 +800,13 @@ class ProfileSessionsTests(unittest.TestCase):
         # Deliver an outstanding reply while a different picker is open.
         self.take_inventory(app)
         app._on_input(Key(ESCAPE))
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         pending_picker = app.picker
         pending_id = len(client.calls)
         self.assertEqual(client.calls[-1][0], "session.active_list")
         self.take_inventory(app)
         app._on_input(Key(ESCAPE))
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions")
         reopened = app.picker
         self.assertIsNot(reopened, pending_picker)
         reply(app, client, {"sessions": [{"id": "s-1", "title": "Older waiting"}]})

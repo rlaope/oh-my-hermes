@@ -6,10 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_excludes, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 
 from omh.maintenance.drift import budget_metrics
 from omh.maintenance.release import PLUGIN_TOOL_SCHEMA_CHAR_LIMIT
@@ -27,6 +25,24 @@ from omh.workflows.agent_board import (
 )
 
 
+def _compile_for_hermes(spec: dict):
+    return compile_dag_to_kanban(spec, board="default", profile="hermes")
+
+
+def _auth_flow(title, test_arg):
+    return {
+        "dag_id": "auth-flow",
+        "nodes": [
+            {
+                "node_id": "A",
+                "title": title,
+                "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", test_arg]}],
+            },
+            {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
+        ],
+    }
+
+
 class DagToKanbanCompileTests(unittest.TestCase):
     def test_dkc1_diamond_dag_deterministic_topo_and_link_order(self) -> None:
         dag_spec = {
@@ -38,7 +54,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
                 {"node_id": "A", "title": "Init schema", "depends_on": []},
             ],
         }
-        actions = compile_dag_to_kanban(dag_spec, board="default", profile="hermes")
+        actions = _compile_for_hermes(dag_spec)
         creates = [a for a in actions if a["tool_name"] == "kanban_create"]
         links = [a for a in actions if a["tool_name"] == "kanban_link"]
 
@@ -90,14 +106,13 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ],
             "dag_id": "auth-flow",
         }
-        out_a = compile_dag_to_kanban(spec_a, board="default", profile="hermes")
-        out_b = compile_dag_to_kanban(spec_b, board="default", profile="hermes")
+        out_a = _compile_for_hermes(spec_a)
+        out_b = _compile_for_hermes(spec_b)
         self.assertEqual(json.dumps(out_a), json.dumps(out_b))
 
     def test_dkc1_zero_new_plugin_tools_and_schema_budget_preserved(self) -> None:
         self.assertEqual(OMH_AGENT_BOARD_SCHEMA["name"], "omh_agent_board")
-        self.assertNotIn("omh_dag_compile", BUILTIN_TOOL_NAMES)
-        self.assertNotIn("omh_kanban_verify", BUILTIN_TOOL_NAMES)
+        assert_excludes(self, BUILTIN_TOOL_NAMES, "omh_dag_compile", "omh_kanban_verify")
         schema_metric = next(m for m in budget_metrics() if m.name == "plugin_tool_schema_chars")
         self.assertLessEqual(schema_metric.live(), PLUGIN_TOOL_SCHEMA_CHAR_LIMIT)
 
@@ -125,20 +140,18 @@ class DagToKanbanCompileTests(unittest.TestCase):
         ]
         for spec in cycle_specs:
             with self.subTest(dag_id=spec["dag_id"]), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(spec, board="default", profile="hermes")
+                _ = _compile_for_hermes(spec)
             self.assertEqual(str(caught.exception), "dag_cycle_detected")
 
     def test_dkc2_unknown_parent_duplicate_node_empty_and_bounds(self) -> None:
         with self.assertRaises(ValueError) as caught:
-            _ = compile_dag_to_kanban(
+            _ = _compile_for_hermes(
                 {"dag_id": "d1", "nodes": [{"node_id": "B", "title": "B", "depends_on": ["missing_node"]}]},
-                board="default",
-                profile="hermes",
             )
         self.assertIn("missing_node", str(caught.exception))
 
         with self.assertRaises(ValueError) as caught:
-            _ = compile_dag_to_kanban(
+            _ = _compile_for_hermes(
                 {
                     "dag_id": "d2",
                     "nodes": [
@@ -146,29 +159,23 @@ class DagToKanbanCompileTests(unittest.TestCase):
                         {"node_id": "dup_1", "title": "Second"},
                     ],
                 },
-                board="default",
-                profile="hermes",
             )
         self.assertIn("dup_1", str(caught.exception))
 
         with self.assertRaises(ValueError) as caught:
-            _ = compile_dag_to_kanban({"dag_id": "d3", "nodes": []}, board="default", profile="hermes")
+            _ = _compile_for_hermes({"dag_id": "d3", "nodes": []})
         self.assertEqual(str(caught.exception), "empty_nodes")
 
         # Body > BODY_MAX_CHARS (16_000)
         with self.assertRaises(ValueError) as caught:
-            _ = compile_dag_to_kanban(
+            _ = _compile_for_hermes(
                 {"dag_id": "d4", "nodes": [{"node_id": "A", "title": "A", "body": "x" * (BODY_MAX_CHARS + 1)}]},
-                board="default",
-                profile="hermes",
             )
         self.assertEqual(str(caught.exception), "body_limit_exceeded")
 
         # Exact BODY_MAX_CHARS succeeds
-        ok = compile_dag_to_kanban(
+        ok = _compile_for_hermes(
             {"dag_id": "d4", "nodes": [{"node_id": "A", "title": "A", "body": "x" * BODY_MAX_CHARS}]},
-            board="default",
-            profile="hermes",
         )
         self.assertEqual(len(ok), 1)
 
@@ -181,23 +188,13 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ({"dag_id": "d5", "nodes": [{"node_id": "A", "title": "A", "goal_max_turns": 101}]}, "invalid_integer"),
         ]:
             with self.subTest(expected=expected, spec=bad_spec), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(bad_spec, board="default", profile="hermes")
+                _ = _compile_for_hermes(bad_spec)
             self.assertEqual(str(caught.exception), expected)
 
     def test_dkc3_idempotency_key_replay_stability_and_spec_invalidation(self) -> None:
-        base_spec = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-q"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
-        first = compile_dag_to_kanban(base_spec, board="default", profile="hermes")
-        replay = compile_dag_to_kanban(base_spec, board="default", profile="hermes")
+        base_spec = _auth_flow("Build auth", "-q")
+        first = _compile_for_hermes(base_spec)
+        replay = _compile_for_hermes(base_spec)
         self.assertEqual(first, replay)
 
         key_a1 = first[0]["arguments"]["idempotency_key"]
@@ -208,34 +205,14 @@ class DagToKanbanCompileTests(unittest.TestCase):
         self.assertNotEqual(key_a1, key_b1)
 
         # Modify node A's verify_commands -> A's idempotency_key changes, B's stays identical
-        modified_cmd = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-v"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
-        second = compile_dag_to_kanban(modified_cmd, board="default", profile="hermes")
+        modified_cmd = _auth_flow("Build auth", "-v")
+        second = _compile_for_hermes(modified_cmd)
         self.assertNotEqual(second[0]["arguments"]["idempotency_key"], key_a1)
         self.assertEqual(second[1]["arguments"]["idempotency_key"], key_b1)
 
         # Modify node A's title -> A's idempotency_key changes
-        modified_title = {
-            "dag_id": "auth-flow",
-            "nodes": [
-                {
-                    "node_id": "A",
-                    "title": "Build auth v2",
-                    "verify_commands": [{"check_id": "u1", "tier": "unit", "argv": ["pytest", "-q"]}],
-                },
-                {"node_id": "B", "title": "Verify auth", "depends_on": ["A"]},
-            ],
-        }
-        third = compile_dag_to_kanban(modified_title, board="default", profile="hermes")
+        modified_title = _auth_flow("Build auth v2", "-q")
+        third = _compile_for_hermes(modified_title)
         self.assertNotEqual(third[0]["arguments"]["idempotency_key"], key_a1)
 
         # Long dag_id + node_id still conforms to _REFERENCE (<= 128 chars)
@@ -243,7 +220,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
             "dag_id": "d" * 80,
             "nodes": [{"node_id": "n" * 80, "title": "Long"}],
         }
-        long_out = compile_dag_to_kanban(long_spec, board="default", profile="hermes")
+        long_out = _compile_for_hermes(long_spec)
         long_key = str(long_out[0]["arguments"]["idempotency_key"])
         self.assertLessEqual(len(long_key), 128)
         self.assertRegex(long_key, _REFERENCE)
@@ -255,22 +232,18 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ("reviewer", "reviewer_requires_parents"),
         ]:
             with self.subTest(role=role), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(
+                _ = _compile_for_hermes(
                     {"dag_id": "d-role", "nodes": [{"node_id": "R1", "title": "Check", "lane_role": role}]},
-                    board="default",
-                    profile="hermes",
                 )
             self.assertEqual(str(caught.exception), expected_err)
 
         # Skills mismatch rejected
         with self.assertRaises(ValueError) as caught:
-            _ = compile_dag_to_kanban(
+            _ = _compile_for_hermes(
                 {
                     "dag_id": "d-mismatch",
                     "nodes": [{"node_id": "B1", "title": "Build", "lane_role": "builder", "skills": ["other"]}],
                 },
-                board="default",
-                profile="hermes",
             )
         self.assertEqual(str(caught.exception), "lane_role_skills_mismatch")
 
@@ -284,7 +257,7 @@ class DagToKanbanCompileTests(unittest.TestCase):
                 node["depends_on"] = ["root"]
             nodes.append(node)
 
-        actions = compile_dag_to_kanban({"dag_id": "all-roles", "nodes": nodes}, board="default", profile="hermes")
+        actions = _compile_for_hermes({"dag_id": "all-roles", "nodes": nodes})
         by_title = {a["arguments"]["title"]: a["arguments"] for a in actions if a["tool_name"] == "kanban_create"}
         for role, contract in LANE_ROLES.items():
             title = "Root" if role == "builder" else f"Role {role}"
@@ -332,20 +305,17 @@ class DagToKanbanCompileTests(unittest.TestCase):
         assert isinstance(actions, list)
         self.assertEqual(len(actions), 1)
         args = actions[0]["arguments"]
-        self.assertEqual(args["completion_contract"], "local-only")
-        self.assertEqual(args["body"], "Done means: unit tests pass.")
+        assert_fields(self, args, completion_contract="local-only", body="Done means: unit tests pass.")
         # Stock Hermes kanban_create rejects custom verification parameters;
         # OMH keeps them in node_bindings and registers them in its own ledger.
-        self.assertNotIn("verify_required", args)
-        self.assertNotIn("verify_commands", args)
+        assert_excludes(self, args, "verify_required", "verify_commands")
         bindings = plan["node_bindings"]
         assert isinstance(bindings, dict)
         binding = bindings["N1"]
         self.assertIs(binding["verify_required"], True)
         self.assertEqual(len(binding["verify_commands"]), 2)
         self.assertEqual(binding["verify_commands"][0]["check_id"], "unit_tests")
-        self.assertEqual(binding["verify_commands"][1]["tier"], "ui_preview")
-        self.assertEqual(binding["verify_commands"][1]["claim_scope"], "checkout")
+        assert_fields(self, binding, "verify_commands", 1, tier="ui_preview", claim_scope="checkout")
 
         # Invalid verify_commands fail closed
         for bad_cmd, expected in [
@@ -355,41 +325,33 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ({"check_id": "c1", "tier": "unit", "argv": ["pytest"], "timeout_s": 0}, "invalid_integer"),
         ]:
             with self.subTest(expected=expected), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(
+                _ = _compile_for_hermes(
                     {"dag_id": "bad-v", "nodes": [{"node_id": "N1", "title": "T", "verify_commands": [bad_cmd]}]},
-                    board="default",
-                    profile="hermes",
                 )
             self.assertEqual(str(caught.exception), expected)
 
     def test_initial_status_and_triage_alignment_with_hermes(self) -> None:
         for valid_status in ("running", "blocked"):
-            actions = compile_dag_to_kanban(
+            actions = _compile_for_hermes(
                 {
                     "dag_id": "hermes-status",
                     "nodes": [{"node_id": "A", "title": "A", "initial_status": valid_status, "triage": True}],
                 },
-                board="default",
-                profile="hermes",
             )
             self.assertEqual(actions[0]["arguments"]["initial_status"], valid_status)
             self.assertIs(actions[0]["arguments"]["triage"], True)
 
         for rejected_status in ("todo", "triage", "ready", "done"):
             with self.subTest(initial_status=rejected_status), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(
+                _ = _compile_for_hermes(
                     {"dag_id": "bad-status", "nodes": [{"node_id": "A", "title": "A", "initial_status": rejected_status}]},
-                    board="default",
-                    profile="hermes",
                 )
             self.assertEqual(str(caught.exception), "invalid_initial_status")
 
         for bad_triage in ("yes", 1, None):
             with self.subTest(triage=bad_triage), self.assertRaises(ValueError) as caught:
-                _ = compile_dag_to_kanban(
+                _ = _compile_for_hermes(
                     {"dag_id": "bad-triage", "nodes": [{"node_id": "A", "title": "A", "triage": bad_triage}]},
-                    board="default",
-                    profile="hermes",
                 )
             self.assertEqual(str(caught.exception), "invalid_boolean")
 
@@ -403,21 +365,15 @@ class DagToKanbanCompileTests(unittest.TestCase):
             ],
         }
         plan = compile_dag_plan(spec, board="default", profile="hermes")
-        self.assertEqual(plan["dag_id"], "plan-flow")
-        self.assertEqual(plan["board"], "default")
-        self.assertEqual(plan["profile"], "hermes")
-        self.assertEqual(plan["topo_order"], ["A", "B", "C"])
+        assert_fields(self, plan, dag_id="plan-flow", board="default", profile="hermes", topo_order=["A", "B", "C"])
         self.assertEqual(plan["claim_boundary"], CLAIM_BOUNDARY)
-        self.assertEqual(plan["actions"], compile_dag_to_kanban(spec, board="default", profile="hermes"))
+        self.assertEqual(plan["actions"], _compile_for_hermes(spec))
 
         bindings = plan["node_bindings"]
         assert isinstance(bindings, dict)
-        self.assertEqual(bindings["A"]["depends_on"], [])
-        self.assertEqual(bindings["A"]["create_index"], 0)
-        self.assertEqual(bindings["B"]["depends_on"], ["A"])
-        self.assertEqual(bindings["B"]["create_index"], 1)
-        self.assertEqual(bindings["C"]["depends_on"], ["A", "B"])
-        self.assertEqual(bindings["C"]["create_index"], 2)
+        assert_fields(self, bindings, "A", depends_on=[], create_index=0)
+        assert_fields(self, bindings, "B", depends_on=["A"], create_index=1)
+        assert_fields(self, bindings, "C", depends_on=["A", "B"], create_index=2)
 
         created_ids = {"A": "t_aaa00001", "B": "t_bbb00002", "C": "t_ccc00003"}
         root_create = resolve_node_create_action(plan, "A", {})
@@ -458,32 +414,27 @@ class DagToKanbanCompileTests(unittest.TestCase):
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", str(spec_path), "--board", "default", "--profile", "hermes", "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
-            self.assertEqual(payload["dag_id"], "cli-flow")
-            self.assertEqual(payload["topo_order"], ["A", "B"])
+            ))
+            assert_fields(self, payload, dag_id="cli-flow", topo_order=["A", "B"])
             self.assertEqual(payload["claim_boundary"], CLAIM_BOUNDARY)
 
-            status_stdin, stdout_stdin, stderr_stdin = run_cli(
+            stdout_stdin = assert_cli_ok(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", "-", "--board", "default", "--profile", "hermes"],
                 output_json=False,
                 stdin_text=json.dumps(spec),
-            )
-            self.assertEqual(status_stdin, 0, stderr_stdin)
+            ))
             self.assertIn("DAG: cli-flow", stdout_stdin)
             self.assertIn(CLAIM_BOUNDARY, stdout_stdin)
 
             bad_spec = {"dag_id": "bad", "nodes": [{"node_id": "A", "title": "Self", "depends_on": ["A"]}]}
-            status_err, _, stderr_err = run_cli(
+            stderr_err = assert_cli_error(self, run_cli(
                 base + ["coding", "compile-dag", "--spec", "-", "--board", "default", "--profile", "hermes"],
                 output_json=False,
                 stdin_text=json.dumps(bad_spec),
-            )
-            self.assertNotEqual(status_err, 0)
+            ))
             self.assertIn("dag_cycle_detected", stderr_err)
 
 

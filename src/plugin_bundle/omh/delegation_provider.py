@@ -20,7 +20,7 @@ import logging
 import sqlite3
 from typing import Any
 
-from . import card_review, runtime_paths
+from . import card_review, delegated_fast, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
 from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains
 from .tools.delegate_route_tool import reachable_positions
@@ -157,7 +157,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if not node and not review:
         return {}
     category = canonical_mixture_category(node["category"]) if node else "review-deep"
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     chain, authors = chains.get(category, ()), {""}
     if review:
         chain = (*chain, *chains["review-deep"], *chains["review-wide"])
@@ -173,6 +173,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if not others:
         route["label"] += " (no other maker left)"
     alias, effort, provider, model = (others or left)[0]
+    call.setdefault("targets", {})[f"sa-{task.get('index')}"] = (model, provider, None, None)
     call["routes"][f"sa-{task.get('index')}"] = {
         "category": category, "alias": alias, "wire_model": model, "reasoning_effort": effort,
         "origin": OMH_DELEGATION_BACKEND_NAME}
@@ -304,7 +305,11 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             # Inherit parent's route while preserving a readable label when role/tier was supplied.
             return {"label": label} if (omh_role or omh_tier) else {}
 
-        return _sanitize_route(merged, label=label)
+        route = _sanitize_route(merged, label=label)
+        call = current_call()
+        if call:
+            return delegated_fast.configured_route(runtime_paths.plugin_home(hermes=True), call, task.get("index"), route)
+        return route
 
 
 def build_omh_delegation_provider() -> OmhDelegationProvider:

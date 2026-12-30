@@ -26,11 +26,15 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes
 from _delegation_graphs import graph, lane, root
 from test_tui_agent_view import agent_event, mode_row, view_text, with_graph
 from test_tui_modes import drawn, make_app
 from omh.tui.background import BackgroundProcess, tool_call
 from omh.tui.keys import CHAR, Key
+from omh.tui.app import IDLE_READ_SECONDS, TICK_SECONDS
+from omh.tui.dag_tree import tree_lines
+from omh.tui.panels import SPINNER_FRAMES
 
 
 def after_glyph(row: str) -> str:
@@ -150,8 +154,6 @@ class OwnersCaseTests(unittest.TestCase):
                 ])
 
     def test_a_done_layers_row_is_quiet(self) -> None:
-        from omh.tui.dag_tree import tree_lines
-
         app, _client = waiting_app(screenshot_run(), rows=42, cols=150)
         lines, _state = tree_lines(screenshot_run(), app.roster, 150, 16, app.theme, 0, {}, None)
         row = next(line for line in lines if "omh research receipts verify" in "".join(span.text for span in line))
@@ -161,8 +163,7 @@ class OwnersCaseTests(unittest.TestCase):
     def test_the_parked_node_is_not_unknown(self) -> None:
         app, _client = waiting_app()
         shown = "\n".join(rows_of(app))
-        self.assertNotIn("unknown", shown)
-        self.assertNotIn(" ? ", shown)
+        assert_excludes(self, shown, "unknown", " ? ")
 
     def test_the_wait_names_the_handle_itself_when_no_running_process_has_it(self) -> None:
         app, _client = waiting_app(owners_run(handle="gh-run-19868735137", reason="CI on the PR"))
@@ -348,7 +349,6 @@ class MotionTests(unittest.TestCase):
         self.assertIn("running 40s", at(PARKED_AT + 88, read=0.0), "a read without its time adds nothing")
 
     def test_unfocused_the_motion_holds_and_the_times_redraw_once_a_second(self) -> None:
-        from omh.tui.app import IDLE_READ_SECONDS, TICK_SECONDS
         from omh.tui.panels import HudSnapshot
 
         clock, wall = [100.0], [PARKED_AT + 87]
@@ -383,9 +383,6 @@ class SpinnerTests(unittest.TestCase):
     """The spinner turns on a running or parked node's row and nowhere else, at the spinner's pace, idle or not."""
 
     def test_only_the_live_rows_change_from_frame_to_frame(self) -> None:
-        from omh.tui.dag_tree import tree_lines
-        from omh.tui.panels import SPINNER_FRAMES
-
         app, _client = waiting_app()
         built = app.hud.payload["delegation_graph"]
         running = lane(node_id("t5"), "Draft the docs", "writing", SONNET, "low", "running", elapsed=40, order=9,
@@ -406,8 +403,6 @@ class SpinnerTests(unittest.TestCase):
             self.assertIn(SPINNER_FRAMES[1], after)
 
     def test_the_loop_ticks_for_a_parked_node_between_turns_and_not_without_one(self) -> None:
-        from omh.tui.app import IDLE_READ_SECONDS
-
         app, _client = waiting_app()
         app.bg_running = ()  # the background row's clock would make a frame due on its own
         drawn(app)
@@ -494,8 +489,6 @@ class WaitingRowTests(unittest.TestCase):
         self.assertEqual(self.waiting(app), [], "the process ended: the row goes")
 
     def test_the_spinner_turns_and_the_clock_ticks_and_unfocused_the_spinner_holds(self) -> None:
-        from omh.tui.app import IDLE_READ_SECONDS, TICK_SECONDS
-
         app, clock, wall = self.app(tree=False)  # no tree's spinner to tick for: only the wait's row
         first = self.waiting(app)[0]
         self.assertLessEqual(app._read_timeout(), TICK_SECONDS, "focused: the spinner's pace")
@@ -609,8 +602,6 @@ class DueParkTests(unittest.TestCase):
         return next(row for row in rows_of(app) if title in row)
 
     def test_past_its_wake_time_the_parked_node_stops_spinning_and_reads_due(self) -> None:
-        from omh.tui.panels import SPINNER_FRAMES
-
         late = WAKE_AT + 125
         app, _client = waiting_app()
         app.wall_clock = lambda: late
@@ -621,12 +612,9 @@ class DueParkTests(unittest.TestCase):
         self.assertNotIn("parked", row)
         detail = rows_of(app)[rows_of(app).index(row) + 1]
         self.assertIn(f"due · waits for the parent · since {until()}", detail)
-        self.assertNotIn("until", detail)
-        self.assertNotIn("waits on", detail)
+        assert_excludes(self, detail, "until", "waits on")
 
     def test_before_its_wake_time_it_still_spins_and_says_until(self) -> None:
-        from omh.tui.panels import SPINNER_FRAMES
-
         app, _client = waiting_app()
         app.wall_clock = lambda: WAKE_AT - 60
         drawn(app)
@@ -636,8 +624,6 @@ class DueParkTests(unittest.TestCase):
         self.assertIn(f"until {until()}", "\n".join(rows_of(app)))
 
     def test_a_due_nodes_row_is_the_same_from_frame_to_frame(self) -> None:
-        from omh.tui.dag_tree import tree_lines
-
         app, _client = waiting_app()
 
         def row(frame: int, wall: float) -> str:
@@ -650,7 +636,6 @@ class DueParkTests(unittest.TestCase):
         self.assertNotEqual(row(0, WAKE_AT - 1), row(1, WAKE_AT - 1), "a parked one's still does")
 
     def test_a_shut_layer_and_the_header_count_it_due_not_parked(self) -> None:
-        from omh.tui.dag_tree import tree_lines
         from omh.plugin_bundle.omh.delegation_view import header_text
 
         built = owners_run()
@@ -669,8 +654,7 @@ class DueParkTests(unittest.TestCase):
 
         node = {"attempts": [{"outcome": "parked", "settled_at": PARKED_AT, "wake_at": WAKE_AT, "handle": PROC}]}
         before = _parked_fields(node, WAKE_AT - 1)
-        self.assertNotIn("parked_due", before)
-        self.assertNotIn("status", before)
+        assert_excludes(self, before, "parked_due", "status")
         after = _parked_fields(node, WAKE_AT + 90)
         self.assertEqual((after["parked_due"], after["status"], after["elapsed_seconds"]), (True, "due", 90.0))
 

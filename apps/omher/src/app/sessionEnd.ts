@@ -46,8 +46,12 @@ export function sessionEnding(now = Date.now()): boolean {
 }
 
 /** A save that runs when the shell asks for one (after the automatic saves stopped) and once when saving resumes. */
-export function onEndSave(save: Saver): void {
+export function onEndSave(save: Saver): () => void {
   savers.push(save);
+  return () => {
+    const i = savers.indexOf(save);
+    if (i >= 0) savers.splice(i, 1);
+  };
 }
 
 const cleared: (() => void)[] = [];

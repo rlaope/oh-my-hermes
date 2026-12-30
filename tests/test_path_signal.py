@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import time
 import unittest
+from fnmatch import fnmatchcase
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.routing.localization import normalized_phrase
 from omh.routing.path_signal import matching_path_glob, path_mentions
@@ -75,6 +75,41 @@ class PathGlobMatchingTests(unittest.TestCase):
             ),
             "charts/**",
         )
+
+    def test_the_declared_globs_match_what_every_tail_tried_in_turn_did(self) -> None:
+        declared = [definition.path_globs for definition in builtin_definitions() if definition.path_globs]
+        self.assertTrue(declared)
+        paths = (
+            # short, nested, home, Windows, UNC
+            "main.tf", "./main.tf", "/main.tf", "~/infra/prod.tfvars", "a/b/c/main.tofu", "charts/", "charts/api", "deploy/charts/api/values.yaml",
+            "charts/charts", "k8s/base/k8s/x.yaml", "apps/kustomization.yaml", "kustomization.yaml", "pulumi.dev.yaml", "infra/pulumi.dev.eu.yaml",
+            "pulumi.old/pulumi.dev.yaml", "pulumi.a/b.yaml", r"c:\infra\main.tf", r"deploy\charts\api", r"\\server\share\k8s\base.yaml", "//server/share/main.tf",
+            # near misses
+            "charts", "mycharts/api", "charts2/api", "deploy/charts", "xk8s/a.yaml", "k8s", "main.tfstate", "main.tf/readme", "main.tf.bak", "tf",
+            "mykustomization.yaml", "kustomization.yaml/x", "kustomization.yml", "pulumi.yaml", "xpulumi.dev.yaml", "pulumi.dev.yaml.bak",
+            "pulumi.dev.yml", r"\\server\share\readme.md", "/", "//", "a//b", "../..", "src/app.ts",
+        )
+        matched = 0
+        for globs in declared:
+            self.assertFalse([glob for glob in globs if set(glob) & set("?[")], "`*` is the only wildcard")
+            for path in paths:
+                parts = path.replace("\\", "/").split("/")
+                tails = ["/".join(parts[index:]) for index in range(len(parts))]
+                for glob in globs:
+                    with self.subTest(path=path, glob=glob):
+                        expected = any(fnmatchcase(tail, glob) for tail in tails)
+                        matched += expected
+                        self.assertEqual(matching_path_glob(path, (glob,)), glob if expected else "")
+        self.assertGreater(matched, 15)
+
+    def test_a_word_of_many_slashes_is_read_once(self) -> None:
+        # with each of its tails compared with each glob, the slowest of these took 40 seconds
+        globs = tuple(glob for definition in builtin_definitions() for glob in definition.path_globs)
+        for run in ("/", "\\", "./", "a/", "pulumi.a/"):
+            with self.subTest(run=run):
+                began = time.perf_counter()
+                self.assertEqual(matching_path_glob(run * (120_000 // len(run)) + "x", globs), "")
+                self.assertLess(time.perf_counter() - began, 1)
 
 
 class PathSignalRoutingTests(unittest.TestCase):

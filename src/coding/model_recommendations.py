@@ -104,10 +104,6 @@ _OPUS_56 = _candidate(
     reasoning="Editorial strong-tier Claude recommendation; not a benchmark claim.",
 )
 # Opus 5.6 took every Opus 5.5 slot at unchanged effort on 2026-12-22.
-# The Claude vendor order inside every chain is Opus -> Fable (owner
-# decision, 2026-10-13), reversing the 2026-09-06 Fable -> Opus rule, with two
-# explicit exceptions: Fable heads `ultrabrain` (owner decision, 2026-11-09)
-# and `visual-engineering` (owner decision, 2026-11-10; see those chains).
 # Claude Fable 5.2 took every Fable 5.1 slot at the same effort on 2026-11-10
 # (owner decision), and Fable 5.1 left the shipped chains under the same
 # rule. Claude Mythos 5.2 (like Mythos 5.1) is the same model as its Fable
@@ -124,19 +120,12 @@ _FABLE_52 = _candidate(
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial most-capable Claude recommendation; not a benchmark claim.",
 )
-# Sonnet 5.6 took both Sonnet 5.5 slots on 2026-12-22, preserving effort:
-# the tail of `unspecified-low` and second in `writing`. Families match every other
-# Claude entry, so the entitlement vocabulary does not widen.
 _SONNET_56 = _candidate(
     "claude-sonnet-5-6",
     "claude",
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial standard-tier Claude recommendation; not a benchmark claim.",
 )
-# Claude Haiku 5.5 (2026-10-07) takes the slot Claude Haiku 4.5 held in
-# `simple-work` and the Claude entry of `quick` (owner decision, 2026-10-13).
-# Its ladder is low through max, so `low` is a documented rung. Haiku 4.5
-# left the shipped chains under the superseded-generation rule.
 _HAIKU_55 = _candidate(
     "claude-haiku-5-5",
     "claude",
@@ -196,11 +185,11 @@ _GLM_53 = _candidate(
     ("zai", "openrouter", "opencode"),
     reasoning="Editorial low-cost work recommendation; not a benchmark claim.",
 )
-_GLM_53_FLASH = _candidate(
-    "glm-5.3-flash",
-    "glm",
-    ("zai", "openrouter", "opencode"),
-    reasoning="Editorial fast alternative; not a benchmark claim.",
+_GEMINI_HELIUM = _candidate(
+    "gemini-helium",
+    "gemini",
+    ("google", "gemini"),
+    reasoning="Quick fallback on a Gemini API key.",
 )
 # Grok Build 0.1 holds the X-platform slot Grok Code Fast held (owner
 # decision, 2026-10-01). xAI retired Grok Code Fast on 2026-05-15 and lists
@@ -306,7 +295,7 @@ _LUNA = _candidate(
     "gpt-6-luna",
     "gpt",
     ("openai-codex", "openai"),
-    reasoning="Editorial fast GPT-tier quick candidate; not a benchmark claim.",
+    reasoning="Editorial fast GPT-tier candidate; not a benchmark claim.",
 )
 # Qwen3-Coder (2025) left `writing`, its only slot, on 2026-10-13 with no Qwen
 # successor; Claude Haiku 4.5 left `simple-work` behind Haiku 5.5 the same
@@ -321,7 +310,18 @@ _LUNA = _candidate(
 # is a Hermes setup slot, and `x_platform_data` is separate because it is a
 # domain affinity.
 def _with_effort(candidate: Mapping[str, object], effort: str) -> dict[str, object]:
-    return dict(deepcopy(dict(candidate)), reasoning_effort=effort)
+    # _candidate builds string fields and a single mutable provider list.
+    # Each occurrence, even in the same chain, owns its copy of that list.
+    return {
+        **candidate,
+        "preferred_provider_families": list(candidate["preferred_provider_families"]),
+        "reasoning_effort": effort,
+    }
+
+
+def _candidate_chain(effort: str, *candidates: Mapping[str, object]) -> list[dict[str, object]]:
+    """Build an independent ordered chain when every candidate takes the same effort."""
+    return [_with_effort(candidate, effort) for candidate in candidates]
 
 
 # Every category carries an explicit default reasoning effort (owner decision,
@@ -331,42 +331,13 @@ def _with_effort(candidate: Mapping[str, object], effort: str) -> dict[str, obje
 # category IS the model+effort pair; a per-lane override still wins.
 SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
     "schema_version": MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION,
-    # The categories below are the 2026-10-13 table (owner decision), set in
-    # one pass; editorial and unmeasured unless a comment cites a measurement.
-    #
-    # Two chain heads share a (model, effort) pair, and `mixture_category_for`
-    # labels a child by the first category in canonical order whose head
-    # matches. The owner accepted the collision (2026-10-13):
-    #   (claude-opus-5-6, medium) heads writing and capable -> "writing"
-    # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
-    # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10.
-    # Routing is unaffected, and so is a lane routed through
-    # `omh_delegate_route`: its route-provenance record overrides the
-    # projection, so that row keeps the lane's own category. Only a child with
-    # no matching record is labelled by projection.
-    # Non-head entries move the same way: (claude-opus-5-6, medium) projects
-    # to writing, which covers unspecified-high's second entry and the
-    # last_resort head; (kimi-k3.1-pro, high) from visual-engineering and
-    # artistry projects to x-search since 2026-10-28 (to deep before), where
-    # it sits second; (gpt-6-luna, low) and (claude-haiku-5-5, low) reached
-    # through quick project to simple-work.
+    # For unrecorded routes the first matching head in canonical order
+    # wins. Astra xhigh projects to ultrabrain before forensics, DeepSeek
+    # Flash low to quick before swarm. Recorded lane provenance wins over both.
     "categories": {
-        # Fable heads ultrabrain ahead of Astra (owner decision,
-        # 2026-11-09, for Fable 5.1; Fable 5.2 took the head on 2026-11-10).
-        # The chain was Astra alone, so a user without OpenAI access fell
-        # straight back to the parent model, against the 2026-08-19
-        # cross-ecosystem rule. An explicit choice for this category: it does
-        # not change the 2026-10-13 Opus -> Fable order elsewhere
-        # (visual-engineering is the other exception, 2026-11-10).
-        # Claude Mythos stays out of every shipped chain.
-        # Projection: (claude-fable-5-2, xhigh) labels "ultrabrain", and Astra
-        # at xhigh labels "forensics" (GPT-6.3 Astra since 2026-12-12, GPT-6.2
-        # Astra before; both retired Astra ids now label nothing).
-        # Gemini 4 Carbon sits just before the last non-Google entry
-        # (owner decision, 2026-12-10) at `high`, its top rung.
         "ultrabrain": [
-            _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
+            _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_OPUS_56, "xhigh"),
         ],
@@ -377,13 +348,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # decision, 2026-12-10), ahead of the unchanged Opus, Sol, Kimi run.
         # (gemini-4-neon, high) labels "deep" as its head. (claude-opus-5-6,
         # high) projects to artistry, where it is second instead of third.
-        "deep": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_GEMINI_CARBON, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_SOL, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "deep": _candidate_chain("high", _GEMINI_NEON, _GEMINI_CARBON, _OPUS_56, _SOL, _KIMI_K31_PRO),
         # Architecture and system-design lanes (owner request, 2026-08-19):
         # deepest declared effort across three provider ecosystems so a
         # rejected ecosystem cannot exhaust the chain. Efforts stay xhigh
@@ -413,86 +378,15 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_OPUS_56, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
         ],
-        # Owner rule (2026-08-19): a chain that would otherwise sit in one
-        # provider ecosystem ends with a comparable-tier candidate from
-        # another, so one rejected ecosystem cannot exhaust the whole chain
-        # (observed live: a Codex-billed account 400'd every GLM child and
-        # quick fell straight to inherit). GLM 5.3 leads (owner decision,
-        # 2026-08-31). Opus 5.5 left the tail on 2026-10-13: a frontier model
-        # at the end of a cheap lane inverts cost order, so Sonnet 5.6 closes
-        # it one tier down. Gemini 3.5 Flash-Lite sits second here, in quick
-        # and in simple-work (owner decision, 2026-12-10).
-        "unspecified-low": [
-            _with_effort(_GLM_53, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-            _with_effort(_SOL, "low"),
-            _with_effort(_SONNET_56, "low"),
-        ],
-        # Fable left the tail for the same cost-order reason; Haiku 5.5
-        # is the Claude entry at this tier.
-        "quick": [
-            _with_effort(_GLM_53_FLASH, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_LUNA, "low"),
-            _with_effort(_HAIKU_55, "low"),
-            _with_effort(_KIMI_K31_PRO, "low"),
-        ],
-        # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
-        # canonical order than capable, whose head is the same pair.
-        "writing": [
-            _with_effort(_OPUS_56, "medium"),
-            _with_effort(_SONNET_56, "medium"),
-            _with_effort(_KIMI_K31_PRO, "medium"),
-            _with_effort(_GEMINI, "medium"),
-        ],
-        # Fable heads visual-engineering ahead of Opus (owner decision,
-        # 2026-11-10), the second exception to Opus before Fable after
-        # ultrabrain. Projection: (claude-fable-5-2,
-        # high) heads no other chain and labels "visual-engineering". Gemini 4
-        # Hydrogen replaced Argon as its Gemini entry, second (owner decision,
-        # 2026-12-10).
-        "visual-engineering": [
-            _with_effort(_FABLE_52, "high"),
-            _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "unspecified-low": _candidate_chain("low", _GLM_53, _GEMINI_FLASH_LITE, _DEEPSEEK_FLASH, _SOL, _SONNET_56),
+        "quick": _candidate_chain("low", _DEEPSEEK_FLASH, _SONNET_56, _GEMINI_HELIUM),
+        "writing": _candidate_chain("medium", _GEMINI_NEON, _OPUS_56, _KIMI_K31_PRO),
+        "visual-engineering": _candidate_chain("high", _OPUS_56, _GEMINI_NEON, _ASTRA),
         # Gemini leads artistry (owner pick); Gemini 4 Neon replaced Argon as
         # that entry (owner decision, 2026-12-10).
-        "artistry": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_56, "high"),
-            _with_effort(_FABLE_52, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
-        # The three categories below are appended rather than interleaved
-        # (owner request, 2026-09-11). Position is not cosmetic: canonical
-        # order breaks head and chain-position ties in `mixture_category_for`,
-        # so a name inserted earlier would take an existing model's label.
-        #
-        # capable: the strong general-work lane, one rung under the frontier
-        # categories, spanning three provider ecosystems. Labelled "writing"
-        # by projection: its head is writing's (collision above). Gemini 4
-        # Hydrogen sits second (owner decision, 2026-12-10).
-        "capable": [
-            _with_effort(_OPUS_56, "medium"),
-            _with_effort(_GEMINI_HYDROGEN, "medium"),
-            _with_effort(_SOL, "medium"),
-            _with_effort(_FABLE_52, "medium"),
-            _with_effort(_KIMI_K31_PRO, "medium"),
-        ],
-        # simple-work: cheap models for work that is small rather than fast.
-        # It differs from quick in what leads — quick leads with the
-        # cheapest-available GLM tier, simple-work leads with a GPT-family
-        # small model — so a user who wants GPT behavior on a trivial task
-        # has somewhere to ask for it. Low throughout, matching quick.
-        "simple-work": [
-            _with_effort(_LUNA, "low"),
-            _with_effort(_GEMINI_FLASH_LITE, "low"),
-            _with_effort(_HAIKU_55, "low"),
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-        ],
+        "artistry": _candidate_chain("high", _GEMINI_NEON, _OPUS_56, _FABLE_52, _KIMI_K31_PRO),
+        "capable": _candidate_chain("medium", _OPUS_56, _GEMINI_HYDROGEN, _SOL, _FABLE_52, _KIMI_K31_PRO),
+        "simple-work": _candidate_chain("low", _LUNA, _GEMINI_FLASH_LITE, _HAIKU_55, _DEEPSEEK_FLASH),
         # deep-work: a long task at frontier depth. Effort is `max` so that
         # its label survives (owner choice, 2026-10-13): at `high` the head
         # would be deep's, and because a head match resolves in canonical
@@ -515,39 +409,18 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # the 2026-08-19 owner rule holds. Editorial and unmeasured. They are
         # opt-in: no role or scale names them.
         #
-        # One of the six heads repeats an earlier category's head, and since a
-        # head match resolves in canonical order the earlier one keeps the
-        # projection label (accepted collision, 2026-10-28):
-        #   (claude-opus-5-6, xhigh) heads architect and synthesize  -> "architect"
-        # A synthesize lane routed through `omh_delegate_route` keeps its own
-        # label through its route-provenance record; only an unrecorded child
-        # is labelled by projection. Six other projections moved with these
-        # chains; hermes_delegation.py lists them. Astra at xhigh also
-        # collided with ultrabrain's head until Fable took it on
-        # 2026-11-09; it now labels "forensics". Since 2026-12-12 the Astra
-        # entries are (gpt-6.3-astra, max) in deep-work and (gpt-6.3-astra,
-        # xhigh) in forensics/ultrabrain/architect; (gpt-6.2-astra, xhigh)
-        # retired to "" and gpt-6.2-sol pairs keep their labels from 2026-11-18.
-        #
+        # Unrecorded Opus xhigh projects to architect before synthesize.
         # google-search: research grounded in Google Search. No Google AI
         # Ultra plan model joins it: the plan does not serve Google Search
         # grounding (Hermes guide), so Argon on a Gemini API key keeps the
         # head, and a plan-only machine falls through to the GPT and Claude
         # entries rather than to a Gemini model that cannot ground.
-        "google-search": [
-            _with_effort(_GEMINI, "medium"),
-            _with_effort(_SOL, "medium"),
-            _with_effort(_OPUS_56, "medium"),
-        ],
+        "google-search": _candidate_chain("medium", _GEMINI, _SOL, _OPUS_56),
         # x-search: live search on X. Grok 4.7 leads. Gemini 4 Hydrogen
         # replaced Argon as the Gemini entry (owner decision, 2026-12-10) and
         # sits ahead of Kimi K3.1 Pro, so a non-Google entry still closes the
         # chain behind the plan model.
-        "x-search": [
-            _with_effort(_GROK_47, "high"),
-            _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_KIMI_K31_PRO, "high"),
-        ],
+        "x-search": _candidate_chain("high", _GROK_47, _GEMINI_HYDROGEN, _KIMI_K31_PRO),
         # review-deep: diff-level correctness, a different model trying to
         # break the diff (bugs, edge cases). It took the slot and the label of
         # `review` when the category split in two (owner decision,
@@ -556,25 +429,12 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # role still resolves through unspecified-high/unspecified-low and
         # never reaches this chain. Kimi K3.1 Pro left the tail, so
         # (kimi-k3.1-pro, xhigh) now projects to forensics.
-        "review-deep": [
-            _with_effort(_SOL, "xhigh"),
-            _with_effort(_OPUS_56, "xhigh"),
-        ],
+        "review-deep": _candidate_chain("xhigh", _SOL, _OPUS_56),
         # swarm: many parallel workers on separate slices, so cost leads. No
         # plan model (owner decision, 2026-12-10): parallel workers would hit
         # the plan's per-minute limit and its pooled 429 together.
-        "swarm": [
-            _with_effort(_DEEPSEEK_FLASH, "low"),
-            _with_effort(_GLM_53_FLASH, "low"),
-            _with_effort(_LUNA, "low"),
-        ],
-        # forensics: root-causing a live symptom or a captured trace. Its
-        # head labels "forensics" since 2026-11-09 (no collision).
-        "forensics": [
-            _with_effort(_ASTRA, "xhigh"),
-            _with_effort(_OPUS_56, "xhigh"),
-            _with_effort(_KIMI_K31_PRO, "xhigh"),
-        ],
+        "swarm": _candidate_chain("low", _DEEPSEEK_FLASH, _LUNA),
+        "forensics": _candidate_chain("xhigh", _ASTRA, _OPUS_56, _KIMI_K31_PRO),
         # synthesize: merging many results into one answer. Gemini closes it
         # at `high`, the rung it carries in every other chain that names it
         # at depth. Labelled "architect" by projection (collision above).
@@ -593,10 +453,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # rule above holds. Its head is deep's head (accepted collision,
         # 2026-12-10): deep keeps the (gemini-4-neon, high) label, and
         # review-wide is a label only a routed lane carries.
-        "review-wide": [
-            _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_56, "high"),
-        ],
+        "review-wide": _candidate_chain("high", _GEMINI_NEON, _OPUS_56),
     },
     "role_suggestions": {
         "main": [
@@ -779,92 +636,76 @@ def resolve_model_recommendation(
     chain = _catalog_chain(merged, selector_section, selector_name) if selector_section else []
     eligible_chain: list[dict[str, object]] = []
     inactive_candidates: list[str] = []
-    for candidate in chain:
-        active = _active_for_candidate(candidate, normalized_active, gemini_route)
-        if active is None:
-            inactive_candidates.append(str(candidate["model_alias"]))
-            continue
-        eligible_chain.append(_resolved_candidate(candidate, active))
 
+    def consider(candidates: list[Mapping[str, object]], *, last_resort: bool = False) -> None:
+        # Index only the aliases in this chain, retaining inventory order for
+        # equal-rank ties. Nonstandard catalog entries keep the sequential
+        # field access in the original matcher, including malformed inputs.
+        by_alias: dict[str, list[dict[str, str]]] = {}
+        if normalized_active and len(candidates) > 1:
+            for candidate in candidates:
+                if type(candidate) is not dict or type(candidate.get("model_alias")) is not str:
+                    by_alias.clear()
+                    break
+                by_alias[candidate["model_alias"]] = []
+            if by_alias:
+                for model in normalized_active:
+                    for spelling in _active_spellings(model):
+                        if spelling in by_alias:
+                            by_alias[spelling].append(model)
+        for candidate in candidates:
+            alias = str(candidate["model_alias"])
+            matches = by_alias[alias] if by_alias else [
+                model for model in normalized_active if alias in _active_spellings(model)
+            ]
+            active = _active_for_candidate(candidate, matches, gemini_route)
+            if active is not None:
+                eligible_chain.append(_resolved_candidate(candidate, active))
+            else:
+                alias = str(candidate["model_alias"])
+                if not last_resort or alias not in inactive_candidates:
+                    inactive_candidates.append(alias)
+
+    consider(chain)
     requested = str(explicit_model or "").strip()
     if requested:
+        source = "explicit_model"
         explicit = _active_for_explicit(requested, normalized_active, gemini_route)
-        if explicit is None:
-            return _resolution_payload(
-                owner=normalized_owner,
-                selector_section=selector_section,
-                selector_name=selector_name,
-                status="choice_required",
-                source="explicit_model",
-                selected=None,
-                projection=None,
-                requested_model=requested,
-                available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-                inactive_candidates=inactive_candidates,
-            )
-        selected = _resolved_explicit(explicit)
-        projection = _projection(normalized_owner, selector_name or requested, [selected])
-        return _resolution_payload(
-            owner=normalized_owner,
-            selector_section=selector_section,
-            selector_name=selector_name,
-            status="resolved",
-            source="explicit_model",
-            selected=selected,
-            projection=projection,
-            requested_model=requested,
-            available_chain=[str(selected["model_alias"])],
-            inactive_candidates=inactive_candidates,
-        )
+        selected = _resolved_explicit(explicit) if explicit is not None else None
+        if selected is not None:
+            eligible_chain = [selected]
+        status = "resolved" if selected is not None else "choice_required"
+    else:
+        source = "recommendation_chain"
+        if not eligible_chain:
+            source = "last_resort_chain"
+            consider(_last_resort_chain(merged), last_resort=True)
+        selected = eligible_chain[0] if eligible_chain else None
+        status = "resolved" if selected is not None else "owner_default"
+        if selected is None:
+            source = "owner_default"
 
-    if not eligible_chain:
-        for candidate in _last_resort_chain(merged):
-            active = _active_for_candidate(candidate, normalized_active, gemini_route)
-            if active is None:
-                alias = str(candidate["model_alias"])
-                if alias not in inactive_candidates:
-                    inactive_candidates.append(alias)
-                continue
-            eligible_chain.append(_resolved_candidate(candidate, active))
-        if eligible_chain:
-            selected = eligible_chain[0]
-            return _resolution_payload(
-                owner=normalized_owner,
-                selector_section=selector_section,
-                selector_name=selector_name,
-                status="resolved",
-                source="last_resort_chain",
-                selected=selected,
-                projection=_projection(normalized_owner, selector_name, eligible_chain),
-                requested_model="",
-                available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-                inactive_candidates=inactive_candidates,
-            )
-        return _resolution_payload(
-            owner=normalized_owner,
-            selector_section=selector_section,
-            selector_name=selector_name,
-            status="owner_default",
-            source="owner_default",
-            selected=None,
-            projection=None,
-            requested_model="",
-            available_chain=[],
-            inactive_candidates=inactive_candidates,
-        )
-    selected = eligible_chain[0]
-    return _resolution_payload(
-        owner=normalized_owner,
-        selector_section=selector_section,
-        selector_name=selector_name,
-        status="resolved",
-        source="recommendation_chain",
-        selected=selected,
-        projection=_projection(normalized_owner, selector_name, eligible_chain),
-        requested_model="",
-        available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-        inactive_candidates=inactive_candidates,
+    projection = (
+        _projection(normalized_owner, selector_name or requested, eligible_chain)
+        if selected is not None else None
     )
+    return {
+        "schema_version": MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
+        "status": status,
+        "owner": normalized_owner,
+        "selector": {"surface": selector_section, "name": selector_name},
+        "source": source,
+        "requested_model": requested,
+        "selected": selected,
+        "projection": projection,
+        "available_chain": [str(entry["model_alias"]) for entry in eligible_chain],
+        "inactive_candidates": inactive_candidates,
+        "setup_can_continue": True,
+        "claim_boundary": (
+            "Recommendation resolution uses caller-confirmed local metadata only. It is not provider "
+            "availability, entitlement, credential, dispatch, or execution evidence."
+        ),
+    }
 
 
 def _canonical_category_keys(value: object) -> object:
@@ -1072,11 +913,9 @@ def _active_spellings(active: Mapping[str, str]) -> set[str]:
 
 def _active_for_candidate(
     candidate: Mapping[str, object],
-    active_models: list[dict[str, str]],
+    matches: list[dict[str, str]],
     gemini_route: str = "",
 ) -> dict[str, str] | None:
-    alias = str(candidate["model_alias"])
-    matches = [active for active in active_models if alias in _active_spellings(active)]
     if not matches:
         return None
     preferred = [str(item) for item in candidate.get("preferred_provider_families", [])]
@@ -1198,38 +1037,6 @@ def _projection(owner: str, alias: str, chain: list[dict[str, object]]) -> dict[
         "model_id": model_id,
         "binding": binding,
         "apply_state": "approval_required",
-    }
-
-
-def _resolution_payload(
-    *,
-    owner: str,
-    selector_section: str,
-    selector_name: str,
-    status: str,
-    source: str,
-    selected: dict[str, object] | None,
-    projection: dict[str, object] | None,
-    requested_model: str,
-    available_chain: list[str],
-    inactive_candidates: list[str],
-) -> dict[str, object]:
-    return {
-        "schema_version": MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
-        "status": status,
-        "owner": owner,
-        "selector": {"surface": selector_section, "name": selector_name},
-        "source": source,
-        "requested_model": requested_model,
-        "selected": selected,
-        "projection": projection,
-        "available_chain": available_chain,
-        "inactive_candidates": inactive_candidates,
-        "setup_can_continue": True,
-        "claim_boundary": (
-            "Recommendation resolution uses caller-confirmed local metadata only. It is not provider "
-            "availability, entitlement, credential, dispatch, or execution evidence."
-        ),
     }
 
 

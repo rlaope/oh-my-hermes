@@ -16,6 +16,7 @@ from ..local_store import (
     validate_json_artifact_dir,
 )
 from ..paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 
 MATERIAL_ARTIFACT_SCHEMA_VERSION = "omh_material_artifact/v1"
@@ -187,22 +188,10 @@ def write_material_artifact(paths: OmhPaths, record: dict[str, Any]) -> dict[str
 def list_material_artifacts(paths: OmhPaths, *, kind: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
     if kind is not None:
         validate_material_kind(kind)
-    records: list[dict[str, Any]] = []
-    for material_path in sorted(paths.materials_dir.glob("*.json")):
-        if material_path.name == "index.json":
-            continue
-        record, error = read_json_object_result(material_path)
-        if error or not record:
-            continue
-        if kind and record.get("kind") != kind:
-            continue
-        records.append(record)
-    records.sort(key=lambda item: str(item.get("created_at", "")))
-    if limit is not None:
-        if limit < 1:
-            return []
-        records = records[-limit:]
-    return records
+    files = (path for path in sorted(paths.materials_dir.glob("*.json")) if path.name != "index.json")
+    return _artifacts.list_records(
+        files, read_json_object_result, limit=limit, filter_by="kind", value=kind,
+    )
 
 
 def show_material_artifact(paths: OmhPaths, material_id: str) -> dict[str, Any]:
@@ -249,13 +238,7 @@ def validate_materials_store(paths: OmhPaths) -> dict[str, Any]:
         index_error_message="materials index cache has unsupported schema_version",
         skip_names=frozenset({"index.json"}),
     )
-    return {
-        "schema_version": "omh_materials_validation/v1",
-        "ok": not errors,
-        "artifact_count": len(records),
-        "errors": errors,
-        "index_authority": "cache_only",
-    }
+    return _artifacts.validation_result("omh_materials_validation/v1", errors, artifact_count=len(records))
 
 
 def export_material_artifact_markdown(record: dict[str, Any]) -> str:
@@ -339,25 +322,16 @@ def _material_path(paths: OmhPaths, material_id: str) -> Path:
     if not _valid_material_id(material_id):
         raise ValueError("material_id must contain only letters, digits, and hyphens, and must not contain path separators")
     path = paths.materials_dir / f"{material_id}.json"
-    root = paths.materials_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("material_id escapes materials storage")
-    return path
+    return _artifacts.checked_path(path, paths.materials_dir, "material_id escapes materials storage")
 
 
 def _write_index_cache(paths: OmhPaths) -> None:
     records = list_material_artifacts(paths)
     ensure_dir(paths.materials_dir, private=True)
-    atomic_write_json(
-        paths.materials_index_path,
-        {
-            "schema_version": MATERIALS_INDEX_SCHEMA_VERSION,
-            "updated_at": utc_now(),
-            "authority": "cache_only",
-            "artifacts": [summarize_material_artifact(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.materials_index_path,
+        MATERIALS_INDEX_SCHEMA_VERSION, utc_now(),
+        artifacts=[summarize_material_artifact(record) for record in records],
     )
 
 

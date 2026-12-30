@@ -50,22 +50,33 @@ class Clock:
         return self.now
 
 
+SHIPPED_WAYS = ob.SECURE_WAYS
+
+
 class SecureCase(BridgeCase):
+    ways = frozenset({"tailscale", "local"})  # a phone over Tailscale may type, which is off in what ships (`AsShipped`)
+
     async def asyncSetUp(self):
-        for name, value in (("SECURE_POLL", 0.01), ("SECURE_CONFIRM", 0.2)):
+        for name, value in (("SECURE_POLL", 0.01), ("SECURE_CONFIRM", 0.2), ("SECURE_WAYS", self.ways)):
             patch = mock.patch.object(ob, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
-    async def page(self, env, *, phone=False, ready=True) -> Session:
-        headers = {"X-Omher-Client": "phone"} if phone else None
-        ws = await connect(env.url(), proxy=None, additional_headers=headers)
+    async def page(self, env, *, phone=False, ready=True, push=False, way="tailscale") -> Session:
+        headers = [*([("X-Omher-Client", "phone")] if phone or push else []), *([("X-Omher-Push", "1")] if push else []),
+                   *([("X-Omher-Way", w) for w in ([way] if isinstance(way, str) else way)] if phone or push else [])]
+        ws = await connect(env.url(), proxy=None, additional_headers=headers or None)
         self.addAsyncCleanup(ws.close)
         s = Session(ws)
         self.addCleanup(s.task.cancel)
-        if ready:
+        if ready and not push:
             self.assertTrue((await s.req("secure.ready"))["ok"])
         return s
+
+    async def ready_chat(self, env: Env) -> Session:
+        session = await self.page(env)
+        await session.req("chat.open", bot="kami")
+        return session
 
     def gateway(self, env, *, settle: str | None = "resolved", fail=False, socket=False) -> list[dict]:
         """The bot's fake gateway takes response frames and, as Hermes does, says how the request ended. ``socket``: it
@@ -106,6 +117,15 @@ class SecureCase(BridgeCase):
             await asyncio.sleep(0.01)
         self.assertEqual([f["error"]["code"] for f in sent if f["id"] == rid], [-32601])
 
+    async def waiting(self, s, rid) -> dict:
+        await s.until(lambda ev: any(e["event"] == "secure.waiting" and e["request_id"] == rid for e in ev))
+        return next(e for e in s.events if e["event"] == "secure.waiting" and e["request_id"] == rid)
+
+    def only_waiting(self, event, rid, kind):
+        """All a phone hears of a prompt it cannot answer."""
+        self.assertEqual({k: v for k, v in event.items() if k != "left_s"},
+                         {"event": "secure.waiting", "bot": "kami", "request_id": rid, "kind": kind})
+
     @staticmethod
     def expired(s, rid):
         return [e["reason"] for e in s.events if e["event"] == "prompt.expired" and e["request_id"] == rid]
@@ -124,8 +144,7 @@ class Answering(SecureCase):
         self.assertEqual(set(cards), set(ob.SECURE_TIMEOUTS))
         async with Env() as env:
             env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind, card in cards.items():
                 with self.subTest(kind=kind):
@@ -146,8 +165,7 @@ class Answering(SecureCase):
 
     async def test_a_decline_is_an_empty_value(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind in PROMPTS:
                 with self.subTest(kind=kind):
@@ -174,8 +192,7 @@ class Answering(SecureCase):
 
     async def test_only_the_bot_the_chat_and_the_kind_it_was_raised_for(self):
         async with Env(profiles=("kami", "sena")) as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await s.req("chat.open", bot="sena")
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.code")
@@ -190,8 +207,7 @@ class Answering(SecureCase):
 
     async def test_a_value_hermes_would_not_take_is_refused_and_the_card_stays_open(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.save_login")
             await self.raised(env, s, "srq-2", "secret")
@@ -226,8 +242,7 @@ class Answering(SecureCase):
 class Ending(SecureCase):
     async def test_hermes_withdraws_it(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for reason, said in (("timeout", "timeout"), ("interrupted", "cancelled"), ("resolved", "resolved")):
                 await self.raised(env, s, f"srq-{reason}", "vault.code")
@@ -241,8 +256,7 @@ class Ending(SecureCase):
     async def test_the_deadline_closes_the_card_and_refuses_a_late_answer(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             with mock.patch.object(ob, "SECURE_POLL", 3600):
                 await self.raised(env, s, "srq-1", "sudo")
@@ -261,8 +275,7 @@ class Ending(SecureCase):
     async def test_an_answer_on_its_way_at_the_deadline_is_left_to_hermes(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env, settle=None)
             await self.raised(env, s, "srq-1", "vault.code")
             with mock.patch.object(ob, "SECURE_CONFIRM", 30):
@@ -277,8 +290,7 @@ class Ending(SecureCase):
 
     async def test_an_answer_that_crosses_the_end_is_said_to_be_late(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             self.gateway(env, settle="timeout")
             await self.raised(env, s, "srq-1", "vault.code")
             r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="1")
@@ -286,8 +298,7 @@ class Ending(SecureCase):
 
     async def test_a_failed_write_is_not_repeated_and_the_card_can_be_typed_again(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             self.gateway(env, fail=True)
             await self.raised(env, s, "srq-1", "vault.code")
             r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value=CANARY)
@@ -300,8 +311,7 @@ class Ending(SecureCase):
 
     async def test_a_lost_gateway_closes_the_card(self):
         async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await self.raised(env, s, "srq-1", "vault.code")
             conn = env.bridge.conns["kami"]
             await env.bridge._drop(conn)
@@ -312,8 +322,7 @@ class Ending(SecureCase):
     async def test_a_prompt_in_the_main_chat_holds_persistent_mode(self):
         with tempfile.TemporaryDirectory() as folder:
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 await s.req("folder.open", bot="kami", cwd=folder)
                 self.gateway(env)
                 mode = env.bridge.conns["kami"].persistent = mock.Mock()
@@ -337,29 +346,73 @@ class WhoCanAnswer(SecureCase):
             r = await s.req("secure.respond", bot="kami", request_id="srq-sudo", kind="sudo", value="x")
             self.assertEqual(r["error"]["code"], "not_open")
 
-    async def test_a_phone_may_answer_a_login_and_a_code_only(self):
+    async def test_a_phone_page_that_never_said_it_is_ready_hears_that_a_bot_waits_and_no_more(self):
+        async with Env() as env:
+            phone = await self.page(env, phone=True, ready=False)
+            await phone.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in PROMPTS:  # only a phone is connected: the bot is told at once
+                env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
+                await self.declined(sent, f"alone-{kind}")
+            self.assertEqual((env.bridge.secure_pages, env.bridge.conns["kami"].secure), ({}, {}))
+            sent.clear()
+            s = await self.page(env)
+            for kind in PROMPTS:
+                with self.subTest(kind=kind):
+                    await self.raised(env, s, f"srq-{kind}", kind)
+                    self.only_waiting(await self.waiting(phone, f"srq-{kind}"), f"srq-{kind}", kind)
+                    for answer in (typed(kind), {"decline": True}):
+                        r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
+                        self.assertEqual(r["error"]["code"], "forbidden")
+            self.assertEqual(sent, [])
+            self.assertFalse([e for e in phone.events if e["event"] == "secure.request"])
+
+    async def test_a_ready_phone_gets_the_card_of_a_login_and_a_code_only(self):
         self.assertEqual(ob.SECURE_PHONE_KINDS, {"vault.save_login", "vault.code"})
         async with Env() as env:
             phone = await self.page(env, phone=True)
             await phone.req("chat.open", bot="kami")
             sent = self.gateway(env)
             for kind in PROMPTS:
-                if kind not in ob.SECURE_PHONE_KINDS:  # no computer page is open: nobody could answer
+                if kind not in ob.SECURE_PHONE_KINDS:
                     env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
                     await self.declined(sent, f"alone-{kind}")
             sent.clear()
-            await self.page(env)
+            s = await self.page(env)
             for kind in PROMPTS:
                 with self.subTest(kind=kind):
-                    await self.raised(env, phone, f"srq-{kind}", kind)
-                    for answer in (typed(kind), {"decline": True}):
-                        if kind in ob.SECURE_PHONE_KINDS and "decline" in answer:
-                            continue
-                        r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
-                        self.assertEqual(r["ok"], kind in ob.SECURE_PHONE_KINDS)
-                        if not r["ok"]:
-                            self.assertEqual(r["error"]["code"], "forbidden")
+                    rid, card = f"srq-{kind}", await self.raised(env, s, f"srq-{kind}", kind)
+                    if kind in ob.SECURE_PHONE_KINDS:
+                        await phone.until(lambda ev: any(e.get("request_id") == rid for e in ev))  # noqa: B023
+                        self.assertEqual([e for e in phone.events if e.get("request_id") == rid], [card])
+                    else:
+                        self.only_waiting(await self.waiting(phone, rid), rid, kind)
+                    r = await phone.req("secure.respond", bot="kami", request_id=rid, kind=kind, **typed(kind))
+                    self.assertEqual(r["ok"], kind in ob.SECURE_PHONE_KINDS)
+                    if not r["ok"]:  # nor under the name of a kind it may answer
+                        r = await phone.req("secure.respond", bot="kami", request_id=rid, kind="vault.code", value="1")
+                        self.assertEqual(r["error"]["code"], "not_open")
             self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
+
+    async def test_a_phone_on_a_way_that_others_can_read_takes_nothing(self):
+        for way, code in (("cloudflare", "way_cloudflare"), ("unknown", "way_unknown"), ("", "way_unknown"), ("TAILSCALE", "way_unknown"),
+                          ([], "way_unknown"), (["tailscale", "cloudflare"], "way_unknown"), (["local", "local"], "way_unknown")):
+            with self.subTest(way=way):
+                async with Env() as env:
+                    phone = await self.page(env, phone=True, ready=False, way=way)
+                    self.assertEqual((await phone.req("secure.ready"))["error"]["code"], code)
+                    await phone.req("chat.open", bot="kami")
+                    sent = self.gateway(env)
+                    env.clients["kami"].events.put_nowait(ask("alone", "vault.code"))
+                    await self.declined(sent, "alone")  # it is no page that can take one
+                    s = await self.page(env)
+                    for kind in sorted(ob.SECURE_PHONE_KINDS):
+                        await self.raised(env, s, f"srq-{kind}", kind)
+                        self.only_waiting(await self.waiting(phone, f"srq-{kind}"), f"srq-{kind}", kind)
+                        for answer in (typed(kind), {"decline": True}):
+                            r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
+                            self.assertEqual(r["error"]["code"], code)
+                    self.assertEqual([f["id"] for f in sent], ["alone"])
 
     async def test_a_page_that_never_said_it_is_ready_cannot_answer(self):
         async with Env() as env:
@@ -374,8 +427,7 @@ class WhoCanAnswer(SecureCase):
     async def test_an_open_card_waits_for_a_reload_and_no_longer(self):
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             await self.raised(env, s, "srq-1", "vault.code")
             await s.ws.close()
@@ -414,13 +466,17 @@ class WhoCanAnswer(SecureCase):
             await phone.ws.close()
             await asyncio.sleep(0.05)
             env.clients["kami"].events.put_nowait(ask("srq-3", "sudo"))  # a phone that reloads could not answer it
+            env.clients["kami"].events.put_nowait(ask("srq-4", "vault.code"))
             await self.declined(sent, "srq-3")
+            self.assertEqual(set(env.bridge.conns["kami"].secure), {"srq-4"})  # a code it could
+            await asyncio.sleep(0.05)
+            clock.now += ob.SECURE_GRACE
+            await self.declined(sent, "srq-4")
 
     async def test_a_chat_has_only_so_many_open_at_once(self):
         with tempfile.TemporaryDirectory() as folder:
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 await s.req("folder.open", bot="kami", cwd=folder)
                 sent = self.gateway(env)
                 for n in range(ob.SECURE_MAX):
@@ -435,8 +491,7 @@ class WhoCanAnswer(SecureCase):
     async def test_a_bot_has_a_ceiling_over_its_chats_that_never_stops_the_main_one(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(ob, "SECURE_BOT_MAX", 3):
             async with Env() as env:
-                s = await self.page(env)
-                await s.req("chat.open", bot="kami")
+                s = await self.ready_chat(env)
                 for name in ("a", "b"):
                     (Path(folder) / name).mkdir()
                     await s.req("folder.open", bot="kami", cwd=str(Path(folder) / name))
@@ -488,6 +543,177 @@ class WhoCanAnswer(SecureCase):
                 call.assert_not_awaited()
 
 
+class AsShipped(SecureCase):
+    """No phone may type a login or a code yet. A browser on the computer itself still may."""
+    ways = SHIPPED_WAYS
+
+    async def test_a_tailscale_phone_hears_only_that_a_bot_waits(self):
+        self.assertEqual(SHIPPED_WAYS, {"local"})
+        async with Env() as env:
+            s, phone = await self.page(env), await self.page(env, phone=True, ready=False)
+            r = await phone.req("secure.ready")
+            self.assertEqual(r["error"]["code"], "way_unknown")
+            self.assertIn("coming soon", r["error"]["message"])
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in sorted(ob.SECURE_PHONE_KINDS):
+                rid = f"srq-{kind}"
+                await self.raised(env, s, rid, kind)
+                self.only_waiting(await self.waiting(phone, rid), rid, kind)
+                for answer in (typed(kind), {"decline": True}):
+                    r = await phone.req("secure.respond", bot="kami", request_id=rid, kind=kind, **answer)
+                    self.assertEqual(r["error"]["code"], "way_unknown")
+                self.assertEqual([f["id"] for f in sent if f["id"] == rid], [])
+                r = await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **typed(kind))
+                self.assertTrue(r["ok"])  # the computer's own card takes it as before
+            self.assertEqual({f["id"] for f in sent}, {f"srq-{kind}" for kind in ob.SECURE_PHONE_KINDS})
+
+    async def test_no_notice_goes_out_and_no_bot_waits_for_a_phone(self):
+        for way in ("tailscale", "cloudflare", "unknown", []):
+            with self.subTest(way=way):
+                async with Env() as env:
+                    push = await self.page(env, push=True, way=way)
+                    phone = await self.page(env, phone=True, ready=False)
+                    await push.req("chat.open", bot="kami")
+                    sent = self.gateway(env)
+                    env.clients["kami"].events.put_nowait(ask("alone", "vault.code"))
+                    await self.declined(sent, "alone")
+                    self.assertEqual(env.bridge.conns["kami"].secure, {})
+                    s = await self.page(env)
+                    await self.raised(env, s, "srq-1", "vault.code")
+                    self.only_waiting(await self.waiting(phone, "srq-1"), "srq-1", "vault.code")
+                    await push.req("chat.open", bot="kami")
+                    self.assertEqual([e for e in push.events if e["event"].startswith("secure.")], [])
+
+    async def test_a_browser_on_the_computer_may_type(self):
+        async with Env() as env:
+            local = await self.page(env, phone=True, way="local")
+            await local.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await self.raised(env, local, "srq-1", "vault.code")
+            r = await local.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", **typed("vault.code"))
+            self.assertEqual((r["ok"], [f["id"] for f in sent]), (True, ["srq-1"]))
+
+
+class ToldOnAPhone(SecureCase):
+    """`secure.hold`: a login or a code waits for a phone only when a push service took the notice of it."""
+
+    async def told(self, env, kind="vault.save_login", rid="srq-1"):
+        """The push watcher alone is connected, and Hermes asks."""
+        push = await self.page(env, push=True)
+        await push.req("chat.open", bot="kami")
+        sent = self.gateway(env)
+        env.clients["kami"].events.put_nowait(ask(rid, kind))
+        return push, sent, {"bot": "kami", "request_id": rid, "kind": kind}
+
+    async def test_it_waits_for_hermes_own_time_and_no_longer(self):
+        clock = Clock()
+        async with Env() as env:
+            env.bridge.clock = clock
+            push, sent, to = await self.told(env)
+            self.only_waiting(await self.waiting(push, "srq-1"), "srq-1", to["kind"])
+            self.assertEqual((await push.req("secure.hold", **to, accepted=True))["result"], {"held": True})
+            clock.now += 170
+            await asyncio.sleep(0.05)
+            self.assertEqual((sent, self.expired(push, "srq-1")), ([], []))
+            phone = await self.page(env, phone=True)  # the person opened the notice
+            r = await phone.req("secure.respond", **to, **typed(to["kind"]))
+            self.assertEqual(r["result"]["status"], "taken")
+            env.clients["kami"].events.put_nowait(ask("srq-2", "vault.code"))
+            await phone.until(lambda ev: any(e.get("request_id") == "srq-2" for e in ev))
+            await push.req("secure.hold", bot="kami", request_id="srq-2", kind="vault.code", accepted=True)
+            clock.now += 180
+            await phone.until(lambda ev: any(e["event"] == "prompt.expired" and e["request_id"] == "srq-2" for e in ev))
+            self.assertEqual(self.expired(phone, "srq-2"), ["timeout"])
+
+    async def test_nobody_told_is_declined_at_once(self):
+        async with Env() as env:
+            push, sent, to = await self.told(env)
+            await self.waiting(push, "srq-1")
+            self.assertEqual((await push.req("secure.hold", **to, accepted=False))["result"], {"held": False})
+            await self.declined(sent, "srq-1")
+            self.assertEqual(self.expired(push, "srq-1"), ["cancelled"])
+
+    async def test_a_watcher_that_says_nothing_or_goes_holds_it_for_the_grace_only(self):
+        for leaves in (False, True):
+            with self.subTest(leaves=leaves):
+                clock = Clock()
+                async with Env() as env:
+                    env.bridge.clock = clock
+                    push, sent, to = await self.told(env)
+                    await self.waiting(push, "srq-1")
+                    if leaves:  # the web server stopped: no phone can open the page any more
+                        await push.req("secure.hold", **to, accepted=True)
+                        await push.ws.close()
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(sent, [])
+                    clock.now += ob.SECURE_GRACE
+                    await self.declined(sent, "srq-1")
+
+    async def test_the_computers_own_kinds_never_wait_for_a_phone(self):
+        async with Env() as env:
+            push = await self.page(env, push=True)
+            await push.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in sorted(set(PROMPTS) - ob.SECURE_PHONE_KINDS):
+                env.clients["kami"].events.put_nowait(ask(f"srq-{kind}", kind))
+                await self.declined(sent, f"srq-{kind}")
+            s = await self.page(env)
+            await self.raised(env, s, "srq-1", "sudo")
+            r = await push.req("secure.hold", bot="kami", request_id="srq-1", kind="sudo", accepted=True)
+            self.assertEqual(r["error"]["code"], "forbidden")
+
+    async def test_it_ends_when_somebody_answers_or_declines_elsewhere(self):
+        async with Env() as env:
+            push, sent, to = await self.told(env)
+            await self.waiting(push, "srq-1")
+            await push.req("secure.hold", **to, accepted=True)
+            self.cancel(env, "srq-1", "resolved")
+            await push.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+            self.assertEqual((self.expired(push, "srq-1"), sent), (["resolved"], []))
+            self.assertEqual((await push.req("secure.hold", **to, accepted=True))["error"]["code"], "not_open")
+
+    async def test_no_notice_accepted_leaves_an_open_page_its_card(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            push = await self.page(env, push=True)
+            sent = self.gateway(env)
+            await self.raised(env, s, "srq-1", "vault.code")
+            await push.req("secure.hold", bot="kami", request_id="srq-1", kind="vault.code", accepted=False)
+            await asyncio.sleep(0.05)
+            self.assertEqual((sent, self.expired(s, "srq-1")), ([], []))
+
+    async def test_only_the_watcher_may_hold_and_it_may_do_nothing_else_here(self):
+        async with Env() as env:
+            push, sent, to = await self.told(env)
+            await self.waiting(push, "srq-1")
+            for name, page in (("computer", await self.page(env)), ("phone", await self.page(env, phone=True))):
+                with self.subTest(page=name):
+                    r = await page.req("secure.hold", **to, accepted=True)
+                    self.assertEqual(r["error"]["code"], "forbidden")
+            self.assertFalse(env.bridge.conns["kami"].secure["srq-1"].held)
+            for op, more in (("secure.ready", {}), ("secure.respond", {**to, **typed(to["kind"])})):
+                with self.subTest(op=op):
+                    self.assertEqual((await push.req(op, **more))["error"]["code"], "forbidden")
+            for wrong in ({"bot": "kami:x"}, {"kind": "vault.code"}, {"session": "other"}, {"request_id": "srq-9"}, {"accepted": "yes"}):
+                with self.subTest(wrong=wrong):
+                    self.assertFalse((await push.req("secure.hold", **{**to, "accepted": True, **wrong}))["ok"])
+            self.assertEqual(sent, [])
+            self.assertFalse(env.bridge.conns["kami"].secure["srq-1"].held)
+
+    async def test_a_marker_without_the_phone_mark_or_twice_is_no_watcher(self):
+        async with Env() as env:
+            for headers in ([("X-Omher-Push", "1")], [("X-Omher-Client", "phone"), ("X-Omher-Push", "2")],
+                            [("X-Omher-Client", "phone"), ("X-Omher-Push", "1"), ("X-Omher-Push", "1")]):
+                ws = await connect(env.url(), proxy=None, additional_headers=headers)
+                self.addAsyncCleanup(ws.close)
+                s = Session(ws)
+                self.addCleanup(s.task.cancel)
+                r = await s.req("secure.hold", bot="kami", request_id="srq-1", kind="vault.code", accepted=True)
+                self.assertEqual(r["error"]["code"], "forbidden", headers)
+
+
 class Replay(SecureCase):
     def snap(self, *asks):
         return {"session_id": MAIN_RUNTIME, "stored_session_id": MAIN_STORED, "running": True, "execution_generation": 5,
@@ -497,8 +723,7 @@ class Replay(SecureCase):
         asks = [ask(f"srq-{kind}", kind) for kind in PROMPTS]
         async with Env() as env:
             clock = env.bridge.clock = Clock()
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             sent = self.gateway(env)
             for kind in PROMPTS:
                 await self.raised(env, s, f"srq-{kind}", kind)
@@ -515,8 +740,7 @@ class Replay(SecureCase):
 
     async def test_a_prompt_older_than_this_bridge_says_no_time(self):
         async with Env(answers={"session.resume": self.snap(ask("srq-1", "vault.save_login"))}) as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
+            s = await self.ready_chat(env)
             await s.until(lambda ev: any(e["event"] == "secure.request" for e in ev))
             self.assertNotIn("left_s", next(e for e in s.events if e["event"] == "secure.request"))
 

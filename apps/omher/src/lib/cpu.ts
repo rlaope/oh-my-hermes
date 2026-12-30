@@ -4,7 +4,8 @@
 // `cpu-hogs` carries the current hogs whenever that list changes: the sidebar chip shows the hottest while there is one.
 // Settings › General's "Warn when another app keeps the CPU busy" (on by default, saved on this computer in
 // `omher.cpuWarn`) turns the reading itself on and off.
-import { useSyncExternalStore } from "react";
+import { enabledUnlessOff, saveSwitch } from "./localPrefs";
+import { useListenerSnapshot } from "./useListenerSnapshot";
 import { cpuHogNote, type Note } from "./notify";
 
 export interface CpuHog {
@@ -32,11 +33,7 @@ const KEY = "omher.cpuWarn";
 
 /** Settings › General: warn when another app keeps the CPU busy. On unless turned off. */
 export function cpuWarn(): boolean {
-  try {
-    return typeof localStorage === "undefined" || localStorage.getItem(KEY) !== "off";
-  } catch {
-    return true;
-  }
+  return enabledUnlessOff(KEY);
 }
 
 const NONE: CpuHog[] = [];
@@ -52,14 +49,7 @@ function set(hogs: CpuHog[] | null | undefined): void {
 
 /** The current hogs, hottest first (the chip). */
 export function useCpuHogs(): CpuHog[] {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => now,
-    () => now,
-  );
+  return useListenerSnapshot(subs, () => now);
 }
 
 let host: CpuHost | null = null;
@@ -92,11 +82,8 @@ export function startCpuWatch(h: CpuHost, note: (n: Note) => void): void {
 
 /** Settings › General: the warning on or off; off clears the chip and the shell stops reading. */
 export function setCpuWarn(on: boolean): void {
-  try {
-    localStorage.setItem(KEY, on ? "on" : "off");
-  } catch {
-    /* private mode: this run only */
-  }
+  /* private mode: this run only */
+  saveSwitch(KEY, on);
   if (!on) set(NONE);
   void ask();
 }

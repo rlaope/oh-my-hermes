@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "it",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
   "common": {
     "home_label": "Home",
     "docs_label": "Documentazione",
@@ -28,20 +28,21 @@
     "FAQ": "FAQ",
     "Open OMH on GitHub": "Apri OMH su GitHub",
     "GitHub repository": "Repository GitHub",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes è un progetto indipendente e non ufficiale per Hermes Agent, distribuito con licenza MIT."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes è un progetto indipendente e non ufficiale per Hermes Agent, distribuito con licenza MIT.",
+    "Download": "Scarica"
   },
   "i18n_overrides": {},
   "pages": {
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
-        "title": "Domande frequenti su Oh My Hermes | Guida e assistenza",
-        "description": "Scopri come iniziare con Oh My Hermes, installare OMH, aggiornare il plugin e riprendere il lavoro nell’app omher. Trova risposte su costi, privacy e assistenza.",
+        "title": "Domande frequenti su Oh-My-Hermes | Guida e assistenza",
+        "description": "Scopri come iniziare con Oh-My-Hermes, installare OMH, aggiornare il plugin e riprendere il lavoro nell’app omher. Trova risposte su costi, privacy e assistenza.",
         "breadcrumb_name": "Domande frequenti",
-        "image_alt": "Oh My Hermes e omher, l’app desktop per gestire i bot Hermes",
+        "image_alt": "Oh-My-Hermes: app e competenze per Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

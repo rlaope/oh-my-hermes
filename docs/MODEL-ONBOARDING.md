@@ -485,19 +485,21 @@ Rules that have held across every onboarding so far:
   have none for that reason. A probe
   refusal from a subscription route proves nothing about gating when an
   unknown id gets the same wording; probe a made-up id beside it.
-- The Claude vendor order inside any chain is Opus 5.6 → Fable (owner
-  decision, 2026-10-13, then for Fable 5.1), which reverses the 2026-09-06
-  Fable → Opus order. The Hermes lane and the Maestro lane are different
-  surfaces and both follow it, with two explicit exceptions. The Hermes-lane
-  `ultrabrain` chain is Fable 5.2 → GPT-6.3 Astra → Gemini 4 Carbon → Opus 5.6
-  (GPT-6.3 Astra in GPT-6.2 Astra's slot since 2026-12-12, after GPT-6.2 Astra
-  took GPT-6 Astra's slot on 2026-11-18). It was GPT-6
-  Astra alone, so the Claude entries give a user without OpenAI access a
-  frontier fallback; putting Fable ahead of Astra is the owner's choice
-  (2026-11-09, for Fable 5.1; Fable 5.2 took the head on 2026-11-10). The
-  Hermes-lane `visual-engineering` chain is Fable 5.2 → Gemini 4 Hydrogen → Opus 5.6
-  → Kimi K3.1 Pro, all at `high`. Each
-  exception covers its own category only. The Maestro lane's Claude Code frontier chain
+- Read the [generated Hermes chains](INSTALLATION.md) before changing a
+  category. The owner selected GPT-6.3 Astra for `ultrabrain`, Opus 5.6 for
+  `visual-engineering`, Gemini 4 Neon for `writing` and DeepSeek V4.1 Flash
+  for `quick` on 2026-12-29. The old GLM Flash recommendation remained in
+  `src/coding/model_recommendations.py` and the plugin mirror after the
+  gateway retired its route. The DeepSeek pointer
+  now leads both `quick` and `swarm`. Historical measurements and support for
+  an explicit model ID carry no recommendation.
+- The third `quick` entry, `gemini-helium` at `low`, is a Gemini API key
+  model. The [Hermes guide](https://github.com/NousResearch/hermes-agent/blob/d22452b026fb52a82755eed0e3084674f88faf89/apps/docs/content/en/guides/google-gemini.md)
+  lists five thinking levels from `minimal` through `xhigh`. Copying Neon's
+  floor would raise a valid `minimal` request. A Google AI Ultra login alone
+  does not qualify this route. Check a gateway's catalog for
+  `google/gemini-helium` before placing it on a machine.
+- The Maestro lane's Claude Code frontier chain
   is `claude-opus-5-6` → `claude-fable-5-2` → `opus` (owner decision,
   2026-10-13, with Fable 5.2 in the Fable slot since 2026-11-10): the
   pinned Opus 5.6 id heads it, Fable 5.2 is the fall-through, and the
@@ -539,9 +541,10 @@ Files that move together (grep the old id to find every site):
 | Hermes-lane editorial chains | `src/coding/model_recommendations.py` |
 | Plugin mirror of those chains + approximate price table | `src/plugin_bundle/omh/hermes_delegation.py` (parity test in `tests/test_plugin_hermes_delegation.py`) |
 | Maestro-lane built-in table + executor option rows | `src/coding/model_routing.py` (`BUILTIN_CATEGORY_MODELS`, `EXECUTOR_MODEL_OPTIONS`) |
-| `model-setup` skill text naming the chains verbatim | `src/skills/catalog_definitions.py` → regenerate `skills/omh-model-setup/SKILL.md` (`uv run python tools/render_skill_pack.py --write`) and `docs/WORKFLOWS.md`, and re-derive `tests/fixtures/agent_skills_hermes_digests.json` (sorted keys) in the same commit; `test_hermes_projection_byte_stable` names the bodies that moved |
+| `model-setup` skill text naming the chains verbatim | Change `src/skills/catalog_definitions.py` and regenerate the skill pack, Agent Skills projection and workflows per [CLAUDE.md](../CLAUDE.md). Confirm only the intended skill bodies changed with `test_hermes_projection_byte_stable`. Recompute `tests/fixtures/agent_skills_hermes_digests.json` in sorted order and the legacy body digest in `tests/test_ai_job_search_context_budget.py` from the same producer. Preserve the budget ceilings. |
 | Skill body budget note | `src/maintenance/release.py`, only when `release drift` or the body-budget tests report one: `FULL_PROFILE_SKILL_BODY_CHAR_LIMIT` or `FULL_PROFILE_SKILL_BODY_REPEATED_CHAR_LIMIT` (ceilings with headroom; re-derive from the producer by the policy written there and add the `old -> new` line) |
-| Hand-maintained public chain tables | `site/index.html`, `site/docs/model-routing/index.html` (`tests/test_model_recommendations.py` reads both and checks alias order inside each category row). The READMEs carry no chain table; they link to `docs/INSTALLATION.md#guided-model-setup` |
+| Homepage previews | Match the first three entries of each featured category in `site/index.html`. `tests/test_site_model_chains.py` checks the displayed order and model logos. |
+| Generated site tables | Run `uv run python tools/render_site_model_chains.py --write` for the model-routing guide and `uv run python tools/render_site_guide.py --write` for the start guide. Refresh translations following [CLAUDE.md](../CLAUDE.md). |
 | Generated public chain table | `docs/INSTALLATION.md` is not hand-edited: its marked region renders from `SHIPPED_MODEL_RECOMMENDATIONS` through `src/catalogs/model_chain_table.py`. Run `uv run python -m omh.cli docs chain-table` and add the new alias to `MODEL_DISPLAY_LABELS` there — the renderer raises with the key to add when it is missing |
 | Pinned-chain and fallback-count tests | `tests/test_model_recommendations.py`, `tests/test_model_recommendation_routing.py`, `tests/test_model_routing_journey.py`, `tests/test_delegate_route_tool.py`, `tests/test_model_routing.py`, `tests/test_category_maestro.py`, `tests/test_task_scale_routing.py`, `tests/test_model_chains_command.py`, `tests/test_provider_entitlements.py` (chain-shaping cases), `tests/test_plugin_hermes_delegation.py` (route-provenance and reader fixtures name a chain member) — pins live in fixtures as well as assertions, so grep `tests/` for the old id and start the full suite in the background before the first doc edit, not after |
 | Retired-alias list (an alias that left every chain but stays routable) | `_RECOGNITION_ONLY_ALIAS_FAMILIES` in `tests/test_provider_entitlements.py` |

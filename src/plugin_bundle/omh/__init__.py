@@ -145,6 +145,12 @@ def _register_optional_hook(ctx: _PluginContext, hook_name: str, callback: objec
         return
 
 
+def _register_answer_observer(ctx: _PluginContext, callback: object) -> None:
+    # Not part of the minimum host contract. Never infer a drain from a prompt marker.
+    if _host_supports_hook("on_steer_drained", require_declared=True):
+        _register_optional_hook(ctx, "on_steer_drained", callback)
+
+
 def _context_managers(ctx: object) -> list[object]:
     """Return the plugin manager(s) reachable from ``ctx`` (including the memory-provider collector path)."""
     candidates = [ctx]
@@ -349,7 +355,7 @@ def register(ctx: _PluginContext) -> None:
     from .hooks.result_transforms import transform_llm_output, transform_tool_result
     from .hooks.session_hooks import on_session_end, on_session_start, subagent_start, subagent_stop
     from .hooks.tool_hooks import post_tool_call, pre_tool_call
-    from .hooks.verify_hooks import post_api_request, pre_api_request, pre_verify
+    from .hooks.verify_hooks import api_request_error, post_api_request, pre_api_request, pre_verify
     from .local_runtime import make_local_tool_check
     from .tools.agent_board_tool import OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler
     from .tools.dag_tool import OMH_DAG_SCHEMA, omh_dag_handler
@@ -370,7 +376,7 @@ def register(ctx: _PluginContext) -> None:
         lsp_rename_handler,
     )
     from .tools.loop_tool import OMH_LOOP_SCHEMA, omh_loop_handler
-    from .tools.memory_tool import OMH_MEMORY_SCHEMA, omh_memory_handler
+    from .tools.memory_tool import OMH_MEMORY_SCHEMA, memory_tool_available, omh_memory_handler
     from .tools.omher_terminal_tool import OMH_OMHER_TERMINAL_SCHEMA, omh_omher_terminal_handler, omher_present
     from .tools.role_tool import OMH_ROLE_SCHEMA, omh_role_handler
     from .tools.run_summary_tool import OMH_RUN_SUMMARY_SCHEMA, omh_run_summary_handler
@@ -378,22 +384,14 @@ def register(ctx: _PluginContext) -> None:
     from .tools.todo_tool import OMH_TODO_SCHEMA, omh_todo_handler
     from .tools.ui_tool import OMH_UI_SCHEMA, omh_ui_handler
 
-    _ = ctx.register_tool(
-        "omh_agent_board",
-        _TOOLSET,
-        OMH_AGENT_BOARD_SCHEMA,
-        omh_agent_board_handler,
-        check_fn=make_local_tool_check("omh_agent_board"),
-        description=OMH_AGENT_BOARD_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_dag",
-        _TOOLSET,
-        OMH_DAG_SCHEMA,
-        omh_dag_handler,
-        check_fn=make_local_tool_check("omh_dag"),
-        description=OMH_DAG_SCHEMA["description"],
-    )
+    def register_local_tool(name: str, schema: dict[str, object], handler: object) -> object:
+        return ctx.register_tool(
+            name, _TOOLSET, schema, handler,
+            check_fn=make_local_tool_check(name), description=schema["description"],
+        )
+
+    _ = register_local_tool("omh_agent_board", OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler)
+    _ = register_local_tool("omh_dag", OMH_DAG_SCHEMA, omh_dag_handler)
     _ = ctx.register_tool(
         "omh_delegate_route",
         _TOOLSET,
@@ -401,58 +399,22 @@ def register(ctx: _PluginContext) -> None:
         omh_delegate_route_handler,
         description=OMH_DELEGATE_ROUTE_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_decision_gate",
-        _TOOLSET,
-        OMH_DECISION_GATE_SCHEMA,
-        omh_decision_gate_handler,
-        check_fn=make_local_tool_check("omh_decision_gate"),
-        description=OMH_DECISION_GATE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_gather_evidence",
-        _TOOLSET,
-        OMH_EVIDENCE_SCHEMA,
-        omh_evidence_handler,
-        check_fn=make_local_tool_check("omh_gather_evidence"),
-        description=OMH_EVIDENCE_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_decision_gate", OMH_DECISION_GATE_SCHEMA, omh_decision_gate_handler)
+    _ = register_local_tool("omh_gather_evidence", OMH_EVIDENCE_SCHEMA, omh_evidence_handler)
     # Opt-in semantic navigation tools over Hermes' own LSP service. A
     # dedicated toolset (`omh-lsp`, NOT the shared `omh` toolset) plus
     # `check_fn` keep their schema out of every turn unless the operator sets
     # OMH_LSP_TOOLS=1/true or the profile setting `lsp_tools`.
-    _ = ctx.register_tool(
-        "lsp_definition",
-        LSP_TOOLSET,
-        OMH_LSP_DEFINITION_SCHEMA,
-        lsp_definition_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_DEFINITION_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_references",
-        LSP_TOOLSET,
-        OMH_LSP_REFERENCES_SCHEMA,
-        lsp_references_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_REFERENCES_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_rename",
-        LSP_TOOLSET,
-        OMH_LSP_RENAME_SCHEMA,
-        lsp_rename_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_RENAME_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "lsp_diagnostics",
-        LSP_TOOLSET,
-        OMH_LSP_DIAGNOSTICS_SCHEMA,
-        lsp_diagnostics_handler,
-        check_fn=_lsp_tools_enabled,
-        description=OMH_LSP_DIAGNOSTICS_SCHEMA["description"],
-    )
+    for tool_name, schema, handler in (
+        ("lsp_definition", OMH_LSP_DEFINITION_SCHEMA, lsp_definition_handler),
+        ("lsp_references", OMH_LSP_REFERENCES_SCHEMA, lsp_references_handler),
+        ("lsp_rename", OMH_LSP_RENAME_SCHEMA, lsp_rename_handler),
+        ("lsp_diagnostics", OMH_LSP_DIAGNOSTICS_SCHEMA, lsp_diagnostics_handler),
+    ):
+        _ = ctx.register_tool(
+            tool_name, LSP_TOOLSET, schema, handler,
+            check_fn=_lsp_tools_enabled, description=schema["description"],
+        )
     # The one tool that sends data off the machine. `check_fn` keeps its
     # schema out of every turn unless a route resolves (a TypeSafe key, or an
     # OpenRouter key plus the operator setting), and `requires_env` is the
@@ -467,19 +429,13 @@ def register(ctx: _PluginContext) -> None:
         requires_env=["TYPESAFE_API_KEY"],
         description=OMH_JEV_ASK_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_loop",
-        _TOOLSET,
-        OMH_LOOP_SCHEMA,
-        omh_loop_handler,
-        check_fn=make_local_tool_check("omh_loop"),
-        description=OMH_LOOP_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_loop", OMH_LOOP_SCHEMA, omh_loop_handler)
     _ = ctx.register_tool(
         "omh_memory",
         _TOOLSET,
         OMH_MEMORY_SCHEMA,
         omh_memory_handler,
+        check_fn=memory_tool_available,
         description=OMH_MEMORY_SCHEMA["description"],
     )
     # omher terminal links: only where omher keeps its folder, so other installs never carry the schema
@@ -491,22 +447,8 @@ def register(ctx: _PluginContext) -> None:
         check_fn=omher_present,
         description=OMH_OMHER_TERMINAL_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_role",
-        _TOOLSET,
-        OMH_ROLE_SCHEMA,
-        omh_role_handler,
-        check_fn=make_local_tool_check("omh_role"),
-        description=OMH_ROLE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_run_summary",
-        _TOOLSET,
-        OMH_RUN_SUMMARY_SCHEMA,
-        omh_run_summary_handler,
-        check_fn=make_local_tool_check("omh_run_summary"),
-        description=OMH_RUN_SUMMARY_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_role", OMH_ROLE_SCHEMA, omh_role_handler)
+    _ = register_local_tool("omh_run_summary", OMH_RUN_SUMMARY_SCHEMA, omh_run_summary_handler)
     _ = ctx.register_tool(
         "omh_status",
         _TOOLSET,
@@ -521,14 +463,7 @@ def register(ctx: _PluginContext) -> None:
         omh_todo_handler,
         description=OMH_TODO_SCHEMA["description"],
     )
-    _ = ctx.register_tool(
-        "omh_ui",
-        _TOOLSET,
-        OMH_UI_SCHEMA,
-        omh_ui_handler,
-        check_fn=make_local_tool_check("omh_ui"),
-        description=OMH_UI_SCHEMA["description"],
-    )
+    _ = register_local_tool("omh_ui", OMH_UI_SCHEMA, omh_ui_handler)
     _ = ctx.register_hook("on_session_end", on_session_end)
     _ = ctx.register_hook("pre_llm_call", pre_llm_call)
     # The session-stable primer moves into the system prompt where the host
@@ -554,47 +489,37 @@ def register(ctx: _PluginContext) -> None:
             position="after_memory",
             max_chars=len(DELEGATION_PROTOCOL_SECTION),
         )
-    # A distinct child-only section: shared model calibration, not a protocol
-    # rewrite. Native section metadata cannot reliably expose effort, so this
-    # applies to every child while fanout retains its own high-effort gate.
-    if not _section_already_registered(ctx, CHILD_CALIBRATION_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            CHILD_CALIBRATION_SECTION_ID,
-            child_calibration_section,
-            position="after_memory",
-            max_chars=CHILD_CALIBRATION_SECTION_MAX_CHARS,
-        )
-    # Per-category execution protocol + model-family micro-hint, rendered only
-    # for delegated children bound to an OMH mixture category at `subagent_start`
-    # without a custom identity prompt (`category_protocol`).
-    if not _section_already_registered(ctx, CATEGORY_PROTOCOL_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            CATEGORY_PROTOCOL_SECTION_ID,
-            category_protocol_section,
-            position="after_memory",
-            max_chars=CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
-        )
-    # Main-session counterpart: one per-family execution block, rendered once at
-    # session start; children are excluded and keep their own section above.
-    if not _section_already_registered(ctx, MAIN_CALIBRATION_SECTION_ID):
-        _register_optional_surface(
-            ctx,
-            "register_system_prompt_section",
-            MAIN_CALIBRATION_SECTION_ID,
-            main_calibration_section,
-            position="after_memory",
-            max_chars=MAIN_CALIBRATION_SECTION_MAX_CHARS,
-        )
+    for section_id, section_callback, section_limit in (
+        # A distinct child-only section: shared model calibration, not a protocol
+        # rewrite. Native section metadata cannot reliably expose effort, so this
+        # applies to every child while fanout retains its own high-effort gate.
+        (CHILD_CALIBRATION_SECTION_ID, child_calibration_section, CHILD_CALIBRATION_SECTION_MAX_CHARS),
+        # Per-category execution protocol + model-family micro-hint, rendered only
+        # for delegated children bound to an OMH mixture category at `subagent_start`
+        # without a custom identity prompt (`category_protocol`).
+        (CATEGORY_PROTOCOL_SECTION_ID, category_protocol_section, CATEGORY_PROTOCOL_SECTION_MAX_CHARS),
+        # Main-session counterpart: one per-family execution block, rendered once at
+        # session start; children are excluded and keep their own section above.
+        (MAIN_CALIBRATION_SECTION_ID, main_calibration_section, MAIN_CALIBRATION_SECTION_MAX_CHARS),
+    ):
+        if not _section_already_registered(ctx, section_id):
+            _register_optional_surface(
+                ctx,
+                "register_system_prompt_section",
+                section_id,
+                section_callback,
+                position="after_memory",
+                max_chars=section_limit,
+            )
     _ = ctx.register_hook("pre_tool_call", pre_tool_call)
     _register_optional_hook(ctx, "on_session_start", on_session_start)
     _register_optional_hook(ctx, "post_tool_call", post_tool_call)
     _register_optional_hook(ctx, "pre_verify", pre_verify)
     _register_optional_hook(ctx, "pre_api_request", pre_api_request)
+    _register_optional_hook(ctx, "api_request_error", api_request_error)
     _register_optional_hook(ctx, "post_api_request", post_api_request)
+    from .delegated_fast import classify, execute, reset
+    _register_optional_hook(ctx, "transform_api_error_classification", classify)
     _register_optional_hook(ctx, "subagent_start", subagent_start)
     _register_optional_hook(ctx, "subagent_stop", subagent_stop)
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
@@ -632,12 +557,16 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "kanban_task_blocked", kanban_task_blocked)
     _register_optional_hook(ctx, "on_human_input_request", on_human_input_request)
     _register_optional_hook(ctx, "post_compaction", post_compaction)
+    # First-turn hooks are registered. Their background imports can overlap
+    # native surface registration even for an immediate single-query session.
+    start_import_warmup()
     if not secondary_collector:
         register_omh_rpc_surface(ctx)
         register_omh_native_surfaces(ctx)
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
     from . import cache_breaks, main_session, memory_flush
+    _register_answer_observer(ctx, main_session.steer_drained)
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
@@ -655,8 +584,8 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "post_llm_call", _omh_post_llm_call)
     # Official Hermes middleware (`hermes_cli/middleware.py`) & context engine
     # for local LLM wire safety, tool-call self-healing, and epoch observation
-    # masking. Every middleware is a zero-cost no-op on cloud sessions (`auto`
-    # mode), and `omh_local` activates only when `context.engine: omh_local`.
+    # masking. Local optimization is a cloud no-op in `auto`; delegated
+    # speed is a separate policy for identified OMH children (rule 131).
     from .delegation_ledger import delegate_call_middleware
     from .local_context_engine import build_local_context_engine
     from .local_middleware import (
@@ -667,6 +596,8 @@ def register(ctx: _PluginContext) -> None:
     from .main_session import llm_request_middleware
 
     _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
+    # Keep local response handling innermost, including on single-slot hosts.
+    _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
     _register_optional_middleware(ctx, "tool_execution", delegate_call_middleware)
@@ -695,15 +626,12 @@ def register(ctx: _PluginContext) -> None:
             reset_rpc_state()
             memory_flush.reset_windows()
             cache_breaks.reset_state()
+            reset()
 
         try:
             on_unload(_omh_unload)
         except (TypeError, ValueError):
             pass
-
-    # Last, after every registration: the first turns' package imports move onto a daemon thread,
-    # so register() itself takes no longer and a failed import there cannot unregister anything.
-    start_import_warmup()
 
 
 if __name__ == "_omh_outcome_bundle":  # the name under which a script of the removed `/persistent outcome` loads this file

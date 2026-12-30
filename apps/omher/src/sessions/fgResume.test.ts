@@ -25,9 +25,7 @@ describe("the line a Shell row's fresh shell types", () => {
 
   it("refuses anything that is not a UUID", () => {
     for (const bad of [undefined, "", "abc", `${ID} --dangerously-skip-permissions`, `${ID}\r`, `${ID};rm -rf ~`, `$(id)`, ID.slice(1), `${ID}0`, ID.replace(/-/g, ""), " " + ID]) {
-      expect(fgLine("claude", bad), String(bad)).toBeNull();
-      expect(fgLine("codex", bad), String(bad)).toBeNull();
-      expect(fgLine("agy", bad), String(bad)).toBeNull();
+      for (const agent of ["claude", "codex", "agy"] as const) expect(fgLine(agent, bad), String(bad)).toBeNull();
     }
     expect(isUuid(ID.toUpperCase())).toBe(true);
     expect(isUuid(42)).toBe(false);

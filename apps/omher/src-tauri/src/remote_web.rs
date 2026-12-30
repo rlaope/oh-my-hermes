@@ -6,10 +6,12 @@
 //! - Headless mode (default): the main window loads `remote-host.html` and runs `remote/host.js`.
 //! - Coexist mode (`OMHER_REMOTE_COEXIST=1`): the main desktop window stays untouched while a
 //!   hidden `"remote-host"` webview window runs `remote-host.html` + `remote/host.js`, and
-//!   `phone_gate` enforces `PHONE_REFUSED_COMMANDS` strictly on calls from `"remote-host"`.
+//!   `phone_gate` holds calls from `"remote-host"` to `remote/phone-allow.json`.
 
 use tauri::utils::config::{WebviewUrl, WindowConfig};
-use tauri::{AppHandle, Runtime, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
+
+use crate::peers::{PeerStatus, Peers};
 
 const ENV: &str = "OMHER_REMOTE_RELAY";
 const COEXIST_ENV: &str = "OMHER_REMOTE_COEXIST";
@@ -90,7 +92,7 @@ pub fn is_headless() -> bool {
 }
 
 /// Whether an invoke coming from webview `label` is a phone-originated relay call that must be
-/// filtered by `PHONE_REFUSED_COMMANDS`.
+/// held to `remote/phone-allow.json` (`phone_gate`).
 pub fn is_phone_webview(label: &str) -> bool {
     (is_headless() && label == "main") || (is_coexist() && label == HOST_WINDOW_LABEL)
 }
@@ -140,7 +142,7 @@ pub fn main_conf(mut conf: WindowConfig) -> WindowConfig {
 }
 
 /// `b` with the host script added in headless remote web mode, and unchanged otherwise.
-pub fn host_script<'a, R: Runtime, M: tauri::Manager<R>>(
+pub fn host_script<'a, R: Runtime, M: Manager<R>>(
     b: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
     if is_headless() {
@@ -167,9 +169,65 @@ pub fn spawn_coexist_host<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// One SSH link's state as a call into the host page (`__OMHER_PEERS__`, host.js), with what attaching it needs.
+fn peer_script(st: &PeerStatus) -> String {
+    let link = serde_json::json!({ "id": st.id, "label": st.label, "host": st.host, "state": st.state, "url": st.url });
+    format!("window.__OMHER_PEERS__?.({link});")
+}
+
+/// Headless mode has no desktop window to attach the SSH links to the bridge, so its host page does. It is told each
+/// link's state here and not by a command: `phone_gate` refuses `peers_list` and `peers_watch` in that webview, and a
+/// phone never hears a link's address or token.
+pub fn feed_links<R: Runtime>(app: &AppHandle<R>, peers: &Peers) {
+    if !is_headless() {
+        return;
+    }
+    let app = app.clone();
+    peers.watch(std::sync::Arc::new(move |st| tell_host(&app, &st)));
+}
+
+/// The links as they stand, for a host page that has just loaded.
+pub fn tell_links<R: Runtime>(app: &AppHandle<R>, peers: &Peers) {
+    if is_headless() {
+        peers.statuses().iter().for_each(|st| tell_host(app, st));
+    }
+}
+
+fn tell_host<R: Runtime>(app: &AppHandle<R>, st: &PeerStatus) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(peer_script(st));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_links_state_is_one_call_whose_text_cannot_leave_its_literal() {
+        let st = PeerStatus {
+            id: "mac".into(),
+            label: "Mac \"mini\"\u{2028});alert(1)//".into(),
+            host: "mini".into(),
+            port: None,
+            mode: crate::peers::PeerMode::Hermes,
+            bootstrap: crate::peers::Bootstrap::Posix,
+            state: "connected",
+            url: Some("ws://127.0.0.1:9/?token=ab".into()),
+            kind: None,
+            reason: String::new(),
+            attempt: 0,
+            connected_at: None,
+            retry_at: None,
+            events: Vec::new(),
+        };
+        let js = peer_script(&st);
+        let json = js.strip_prefix("window.__OMHER_PEERS__?.(").and_then(|s| s.strip_suffix(");")).expect("one call");
+        let v: serde_json::Value = serde_json::from_str(json).expect("one JSON value");
+        assert_eq!(v["label"], "Mac \"mini\"\u{2028});alert(1)//");
+        assert_eq!((v["id"].as_str(), v["state"].as_str()), (Some("mac"), Some("connected")));
+        assert_eq!(v["url"], "ws://127.0.0.1:9/?token=ab");
+    }
 
     #[test]
     fn web_storage_names_are_single_components_from_one_browser() {

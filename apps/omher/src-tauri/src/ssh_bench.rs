@@ -469,8 +469,7 @@ mod tests {
             );
             std::fs::write(dir.join("client_config"), client).unwrap();
             let ssh = dir.join("bin/ssh");
-            std::fs::write(&ssh, format!("#!/bin/sh\nexec '{}' -F '{d}/client_config' \"$@\"\n", real_ssh().display())).unwrap();
-            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&ssh, format!("#!/bin/sh\nexec '{}' -F '{d}/client_config' \"$@\"\n", real_ssh().display()));
 
             // sshd under a watchdog: when this process is gone (or after MAX_LIFE_S, or on TERM from Drop) it kills
             // every process below sshd (a session the drop rows froze with SIGSTOP included: its name does not
@@ -592,7 +591,7 @@ kill -9 $(k "$p") 2>/dev/null; kill "$p" 2>/dev/null; pkill -f "$d/" 2>/dev/null
             remote_port = free_port();
         }
         let token = new_token().unwrap();
-        let rs = remote_script(&script_sha12(script), script.len(), remote_port, &token);
+        let rs = remote_script(&script_sha12(script), script.len(), remote_port);
         let args = with(extra, ssh_args(host, None, local, remote_port, &rs, peers::Bootstrap::Posix));
         let t0 = Instant::now();
         let mut child = rig.cmd(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -628,6 +627,8 @@ kill -9 $(k "$p") 2>/dev/null; kill "$p" 2>/dev/null; pkill -f "$d/" 2>/dev/null
                 let w = stdin.as_mut().unwrap();
                 w.write_all(script).unwrap();
                 w.flush().unwrap();
+            } else if line.trim() == "OMHER_PEER_TOKEN" {
+                stdin.as_mut().unwrap().write_all(format!("{token}\n").as_bytes()).unwrap();
             } else if parse_ready_line(&line) == Some(remote_port) {
                 break at - t0;
             }

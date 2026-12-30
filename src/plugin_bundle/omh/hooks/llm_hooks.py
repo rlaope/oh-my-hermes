@@ -8,12 +8,16 @@ from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
 import hashlib
+from importlib.util import find_spec
+from pathlib import Path
 import re
 import sqlite3
+import sys
 import threading
 from typing import NamedTuple
 
 from ..awareness import (
+    AWARENESS_MEMORY_SENTENCE,
     awareness_context_match_degradation,
     awareness_context_matches_message,
     awareness_route_hint,
@@ -26,7 +30,12 @@ from ..awareness import (
     SEARCH_HELPER_LOAD_SENTENCE,
     search_helper_hint,
 )
-from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
+from ..memory_admission import read_project_memory_policy
+from ..metadata import MEMORY_PROVIDER_NAME
+from ..codegraph_hint import pre_edit_hint
+from .. import card_contract, change_checks, codegraph_context, run_reliability
+from ..work_resume import resume_hint
+from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
 from ..degradation import (
     COMPONENT_CAPABILITY_POLICY_READ,
@@ -71,6 +80,7 @@ from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
 from ..plain_question_cues import plain_question, session_followup_question
+from ..reference_regions import executable_routing_text
 from ..omh_identities import (
     extract_identity_marker,
     identity_catalog_context,
@@ -81,6 +91,8 @@ from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status
 from ..defect_fix_method import METHOD_BLOCK, asks_to_fix_code, claim_method_block
 from ..skill_shortlist import (
     decided_candidates,
+    declines_skills,
+    profile_suggestions,
     claim_candidate_line,
     decided_skill_line,
     skill_candidate_line,
@@ -93,7 +105,7 @@ from ..test_expectation_check import note_request as note_test_request
 from ..local_session_status import note_request as note_local_request
 from .nudge_budget import session_is_delegated, take_settlement
 from ..remote_wait_nudge import failed_wait_context
-from ..jev_consent import MESSAGING_ATTENDED_PLATFORMS
+from ..jev_consent import LOCAL_ATTENDED_PLATFORMS, MESSAGING_ATTENDED_PLATFORMS
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import turn_instruction
 from ..jev_consent import clear_turn as clear_jev_turn
@@ -354,6 +366,11 @@ _LOCAL_FILE_PRIMER = (
     "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
 )
 _FILE_TOOLS = frozenset({"read_file", "search_files", "patch", "write_file"})
+_LOCAL_FILE_METHOD = (
+    "[OMH Debugging Method] Trace the defect to its source within the user's scope. "
+    "Reason through valid variants and boundaries. Inspect the diff. "
+    "State what remains unverified. Never claim test execution from inspection."
+)
 _TERMINAL_TOOLS = _FILE_TOOLS | {"terminal"}
 _TERMINAL_WITH_DISCOVERY = _TERMINAL_TOOLS | {"tool_search", "tool_describe", "tool_call"}
 _LOCAL_TERMINAL_PRIMER = (
@@ -362,6 +379,56 @@ _LOCAL_TERMINAL_PRIMER = (
     "for edits and direct test commands over inline scripts. Inspect returned diffs and run relevant checks "
     "after the last edit. Never weaken tests or change unrelated files. Finish once the request is verified."
 )
+
+
+def _awareness_memory_guidance_enabled(
+    omh_home: str | Path | None,
+    hermes_home: str | Path | None,
+) -> bool:
+    """Whether this profile can accept OMH memory tool saves (`omh_remember` / `omh_memory`).
+
+    False when OMH project memory capture is off (`memory_mode: off`, a disabled
+    `retain_knowledge` family, or an unreadable `setup-profile.json`, matching
+    `OmhMemoryProvider._recall_policy`) or when `<hermes_home>/config.yaml` exists
+    and does not select `memory.provider: omh` (another or unset provider registers
+    no `omh_remember` tool and publishes no session lens for `omh_memory(capture)`).
+    When `config.yaml` does not exist yet (e.g., an isolated test home), project
+    memory policy alone decides.
+    """
+    try:
+        resolved_omh, resolved_hermes = runtime_paths.resolve_homes(omh_home, hermes_home)
+    except (runtime_paths.RuntimeBindingError, OSError, ValueError):
+        return False
+    try:
+        policy = read_project_memory_policy(resolved_omh)
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not bool(policy.get("capture_enabled", True)):
+        return False
+    config_path = resolved_hermes / "config.yaml"
+    if config_path.is_symlink():
+        return False
+    try:
+        config_text = config_path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return True
+    except (OSError, UnicodeDecodeError):
+        return False
+    try:
+        provider = runtime_paths.config_scalar_text(config_text, ("memory", "provider"))
+    except runtime_paths.RuntimeBindingError:
+        return False
+    return (provider or "").strip().lower() == MEMORY_PROVIDER_NAME
+
+
+def _primer_for_profile(
+    primer: str,
+    omh_home: str | Path | None,
+    hermes_home: str | Path | None,
+) -> str:
+    if _awareness_memory_guidance_enabled(omh_home, hermes_home):
+        return primer
+    return primer.replace(f" {AWARENESS_MEMORY_SENTENCE}", "")
 
 
 def awareness_system_prompt_section(session_info: object) -> str:
@@ -378,7 +445,7 @@ def awareness_system_prompt_section(session_info: object) -> str:
     tools = (hermes_session_tool_names(info.get("tool_names"), session_id=session_id)
              if session_id and info.get("platform") == "cli" else None)
     normal = turn_budget.render("primer")
-    primer = normal
+    primer = _primer_for_profile(normal, info.get("omh_home"), info.get("hermes_home"))
     if tools and len(normal) <= AWARENESS_SECTION_MAX_CHARS:
         # Hermes can expose deferred tools through its discovery trio. Match
         # only complete inventories and keep the file-only turn rules separate.
@@ -606,9 +673,7 @@ def _last_assistant_text(conversation_history: object) -> str:
     if not isinstance(conversation_history, (list, tuple)):
         return ""
     for message in reversed(conversation_history):
-        if not isinstance(message, dict):
-            continue
-        if str(message.get("role", "")) != "assistant":
+        if not isinstance(message, dict) or str(message.get("role", "")) != "assistant":
             continue
         content = message.get("content")
         return content[-_MAX_ASSISTANT_CLAIM_CHARS:] if isinstance(content, str) else ""
@@ -711,12 +776,36 @@ def _reset_board_card_state() -> None:
 _import_warmup: threading.Thread | None = None
 
 
-def _warm_imports() -> None:
-    try:
-        from omh.capabilities.families import capability_family_cards  # noqa: F401
-        from omh.routing.chat import trigger_pack_route_hint  # noqa: F401
-    except Exception:  # noqa: BLE001 - the call sites import again and report the failure themselves
+def _warm_host_patterns() -> None:
+    """Compile Hermes' static command patterns while the host finishes discovery.
+
+    Only use the static pattern package from this native host's own tree.
+    Importing the approval gate itself would freeze launch and session state
+    too early. The hook still asks the host for the live decision on every turn.
+    """
+    if not runtime_paths._NATIVE_REGISTERED or "approval.gate" in sys.modules:
         return
+    host = getattr(sys.modules.get("hermes_cli"), "__file__", None)
+    if not host:
+        return
+    spec = find_spec("approval")
+    root = Path(host).resolve().parent.parent / "approval"
+    if spec is None or not spec.origin or Path(spec.origin).resolve() != root / "__init__.py":
+        return
+    from approval.detection import patterns, remote_vcs  # noqa: F401
+
+
+def _warm_package_imports() -> None:
+    from omh.capabilities.families import capability_family_cards  # noqa: F401
+    from omh.routing.chat import trigger_pack_route_hint  # noqa: F401
+
+
+def _warm_imports() -> None:
+    for warm in (_warm_host_patterns, _warm_package_imports):
+        try:
+            warm()
+        except Exception:  # noqa: BLE001 - the call sites import again and report the failure themselves
+            continue
 
 
 def start_import_warmup() -> None:
@@ -793,15 +882,34 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     opened = main_session.open_turn(display_kind=_turn_display_kind(kwargs.get("conversation_history")), **kwargs) or {}
     if opened.get("action") or opened.get("alone"):
         return opened
-    payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    optional_graph: list[str] = []
+    payload = _with_room_instruction(_turn_context(optional_graph=optional_graph, **kwargs), _room_instruction(kwargs))
     payload = _with_room_instruction(payload, opened.get("context", ""))
     payload = _with_room_instruction(payload, media_instruction(parent_session_id=kwargs.get("parent_session_id")))
-    return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+    payload = _with_room_instruction(payload, _next_prompt_instruction(kwargs))
+    # Price the final fence, joins and late instructions, not just the note.
+    if optional_graph and not (payload or {}).get("action") and not (payload or {}).get("block"):
+        candidate = _with_room_instruction(payload, optional_graph[0])
+        if candidate and turn_budget.codegraph_fits(optional_graph[0], str(candidate["context"])):
+            return candidate
+    return payload
 
 
 def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: Mapping) -> bool:
     """Require a known file-only tool list before consulting the local profile."""
     return bool(tool_names and tool_names <= _FILE_TOOLS and _lean_local_profile(kwargs))
+
+
+_DECLINES_TERMINAL = re.compile(
+    r"\b(?:no|(?:without|avoid)(?:\s+(?:running|executing|using|calling|invoking|making))?"
+    r"|(?:do\s+not|don['’]t|never)\s+(?:run|execute|use|call|invoke|make))\s+"
+    # Short lists of excluded items, staying inside the same clause.
+    r"(?:(?:[\w-]+[ \t]+){0,3}[\w-]+(?:,[ \t]*(?:(?:or|and)[ \t]+)?|[ \t]+or[ \t]+)){0,4}"
+    r"(?:(?:any|the|a)\s+)?(?:shell|terminal|commands?|tools?|tool\s+calls?)\b"
+    r"|(?:(?:셸|쉘|터미널)(?:\s*명령어?)?|도구(?:\s*호출)?)(?:은|는|을|를|도)?\s*"
+    r"(?:없이|(?:(?:실행|사용|호출)\s*)?(?:쓰지|하지)\s*(?:마|말|않))",
+    re.IGNORECASE,
+)
 
 
 def _lean_local_profile(kwargs: Mapping) -> bool:
@@ -873,7 +981,7 @@ def _with_room_instruction(payload: dict[str, object] | None, note: str) -> dict
     return payload
 
 
-def _turn_context(**kwargs) -> dict[str, object] | None:
+def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] | None:
     """The turn's OMH context: role, status, route hint and the rest."""
     # A detached fork is not one of the session's turns, and gets nothing.
     # Hermes builds its background review and the `/btw` side question as a
@@ -937,7 +1045,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # five identity ids and nothing else, so this is where the repeat guard
     # learns whether its stage-two escalation would have a reader.
     note_session_platform(kwargs.get("session_id"), kwargs.get("platform"))
-    observe_plugin_hook_call("pre_llm_call", kwargs)
+    observe_plugin_hook_call("pre_llm_call", kwargs, bound_homes=(Path(omh_home), Path(hermes_home)))
     # Turn start is the freshest in-process view of the Shift+Tab yolo flag:
     # a toggle shows on the HUD at the user's next message, not only at the
     # next tool call.
@@ -1049,6 +1157,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         if policy_error:
             # Routing goes ahead as though every family were on; say so.
             degraded.append((COMPONENT_CAPABILITY_POLICY_READ, safe_error_type(policy_error)))
+    install_known = installed_skills is not None
     installed_skills = routable_skill_names(installed_skills, disabled_skills)
     # One router pass decides. A request it answers "this family is off"
     # gets that block and nothing else; one it asks openly about because its
@@ -1169,7 +1278,11 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     section_primer_skipped = should_include_awareness and _awareness_section_carries_primer(
         session_id, is_first_turn=is_first_turn
     )
-    primer = turn_budget.render("primer") if should_include_awareness and not section_primer_skipped else ""
+    primer = (
+        _primer_for_profile(turn_budget.render("primer"), omh_home, hermes_home)
+        if should_include_awareness and not section_primer_skipped
+        else ""
+    )
     replayed = _replayed_context(kwargs.get("conversation_history") if include_awareness else None, primer=primer)
     if should_include_awareness:
         if primer and not replayed.primer:
@@ -1209,6 +1322,14 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # notice gets none. A session is shown a given candidate set once; the
     # line comes back only when the set changes.
     session_tools = hermes_session_tool_names(kwargs.get("tool_names")) if include_awareness else None
+    # Only specialize guidance when the file inventory belongs to this
+    # session. Hermes may bind a different agent while starting a child.
+    local_file_guidance = bool(
+        session_id and not delegated and not fork_of and kwargs.get("platform") in ("cli", "oneshot")
+        and session_tools and session_tools <= _FILE_TOOLS
+        and hermes_session_tool_names(kwargs.get("tool_names"), session_id=session_id) == session_tools
+        and _lean_local_profile(kwargs)
+    )
     if capability_off_context:
         # The person asked for work whose family this home turned off: the
         # turn says so, and lists no other skill in its place.
@@ -1219,30 +1340,46 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
         decided_workflows = _decided_workflows(rendered_route_hint)
+        preference = profile_suggestions(hermes_home).strip().lower()
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
             # F7 injects no route block, so the line carries the route's decisions, first.
             decided_workflows=decided_workflows,
+            suggestions=preference if install_known or preference in {"off", "false", "no", "0"} else "",
         )
         # Counted as shown: a decided workflow with no installed skill is not on the line (as in the branch below).
         shown_decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, candidates, decided=len(shown_decided)):
             context_parts.append(skill_candidate_line(candidates))
-    elif include_awareness and not capability_verdict:
+    elif include_awareness and not capability_verdict and not declines_skills(request_message):
         # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
         # so the decided skills alone are named, without a loading instruction, gates with their first step.
         decided_workflows = _decided_workflows(rendered_route_hint)
+        # A prohibition can itself match the command router. Remove only the
+        # contradictory suggestion, leaving the brief and approval gates intact.
+        if (local_file_guidance and "command-operator" in decided_workflows
+                and _DECLINES_TERMINAL.search(executable_routing_text(request_message))):
+            decided_workflows = tuple(name for name in decided_workflows if name != "command-operator")
         decided = decided_candidates(decided_workflows, installed_skills)
         if claim_candidate_line(session_id, decided, decided=len(decided)):
             context_parts.append(decided_skill_line(decided, decided_workflows))
+    # Only a person's active turn can receive edit or recovery guidance.
+    active = include_awareness and not capability_off_context and not (delegated or fork_of or worker)
+    change_checks.start(session_id, str(kwargs.get("turn_id") or ""), request_message if active else "")
+    if active and request_message:
+        recovery = run_reliability.begin_turn(session_id, kwargs.get("model"), kwargs.get("turn_id"), omh_home)
+        if recovery:
+            context_parts.append(recovery)
+    else:
+        run_reliability.end_tracking(session_id)
     # A request to fix a code defect gets the debugging and verification
     # method itself, once per session: Hermes' skills index tells the model
     # not to open process skills, so app-debugging stays closed on exactly
     # this turn (`defect_fix_method`). Every other turn gets nothing here.
     if include_awareness and not capability_off_context and asks_to_fix_code(request_message):
         if claim_method_block(session_id):
-            context_parts.append(METHOD_BLOCK)
+            context_parts.append(_LOCAL_FILE_METHOD if local_file_guidance else METHOD_BLOCK)
 
     # The person's own text, so a marker inside a quoted reply or backfill is
     # someone else's and sets nothing. A host turn keeps its frame here, as it
@@ -1359,6 +1496,18 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             )
             if follow_on:
                 context_parts.append(follow_on)
+        if (not delegated and not fork_of and request_message and not worker
+                and str(kwargs.get("platform") or "").strip().casefold() in LOCAL_ATTENDED_PLATFORMS):
+            if not todo_reminder.text and not workflow_context and len(request_message) <= 128:
+                if prior := resume_hint(request_message, omh_home=omh_home, hermes_home=hermes_home, session=session_id):
+                    context_parts.append(prior)
+            if card_contract.setting(Path(hermes_home), "codegraph_context") == "true":
+                if summary := codegraph_context.cached_summary(omh_home):
+                    optional_graph.append(summary)
+        if (active and request_message and str(kwargs.get("platform") or "").strip().casefold()
+                in LOCAL_ATTENDED_PLATFORMS | {"oneshot"}):
+            if impact := pre_edit_hint(request_message, omh_home=omh_home):
+                context_parts.append(impact)
         # In a console session, a choice the reply stops on goes through
         # Hermes' `clarify` picker rather than a prose list: on the session's
         # first turn, and on the person's next turn after a clarify timed out
@@ -1374,9 +1523,18 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # Keep timeout re-asks and recovery after a later compaction intact.
             if console_choices and not (
                 is_first_turn and console_choices == CONSOLE_CHOICES_LINE
-                and _lean_file_only_turn(session_tools, kwargs)
+                and (local_file_guidance or _lean_file_only_turn(session_tools, kwargs))
             ):
                 context_parts.append(console_choices)
+            visuals = visuals_line(
+                kwargs.get("platform"),
+                kwargs.get("conversation_history"),
+                is_first_turn=is_first_turn,
+                omh_home=omh_home,
+                session_id=session_id,
+            )
+            if visuals and not (is_first_turn and _lean_file_only_turn(session_tools, kwargs)):
+                context_parts.append(visuals)
         budget_context = context_budget_continuation(
             omh_home, session_id, str(kwargs.get("model", "") or "")
         )

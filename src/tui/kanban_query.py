@@ -9,6 +9,8 @@ import re
 import sqlite3
 from typing import TYPE_CHECKING
 
+from .fuzzy import search_key
+
 if TYPE_CHECKING:
     from .kanban_actions import Ticket, TicketRef
 
@@ -146,10 +148,6 @@ def discover_boards(root: Path, current_slug: str, slug_re: re.Pattern[str]) -> 
     return boards
 
 
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _lens_sql(lens: str, has_scheduled_until: bool, has_current_run_id: bool) -> tuple[str, list[object]]:
     run_idle = " AND COALESCE(current_run_id,'') = ''" if has_current_run_id else ""
     run_busy = " OR COALESCE(current_run_id,'') != ''" if has_current_run_id else ""
@@ -239,21 +237,13 @@ def query_board_sqlite(
 
     search = query.search.strip()
     if search:
-        pattern = f"%{_escape_like(search.lower())}%"
-        search_cols = ["LOWER(id) LIKE ? ESCAPE '\\'", "LOWER(title) LIKE ? ESCAPE '\\'",
-                       "LOWER(COALESCE(assignee,'')) LIKE ? ESCAPE '\\'"]
-        search_params = [pattern, pattern, pattern]
-        if has_body:
-            search_cols.append("LOWER(COALESCE(body,'')) LIKE ? ESCAPE '\\'")
-            search_params.append(pattern)
-        if has_project:
-            search_cols.append("LOWER(COALESCE(project_id,'')) LIKE ? ESCAPE '\\'")
-            search_params.append(pattern)
-        if has_tenant:
-            search_cols.append("LOWER(COALESCE(tenant,'')) LIKE ? ESCAPE '\\'")
-            search_params.append(pattern)
-        clauses.append("(" + " OR ".join(search_cols) + ")")
-        params.extend(search_params)
+        needle = search_key(search)
+        # One call a row, not one a column: a board holds thousands of tickets.
+        db.create_function("omh_search_hit", -1, lambda *values: any(
+            needle in search_key(value) for value in values if isinstance(value, str)))
+        present = ((has_body, "body"), (has_project, "project_id"), (has_tenant, "tenant"))
+        columns_sql = ", ".join(("id", "title", "assignee", *(name for has, name in present if has)))
+        clauses.append(f"omh_search_hit({columns_sql})")
 
     where_sql = " AND ".join(clauses)
     total_matching = db.execute(f"SELECT COUNT(*) FROM tasks WHERE {where_sql}", params).fetchone()[0]
@@ -352,7 +342,7 @@ def query_tickets_memory(
     exact_totals: bool = True,
 ) -> PageResult:
     lens = query.normalized_lens()
-    search = query.search.strip().lower()
+    search = search_key(query.search.strip())
     status_f = query.status_filter.strip().lower()
     owner_f = query.owner_filter.strip().lower()
 
@@ -371,9 +361,7 @@ def query_tickets_memory(
         # In-memory tickets carry neither project_id nor tenant.
         if query.project_filter.strip() or query.tenant_filter.strip():
             continue
-        if not matches_lens(t, lens):
-            continue
-        if status_f and t.status.lower() != status_f:
+        if not matches_lens(t, lens) or (status_f and t.status.lower() != status_f):
             continue
         if owner_f:
             if owner_f == "(unassigned)":
@@ -382,7 +370,7 @@ def query_tickets_memory(
             elif t.assignee.lower() != owner_f:
                 continue
         if search:
-            haystack = f"{t.ref.id} {t.title} {t.assignee} {t.detail}".lower()
+            haystack = search_key(f"{t.ref.id} {t.title} {t.assignee} {t.detail}")
             if search not in haystack:
                 continue
         matching.append(t)

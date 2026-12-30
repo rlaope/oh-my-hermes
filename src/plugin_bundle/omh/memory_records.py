@@ -28,13 +28,15 @@ to beside the control plane's handoff attachments.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import hashlib
 import json
 import marshal
 from pathlib import Path
 import re
+import sys
 from typing import Any
 import zlib
 
@@ -50,7 +52,7 @@ from .hermes_memory import (
     read_reviewed_records,
 )
 from .memory_recall_selector import LiveReplayMemo, MemoryRecallSelection, select_memory_recall
-from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic
+from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic, record_attention_tier
 from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, directory_fingerprint, load_cached_json_dir, restore_owner_filters
 from .memory_store_io import atomic_write_json, guard_store_write
 from .memory_subject_reviews import subject_review_guards
@@ -109,6 +111,71 @@ COUNTER_LOCK_TIMEOUT_SECONDS = 1.0
 _SAFE_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 
 
+def has_open_resolution(record: dict[str, Any]) -> bool:
+    """A necessary marker only. Eligibility and the deadline still decide."""
+    raw = record.get("staleness")
+    return isinstance(raw, dict) and raw.get("resolution") == "open"
+
+
+@dataclass(frozen=True, repr=False, slots=True)
+class _DecodedOwnerRows:
+    """Static inputs for one private v2 store with no per-record lenses.
+
+    Ownership of both the records and the winning review map stays with
+    one decoded read window. No query, scope decision or ranking is cached.
+    """
+
+    records: tuple[dict[str, Any], ...]
+    owners: tuple[tuple[str, Path], ...]
+    slots: tuple[tuple[str, str], ...]
+    open_rows: tuple[dict, ...]
+    origins: tuple[dict, ...]
+
+    def size(self) -> int:
+        # These tuples only reference existing values. Count the new
+        # containers, including each (id, owner) and (review, tier) pair.
+        # Decline retention on interpreters without object sizing.
+        size = sys.getsizeof(self, 0)
+        if not size:
+            return 0
+        return (
+            size + sum(map(sys.getsizeof, (self.records, self.owners, self.slots, self.open_rows, self.origins)))
+            + sum(map(sys.getsizeof, self.owners)) + sum(map(sys.getsizeof, self.slots))
+        )
+
+    @classmethod
+    def build(cls, directory: Path, records: list[dict], reviews: dict) -> _DecodedOwnerRows | None:
+        if not records:
+            return None
+        owners: dict[str, Path] = {}
+        slots = []
+        used_reviews = set()
+        for row in records:
+            rid = row.get("record_id")
+            if (
+                type(rid) is not str or not rid or rid in owners
+                or row.get("schema_version") != PROJECT_MEMORY_RECORD_SCHEMA_VERSION
+                or "identity" in row or "perspective" in row or row.get("subject") or row.get("operation_id")
+            ):
+                return None
+            admission = row.get("admission")
+            review_id = admission.get("review_id") if isinstance(admission, dict) else None
+            if type(review_id) is not str or not review_id or review_id in used_reviews:
+                return None
+            review = reviews.get(review_id)
+            tier = record_attention_tier(row)
+            if not isinstance(review, dict) or review.get("review_id") != review_id or tier == "archive":
+                return None
+            used_reviews.add(review_id)
+            owners[rid] = directory
+            slots.append((review_id, tier))
+        return cls(
+            tuple(records), tuple(owners.items()), tuple(slots),
+            tuple(record for record in records if has_open_resolution(record)),
+            tuple(record for record in records if record.get("source_ref")),
+        )
+
+
 @dataclass(frozen=True)
 class RecordStoreSnapshot:
     """What the selector needs from the stores, read once, never written."""
@@ -136,6 +203,8 @@ class RecordStoreSnapshot:
     # A prior review can withhold obsolete facts, never supply a record.
     subject_guards: tuple[dict[str, Any], ...] = ()
     _replay_memo: LiveReplayMemo | None = field(default=None, repr=False, compare=False)
+    _owner_rows: _DecodedOwnerRows | None = field(default=None, repr=False, compare=False)
+    _packed_pair_keys: list[bytes | None] | None = field(default=None, repr=False, compare=False)
     _digest_sources: dict[Path, tuple[bytes, list[dict[str, Any]]]] = field(
         default_factory=dict, repr=False, compare=False,
     )
@@ -275,6 +344,7 @@ _MAX_WINDOW_ROWS = 131_072
 _MAX_PACKED_INPUT_BYTES = 320 * 1024 * 1024
 _PACKED_PAGE_ROWS = 256
 _MAX_WINDOW_BYTES = 24 * 1024 * 1024
+_PARALLEL_STAMP_ROWS = 2048
 
 
 @dataclass(frozen=True, repr=False)
@@ -285,6 +355,8 @@ class _DecodedHome:
     missing: list[dict[str, Any]]
     size: int
     covers_all_records: bool
+    owner_rows: _DecodedOwnerRows | None = None
+    owner_checked: bool = False
 
 
 def _unpack_pages(pages: tuple[bytes, ...]) -> list[dict[str, Any]]:
@@ -307,6 +379,9 @@ class _PackedHome:
     size: int
     input_size: int
     covers_all_records: bool
+    # One reference per record into the bounded replay memo. The keys
+    # themselves are already charged to that memo. No expanded row survives.
+    pair_keys: list[bytes | None] = field(compare=False)
 
     @property
     def reviews(self) -> dict[str, dict[str, object]]:
@@ -319,6 +394,19 @@ class _PackedHome:
     @property
     def missing(self) -> list[dict[str, Any]]:
         return _unpack_pages(self.missing_pages)
+
+
+def _decoded_size(home: _DecodedHome, remaining: int) -> int | None:
+    """Both row and byte limits can require the packed representation."""
+    if max(len(home.records) + len(home.missing), len(home.reviews)) > _DECODED_WINDOW_ROWS:
+        return None
+    size = 0
+    for rows in (home.records, home.missing, home.reviews.values()):
+        for row in rows:
+            size += len(marshal.dumps(row, 2))
+            if size > remaining:
+                return None
+    return size
 
 
 def _pack_home(
@@ -342,12 +430,52 @@ def _pack_home(
                 return None
             pages.append(page)
         sections.append(tuple(pages))
-    return _PackedHome(home.stamp, *sections, size, input_size, home.covers_all_records)
+    return _PackedHome(home.stamp, *sections, size, input_size, home.covers_all_records, [None] * len(home.records))
 
 
 def _home_stamp(directory: Path, *, file_count: list[int] | None = None) -> tuple[bytes, bytes] | None:
     records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS, file_count=file_count)
     reviews = directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) if records is not None else None
+    return (records, reviews) if records is not None and reviews is not None else None
+
+
+def _recheck_stamp(directory: Path, home: _DecodedHome | _PackedHome) -> tuple[bytes, bytes] | None:
+    rows = home.pair_keys if isinstance(home, _PackedHome) else home.records
+    return _window_stamp(directory, row_count=len(rows))
+
+
+def _window_stamp(
+    directory: Path, *, row_count: int | None = None, file_count: list[int] | None = None,
+) -> tuple[bytes, bytes] | None:
+    """Join both full scans before reading, retaining or reusing a window."""
+    if sys.platform != "darwin" or sys.maxsize <= 2**32:
+        return _home_stamp(directory, file_count=file_count)
+    if row_count is None:
+        # On APFS the directory link count includes its children. Use it
+        # only as a scheduling hint before the first read. A different
+        # filesystem can undercount, and non-JSON entries can inflate it.
+        try:
+            row_count = (directory / "records").lstat().st_nlink - 2
+        except (OSError, ValueError):
+            return _home_stamp(directory, file_count=file_count)
+    if row_count < _PARALLEL_STAMP_ROWS:
+        return _home_stamp(directory, file_count=file_count)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Only fingerprints cross this boundary. The worker opens its own
+    # directory descriptor and never accesses the window or its replay memo.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        try:
+            pending = worker.submit(directory_fingerprint, directory / "reviews", max_files=_MAX_WINDOW_ROWS)
+        except (RuntimeError, OSError):
+            # A constrained host may refuse a new thread.
+            return _home_stamp(directory, file_count=file_count)
+        if file_count is None:
+            records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS)
+        else:
+            records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS, file_count=file_count)
+        reviews = pending.result()
     return (records, reviews) if records is not None and reviews is not None else None
 
 
@@ -362,6 +490,20 @@ class RecordReadWindow:
         self._homes.clear()
         self.memo = LiveReplayMemo()
 
+    def _owner_rows(self, directory: Path) -> _DecodedOwnerRows | None:
+        """Derive private read indexes only after both directory stamps matched."""
+        home = self._homes.get(directory)
+        if not isinstance(home, _DecodedHome) or not home.covers_all_records or home.missing:
+            return None
+        if home.owner_checked:
+            return home.owner_rows
+        rows = _DecodedOwnerRows.build(directory, home.records, home.reviews)
+        extra = rows.size() if rows is not None else 0
+        if not extra or extra + sum(item.size for item in self._homes.values()) > _MAX_WINDOW_BYTES:
+            rows, extra = None, 0
+        self._homes[directory] = replace(home, owner_rows=rows, owner_checked=True, size=home.size + extra)
+        return rows
+
     def prime_capture(self, directory: Path, expiry: ExpiryReadWindow) -> None:
         """Prepare a large owner's first write without selecting a queryless pack."""
         restored, stamp = restore_owner_filters(directory)
@@ -372,9 +514,11 @@ class RecordReadWindow:
         # A new or unverified store needs a canonical load. Keep its bounded
         # snapshot available to expiry and the first real query.
         if (directory / "records").is_dir():
-            self.read(directory, [])
+            self._read(directory, [])
 
-    def complete_records(self, directory: Path, stamp: bytes) -> list[dict[str, Any]] | None:
+    def complete_records(
+        self, directory: Path, stamp: bytes, *, _borrow: bool = False,
+    ) -> list[dict[str, Any]] | None:
         """Expiry also counts legacy records and considers unreviewed deadlines.
 
         One decoded record can come from at most one file. Reuse these rows
@@ -383,30 +527,44 @@ class RecordReadWindow:
         home = self._homes.get(directory)
         if home is None or not home.covers_all_records or home.stamp[0] != stamp:
             return None
-        return home.records
+        return deepcopy(home.records) if not _borrow and isinstance(home, _DecodedHome) else home.records
 
-    def current_reviews(self, directory: Path) -> dict[str, dict[str, object]] | None:
+    def current_reviews(
+        self, directory: Path, *, _borrow: bool = False,
+    ) -> dict[str, dict[str, object]] | None:
         home = self._homes.get(directory)
         if home is None or directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) != home.stamp[1]:
             return None
-        return home.reviews
+        return deepcopy(home.reviews) if not _borrow and isinstance(home, _DecodedHome) else home.reviews
 
     def reviewed_rows(self, directory: Path) -> tuple[list[dict[str, Any]], dict[str, dict[str, object]]] | None:
         """Return this home's own reviewed rows only while both inputs still match."""
         home = self._homes.get(directory)
         if home is None or _home_stamp(directory) != home.stamp:
             return None
-        return home.records, home.reviews
+        pair = home.records, home.reviews
+        return deepcopy(pair) if isinstance(home, _DecodedHome) else pair
 
     def read(
         self, directory: Path, unreadable: list[str],
     ) -> tuple[dict[str, dict[str, object]], list[dict[str, Any]], list[dict[str, Any]]]:
-        before = _home_stamp(directory)
-        cached = self._homes.pop(directory, None)
+        """Detach caller-visible rows, including nested review and attention fields.
+
+        Packed pages already restore independent rows. The decoded store
+        relies on private immutable objects for both its replay and indexes.
+        """
+        rows = self._read(directory, unreadable)
+        return deepcopy(rows) if isinstance(self._homes.get(directory), _DecodedHome) else rows
+
+    def _read(
+        self, directory: Path, unreadable: list[str],
+    ) -> tuple[dict[str, dict[str, object]], list[dict[str, Any]], list[dict[str, Any]]]:
+        cached = self._homes.get(directory)
+        before = _recheck_stamp(directory, cached) if cached is not None else _window_stamp(directory)
         if cached is not None and before == cached.stamp:
-            self._homes[directory] = cached
             return cached.reviews, cached.records, cached.missing
         if cached is not None:
+            del self._homes[directory]
             self.memo = LiveReplayMemo()
         prior_errors = len(unreadable)
         reviews = _read_reviews(directory / "reviews", unreadable=unreadable, compact=True)
@@ -418,28 +576,21 @@ class RecordReadWindow:
         ):
             remaining = _MAX_WINDOW_BYTES - sum(home.size for home in self._homes.values())
             file_count: list[int] = []
-            if before != _home_stamp(directory, file_count=file_count):
+            if before != _window_stamp(directory, row_count=len(records), file_count=file_count):
                 return reviews, records, missing
             complete = file_count == [len(records)]
             try:
-                if max(len(records) + len(missing), len(reviews)) > _DECODED_WINDOW_ROWS:
+                home = _DecodedHome(before, reviews, records, missing, 0, complete)
+                size = _decoded_size(home, remaining)
+                if size is not None:
+                    self._homes[directory] = _DecodedHome(before, reviews, records, missing, size, complete)
+                else:
                     available = _MAX_PACKED_INPUT_BYTES - sum(
-                        home.input_size for home in self._homes.values() if isinstance(home, _PackedHome)
+                        item.input_size for item in self._homes.values() if isinstance(item, _PackedHome)
                     )
-                    packed = _pack_home(
-                        _DecodedHome(before, reviews, records, missing, 0, complete),
-                        remaining=remaining, input_remaining=available,
-                    )
+                    packed = _pack_home(home, remaining=remaining, input_remaining=available)
                     if packed is not None:
                         self._homes[directory] = packed
-                else:
-                    size = 0
-                    for rows in (records, missing, reviews.values()):
-                        for row in rows:
-                            size += len(marshal.dumps(row, 2))
-                            if size > remaining:
-                                return reviews, records, missing
-                    self._homes[directory] = _DecodedHome(before, reviews, records, missing, size, complete)
             except (ValueError, OverflowError, RecursionError, zlib.error):
                 # Retention is optional. The normal snapshot is still complete.
                 return reviews, records, missing
@@ -451,6 +602,7 @@ def read_record_store_snapshot(
     *,
     write_cache: bool = True,
     _window: RecordReadWindow | None = None,
+    _provider_render: bool = False,
 ) -> RecordStoreSnapshot:
     """Records, reviews, operation states, usage and pins from every home.
 
@@ -475,14 +627,25 @@ def read_record_store_snapshot(
             _window.clear()
     digest_sources = {}
     memoizable = _window is not None and write_cache
+    owner_rows = None
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
         memory_dirs.append(memory_dir)
         if _window is not None and write_cache:
-            home_reviews, local_records, missing = _window.read(memory_dir, unreadable)
+            read = _window._read if _provider_render else _window.read
+            home_reviews, local_records, missing = read(memory_dir, unreadable)
             retained = _window._homes.get(memory_dir)
             if retained is not None and retained.covers_all_records:
                 digest_sources[memory_dir.parent] = (retained.stamp[0], local_records)
+            # The private single-home projection has already checked for
+            # duplicate IDs, subjects, operations and missing reviews. Pins
+            # and usage remain live inputs on every turn.
+            if _provider_render and len(homes) == 1:
+                owner_rows = _window._owner_rows(memory_dir)
+                if owner_rows is not None:
+                    reviews = home_reviews
+                    usage = _read_usage(memory_dir / "usage.json")
+                    continue
             if retained is None and (home_reviews or local_records or missing):
                 memoizable = False
         else:
@@ -504,14 +667,23 @@ def read_record_store_snapshot(
             reviews.setdefault(review_id, review)
         for record_id, entry in _read_usage(memory_dir / "usage.json").items():
             usage.setdefault(record_id, entry)
+    pair_keys = None
     if _window is not None and memoizable:
         packed = any(isinstance(home, _PackedHome) for home in _window._homes.values())
         if packed != _window.memo.packed:
             _window.memo = LiveReplayMemo(packed=packed)
+        # Only the provider consumes freshly restored rows itself, in store
+        # order, under its render lock. A public snapshot may be edited, and
+        # merging homes could supply another winner for the same review ID.
+        # Both cases must keep hashing the complete pair at lookup.
+        if _provider_render and len(memory_dirs) == 1:
+            source = _window._homes.get(memory_dirs[0])
+            if isinstance(source, _PackedHome) and len(source.pair_keys) == len(records):
+                pair_keys = source.pair_keys
     return RecordStoreSnapshot(
-        records=tuple(records),
+        records=owner_rows.records if owner_rows else tuple(records),
         reviews=reviews,
-        operation_states=_operation_states(homes, records),
+        operation_states={} if owner_rows else _operation_states(homes, records),
         usage=usage,
         pins=frozenset(read_record_pins(homes)),
         home_digests=tuple(_sha256(str(Path(home).expanduser().resolve())) for home in homes),
@@ -519,11 +691,13 @@ def read_record_store_snapshot(
         store_read_error=any(name in (RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL) for name in unreadable),
         memory_dirs=tuple(memory_dirs),
         write_cache=write_cache,
-        record_memory_dirs=tuple(record_memory_dirs),
+        record_memory_dirs=owner_rows.owners if owner_rows else tuple(record_memory_dirs),
+        _owner_rows=owner_rows,
         # The selector resolves these after scope, principal and perspective.
         # An unrelated same-ID record in another home cannot clear a guard.
         subject_guards=tuple(guards),
-        _replay_memo=_window.memo if _window is not None and memoizable else None,
+        _replay_memo=_window.memo if _provider_render and _window is not None and memoizable else None,
+        _packed_pair_keys=pair_keys,
         _digest_sources=digest_sources,
     )
 
@@ -625,6 +799,11 @@ def select_prefetch_records(
         semantic_threshold=semantic_threshold,
         _live_receipt=_live_receipt,
         _replay_memo=snapshot._replay_memo,
+        _packed_pair_keys=snapshot._packed_pair_keys,
+        _decoded_slots=(
+            snapshot._owner_rows.slots
+            if snapshot._owner_rows is not None and snapshot.records is snapshot._owner_rows.records else None
+        ),
         memory_dirs=snapshot.memory_dirs,
         record_memory_dirs=dict(snapshot.record_memory_dirs) if snapshot.record_memory_dirs else None,
         write_cache=snapshot.write_cache,
@@ -1149,6 +1328,7 @@ __all__ = [
     "SERVED_QUERY_KEYS_MAX",
     "SERVED_QUERY_KEY_HEX_CHARS",
     "SNAPSHOT_RULE",
+    "has_open_resolution",
     "origin_record_ids",
     "prefetch_required_scope_kinds",
     "prefetch_scope_allowlist",

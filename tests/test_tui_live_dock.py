@@ -5,9 +5,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _tui_lines import line_text, lines_text  # noqa: E402
 from omh.tui.app import REDUCED_TICK_SECONDS, TICK_SECONDS  # noqa: E402

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "harbour-lights",
+  "name": "Harbour Lights",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "dark",
+  "colors": {
+    "foreground": "#e4ded5",
+    "background": "#10151b",
+    "cursor": "#f0a45c",
+    "cursorAccent": "#10151b",
+    "selectionBackground": "#3d3a38",
+    "selectionForeground": "#faf5ee",
+    "black": "#232a31",
+    "red": "#ee8a78",
+    "green": "#a2c48b",
+    "yellow": "#e6bd74",
+    "blue": "#8db6cd",
+    "magenta": "#cf9fbd",
+    "cyan": "#86c2bd",
+    "white": "#d2cbc0",
+    "brightBlack": "#a39d96",
+    "brightRed": "#ffab9b",
+    "brightGreen": "#bfdba9",
+    "brightYellow": "#f6d69b",
+    "brightBlue": "#aed0e4",
+    "brightMagenta": "#e6bfd6",
+    "brightCyan": "#aaddd8",
+    "brightWhite": "#f7f2ea"
+  },
+  "background": {
+    "type": "image",
+    "file": "scene.jpg",
+    "fit": "cover",
+    "soften": "none",
+    "veil": 0.3
+  }
+}

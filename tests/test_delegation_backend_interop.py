@@ -14,9 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.delegation_backend_mode import (  # noqa: E402
     delegation_section,
@@ -75,9 +74,7 @@ delegation:
 
 class BackendModeReaderTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def _read(self, text: str) -> dict:
         (self.home / "config.yaml").write_text(text, encoding="utf-8")
@@ -98,9 +95,7 @@ class BackendModeReaderTest(unittest.TestCase):
 
     def test_profile_routes_names(self):
         mode = self._read(PROFILE_ROUTES_CONFIG)
-        self.assertEqual(mode["backend"], "profile_routes")
-        self.assertEqual(mode["profiles"], ["coder", "researcher"])
-        self.assertEqual(mode["default"], "coder")
+        assert_fields(self, mode, backend="profile_routes", profiles=["coder", "researcher"], default="coder")
 
     def test_backend_name_is_normalized(self):
         self.assertEqual(self._read("delegation:\n  backend: ' Model_Map '\n")["backend"], "model_map")
@@ -146,7 +141,7 @@ delegation:
         - name: quick
           description: "Run \\"fast\\" checks; don't linger"
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
         - name: single-quote
           description: 'It''s a narrow route'
@@ -280,9 +275,7 @@ class OptionMatcherTest(unittest.TestCase):
 
 class RouteToolPerBackendTest(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.omh_home = self.home / ".omh"
         self.config = self.home / "config.yaml"
 
@@ -297,9 +290,7 @@ class RouteToolPerBackendTest(unittest.TestCase):
     def test_model_map_set_names_option_and_writes_nothing(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         result = self._call(action="set", category="deep")
-        self.assertEqual(result["status"], "option_selected")
-        self.assertEqual(result["delegation_backend"], "model_map")
-        self.assertEqual(result["option"], "deep-opus")
+        assert_fields(self, result, status="option_selected", delegation_backend="model_map", option="deep-opus")
         self.assertEqual([entry["option"] for entry in result["option_chain"]][:2], ["deep-opus", "sol"])
         self.assertEqual(self.config.read_text(encoding="utf-8"), MODEL_MAP_CONFIG)
         self.assertEqual(load_delegation_route_provenance(self.omh_home), [])
@@ -314,8 +305,7 @@ class RouteToolPerBackendTest(unittest.TestCase):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         chain = self._call(action="set", category="deep")["option_chain"]
         result = self._call(action="fallback", category="deep", option=chain[-1]["option"])
-        self.assertEqual(result["status"], "options_exhausted")
-        self.assertEqual(result["default"], "everyday")
+        assert_fields(self, result, status="options_exhausted", default="everyday")
 
     def test_model_map_fallback_needs_the_failed_option(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
@@ -389,8 +379,7 @@ delegation:
     def test_status_reports_the_backend(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         backend = self._call(action="status")["delegation_backend"]
-        self.assertEqual(backend["backend"], "model_map")
-        self.assertEqual(backend["options"], ["deep-opus", "sol", "everyday"])
+        assert_fields(self, backend, backend="model_map", options=["deep-opus", "sol", "everyday"])
 
     def test_default_backend_still_writes_the_route(self):
         self.config.write_text("delegation:\n  backend: default\n  max_concurrent_children: 3\n", encoding="utf-8")
@@ -407,13 +396,13 @@ delegation:
     model_map:
       default: any
       options:
-        - name: glm-low
+        - name: deepseek-low
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
-        - name: haiku
+        - name: sonnet
           provider: anthropic
-          model: claude-haiku-5-5
+          model: claude-sonnet-5-6
         - name: any
           model: kimi-k3.1-pro
           reasoning_effort: high
@@ -455,20 +444,20 @@ class DagCallsPerBackendTest(unittest.TestCase):
         home, call, result = self._dag(DAG_CONFIG)
         calls = self._by_category(result)
         self.assertEqual(calls["quick"]["route"],
-                         {"backend": "model_map", "category": "quick", "status": "option_selected", "option": "glm-low"})
-        self.assertEqual(calls["quick"]["tasks"][0]["option"], "glm-low")
+                         {"backend": "model_map", "category": "quick", "status": "option_selected", "option": "deepseek-low"})
+        self.assertEqual(calls["quick"]["tasks"][0]["option"], "deepseek-low")
         self.assertNotIn("tool", calls["quick"]["route"])
         self.assertIn("do not call omh_delegate_route", result["say"])
         # deep's chain: opus/sol have no option, kimi@high is `any`.
         self.assertEqual(calls["deep"]["tasks"][0]["option"], "any")
         retried = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True)
         again = self._by_category(retried)["quick"]
-        self.assertEqual((again["route"]["option"], again["tasks"][0]["option"]), ("haiku", "haiku"))
+        self.assertEqual((again["route"]["option"], again["tasks"][0]["option"]), ("sonnet", "sonnet"))
         from test_dag_run_rules import record_of
 
         attempts = {row["id"]: row["attempts"] for row in record_of(home)["nodes"]}["api"]
         self.assertEqual([(item["backend"], item["option"]) for item in attempts],
-                         [("model_map", "glm-low"), ("model_map", "haiku")])
+                         [("model_map", "deepseek-low"), ("model_map", "sonnet")])
 
     def test_model_map_category_without_option_carries_none(self):
         _home, _call, result = self._dag(DAG_CONFIG.replace("model: kimi-k3.1-pro", "model: other"))
@@ -498,8 +487,8 @@ class DagCallsPerBackendTest(unittest.TestCase):
         home, call, _defined = self._dag(DAG_CONFIG)
         self._identity_doc(home, {
             "qa": {"prompt": "p", "model_chain": [
-                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
-                {"model_id": "claude-haiku-5-5", "reasoning_effort": ""},
+                {"model_id": "deepseek-flash", "reasoning_effort": "low"},
+                {"model_id": "claude-sonnet-5-6", "reasoning_effort": ""},
             ]},
         })
         defined = call(action="define", run="feat2", nodes=[
@@ -512,12 +501,12 @@ class DagCallsPerBackendTest(unittest.TestCase):
         # category's or another node's.
         self.assertEqual(identity_call["route"],
                          {"backend": "model_map", "category": "quick", "identity": "custom:qa",
-                          "attempt": 0, "status": "option_selected", "option": "glm-low"})
-        self.assertEqual(identity_call["tasks"][0]["option"], "glm-low")
+                          "attempt": 0, "status": "option_selected", "option": "deepseek-low"})
+        self.assertEqual(identity_call["tasks"][0]["option"], "deepseek-low")
         retried = call(action="settle", run="feat2", node="a2", outcome="failed", provider_error=True)
         (retry_call,) = retried["calls"]
         self.assertEqual((retry_call["route"]["attempt"], retry_call["route"]["option"],
-                          retry_call["tasks"][0]["option"]), (1, "haiku", "haiku"))
+                          retry_call["tasks"][0]["option"]), (1, "sonnet", "sonnet"))
 
     def test_identity_route_refused_when_the_backend_cannot_apply_it(self):
         from test_dag_tool import node
@@ -560,13 +549,13 @@ delegation:
           model: local-model
         - name: cloud-fast
           provider: og
-          model: glm-5.3-flash
+          model: deepseek-flash
           reasoning_effort: low
 """
         home, call, _defined = self._dag(local_map)
         self._identity_doc(home, {
             "qa": {"prompt": "p", "model_chain": [
-                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
+                {"model_id": "deepseek-flash", "reasoning_effort": "low"},
                 {"model_id": "local-model", "reasoning_effort": ""},
             ]},
         })
@@ -575,8 +564,7 @@ delegation:
         (row,) = defined["calls"]
         # The cloud chain entry is not a local substitute: the local option the
         # chain's other entry maps to is handed out instead.
-        self.assertEqual(row["route"]["option"], "local-llm")
-        self.assertEqual(row["route"]["local"], True)
+        assert_fields(self, row, "route", option="local-llm", local=True)
         self.assertEqual(row["tasks"][0]["option"], "local-llm")
         retried = call(action="settle", run="feat2", node="a2", outcome="failed", provider_error=True)
         # Position 1 is the cloud entry: no local option serves it, so the node
@@ -656,13 +644,13 @@ class ObservedRouteTest(unittest.TestCase):
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
         from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call
 
-        for ran, expected in (("glm-low", ("quick", "backend_option")), ("haiku", ("?", "route_option_mismatch"))):
+        for ran, expected in (("deepseek-low", ("quick", "backend_option")), ("sonnet", ("?", "route_option_mismatch"))):
             with self.subTest(ran=ran):
                 home, _call, _result = dag_homes(self, DAG_CONFIG)
                 home.session(PARENT, "claude-opus-5-5")
                 start(home, "child-api", "sa-api", "api [dag:feat/api]", now=1_800_000_000.0)
-                home.session("child-api", "glm-5.3-flash", parent=PARENT)
-                route = {**OBSERVED, "label": ran, "model": "glm-5.3-flash"}
+                home.session("child-api", "deepseek-flash", parent=PARENT)
+                route = {**OBSERVED, "label": ran, "model": "deepseek-flash"}
                 observe_delegate_call(
                     {"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "sync-1",
                      "result": json.dumps({"results": [{"task_index": 0, "status": "completed", "route": route}]}),
@@ -684,8 +672,7 @@ class ObservedRouteTest(unittest.TestCase):
             agent_row(1, category="inherit", model="claude-opus-5-5", effort="high", route_label="big"),
         ])
         body = "\n".join(lines_text(panel_lines(payload, 160, 20, THEME, 0.0)))
-        self.assertIn("category:@haiku(claude-haiku-5-5)", body)
-        self.assertIn("category:@big(claude-opus-5-5:high)", body)
+        assert_contains(self, body, "category:@haiku(claude-haiku-5-5)", "category:@big(claude-opus-5-5:high)")
         self.assertNotIn("inherit(", body)
 
 

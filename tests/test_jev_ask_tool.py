@@ -17,10 +17,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.model_contracts import (  # noqa: E402
     DECLARED_MODEL_CONTRACT_PROJECTIONS,
     MODEL_CONTRACTS,
@@ -136,9 +135,7 @@ class ConsentGateTests(unittest.TestCase):
         transport = _Recorder(TransportReply(200, {}, _answered_body()))
         with TemporaryDirectory() as tmp:
             result = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL}).call({"state": STATE, "questions": QUESTION}, transport)
-        self.assertEqual(result["status"], "consent_not_observed")
-        self.assertFalse(result["ok"])
-        self.assertIsNone(result["answers"])
+        assert_field_checks(self, result, status="consent_not_observed", ok=FALSY, answers=IS_NONE)
         self.assertEqual(transport.requests, [])
 
     def test_a_second_copy_of_the_module_reads_the_same_consent(self) -> None:
@@ -201,6 +198,11 @@ class ConsentGateTests(unittest.TestCase):
         # no person is at the prompt.
         with patch.dict(os.environ, {"HERMES_SINGLE_QUERY_SESSION": "1"}):
             self.assertFalse(_observed("ask jev about this"))
+        # Run through the gateway it carries no flag; the turn's admission says it.
+        for finite in (True, False):
+            host = types.SimpleNamespace(finite_turn_required=lambda: finite)
+            with self.subTest(finite=finite), patch_modules({"gateway.session_finite": host}):
+                self.assertIs(_observed("ask jev about this"), not finite)
 
     def test_channel_history_backfill_is_not_the_persons_text(self) -> None:
         # H1: Discord prepends other people's recent messages; only the text
@@ -680,6 +682,14 @@ class _ConsentedCase(unittest.TestCase):
         self.assertTrue(_observed("ask jev whether the readme covers install"))
 
 
+def _typesafe_environment(url):
+    return {"TYPESAFE_API_KEY": SENTINEL, "TYPESAFE_BASE_URL": url}
+
+
+def _assert_typesafe_route(case, url, expected):
+    return case.assertEqual(client.route_url("typesafe", {"TYPESAFE_BASE_URL": url}), expected)
+
+
 class StatusTableTests(_ConsentedCase):
     CASES = (
         (TransportReply(400, {}, b'{"error":"bad"}'), "rejected_by_api"),
@@ -709,8 +719,7 @@ class StatusTableTests(_ConsentedCase):
                 home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
                 result = home.call({"state": STATE, "questions": QUESTION}, _Recorder(reply))
                 self.assertEqual(result["status"], expected)
-                self.assertFalse(result["ok"])
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, ok=FALSY, answers=IS_NONE)
                 self.assertNotIn(SENTINEL, json.dumps(result))
                 self.assertNotIn(SENTINEL, home.every_written_byte())
                 self.assertEqual(result["ledger"], "written")
@@ -720,8 +729,7 @@ class StatusTableTests(_ConsentedCase):
             home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION, "purpose": "readme check"}, transport)
-            self.assertEqual(result["status"], "answered")
-            self.assertTrue(result["ok"])
+            assert_field_checks(self, result, status="answered", ok=TRUTHY)
             self.assertEqual(result["answers"]["q"]["noul"], 0.82)
             self.assertEqual(result["usage"]["cost_source"], "estimated_from_list_price")
             self.assertEqual(result["contract_model_id"], "jev-1.13.0")
@@ -729,16 +737,12 @@ class StatusTableTests(_ConsentedCase):
             self.assertEqual(request.full_url, "https://api.typesafe.ai/v1/systemone")
             self.assertEqual(set(json.loads(request.data)), {"model", "state", "questions"})
             ledger = ledger_path(home.omh).read_text(encoding="utf-8")
-            self.assertNotIn("README", ledger)
-            self.assertNotIn("pip install", ledger)
+            assert_excludes(self, ledger, "README", "pip install")
             self.assertNotIn(SENTINEL, home.every_written_byte())
 
     def test_custom_typesafe_endpoint_uses_the_typesafe_base_url_setting(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://gateway.example/jev/v1/",
-            })
+            home = _Home(tmp, _typesafe_environment("https://gateway.example/jev/v1/"))
             transport = _Recorder(
                 TransportReply(
                     200,
@@ -758,10 +762,7 @@ class StatusTableTests(_ConsentedCase):
     def test_the_sdk_style_root_reaches_the_default_endpoint_and_list_price(self) -> None:
         # TypeSafe's SDKs read TYPESAFE_BASE_URL as the API root, without /v1.
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://api.typesafe.ai/",
-            })
+            home = _Home(tmp, _typesafe_environment("https://api.typesafe.ai/"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "answered")
@@ -770,23 +771,16 @@ class StatusTableTests(_ConsentedCase):
 
     def test_a_custom_endpoint_without_a_reported_cost_is_unpriced(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "https://gateway.example",
-            })
+            home = _Home(tmp, _typesafe_environment("https://gateway.example"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "answered")
             self.assertEqual(transport.requests[0].full_url, "https://gateway.example/v1/systemone")
-            self.assertEqual(result["usage"]["cost_source"], "unknown")
-            self.assertIsNone(result["usage"]["cost_usd"])
+            assert_field_checks(self, result, "usage", cost_source="unknown", cost_usd=IS_NONE)
 
     def test_invalid_custom_endpoint_is_reported_without_opening_transport(self) -> None:
         with TemporaryDirectory() as tmp:
-            home = _Home(tmp, {
-                "TYPESAFE_API_KEY": SENTINEL,
-                "TYPESAFE_BASE_URL": "http://gateway.example/v1",
-            })
+            home = _Home(tmp, _typesafe_environment("http://gateway.example/v1"))
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "invalid_request")
@@ -867,6 +861,10 @@ class StatusTableTests(_ConsentedCase):
         self.assertLessEqual(len(result["api_error"]), client.MAX_API_ERROR_CHARS)
 
 
+def _send_empty_request(transport, **options):
+    return client.send_ask(route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport, **options)
+
+
 class RetryTests(unittest.TestCase):
     def _send(self, transport, clock_values):
         clock = iter(clock_values)
@@ -881,33 +879,26 @@ class RetryTests(unittest.TestCase):
 
         slept: list[float] = []
         return (
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                sleep=slept.append, clock=fake_clock, jitter=lambda: 0.0,
-            ),
+            _send_empty_request(transport, sleep=slept.append, clock=fake_clock, jitter=lambda: 0.0),
             slept,
         )
 
     def test_retry_after_inside_the_budget_is_honored_then_answered(self) -> None:
         transport = _Recorder(TransportReply(429, {"retry-after": "1"}, b""), TransportReply(200, {}, b"{}"))
         result, slept = self._send(transport, [0.0] * 20)
-        self.assertEqual(result["status"], "answered")
-        self.assertEqual(result["attempts"], 2)
+        assert_fields(self, result, status="answered", attempts=2)
         self.assertEqual(slept, [1.0])
 
     def test_retry_after_past_the_budget_is_reported_not_slept(self) -> None:
         transport = _Recorder(TransportReply(429, {"retry-after": "120"}, b""))
         result, slept = self._send(transport, [0.0] * 20)
-        self.assertEqual(result["status"], "rate_limited")
-        self.assertEqual(result["retry_after_s"], 120.0)
-        self.assertEqual(result["attempts"], 1)
+        assert_fields(self, result, status="rate_limited", retry_after_s=120.0, attempts=1)
         self.assertEqual(slept, [])
 
     def test_at_most_two_retries(self) -> None:
         transport = _Recorder(TransportReply(503, {}, b""))
         result, slept = self._send(transport, [0.0] * 40)
-        self.assertEqual(result["status"], "overloaded")
-        self.assertEqual(result["attempts"], 3)
+        assert_fields(self, result, status="overloaded", attempts=3)
         self.assertEqual(len(slept), 2)
 
     def test_only_a_reply_that_says_not_processed_is_retried(self) -> None:
@@ -944,8 +935,7 @@ class RetryTests(unittest.TestCase):
             with self.subTest(code=code):
                 transport = _Recorder(TransportReply(code, {}, b""))
                 result, slept = self._send(transport, [0.0] * 20)
-                self.assertEqual(result["status"], "timeout")
-                self.assertEqual(result["attempts"], 1)
+                assert_fields(self, result, status="timeout", attempts=1)
                 self.assertEqual(slept, [])
 
     def test_a_trickling_body_stops_at_the_deadline(self) -> None:
@@ -1020,24 +1010,15 @@ class TransportSafetyTests(unittest.TestCase):
             client.build_request_body("jev-latest", "x" * (client.MAX_REQUEST_BYTES + 1), QUESTION)
 
     def test_base_url_setting_is_normalized_and_https_only(self) -> None:
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/v1/"}),
-            "https://gateway.example/v1/systemone",
-        )
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/v1/systemone"}),
-            "https://gateway.example/v1/systemone",
-        )
+        _assert_typesafe_route(self, "https://gateway.example/v1/", "https://gateway.example/v1/systemone")
+        _assert_typesafe_route(self, "https://gateway.example/v1/systemone", "https://gateway.example/v1/systemone")
         # The SDK form: an API root without the version segment.
         for value in ("https://api.typesafe.ai", "https://api.typesafe.ai/"):
             with self.subTest(value=value):
                 self.assertEqual(
                     client.route_url("typesafe", {"TYPESAFE_BASE_URL": value}), client.ROUTES["typesafe"][0]
                 )
-        self.assertEqual(
-            client.route_url("typesafe", {"TYPESAFE_BASE_URL": "https://gateway.example/jev"}),
-            "https://gateway.example/jev/v1/systemone",
-        )
+        _assert_typesafe_route(self, "https://gateway.example/jev", "https://gateway.example/jev/v1/systemone")
         self.assertEqual(client.route_url("typesafe", {"TYPESAFE_BASE_URL": "  "}), client.ROUTES["typesafe"][0])
         self.assertEqual(client.route_url("typesafe", {}), client.ROUTES["typesafe"][0])
         self.assertEqual(
@@ -1086,8 +1067,7 @@ class LocalEndpointTests(_ConsentedCase):
             self.assertEqual(request.full_url, "http://10.0.2.2:11434/v1/systemone")
             self.assertEqual(json.loads(request.data)["model"], "clef-flash:latest")
             self.assertEqual(result["model_requested"], "clef-flash:latest")
-            self.assertEqual(result["served_model"], "clef-flash:latest")
-            self.assertEqual(result["contract_resolution"], "unresolved")
+            assert_fields(self, result, served_model="clef-flash:latest", contract_resolution="unresolved")
             self.assertEqual(result["usage"]["cost_source"], "unknown")
             self.assertNotIn(SENTINEL, home.every_written_byte())
 
@@ -1164,10 +1144,7 @@ class LocalEndpointTests(_ConsentedCase):
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "http://127.0.0.1:11434"}):
             with self.assertRaises(client.AskRequestError):
                 client.send_ask(route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport)
-            sent = client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            sent = _send_empty_request(transport, allow_local_http=True)
         self.assertEqual(sent["status"], "answered")
         self.assertEqual(len(transport.requests), 1)
 
@@ -1179,15 +1156,9 @@ class LocalEndpointTests(_ConsentedCase):
             return TransportReply(200, {}, _answered_body())
 
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "http://127.0.0.1:11434"}):
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            _send_empty_request(transport, allow_local_http=True)
         with patch.dict(os.environ, {"TYPESAFE_BASE_URL": "https://127.0.0.1:11434"}):
-            client.send_ask(
-                route="typesafe", key=SENTINEL, body=b"{}", user_agent="t", transport=transport,
-                allow_local_http=True,
-            )
+            _send_empty_request(transport, allow_local_http=True)
         self.assertGreater(timeouts[0], client.ATTEMPT_TIMEOUT_SECONDS)
         self.assertLessEqual(timeouts[0], client.TOTAL_DEADLINE_SECONDS)
         self.assertLessEqual(timeouts[1], client.ATTEMPT_TIMEOUT_SECONDS)
@@ -1282,8 +1253,7 @@ class ValidationTests(_ConsentedCase):
         for args in bad:
             with self.subTest(args=json.dumps(args)[:80]):
                 result, transport = self._call(args)
-                self.assertEqual(result["status"], "invalid_request")
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, status="invalid_request", answers=IS_NONE)
                 self.assertEqual(transport.requests, [])
 
     def test_any_configured_route_key_is_refused_in_any_spelling(self) -> None:
@@ -1332,14 +1302,12 @@ class ValidationTests(_ConsentedCase):
                 home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
                 transport = _Recorder(TransportReply(200, {}, _answered_body()))
                 result = home.call(args, transport)
-                self.assertEqual(result["status"], "invalid_request")
-                self.assertFalse(result["ok"])
+                assert_field_checks(self, result, status="invalid_request", ok=FALSY)
                 self.assertEqual(transport.requests, [])
                 self.assertEqual(result["ledger"], "written")
                 self.assertNotIn("policy_result", result)
                 ledger = ledger_path(home.omh).read_text(encoding="utf-8")
-                self.assertNotIn("bogus", ledger)
-                self.assertNotIn("PLANTED", ledger)
+                assert_excludes(self, ledger, "bogus", "PLANTED")
 
     def test_a_key_shaped_purpose_is_not_stored(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1371,8 +1339,7 @@ class ValidationTests(_ConsentedCase):
         for body in replies:
             with self.subTest(body=body[:80]):
                 result, _ = self._call({"state": STATE, "questions": QUESTION}, TransportReply(200, {}, body))
-                self.assertEqual(result["status"], "malformed_response")
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, status="malformed_response", answers=IS_NONE)
 
     def test_a_choice_outside_the_sent_options_is_malformed(self) -> None:
         questions = {"c": {"type": "choice", "instructions": "pick", "criteria": {"a": None, "b": None}}}

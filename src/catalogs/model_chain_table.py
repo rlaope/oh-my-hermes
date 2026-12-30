@@ -82,8 +82,8 @@ MODEL_DISPLAY_LABELS: Final[dict[str, str]] = {
     "gemini-4-carbon": "Gemini 4 Carbon",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
     "gemini-4-neon": "Gemini 4 Neon",
+    "gemini-helium": "Gemini Helium",
     "glm-5.3": "GLM 5.3",
-    "glm-5.3-flash": "GLM 5.3 Flash",
     "gpt-5.6-luna": "GPT-5.6 Luna",
     "gpt-5.6-sol": "GPT-5.6 Sol",
     "gpt-5.6-terra": "GPT-5.6 Terra",
@@ -308,9 +308,7 @@ def _parsed_rows(region: str) -> dict[str, tuple[str, str]]:
         if not stripped.startswith("|") or not stripped.endswith("|"):
             continue
         cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        if len(cells) != 3:
-            continue
-        if cells[0] in {"Surface", "---"}:
+        if len(cells) != 3 or cells[0] in {"Surface", "---"}:
             continue
         parsed[cells[0]] = (cells[1], cells[2])
     return parsed

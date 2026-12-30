@@ -3,8 +3,8 @@
 //! guess would call a theme readable that is not. The page draws them all and holds the veil itself.
 //!
 //! The picture is made smaller and softened as the page does it (src/sessions/term/picture.ts). One drawn as it is
-//! has the page's pixels to the last bit; browsers resize, soften and convert colours each in their own way, so the
-//! tones of any other are widened by [`SLACK`]: what reads here reads there.
+//! has the page's pixels to the last bit; browsers resize, soften, convert colours and blend what is partly clear
+//! each in their own way, so the tones of any other are widened by [`SLACK`]: what reads here reads there.
 use crate::srgb_profile::is_srgb;
 use crate::term_themes::{self, probe, Background, Kind, Theme, MAX_PICTURE_PIXELS, MAX_SIDE};
 use crate::theme_check;
@@ -128,6 +128,13 @@ fn read_png(bytes: &[u8], behind: Rgb) -> Result<Picture, Unread> {
     out.truncate(frame.buffer_size());
     r.finish().map_err(broken)?;
     let back = behind.map(|v| v as u32);
+    // a browser blends a partly clear pixel up to a step away from the sum below
+    let every = match frame.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::GrayscaleAlpha => 2,
+        _ => 0,
+    };
+    let exact = exact && (every == 0 || out.iter().skip(every - 1).step_by(every).all(|a| matches!(a, 0 | 255)));
     let over = |v: u8, a: u8, i: usize| ((u32::from(v) * u32::from(a) + back[i] * (255 - u32::from(a)) + 127) / 255) as u8;
     let px = match frame.color_type {
         png::ColorType::Rgb => out,
@@ -314,7 +321,7 @@ mod tests {
             measured += 1;
             let p = p.drawn(soften);
             for browser in ["chromium", "chromium-x64", "webkit"] {
-                // on x64 only where it differs: a softened picture that is partly clear
+                // on x64 only where it differs: a picture that is partly clear
                 let Some(theirs) = row.get(browser) else { continue };
                 assert_eq!(serde_json::json!([p.w, p.h]), theirs["size"], "{name} {soften}");
                 if p.exact {
@@ -327,8 +334,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(measured, 27);
-        assert_eq!(page().iter().filter(|r| r.get("chromium-x64").is_some()).count(), 2);
+        assert_eq!(measured, 30);
+        assert_eq!(page().iter().filter(|r| r.get("chromium-x64").is_some()).count(), 5);
     }
 
     #[test]

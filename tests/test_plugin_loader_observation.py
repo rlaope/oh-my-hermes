@@ -6,6 +6,7 @@ store (#2037), so a probe whose synthetic config omits that binding can only
 ever report a load failure -- on a machine where the plugin loads fine.
 """
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 import json
 import os
 import unittest
@@ -35,7 +36,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
         self.config_seen = ""
         self.env_seen: dict[str, str] = {}
 
-    def _runner(self, *, tools=None, hooks=None, returncode=0, stderr=""):
+    def _runner(self, *, tools=None, hooks=None, valid_hooks=None, returncode=0, stderr=""):
         def run(command, timeout_seconds, env):
             self.env_seen = dict(env)
             self.config_seen = (Path(env["HERMES_HOME"]) / "config.yaml").read_text(encoding="utf-8")
@@ -45,6 +46,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
                 "hermes_version": "0.22.2",
                 "tools": sorted(PROVIDED_TOOLS if tools is None else tools),
                 "hooks": sorted(PROVIDED_HOOKS if hooks is None else hooks),
+                "valid_hooks": valid_hooks,
             }
             stdout = OBSERVATION_PREFIX + json.dumps(payload)
             return CommandResult(list(command), returncode, stdout, stderr)
@@ -94,8 +96,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
                 mock.patch("omh.install.plugin_loader_observation.Path.home", return_value=home):
             result = observe_real_loader_registration(
                 self.plugin_dir, runner=lambda command, timeout, env: self.fail(f"ran {command}"))
-        self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "hermes_not_installed")
+        assert_field_checks(self, result, observed=FALSY, reason="hermes_not_installed")
 
     def test_broken_present_launcher_is_not_reported_as_missing(self):
         launcher = Path(self.tmp.name) / "hermes"
@@ -158,9 +159,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
         self.assertIn("  entries:", self.config_seen)
         self.assertIn('        omh_home: \"/stores/profile-a\"', self.config_seen)
         self.assertEqual(self.env_seen.get("TMPDIR"), self.env_seen["HERMES_HOME"])
-        self.assertTrue(result["observed"])
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["reason"], "registration_matches_manifest")
+        assert_field_checks(self, result, observed=TRUTHY, ok=TRUTHY, reason="registration_matches_manifest")
 
     def test_a_windows_path_is_written_with_forward_slashes(self):
         result = self.observe(omh_home=r"C:\Users\Admin\.omh")
@@ -172,15 +171,29 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
         result = self.observe()
 
         self.assertNotIn("entries:", self.config_seen)
-        self.assertTrue(result["observed"])
-        self.assertTrue(result["ok"])
+        assert_field_checks(self, result, observed=TRUTHY, ok=TRUTHY)
 
     def test_a_missing_tool_is_a_mismatch_not_a_load_failure(self):
         result = self.observe(tools=PROVIDED_TOOLS[:-1])
 
-        self.assertTrue(result["observed"])
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["reason"], "registration_mismatch")
+        assert_field_checks(self, result, observed=TRUTHY, ok=FALSY, reason="registration_mismatch")
+
+    def test_steer_observer_is_expected_only_on_hosts_that_declare_it(self):
+        baseline = list(PROVIDED_HOOKS)
+        extended = [*baseline, "on_steer_drained"]
+        for declared, registered, ok in (
+            (baseline, baseline, True),
+            (extended, extended, True),
+            (None, extended, False),
+            (baseline, extended, False),
+            (extended, baseline, False),
+            (extended, [*extended, "unknown_hook"], False),
+            (extended, [hook for hook in extended if hook != "pre_tool_call"], False),
+        ):
+            with self.subTest(declared=declared, registered=registered):
+                result = self.observe(valid_hooks=declared, hooks=registered)
+                self.assertEqual(result["ok"], ok, result)
+                self.assertEqual(result["expected_hooks"], sorted(declared or baseline))
 
     def test_windows_baseline_reaches_the_probe(self):
         baseline = {
@@ -206,8 +219,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
     def test_a_failed_probe_reports_a_bounded_detail(self):
         result = self.observe(returncode=1, stderr="x" * 4000)
 
-        self.assertFalse(result["observed"])
-        self.assertEqual(result["reason"], "loader_probe_failed")
+        assert_field_checks(self, result, observed=FALSY, reason="loader_probe_failed")
         self.assertLessEqual(len(result["detail"]), 400)
 
 

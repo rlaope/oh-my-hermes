@@ -507,7 +507,9 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-strong);
   display: flex;
+  flex-wrap: wrap; /* never wraps (.iv-body); it lets a row taller than its text, as on a phone, centre it */
   align-items: flex-start;
+  align-content: center;
   gap: 7px;
   width: 100%;
   min-width: 0;
@@ -521,6 +523,7 @@
   text-align: center;
 }
 .iv-body {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -555,12 +558,12 @@
 }
 .iv-chip.on {
   background: var(--seg-on);
+  box-shadow: inset 0 0 0 1px var(--muted);
   color: var(--ink);
   font-weight: 600;
 }
 [data-theme="light"] .iv-chip.on {
   background: var(--raise2);
-  box-shadow: inset 0 0 0 1px var(--muted);
 }
 .iv-chip:disabled {
   opacity: 0.55;
@@ -576,6 +579,16 @@
   place-items: center;
   font-size: 9px;
   line-height: 1;
+}
+/* the pick of a one-choice question: a filled radio */
+.iv-box.one {
+  border-radius: 50%;
+}
+.iv-chip.on .iv-box {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.iv-chip.on .iv-box.one {
+  background: radial-gradient(circle, var(--ink) 0 2.5px, transparent 3px);
 }
 /* "Other…" is a chip like the rest (selected like the rest once it has text); its field takes the row under
    the chips. Fields in the card rest on a firm edge, so a filled one and an empty one look the same. */
@@ -656,9 +669,7 @@
   max-width: 100%;
   line-height: 1.4;
 }
-.th-link .line-t {
-  flex: none;
-}
+.th-link .line-t,
 .th-link .th-g {
   flex: none;
 }
@@ -731,7 +742,9 @@
   border-radius: var(--r);
   background: var(--raise);
 }
-.th-reply-to {
+.th-reply-to,
+.th-reply-err,
+.th-reply-status {
   font-size: 11.5px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -750,12 +763,6 @@
 }
 .th-reply-send {
   flex: none;
-}
-.th-reply-err,
-.th-reply-status {
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
 }
 .th-reply-err {
   color: var(--danger);
@@ -956,4 +963,102 @@
   font-size: 10px;
   line-height: 14px;
   color: var(--muted);
+}
+
+/* What happens to the picks when time runs out, said on an open question. */
+.ask-end {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.ask-left {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+/* A question whose time ran out, and the way to answer it still. */
+.card-late {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.card-late-b {
+  font-size: 12px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.card-got {
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.card-got + .card {
+  margin-top: 7px;
+}
+.card-got .none {
+  color: var(--quiet);
+}
+/* a finger's height, on the phone's page too */
+.window.narrow :is(.card-late-b, .iv-chip, .iv .card-btn, .iv .card-in) {
+  min-height: 44px;
+}
+/* One question at a time, on a phone: "2/3" before the question, the rows as wide as the card, and Next under the thumb
+   at the same place on every question. */
+.iv-step:focus {
+  outline: none;
+}
+.iv-step .iv-n {
+  width: auto;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+.iv-step .iv-chips {
+  padding-left: 0;
+}
+.iv-step .iv-q > .card-in {
+  margin-left: 0;
+  width: 100%;
+}
+.iv-nav .iv-fwd {
+  flex: 1;
+}
+.iv-nav > :is(.iv-count, .card-err) {
+  flex: 1 0 100%;
+}
+.iv-sum {
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.iv-sum li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.iv-sum-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.iv-sum .card-btn {
+  flex: none;
+}
+/* the numbers are keys to press: not on a screen worked by fingers alone */
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  .iv-num {
+    display: none;
+  }
 }

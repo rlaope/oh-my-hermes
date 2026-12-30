@@ -5,26 +5,12 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "a1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "a1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
+const mock = mockReply(MOCK, "a1", "result");
 const callsOf = async (op: string) =>
   ((await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[]).filter((c) => c.op === op);
 
@@ -66,9 +52,7 @@ async function openAccounts(page: Page, theme: "dark" | "light" = "dark") {
 const row = (page: Page, id: string) => page.getByTestId("accounts-codex").locator(`[data-testid=account-row][data-id="${id}"]`);
 const inUse = (page: Page, id: string) => expect(row(page, id).getByTestId("account-pill")).toHaveText("In use");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("the setting is off by default, sits under Auto-switch, and needs Auto-switch on", async ({ page }) => {
   await openAccounts(page);
@@ -96,7 +80,7 @@ test("off: a limit moves the session to the first ready account in list order", 
   await mock("mock.accounts", { cli: "codex", usage: { id: "beta", windows: [{ label: "5 hours", used_percent: 20, resets_in_min: 50 }] } });
   await mock("mock.accounts", { limit: "default" });
   await inUse(page, "alpha");
-  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "alpha" }]);
+  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "alpha", auto: true }]);
   await expect(page.getByTestId("accounts-codex").getByTestId("accounts-toast")).toHaveText(/^Switched Codex to Alpha for new sessions \(limit on This computer, resets .+\)$/);
 });
 
@@ -109,7 +93,7 @@ test("on: the account whose limit resets soonest takes over, and the line says w
   await mock("mock.accounts", { cli: "codex", usage: { id: "work", windows: [{ label: "5 hours", used_percent: 20, resets_in_min: 120 }] } });
   await mock("mock.accounts", { limit: "default" });
   await inUse(page, "beta");
-  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "beta" }]);
+  expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "beta", auto: true }]);
   await expect(page.getByTestId("accounts-codex").getByTestId("accounts-toast")).toHaveText(
     /^Switched Codex to Beta for new sessions \(limit on This computer, resets .+\); its limit resets soonest, .+$/,
   );

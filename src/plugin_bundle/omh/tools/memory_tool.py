@@ -186,6 +186,7 @@ from ..memory_blocks import read_memory_block, read_memory_blocks, select_memory
 from ..memory_dreaming import read_dreaming_state, read_latest_consolidation, resolve_consolidation_brief
 from ..memory_origin import origin_session_id, origin_source_ref, resolve_origin
 from ..project_identity import resolve_project_identity
+from . import _parameter, _string_choice
 
 MEMORY_ACTIONS = ("status", "blocks", "read", "consolidation", "capture", "demote", "recall", "confirm", "correct", "retire")
 LIFECYCLE_ACTIONS = ("recall", "confirm", "correct", "retire")
@@ -261,62 +262,25 @@ OMH_MEMORY_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": list(MEMORY_ACTIONS),
-                "description": "Default 'status'.",
-            },
-            "label": {
-                "type": "string",
-                "description": "read: block label.",
-            },
-            "summary": {
-                "type": "string",
-                "description": "capture: fact, max 500 chars.",
-            },
-            "record_type": {
-                "type": "string",
-                "enum": list(CAPTURE_RECORD_TYPES),
-                "description": "capture: default 'fact'.",
-            },
+            "action": _string_choice(list(MEMORY_ACTIONS), "Default 'status'."),
+            "label": _parameter("string", "read: block label."),
+            "summary": _parameter("string", "capture: fact, max 500 chars."),
+            "record_type": _string_choice(list(CAPTURE_RECORD_TYPES), "capture: default 'fact'."),
             "tags": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "capture: up to 8 tags.",
             },
-            "subject": {
-                "type": "string",
-                "description": "capture/correct: topic slug.",
-            },
-            "wing": {
-                "type": "string",
-                "description": "capture/recall: domain slug.",
-            },
-            "room": {
-                "type": "string",
-                "description": "capture/recall: sub-topic slug.",
-            },
+            "subject": _parameter("string", "capture/correct: topic slug."),
+            "wing": _parameter("string", "capture/recall: domain slug."),
+            "room": _parameter("string", "capture/recall: sub-topic slug."),
             "verbatim": {
                 "description": "capture: drawer text; read: true to attach drawer.",
             },
-            "source_label": {
-                "type": "string",
-                "description": "capture: drawer source label.",
-            },
-            "scope": {
-                "type": "string",
-                "enum": list(CAPTURE_SCOPES),
-                "description": "capture: default 'project' in a repo.",
-            },
-            "retention_class": {
-                "type": "string",
-                "enum": list(CAPTURE_RETENTION_CLASSES),
-                "description": "capture: default 'durable'.",
-            },
-            "entry_sha256": {
-                "type": "string",
-                "description": "demote: sha256 or 12+ hex prefix.",
-            },
+            "source_label": _parameter("string", "capture: drawer source label."),
+            "scope": _string_choice(list(CAPTURE_SCOPES), "capture: default 'project' in a repo."),
+            "retention_class": _string_choice(list(CAPTURE_RETENTION_CLASSES), "capture: default 'durable'."),
+            "entry_sha256": _parameter("string", "demote: sha256 or 12+ hex prefix."),
             "query": {"type": "string"},
             "limit": {"type": "integer", "description": "recall: 1-6."},
             "record_id": {"type": "string"},
@@ -2489,7 +2453,20 @@ def _unavailable(reason: str) -> dict[str, object]:
     }
 
 
+def memory_tool_available(
+    omh_home: str | Path | None = None,
+    hermes_home: str | Path | None = None,
+) -> bool:
+    """`check_fn` for `omh_memory`: False when project memory is off or unreadable."""
+    try:
+        resolved_omh, _ = runtime_paths.resolve_homes(omh_home, hermes_home)
+        policy = read_project_memory_policy(resolved_omh)
+    except (runtime_paths.RuntimeBindingError, OSError, ValueError, RecursionError):
+        return False
+    return bool(policy.get("capture_enabled", True) or policy.get("recall_enabled", True))
+
+
 __all__ = [
-    "MEMORY_ACTIONS", "OMH_MEMORY_SCHEMA", "omh_memory_handler", "read_memory_block",
+    "MEMORY_ACTIONS", "OMH_MEMORY_SCHEMA", "memory_tool_available", "omh_memory_handler", "read_memory_block",
     "REMEMBER_TOOL_NAME", "REMEMBER_TOOL_SCHEMA", "omh_remember_handler",
 ]

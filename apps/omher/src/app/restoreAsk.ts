@@ -12,7 +12,8 @@
 //   question stays open for the next start.
 // - Decide later (Esc): nothing is restored and nothing removed; the question waits as a Needs-you entry, and at the
 //   next start too (ASK_KEY stays pending, naming the rows it holds), until it is answered.
-import { useSyncExternalStore } from "react";
+import { saveLocalJson } from "../lib/localPrefs";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { getSessions } from "../sessions/sessions";
 import { readTermSettings } from "../sessions/term/settings";
 import { sessionEnding } from "./sessionEnd";
@@ -47,30 +48,23 @@ function set(next: AskView | null): void {
 }
 
 function store(a: RestoreAsk): void {
-  try {
-    localStorage.setItem(ASK_KEY, JSON.stringify(a));
-  } catch {
-    /* no storage: the question is not asked again at the next start */
-  }
+  /* no storage: the question is not asked again at the next start */
+  saveLocalJson(ASK_KEY, a);
 }
 
 /** `f` runs whenever the question changes (resumeBoot.ts saves the snapshot again: an answer drops the held rows). */
-export function onAskChange(f: () => void): void {
+export function onAskChange(f: () => void): () => void {
   subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
 }
 
 /** The question now (null: none). */
 export const askView = (): AskView | null => view;
 
 export function useRestoreAsk(): AskView | null {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    askView,
-    askView,
-  );
+  return useListenerSnapshot(subs, askView);
 }
 
 /** The rows held back while the question waits: the resume snapshot keeps them, so nothing is lost. */

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from _assertions import assert_attributes
+from _test_temp_root import temporary_root
 import json
 import os
 from pathlib import Path
@@ -106,6 +108,56 @@ def _create_state_db(home: Path, *, rows: list[tuple[str, str, str, float, str]]
     return db_path
 
 
+def _release_recovery(commit_sha, recovered_at, connection_epoch):
+    return RecoverySignal(
+        source="cron_execution",
+        job_id="release",
+        commit_sha=commit_sha,
+        recovered_at=recovered_at,
+        profile="default",
+        connection_epoch=connection_epoch,
+        canonical_lineage="lin-1",
+    )
+
+
+def _project_recovery(base, commit_sha, recovered_at, epoch):
+    return project_initiatives(
+        previous=base, recoveries=(_release_recovery(commit_sha, recovered_at, epoch),)
+    )
+
+
+def _unread_entry(entry, session, job, *, title, timestamp, preview):
+    return InboxEntry(
+        id=entry,
+        session_id=session,
+        job_id=job,
+        job_name=title,
+        delivered_at=timestamp,
+        preview=preview,
+        unread=True,
+        running=False,
+    )
+
+
+def _completed_sync(execution, delivery):
+    return ExecutionRecord(
+        execution_id=execution,
+        job_id="sync",
+        status="completed",
+        source="cron",
+        started_at=1750000250.0,
+        ended_at=1750000300.0,
+        delivery_outcome=delivery,
+        commit_sha="sha-a",
+    )
+
+
+def _project_default(signals, previous, epoch, lineage):
+    return project_initiatives(
+        signals, previous=previous, profile="default", connection_epoch=epoch, canonical_lineage=lineage
+    )
+
+
 class TestPlacesInitiatives(unittest.TestCase):
     def test_deterministic_and_inert_replay(self) -> None:
         signals = SignalsProjection(
@@ -169,20 +221,8 @@ class TestPlacesInitiatives(unittest.TestCase):
             connection_epoch="epoch-1",
             canonical_lineage="principal-1",
         )
-        second = project_initiatives(
-            signals,
-            previous=first,
-            profile="default",
-            connection_epoch="epoch-1",
-            canonical_lineage="principal-1",
-        )
-        third = project_initiatives(
-            signals,
-            previous=second,
-            profile="default",
-            connection_epoch="epoch-1",
-            canonical_lineage="principal-1",
-        )
+        second = _project_default(signals, first, "epoch-1", "principal-1")
+        third = _project_default(signals, second, "epoch-1", "principal-1")
 
         self.assertEqual(first, second)
         self.assertEqual(second, third)
@@ -297,98 +337,27 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(base[0].status, "active")
 
         # 1. Wrong SHA
-        wrong_sha = project_initiatives(
-            previous=base,
-            recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="cafebabe",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
-            ),
-        )
+        wrong_sha = _project_recovery(base, "cafebabe", 1_750_000_300.0, "e1")
         self.assertEqual(wrong_sha[0].status, "active")
 
         # 2. Missing SHA on recovery when incident is pinned to a SHA
-        missing_sha = project_initiatives(
-            previous=base,
-            recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
-            ),
-        )
+        missing_sha = _project_recovery(base, "", 1_750_000_300.0, "e1")
         self.assertEqual(missing_sha[0].status, "active")
 
         # 3. Stale green (matching SHA, but recovered_at < last_seen_at)
-        stale_green = project_initiatives(
-            previous=base,
-            recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_199.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
-            ),
-        )
+        stale_green = _project_recovery(base, "deadbeef", 1_750_000_199.0, "e1")
         self.assertEqual(stale_green[0].status, "active")
 
         # 4. Wrong scope (epoch or lineage or profile)
-        wrong_epoch = project_initiatives(
-            previous=base,
-            recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_300.0,
-                    profile="default",
-                    connection_epoch="e2",
-                    canonical_lineage="lin-1",
-                ),
-            ),
-        )
+        wrong_epoch = _project_recovery(base, "deadbeef", 1_750_000_300.0, "e2")
         self.assertEqual(wrong_epoch[0].status, "active")
 
         # 5. Matching SHA, matching scope, newer timestamp -> resolves
-        valid_recovery = project_initiatives(
-            previous=base,
-            recoveries=(
-                RecoverySignal(
-                    source="cron_execution",
-                    job_id="release",
-                    commit_sha="deadbeef",
-                    recovered_at=1_750_000_250.0,
-                    profile="default",
-                    connection_epoch="e1",
-                    canonical_lineage="lin-1",
-                ),
-            ),
-        )
+        valid_recovery = _project_recovery(base, "deadbeef", 1_750_000_250.0, "e1")
         self.assertEqual(valid_recovery[0].status, "resolved")
 
         # Replaying same incident signal must NOT resurrect the resolved card.
-        replayed = project_initiatives(
-            signals,
-            previous=valid_recovery,
-            profile="default",
-            connection_epoch="e1",
-            canonical_lineage="lin-1",
-        )
+        replayed = _project_default(signals, valid_recovery, "e1", "lin-1")
         self.assertEqual(replayed[0].status, "resolved")
         self.assertEqual(replayed[0].occurrences, 1)
 
@@ -425,16 +394,7 @@ class TestPlacesInitiatives(unittest.TestCase):
                     ended_at=1_750_000_150.0,
                     commit_sha="sha-a",
                 ),
-                ExecutionRecord(
-                    execution_id="exec-bad-delivery",
-                    job_id="sync",
-                    status="completed",
-                    source="cron",
-                    started_at=1_750_000_250.0,
-                    ended_at=1_750_000_300.0,
-                    delivery_outcome="FAILED",
-                    commit_sha="sha-a",
-                ),
+                _completed_sync("exec-bad-delivery", "FAILED"),
             ),
             source_states=(SourceState(source="cron_executions", status="ok"),),
         )
@@ -447,16 +407,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         resolving = SignalsProjection(
             executions=(
                 failed,
-                ExecutionRecord(
-                    execution_id="exec-green",
-                    job_id="sync",
-                    status="completed",
-                    source="cron",
-                    started_at=1_750_000_250.0,
-                    ended_at=1_750_000_300.0,
-                    delivery_outcome="delivered",
-                    commit_sha="sha-a",
-                ),
+                _completed_sync("exec-green", "delivered"),
             ),
             source_states=(SourceState(source="cron_executions", status="ok"),),
         )
@@ -484,8 +435,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         card = cards[0]
         self.assertFalse(card.structured_diagnosis)
-        self.assertEqual(card.commit_sha, "")
-        self.assertEqual(card.attribution, "github_actions/work/run-99")
+        assert_attributes(self, card, commit_sha="", attribution="github_actions/work/run-99")
         self.assertEqual(card.summary, "ERROR raw stderr line\nsecond line")
         self.assertNotIn("\x1b", card.summary)
         self.assertNotIn("\u202e", card.summary)
@@ -631,8 +581,7 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertFalse(store.unmute("job:nightly"))
         self.assertEqual(store.snapshot(), ({"id-1": 1_780_000_001.5, "untimed": 0.0}, frozenset({"incident:x"})))
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
+        with temporary_root() as tmp_path:
             prefs_file = tmp_path / "prefs.json"
             self.assertTrue(store.save(prefs_file))
             # No leftover temp files.
@@ -794,26 +743,8 @@ class TestPlacesInitiatives(unittest.TestCase):
         )
         inbox = InboxProjection(
             items=(
-                InboxEntry(
-                    id="in-old",
-                    session_id="s1",
-                    job_id="j1",
-                    job_name="Old",
-                    delivered_at=1_750_000_010.0,
-                    preview="old",
-                    unread=True,
-                    running=False,
-                ),
-                InboxEntry(
-                    id="in-new",
-                    session_id="s2",
-                    job_id="j2",
-                    job_name="New",
-                    delivered_at=1_750_000_050.0,
-                    preview="new",
-                    unread=True,
-                    running=False,
-                ),
+                _unread_entry("in-old", "s1", "j1", title="Old", timestamp=1_750_000_010.0, preview="old"),
+                _unread_entry("in-new", "s2", "j2", title="New", timestamp=1_750_000_050.0, preview="new"),
             ),
             unread_count=2,
             source_state=SourceState(source="inbox_rpc", status="ok"),
@@ -860,8 +791,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertFalse(is_rpc_fallback_error(blocked_case), f"must not fallback for {blocked_case!r}")
 
     def test_one_in_flight_per_view_and_coalescing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             snapshots: list[PlacesSnapshot] = []
 
@@ -903,8 +833,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_stale_callback_discard_on_view_switch_and_scope_change(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             snapshots: list[PlacesSnapshot] = []
 
@@ -951,8 +880,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_stop_on_leave_discards_late_callbacks_and_cancels_call_soon(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             pending: list[tuple[str, dict[str, Any], Any, Any]] = []
             queued_ui: list[Any] = []
             snapshots: list[PlacesSnapshot] = []
@@ -990,8 +918,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertTrue(reader.wait_idle())
 
     def test_rpc_32601_and_4000_fallback_to_sqlite_while_permission_denied_does_not(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             _create_state_db(
                 home,
                 rows=[("sess-1", "Cron Run", "Completed report", 1_750_000_123.0, "cron_inbox")],
@@ -1044,8 +971,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_source_unavailable_kept_separate_from_no_change_and_hold(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             mode = ["ok"]
             snapshots: list[PlacesSnapshot] = []
 
@@ -1080,8 +1006,7 @@ class TestPlacesReader(unittest.TestCase):
             held = reader.set_hold("quiet hours")
             self.assertIsNotNone(held)
             assert held is not None
-            self.assertEqual(held.status, "hold")
-            self.assertEqual(held.banner, "quiet hours")
+            assert_attributes(self, held, status="hold", banner="quiet hours")
 
             # 6. Healthy refresh while held -> remains hold (not no_change)
             reader.refresh("inbox")
@@ -1102,8 +1027,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_signals_plugin_join_and_no_stale_plugin_bleed_after_stop(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             plugin_enabled = [True]
             snapshots: list[PlacesSnapshot] = []
 
@@ -1157,8 +1081,7 @@ class TestPlacesReader(unittest.TestCase):
             self.assertTrue(fresh.wait_idle())
             empty = fresh.take("signals")
             assert empty is not None
-            self.assertEqual(empty.status, "absent")
-            self.assertEqual(empty.initiatives, ())
+            assert_attributes(self, empty, status="absent", initiatives=())
             fresh.stop()
 
     def test_slow_plugin_rpcs_never_stack_and_coalesce_to_one_more(self) -> None:
@@ -1183,8 +1106,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_rpc_value_error_does_not_wedge_in_flight(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             snapshots: list[PlacesSnapshot] = []
 
             def raising_rpc(method: str, params: dict[str, Any], on_result: Any, on_unavailable: Any) -> None:
@@ -1199,8 +1121,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_standalone_absent_and_invalid_scope_stay_distinct(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             reader = PlacesReader(home=home, rpc_request=None)
             reader.open("inbox")
             self.assertTrue(reader.wait_idle())
@@ -1221,8 +1142,7 @@ class TestPlacesReader(unittest.TestCase):
             bad.stop()
 
     def test_invalidate_routes_only_matching_events_to_active_view(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             calls: list[str] = []
 
             def rpc(method: str, params: dict[str, Any], on_result: Any, on_unavailable: Any) -> int:
@@ -1240,8 +1160,7 @@ class TestPlacesReader(unittest.TestCase):
             reader.stop()
 
     def test_preferences_path_and_profile_scoped_mute_rule_key(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            omh_home = Path(tmp)
+        with temporary_root() as omh_home:
             self.assertEqual(
                 preferences_path(omh_home, "work"),
                 omh_home / "tui" / "places-preferences" / "work.json",
@@ -1333,8 +1252,7 @@ class TestPlacesReader(unittest.TestCase):
     def test_worker_exception_delivers_unavailable_snapshot_instead_of_hanging(self) -> None:
         from unittest import mock
 
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             delivered: list[PlacesSnapshot] = []
             reader = PlacesReader(
                 home=home,

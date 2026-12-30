@@ -47,10 +47,7 @@ describe("characters", () => {
 
   it("tells an own file's id from a shipped one", () => {
     expect(ownKey(ownId(7))).toBe(7);
-    expect(ownKey("nous")).toBeNull();
-    expect(ownKey("own:")).toBeNull();
-    expect(ownKey("own:-1")).toBeNull();
-    expect(ownKey("own:1.5")).toBeNull();
+    for (const key of ["nous", "own:", "own:-1", "own:1.5"]) expect(ownKey(key)).toBeNull();
   });
 
   it("knows a binary glTF by its first bytes", () => {

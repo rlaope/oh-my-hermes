@@ -561,14 +561,20 @@ def _bounded_cue_phrase_pattern(phrase: str) -> re.Pattern[str]:
 _CUE_PHRASE_WORD_SHAPE = re.compile(r"[a-z0-9 '’]+")
 
 
+@message_cache(maxsize=512)
+def _cue_parts(cue: str) -> tuple[str, str | None]:
+    phrase = _fold_for_match(cue)
+    first = phrase.partition(" ")[0] if _CUE_PHRASE_WORD_SHAPE.fullmatch(phrase) else None
+    return phrase, first
+
+
 def _contains_cue_phrase(message: str, cue: str) -> bool:
     text = _fold_for_match(message)
-    phrase = _fold_for_match(cue)
-    if _CUE_PHRASE_WORD_SHAPE.fullmatch(phrase):
+    phrase, first = _cue_parts(cue)
+    if first is not None:
         # Only spaces become flexible separators. If the first literal is
         # absent, skip an expensive bounded regex scan of the whole relay.
-        pattern = _bounded_cue_phrase_pattern(phrase)
-        return phrase.partition(" ")[0] in text and pattern.search(text) is not None
+        return first in text and _bounded_cue_phrase_pattern(phrase).search(text) is not None
     return phrase in text or _compact(phrase) in _compact(text)
 
 

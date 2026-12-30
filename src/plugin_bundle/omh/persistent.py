@@ -216,6 +216,16 @@ class Persistent:
             self._unavailable()
             return False
 
+    def recorded_goal(self) -> tuple[str, float] | None:
+        """Last recorded state of an explicitly bound objective, without admitting a turn.
+
+        Reopening a controller holds live work locally. Discovery must still
+        describe the saved state, since the original controller may be running.
+        """
+        if not self._valid or not self._record.get("objective"):
+            return None
+        return self._record["state"], self._record["started"]
+
     def status(self) -> dict[str, Any]:
         data = self._record
         limits = data.get("limits", {})

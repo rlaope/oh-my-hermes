@@ -16,6 +16,7 @@ import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } fro
 import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { forgetScroll, getScroll, readingId, rememberScroll, restoreScroll, roomScrollKey, type SavedScroll } from "../chat/parts/scrollMemory";
 import { errorLine } from "./kit";
+import { saveBase64Download } from "../lib/saveDownload";
 import { DotsIcon } from "./icons";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -43,6 +44,7 @@ import { RoomAsk } from "./roomWorkspace/RoomAsk";
 import { RoomBoard } from "./roomWorkspace/RoomBoard";
 import { RoomWorkbenches } from "./roomWorkspace/RoomWorkbenches";
 import "./roomWorkspace/roomWorkspace.css";
+import { actionButton, guardedButton } from "../ui/actionButton";
 
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -114,21 +116,6 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-function triggerBase64Download(name: string, mime: string, b64: string): void {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name || "file";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
 // Incremental pages keep old event objects. Only new or amended messages need new bubbles,
 // unless a visible input (language, mention handles, member identity or copy state) changed.
 const RoomMessage = memo(function RoomMessage({
@@ -157,14 +144,7 @@ const RoomMessage = memo(function RoomMessage({
           )}
           {subThread && <span className="rm-round-tag">{t("rooms.threadTag", undefined, language)}</span>}
           <span className="rm-msg-acts">
-            <button
-              type="button"
-              className="rm-copy-btn"
-              onClick={() => startReplyTo(ev)}
-              data-testid={`room-reply-${ev.seq}`}
-            >
-              {t("rooms.reply", undefined, language)}
-            </button>
+            {actionButton("rm-copy-btn", () => startReplyTo(ev), `room-reply-${ev.seq}`, t("rooms.reply", undefined, language))}
             {!user && (
               <button
                 type="button"
@@ -242,7 +222,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
   const layout = useLayoutConfig();
-  const narrow = useNarrow();
+  const narrow = useNarrow() || layout.config.view === "lead";
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -1075,9 +1055,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
 
   const downloadAttachment = useCallback(async (eventId: string, att: RoomAttachment) => {
     if (!hostName || !selectedId || !eventId) return;
+    setErr(null);
     try {
       const res = await getStore().actions.roomsAttachDownload(hostName, selectedId, eventId, att.attachment_id);
-      if (res.data_base64) triggerBase64Download(res.name || att.name, res.mime || att.mime, res.data_base64);
+      if (!res.data_base64) throw new Error(t("rooms.downloadEmpty"));
+      await saveBase64Download(res.name || att.name, res.mime || att.mime, res.data_base64);
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     }
@@ -1183,15 +1165,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         <div key={key} className="rm-sys-pill warn" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{t("rooms.bounded")}</span>
           {did && !alreadyContinued && !driverAlive && (
-            <button
-              type="button"
-              className="rm-continue-btn"
-              disabled={continuingId === did}
-              onClick={() => void continueDiscussion(did)}
-              data-testid="room-continue-btn"
-            >
-              {t("rooms.continue")}
-            </button>
+            guardedButton(
+              "rm-continue-btn", continuingId === did,
+              () => void continueDiscussion(did),
+              "room-continue-btn", t("rooms.continue"),
+            )
           )}
         </div>
       );
@@ -1800,14 +1778,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                     );
                   })}
                   {extraBotsCount > 0 && (
-                    <button
-                      type="button"
-                      className="rm-bot-more"
-                      onClick={() => setShowAllBots((v) => !v)}
-                      data-testid="room-members-more"
-                    >
-                      {showAllBots ? "−" : `+${extraBotsCount}`}
-                    </button>
+                    actionButton(
+                      "rm-bot-more",
+                      () => setShowAllBots((v) => !v),
+                      "room-members-more", showAllBots ? "−" : `+${extraBotsCount}`,
+                    )
                   )}
                 </div>
 
@@ -1821,15 +1796,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       {t("page.cancel")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="pg-btn pri rm-create-submit"
-                    disabled={!canCreate}
-                    onClick={() => void create(firstMsgDraft)}
-                    data-testid="room-create-btn"
-                  >
-                    {t("rooms.create")}
-                  </button>
+                  {guardedButton(
+                    "pg-btn pri rm-create-submit", !canCreate,
+                    () => void create(firstMsgDraft),
+                    "room-create-btn", t("rooms.create"),
+                  )}
                 </div>
               </div>
             </div>
@@ -1865,15 +1836,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
                     />
-                    <button
-                      type="button"
-                      className="rm-send-btn"
-                      disabled={!canCreate || !firstMsgDraft.trim()}
-                      onClick={() => void create(firstMsgDraft)}
-                      data-testid="room-send-btn"
-                    >
-                      {t("rooms.send")}
-                    </button>
+                    {guardedButton(
+                      "rm-send-btn", !canCreate || !firstMsgDraft.trim(),
+                      () => void create(firstMsgDraft),
+                      "room-send-btn", t("rooms.send"),
+                    )}
                   </div>
                 </div>
               </div>
@@ -2041,25 +2008,17 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       </div>
                       {!isApproval && (
                         <div className="rm-pending-acts">
-                          <button
-                            type="button"
-                            className="pg-btn pri"
-                            disabled={actionBusy}
-                            onClick={() => void resolvePendingTask(pa, "retry")}
-                            data-testid="room-retry-btn"
-                          >
-                            {t("rooms.retry")}
-                          </button>
+                          {guardedButton(
+                            "pg-btn pri", actionBusy,
+                            () => void resolvePendingTask(pa, "retry"),
+                            "room-retry-btn", t("rooms.retry"),
+                          )}
                           {!pa.task_id.startsWith("prepare:") && (
-                            <button
-                              type="button"
-                              className="pg-btn"
-                              disabled={actionBusy}
-                              onClick={() => void resolvePendingTask(pa, "discard")}
-                              data-testid="room-discard-btn"
-                            >
-                              {t("rooms.discard")}
-                            </button>
+                            guardedButton(
+                              "pg-btn", actionBusy,
+                              () => void resolvePendingTask(pa, "discard"),
+                              "room-discard-btn", t("rooms.discard"),
+                            )
                           )}
                         </div>
                       )}
@@ -2147,19 +2106,15 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                         e.preventDefault();
                         void onFilesPicked(files);
                       }}
-                      placeholder={t("rooms.sendPh")}
+                      placeholder={layout.config.view === "lead" && selectedRoom ? t("cmp.message", { bot: selectedRoom.name }) : t("rooms.sendPh")}
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
                     />
-                    <button
-                      type="button"
-                      className="rm-send-btn"
-                      disabled={sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0)}
-                      onClick={() => void send()}
-                      data-testid="room-send-btn"
-                    >
-                      {t("rooms.send")}
-                    </button>
+                    {guardedButton(
+                      "rm-send-btn", sending || uploading || (!msgDraft.trim() && stagedAtts.length === 0),
+                      () => void send(),
+                      "room-send-btn", t("rooms.send"),
+                    )}
                   </div>
                 </div>
               </div>

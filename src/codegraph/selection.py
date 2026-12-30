@@ -1,6 +1,6 @@
 """Reverse-import test selection over a local codegraph.
 
-`omh codegraph build` records which Python file imports which
+`omh codegraph build` records which Python or TypeScript file imports which
 (`imports_internal` edges). Walking those edges backwards from a changed file
 gives every file the recorded edges reach, and the test modules among them are
 the smallest set a static reader can name as "the tests that exercise this
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .schema import CLAIM_BOUNDARY
+from .typescript import SUFFIXES, is_typescript_test
 
 
 CODEGRAPH_TEST_SELECTION_SCHEMA_VERSION = "codegraph_test_selection/v1"
@@ -39,7 +40,8 @@ TEST_MODULE_PREFIX = "test"
 TEST_DIRECTORY_NAMES = frozenset({"tests", "test"})
 TEST_MODULE_RULE = (
     "a scanned Python file under a directory named tests or test whose basename matches "
-    "unittest's default discovery pattern test*.py; run a selected path by file, since the rule "
+    "unittest's default discovery pattern test*.py, or TypeScript/JavaScript .test/.spec files or files under "
+    "__tests__, Go _test.go or Rust tests/ files; run a selected path by file, since the rule "
     "does not check whether the suite's discovery enters its directory"
 )
 
@@ -62,8 +64,8 @@ TEST_SELECTION_BLIND_SPOTS: tuple[str, ...] = (
     "__path__ (a src-layout root)",
     "spawned commands: a test that drives a console script or a `python -m` module never imports the "
     "code it exercises",
-    "non-Python changes: a changed file that is not a Python module (config, YAML, JSON, Markdown) has "
-    "no importer to trace",
+    "TypeScript only follows static relative import and re-export paths. Dynamic import(), require(), "
+    "aliases, and unsupported files such as JSON and Markdown have no importer to trace",
 )
 
 CHANGED_PATH_STATUSES = ("scanned", "not_python", "directory", "missing", "not_scanned")
@@ -74,7 +76,7 @@ _STATUS_REASONS = {
         "no such file under the repository root; the graph is built from the current tree, "
         "so a deleted module's former importers are not edges"
     ),
-    "not_scanned": "a Python file the scanner did not index (under an excluded directory such as build/ or .venv/)",
+    "not_scanned": "a source file the scanner did not index (under an excluded directory such as build/ or .venv/)",
 }
 _UNREFERENCED_REASON = "nothing in the graph imports this module"
 _CHANGED_TEST_REASON = "a changed test module is selected itself at distance 0"
@@ -125,7 +127,7 @@ def select_tests_for_changes(graph: dict[str, Any], changed: list[str]) -> dict[
         if is_package_init:
             seeds.discard(canonical)
             package_dir = canonical.removesuffix(PACKAGE_INIT_NAME)
-            member_count = sum(1 for path in scanned_paths if path != canonical and path.startswith(package_dir))
+            member_count = sum(1 for path in scanned_paths if path != canonical and path.endswith(".py") and path.startswith(package_dir))
             notes.append(
                 f"a package {PACKAGE_INIT_NAME}, credited with the importers of the {member_count} "
                 f"scanned files under {package_dir or './'}"
@@ -258,6 +260,8 @@ def _reverse_import_index(graph: dict[str, Any], scanned_paths: set[str]) -> dic
     # Importing a module also runs each enclosing package's __init__.py.
     # Index those implicit imports once so they apply at every depth of the walk.
     for path in scanned_paths.intersection(reverse):
+        if not path.endswith(".py"):
+            continue
         parent = path
         while parent:
             parent, separator, _ = parent.rpartition("/")
@@ -286,10 +290,11 @@ def _reverse_closure(reverse: dict[str, set[str]], start: str, seeds: set[str]) 
 
 
 def _is_test_module(rel_path: str) -> bool:
-    path = Path(rel_path)
-    if not any(part in TEST_DIRECTORY_NAMES for part in path.parts[:-1]):
-        return False
-    return path.name.startswith(TEST_MODULE_PREFIX) and path.name.endswith(".py")
+    if not rel_path.endswith(".py"):
+        return (is_typescript_test(rel_path) or rel_path.endswith("_test.go")
+                or (rel_path.endswith(".rs") and "tests" in rel_path.split("/")))
+    directory, _, name = rel_path.rpartition("/")
+    return name.startswith(TEST_MODULE_PREFIX) and any(part in TEST_DIRECTORY_NAMES for part in directory.split("/"))
 
 
 def _resolve_changed_path(repo_root: Path, raw: str) -> dict[str, Any]:
@@ -356,7 +361,7 @@ def _classify(
         return "scanned", canonical, f"spelled differently from the scanned path {canonical}"
     if target.is_dir():
         return "directory", resolved, ""
-    if not resolved.endswith(".py"):
+    if not resolved.endswith((".py", ".rs", ".go", *SUFFIXES)):
         return "not_python", resolved, ""
     if not target.exists():
         return "missing", resolved, ""

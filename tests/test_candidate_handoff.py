@@ -8,6 +8,7 @@ picker or a bare fallback.
 
 from __future__ import annotations
 
+from _assertions import assert_each_field, assert_fields
 import unittest
 from typing import Any
 
@@ -59,10 +60,9 @@ class CandidateHandoffTests(unittest.TestCase):
 
         for candidate in route["candidate_handoff"]["candidates"]:
             with self.subTest(skill=candidate["skill"]):
-                self.assertTrue(candidate["skill"])
-                self.assertTrue(candidate["why_it_matched"])
-                self.assertTrue(candidate["next_action"])
-                self.assertTrue(candidate["evidence_boundary"])
+                assert_each_field(self.assertTrue, candidate,
+                    "skill", "why_it_matched", "next_action", "evidence_boundary",
+                )
                 self.assertIn(candidate["reasoning_demand"], {"light", "standard", "heavy"})
 
     def test_the_candidate_set_is_bounded(self) -> None:
@@ -94,8 +94,7 @@ class CandidateHandoffTests(unittest.TestCase):
         }
         handoff = build_candidate_handoff(route)
 
-        self.assertEqual(handoff["candidate_count"], 0)
-        self.assertEqual(handoff["catalog_reference"], "references/catalog-index.md")
+        assert_fields(self, handoff, candidate_count=0, catalog_reference="references/catalog-index.md")
         self.assertIn("catalog-index", str(handoff["question"]))
 
     def test_the_handoff_never_claims_a_decision(self) -> None:
@@ -164,8 +163,7 @@ class CodingLaneTests(unittest.TestCase):
         # Shortlist-first: the name `backend` is one word, so this asks, with
         # backend leading the shortlist rather than the delivery lane.
         route = route_chat_message("implement the backend for observer lookup", source="slack")
-        self.assertEqual(route["action"], "clarify")
-        self.assertEqual(route["candidate_skill"], "backend")
+        assert_fields(self, route, action="clarify", candidate_skill="backend")
 
     def test_a_strong_match_keeps_its_own_shortlist(self) -> None:
         # The lane replaces noise, never signal: a real trigger match must not

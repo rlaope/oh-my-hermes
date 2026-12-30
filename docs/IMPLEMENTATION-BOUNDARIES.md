@@ -12,6 +12,25 @@ moves the code, this page and that test together.
 
 ## Scoped exceptions
 
+- **Desktop installation** (`omh desktop install`, owner-approved 2026-12-28).
+  `src/install/desktop_app.py` downloads the architecture-specific macOS archive
+  and SHA256 sidecar from the fixed `rlaope/oh-my-hermes` release
+  `omh-desktop-latest` only on explicit request. HTTPS redirects stay on GitHub
+  release hosts, proxies are disabled, downloads have size and time limits, and
+  no user data or credentials are sent. `--from` uses a local app or archive
+  without network access. Checksums, bundle identity, contained paths and the
+  macOS code signature are checked before replacing the one app in
+  `~/Applications/Oh-My-Hermes.app`. Fixed `ps` and `codesign` commands have
+  closed stdin and a timeout. Older versions are refused. A failed activation
+  restores the previous bundle. If rollback fails, the transaction directory
+  and previous bundle remain on disk and the error names their recovery path.
+  CLI installation refuses a running app. The bundled installer also serves
+  an explicit Desktop update confirmation which can replace its own running
+  bundle before the person chooses to restart. It never launches an app or
+  changes a profile, OMH runtime or Hermes gateway. `desktop status` reads only
+  local bundle metadata. The checksum protects transfer integrity. Ad hoc
+  signatures are accepted for local builds and do not imply notarization.
+
 The Hermes-native child boundary (`omh coding hermes-child dispatch`, with its
 paired-run and final-review front doors) is not repeated here: its one copy
 stays in `AGENTS.md`, where `tests/test_paired_run_arm_home.py` reads it. The
@@ -439,6 +458,14 @@ check-then-use window remains under the per-user temp root.
     opens the session in the home it was recorded in. Full statement:
     [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md), "Coming back after a
     closed terminal".
+- **Delegated speed** (`src/plugin_bundle/omh/delegated_fast.py`, omher rule 131).
+  A separate `llm_execution` registration only acts on an identified OMH
+  child. Explicit route tiers remain Hermes-owned. It may remove inherited
+  speed or request the host-supported option, never select a different model,
+  contact a provider or invoke the downstream call twice. Only the original
+  speed validation failure on the same profile and route, before any output,
+  is eligible for a classification override. A zero Anthropic Fast limit uses
+  Hermes recovery only for a Fast attempt without partial output. No SDK client inspection.
 - **Local-LLM official plugin middleware and context engine**
   (`src/plugin_bundle/omh/local_middleware.py`,
   `src/plugin_bundle/omh/local_context_engine.py`): uses only Hermes' own
@@ -568,7 +595,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   `omh mobile pair --allow-interactive` adds the app's key to `~/.ssh/authorized_keys` as one
   tagged line. The initial command filter still allows interactive account
   access through the terminal. `omh mobile unpair` takes
-  only tagged lines back out.
+  only tagged lines back out, then reads the process list once (`ps`) and ends
+  (`SIGTERM`) only this account's sshd connection processes that run the
+  forced command; it names every other SSH connection it leaves open.
 
 ## Maintenance procedure files
 

@@ -21,9 +21,7 @@ def card(*commands: str) -> str:
 
 class CheckTests(unittest.TestCase):
     def setUp(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.project = Path(folder.name).resolve() / "shop"
+        self.project = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "shop"
         files = {"README.md": "hello\n", "tests/__init__.py": "", "tests/test_green.py": TEST.format("pass"),
                  "tests/test_red.py": TEST.format("self.fail()"), "tests/test_tmp.py": TEST.format("open('/tmp/x')"), "run.py": ""}
         for name, text in files.items():

@@ -797,7 +797,7 @@ def _honest_stop(
     if not isinstance(response_text, str) or not response_text.strip():
         _declines["end_of_turn_no_response"] += 1
         return None
-    if _silence_token(response_text):
+    if silence_token(response_text):
         # Hermes drops a bare silence token on a notification turn; a sentence
         # appended to it would turn the silence into a bubble.
         _declines["end_of_turn_silence"] += 1
@@ -1189,9 +1189,7 @@ def armed_waiter_present(*, session_id: str, hermes_home: str = "") -> bool | No
         if str(entry.get("parent_session_id") or "") != session_id:
             continue
         process_id = str(entry.get("session_id") or "")
-        if observed.get(process_id) is True:
-            return True
-        if _entry_notifies(entry):
+        if observed.get(process_id) is True or _entry_notifies(entry):
             return True
         if process_id not in observed:
             unexplained = True
@@ -1271,7 +1269,7 @@ def _approval_pending(result: object) -> bool:
     return parsed.get("status") == "pending_approval" or parsed.get("approval_pending") is True
 
 
-def _silence_token(text: str) -> bool:
+def silence_token(text: str) -> bool:
     """Hermes' own exact silence-marker test; the bare tokens on a host without it."""
     try:
         from gateway.response_filters import is_intentional_silence_response
@@ -1304,9 +1302,7 @@ def _carry(result: object, text: str) -> str | None:
         parsed: Any = json.loads(result)
     except (ValueError, TypeError, RecursionError):
         return f"{result}\n\n{text}"
-    if not isinstance(parsed, dict):
-        return None
-    if REMOTE_WAIT_NUDGE_KEY in parsed:
+    if not isinstance(parsed, dict) or REMOTE_WAIT_NUDGE_KEY in parsed:
         return None
     parsed[REMOTE_WAIT_NUDGE_KEY] = text
     return json.dumps(parsed, ensure_ascii=False)

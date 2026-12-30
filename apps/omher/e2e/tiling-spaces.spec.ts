@@ -1,6 +1,7 @@
 // New Hyprland/Herdr-inspired UX: neutral Space badges & worktree nesting, All/Spaces/Agents sidebar switcher,
 // optional Space Rail, Goto Picker (⌘P / Ctrl+Shift+P), smart auto-split (⌘⇧\), and active focus border.
 import { expect, test, type Page } from "@playwright/test";
+import { mockResetHook, openBridge } from "./bridge-client";
 import { mock, openApp } from "./term-find-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
@@ -9,9 +10,7 @@ const start = (page: Page, cwd: string, agent = "shell") =>
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const isMac = (page: Page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("neutral Space badges replace yellow folders and nest git worktrees under their parent Space", async ({ page }) => {
   await openApp(page);
@@ -128,11 +127,8 @@ test("smart auto-split (⌘⇧\\) splits the wide pane into two with active focu
 
 const MOCK_PORT = Number(process.env.OMHER_MOCK_PORT || 5308);
 async function mockCall<T = Record<string, unknown>>(op: string, params: Record<string, unknown> = {}): Promise<T> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK_PORT}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
+  const { ws, opened } = openBridge(MOCK_PORT);
+  await opened;
   const reply = await new Promise<Record<string, unknown>>((res) => {
     ws.onmessage = (e) => res(JSON.parse(String(e.data)));
     ws.send(JSON.stringify({ id: "x1", op, ...params }));
@@ -177,7 +173,7 @@ test("Spaces lists Hermes project threads alongside terminals, starts new thread
   await expect(page.getByTestId("space-page-title")).toHaveText("Fitness App");
 
   await page.getByTestId("space-page-new-thread").click();
-  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", /^(?!pending-)/);
   const createdThread = await page.getByTestId("thread-chat").getAttribute("data-thread");
   expect(createdThread).toBeTruthy();
 

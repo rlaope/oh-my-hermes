@@ -23,6 +23,18 @@ def _load_json_object(path: Path) -> dict[str, JsonValue]:
     return value
 
 
+def _validate_benchmark(benchmark_input):
+    return subprocess.run(
+        [sys.executable, "-m", "omh.cli", "benchmark", "validate", "--stdin"],
+        cwd=_ROOT,
+        input=json.dumps(benchmark_input),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "OMH_OUTPUT": "json"},
+    )
+
+
 class CrossHarnessBenchmarkManifestTests(unittest.TestCase):
     def test_manifest_command_is_an_executable_cli_binding(self) -> None:
         manifest = _load_json_object(_BENCHMARK_DIR / "manifest.json")
@@ -79,22 +91,7 @@ class CrossHarnessBenchmarkManifestTests(unittest.TestCase):
         actual_machine["parent_exit"] = False
 
         # When: the source-bound CLI validates the envelope from the repository root.
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "omh.cli",
-                "benchmark",
-                "validate",
-                "--stdin",
-            ],
-            cwd=_ROOT,
-            input=json.dumps(benchmark_input),
-            capture_output=True,
-            text=True,
-            check=False,
-            env={**os.environ, "OMH_OUTPUT": "json"},
-        )
+        completed = _validate_benchmark(benchmark_input)
 
         # Then: the real CLI derives a predicate mismatch instead of a pass.
         self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -141,22 +138,7 @@ class CrossHarnessBenchmarkManifestTests(unittest.TestCase):
         submission["corpus_digest"] = corpus["corpus_digest"]
 
         # When: the source-bound CLI validates the envelope from the repository root.
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "omh.cli",
-                "benchmark",
-                "validate",
-                "--stdin",
-            ],
-            cwd=_ROOT,
-            input=json.dumps(benchmark_input),
-            capture_output=True,
-            text=True,
-            check=False,
-            env={**os.environ, "OMH_OUTPUT": "json"},
-        )
+        completed = _validate_benchmark(benchmark_input)
 
         # Then: the real CLI rejects the caller-owned corpus before evaluation.
         self.assertEqual(completed.returncode, 2, completed.stderr)

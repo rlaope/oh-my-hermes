@@ -1,4 +1,5 @@
 // Unit and store integration tests for Spaces project threads (#4112).
+import { threadFixtures } from "../state/__fixtures__/threads";
 import { describe, expect, it } from "vitest";
 import type { BridgeStatus } from "../lib/bridge";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -13,6 +14,7 @@ import {
   matchFolderToProject,
   moveTargetsForBot,
   newThreadBots,
+  spaceThreadOptions,
   type SpaceSummaryLabels,
 } from "./spaceModel";
 
@@ -28,32 +30,7 @@ const LABELS: SpaceSummaryLabels = {
   sessions: (n) => (n === 1 ? "1 terminal" : `${n} terminals`),
 };
 
-function bot(name: string, display_name: string, status: Bot["status"] = "online"): Bot {
-  return {
-    name,
-    display_name,
-    is_default: name === "kami",
-    model: "claude-opus",
-    provider: "anthropic",
-    description: "",
-    status,
-    running: false,
-  };
-}
-
-function row(thread: string, title: string, extra: Partial<ThreadRow> = {}): ThreadRow {
-  return {
-    thread,
-    title,
-    cwd: "",
-    started_at: 100,
-    running: false,
-    needs: false,
-    message_count: 2,
-    last: 200,
-    ...extra,
-  };
-}
+const { bot, row } = threadFixtures("kami", "");
 
 function proj(id: string, name: string, path: string, extra: Partial<HermesProject> = {}): HermesProject {
   return {
@@ -65,6 +42,22 @@ function proj(id: string, name: string, path: string, extra: Partial<HermesProje
     ...extra,
   };
 }
+
+const projectsFor = (bot: string, supported: boolean, projects: HermesProject[], session_projects: Record<string, string>): Action => ({
+  type: "projects",
+  bot,
+  data: { supported, projects, session_projects },
+});
+const threadsFor = (bot: string, threads: ThreadRow[]): Action => ({ type: "threads", bot, threads });
+const testApproval = (session: string, request_id: string, command: string): BridgeEvent => ({
+  event: "approval.request",
+  bot: "kami",
+  session,
+  request_id,
+  title: "Run tests",
+  command,
+  choices: ["once", "deny"],
+});
 
 function term(id: string, cwd: string, status: SessionRec["status"] = "running"): SessionRec {
   return {
@@ -82,51 +75,27 @@ describe("spaceModel — project grouping, sorting, and summaries (#4112)", () =
     let s = initialState();
     s = reduce(s, { type: "bots", bots: [bot("kami", "Kami")] });
     s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
-    s = reduce(s, {
-      type: "projects",
-      bot: "kami",
-      data: {
-        supported: true,
-        projects: [
-          proj("p-fit", "Fitness App", "/work/fitness-app"),
-          proj("p-shop", "Shop Website", "/work/shop-website"),
-          proj("p-trip", "Travel Planner", "/work/travel-planner"),
-        ],
-        session_projects: { "t-9": "p-trip" },
-      },
-    } as Action);
-    s = reduce(s, {
-      type: "threads",
-      bot: "kami",
-      threads: [
-        row("t-1", "Log workout screen", { cwd: "/work/fitness-app", last: 100 }),
-        row("t-2", "Fix heart-rate sync", { cwd: "/work/fitness-app/ios", last: 110 }),
-        row("t-3", "Add streak chart", { cwd: "/work/fitness-app-worktrees/feat/streak", last: 120 }),
-        row("t-4", "Checkout totals", { cwd: "/work/shop-website", last: 300 }),
-        row("t-5", "Stripe webhook", { cwd: "/work/shop-website", last: 310 }),
-        row("t-6", "Cart empty state", { cwd: "/work/shop-website", last: 320 }),
-        row("t-7", "Flight search", { cwd: "/work/travel-planner", last: 200 }),
-        row("t-8", "Hotel filters", { cwd: "/work/travel-planner", last: 210 }),
-        row("t-9", "Packing checklist", { cwd: "", last: 220 }), // matched via Hermes sessionProjects
-        row("t-10", "Quick brainstorm", { cwd: "", last: 500 }), // no folder, no project -> No project
-      ],
-    } as Action);
+    s = reduce(s, projectsFor("kami", true, [
+      proj("p-fit", "Fitness App", "/work/fitness-app"),
+      proj("p-shop", "Shop Website", "/work/shop-website"),
+      proj("p-trip", "Travel Planner", "/work/travel-planner"),
+    ], { "t-9": "p-trip" }));
+    s = reduce(s, threadsFor("kami", [
+      row("t-1", "Log workout screen", { cwd: "/work/fitness-app", last: 100 }),
+      row("t-2", "Fix heart-rate sync", { cwd: "/work/fitness-app/ios", last: 110 }),
+      row("t-3", "Add streak chart", { cwd: "/work/fitness-app-worktrees/feat/streak", last: 120 }),
+      row("t-4", "Checkout totals", { cwd: "/work/shop-website", last: 300 }),
+      row("t-5", "Stripe webhook", { cwd: "/work/shop-website", last: 310 }),
+      row("t-6", "Cart empty state", { cwd: "/work/shop-website", last: 320 }),
+      row("t-7", "Flight search", { cwd: "/work/travel-planner", last: 200 }),
+      row("t-8", "Hotel filters", { cwd: "/work/travel-planner", last: 210 }),
+      row("t-9", "Packing checklist", { cwd: "", last: 220 }), // matched via Hermes sessionProjects
+      row("t-10", "Quick brainstorm", { cwd: "", last: 500 }), // no folder, no project -> No project
+    ]));
 
     // Put Fitness App in waiting + 2 running so it surfaces first despite lower last-activity timestamps
     s = ev(s, { event: "turn.start", bot: "kami", session: "t-1" } as BridgeEvent, T0);
-    s = ev(
-      s,
-      {
-        event: "approval.request",
-        bot: "kami",
-        session: "t-1",
-        request_id: "req-fit-1",
-        title: "Run tests",
-        command: "npm test",
-        choices: ["once", "deny"],
-      } as BridgeEvent,
-      T0 + 1000,
-    );
+    s = ev(s, testApproval("t-1", "req-fit-1", "npm test"), T0 + 1000);
     s = ev(s, { event: "turn.start", bot: "kami", session: "t-2" } as BridgeEvent, T0);
     s = ev(s, { event: "turn.start", bot: "kami", session: "t-3" } as BridgeEvent, T0);
 
@@ -184,43 +153,19 @@ describe("spaceModel — project grouping, sorting, and summaries (#4112)", () =
     let s = initialState();
     s = reduce(s, { type: "bots", bots: [bot("kami", "Kami"), bot("friren", "Friren")] });
     s = { ...s, ui: { ...s.ui, roster: ["kami", "friren"] } };
-    s = reduce(s, {
-      type: "projects",
-      bot: "kami",
-      data: {
-        supported: true,
-        projects: [
-          proj("k-fit", "Fitness App", "/work/fitness"),
-          proj("k-secret", "Kami Only", "/work/kami-only"),
-        ],
-        session_projects: {},
-      },
-    } as Action);
-    s = reduce(s, {
-      type: "projects",
-      bot: "friren",
-      data: {
-        supported: true,
-        projects: [
-          proj("f-fit", "Fitness App", "/work/fitness"),
-          proj("f-docs", "Docs", "/work/docs"),
-        ],
-        session_projects: {},
-      },
-    } as Action);
-    s = reduce(s, {
-      type: "threads",
-      bot: "kami",
-      threads: [row("k1", "Build API", { cwd: "/work/fitness" })],
-    } as Action);
-    s = reduce(s, {
-      type: "threads",
-      bot: "friren",
-      threads: [
-        row("f1", "Review API", { cwd: "/work/fitness" }),
-        row("f2", "Unassigned folder", { cwd: "/work/kami-only" }),
-      ],
-    } as Action);
+    s = reduce(s, projectsFor("kami", true, [
+      proj("k-fit", "Fitness App", "/work/fitness"),
+      proj("k-secret", "Kami Only", "/work/kami-only"),
+    ], {}));
+    s = reduce(s, projectsFor("friren", true, [
+      proj("f-fit", "Fitness App", "/work/fitness"),
+      proj("f-docs", "Docs", "/work/docs"),
+    ], {}));
+    s = reduce(s, threadsFor("kami", [row("k1", "Build API", { cwd: "/work/fitness" })]));
+    s = reduce(s, threadsFor("friren", [
+      row("f1", "Review API", { cwd: "/work/fitness" }),
+      row("f2", "Unassigned folder", { cwd: "/work/kami-only" }),
+    ]));
 
     // Move targets for friren must ONLY list friren's Hermes projects, never kami's
     expect(moveTargetsForBot(s, "friren").map((x) => x.name)).toEqual(["Fitness App", "Docs"]);
@@ -242,24 +187,12 @@ describe("spaceModel — project grouping, sorting, and summaries (#4112)", () =
     let s = initialState();
     s = reduce(s, { type: "bots", bots: [bot("kami", "Kami")] });
     s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
-    s = reduce(s, {
-      type: "projects",
-      bot: "kami",
-      data: {
-        supported: false,
-        projects: [],
-        session_projects: {},
-      },
-    } as Action);
-    s = reduce(s, {
-      type: "threads",
-      bot: "kami",
-      threads: [
-        row("t-a", "Repo thread", { cwd: "/work/alpha" }),
-        row("t-wt", "Worktree thread", { cwd: "/work/alpha-worktrees/feat/x" }),
-        row("t-none", "Loose chat", { cwd: "" }),
-      ],
-    } as Action);
+    s = reduce(s, projectsFor("kami", false, [], {}));
+    s = reduce(s, threadsFor("kami", [
+      row("t-a", "Repo thread", { cwd: "/work/alpha" }),
+      row("t-wt", "Worktree thread", { cwd: "/work/alpha-worktrees/feat/x" }),
+      row("t-none", "Loose chat", { cwd: "" }),
+    ]));
 
     const spaces = buildSpaces(s, [term("s-a", "/work/alpha")], ["/work/beta"], [], {
       noProjectLabel: "No project",
@@ -326,15 +259,17 @@ describe("the bot New thread in a Space starts on", () => {
     expect(defaultSpaceBot(only(), newThreadBots(only(), online, false), "mac:mini")).toBe("kami");
   });
 
-  it("is none for a folder on a server, and any bot, a remote one too, without a folder", () => {
-    expect(target("/work/shared", { server: true })).toBeNull();
+  it("uses only the server bot with a registered project, leaving No project alone", () => {
+    expect(target("/work/shared", { server: true })).toBe("friren");
+    expect(target("/work/solo", { server: true })).toBeNull();
+    expect(target("/home/demo/away", { server: true })).toBeNull();
     expect(target(null)).toBe("mac:mini");
     expect(target(null, { server: true })).toBe("mac:mini");
   });
 });
 
 describe("store integration — new thread cwd, moveThread, and inline ask resolution (#4112)", () => {
-  function fixture() {
+  function fixture(legacy = false) {
     const calls: { op: string; params: any }[] = [];
     let emit: ((e: BridgeEvent) => void) | null = null;
     const bridge: BridgeLike = {
@@ -362,11 +297,12 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
             session_projects: {},
           };
         }
-        if (op === "thread.create") {
+        if (op === "thread.project" && legacy) throw new Error("unknown_op");
+        if (op === "thread.create" || op === "thread.project") {
           return {
             thread: "th-1",
             title: params.title ?? "",
-            cwd: params.cwd ?? "",
+            cwd: op === "thread.project" ? "/work/fitness" : params.cwd ?? "",
             started_at: 100,
             running: false,
             needs: false,
@@ -386,6 +322,21 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
     const store = createStore(bridge);
     return { store, calls, emit: (e: BridgeEvent) => emit?.(e) };
   }
+
+  it.each([false, true])("sends a single project id and never retries as plain create (legacy: %s)", async (legacy) => {
+    const f = fixture(legacy);
+    await f.store.actions.init();
+    const spaces = () => buildSpaces(f.store.getState(), [], [], [], { noProjectLabel: "No project" });
+    const fitness = () => spaces().find((sp) => sp.name === "Fitness App")!;
+    const opts = spaceThreadOptions(fitness(), "kami", true);
+    const start = () => f.store.actions.newThread("kami", opts);
+    const tid = legacy ? null : "th-1";
+    expect(await Promise.all([start(), start()])).toEqual([tid, tid]);
+    expect(f.calls.filter((c) => ["thread.create", "thread.project"].includes(c.op))).toEqual([
+      { op: "thread.project", params: { bot: "kami", project_id: "p-fit", key: expect.any(String) } },
+    ]);
+    expect(fitness().threads.map((e) => e.row.thread)).toEqual(legacy ? [] : [tid]);
+  });
 
   it("starts a new thread in the Space folder, moves it to another project, and updates state when answering an ask", async () => {
     const f = fixture();
@@ -415,15 +366,7 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
 
     // 3. Raise an approval ask on the thread, open the Space page, and answer it inline (same store action Cards uses)
     f.emit({ event: "turn.start", bot: "kami", session: "th-1" } as BridgeEvent);
-    f.emit({
-      event: "approval.request",
-      bot: "kami",
-      session: "th-1",
-      request_id: "req-inline-1",
-      title: "Run tests",
-      command: "pnpm test",
-      choices: ["once", "deny"],
-    } as BridgeEvent);
+    f.emit(testApproval("th-1", "req-inline-1", "pnpm test"));
 
     f.store.actions.openSpace(spaces.find((sp) => sp.name === "Shop Website")!.id);
     expect(f.store.getState().ui.view).toBe("space");

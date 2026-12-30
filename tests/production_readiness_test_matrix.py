@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from production_readiness_test_support import (
-    CREATED,
-    FRESH_AFTER,
     READINESS_CATEGORIES,
     READINESS_CATEGORY_POLICY,
     READINESS_CATEGORY_POLICY_SCHEMA_VERSION,
@@ -20,12 +18,7 @@ from production_readiness_test_support import (
 
 class ReadinessMatrixTestsMixin:
     def test_complete_unique_observed_rows_derive_go(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119",
-                rows=complete_rows(),
-                created_at=CREATED,
-                evidence_fresh_after=FRESH_AFTER,
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             self.assertEqual(matrix["schema_version"], "readiness_matrix/v1")
             self.assertEqual([row["category"] for row in matrix["rows"]], list(READINESS_CATEGORIES))
             self.assertEqual(len(READINESS_CATEGORY_POLICY), 9)
@@ -42,12 +35,7 @@ class ReadinessMatrixTestsMixin:
     def test_builder_detaches_every_mutable_caller_container(self) -> None:
             caller_rows = complete_rows()
 
-            matrix = build_readiness_matrix(
-                scope="release-1119",
-                rows=caller_rows,
-                created_at=CREATED,
-                evidence_fresh_after=FRESH_AFTER,
-            )
+            matrix = build_readiness_matrix(rows=caller_rows)
             captured = json.dumps(matrix, sort_keys=True)
 
             def mutable_container_ids(value: object) -> set[int]:
@@ -78,9 +66,7 @@ class ReadinessMatrixTestsMixin:
             self.assertEqual(matrix["rows"][2]["evidence"][0]["receipt"]["summary"], "")
 
     def test_missing_or_duplicate_rows_are_rejected(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             missing = copy.deepcopy(matrix)
             missing["rows"].pop()
             duplicate = copy.deepcopy(matrix)
@@ -98,9 +84,7 @@ class ReadinessMatrixTestsMixin:
                 }
                 for category in READINESS_CATEGORIES
             ]
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             self.assertEqual(matrix["verdict"], "HOLD")
             self.assertEqual({row["evidence_state"] for row in matrix["rows"]}, {"missing"})
             self.assertEqual(validate_readiness_matrix(matrix), [])
@@ -108,18 +92,14 @@ class ReadinessMatrixTestsMixin:
     def test_failed_observation_derives_block(self) -> None:
             rows = complete_rows()
             rows[0]["evidence"] = [{**observed_check("build"), "result": "failed"}]
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             self.assertEqual(matrix["verdict"], "BLOCK")
             self.assertEqual(matrix["rows"][0]["evidence_state"], "failed")
 
     def test_external_success_requires_matching_receipt_and_postcondition(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             self.assertEqual(matrix["verdict"], "GO")
             self.assertEqual(matrix["rows"][2]["evidence_state"], "observed")
             self.assertEqual(validate_readiness_matrix(matrix, trusted_context=TRUST_CONTEXT), [])
@@ -127,9 +107,7 @@ class ReadinessMatrixTestsMixin:
     def test_registry_owned_external_policy_cannot_be_coherently_downgraded(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=rows)
             self.assertEqual(matrix["verdict"], "GO")
             downgraded = copy.deepcopy(matrix)
             ci_row = downgraded["rows"][2]

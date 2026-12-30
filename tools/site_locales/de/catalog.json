@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "de",
-  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
+  "source_commit": "0166c7aa33390db6d53c1cc663bc1148361ed90d",
   "common": {
     "home_label": "Startseite",
     "docs_label": "Dokumentation",
@@ -19,7 +19,8 @@
     "FAQ": "FAQ",
     "Open OMH on GitHub": "OMH auf GitHub öffnen",
     "GitHub repository": "GitHub-Repository",
-    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes ist ein unabhängiges, inoffizielles Projekt für Hermes Agent und steht unter der MIT-Lizenz."
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes ist ein unabhängiges, inoffizielles Projekt für Hermes Agent und steht unter der MIT-Lizenz.",
+    "Download": "Herunterladen"
   },
   "llms": {
     "title": "Oh My Hermes auf Deutsch",
@@ -35,13 +36,13 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
+        "site/faq/index.html": "b289bea2d11b6b2d04a6a9bcff29a777f690bbd77145baaac5160d80dff0e9f9"
       },
       "metadata": {
-        "title": "Oh My Hermes FAQ | Installation, Updates und Hilfe",
-        "description": "Erfahre, wie du Oh My Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.",
+        "title": "Oh-My-Hermes FAQ | Installation, Updates und Hilfe",
+        "description": "Erfahre, wie du Oh-My-Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.",
         "breadcrumb_name": "Häufige Fragen",
-        "image_alt": "Oh My Hermes und omher, die Desktop-App für deine Hermes-Bots",
+        "image_alt": "Oh-My-Hermes: Apps und Skills für Hermes Agent",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",

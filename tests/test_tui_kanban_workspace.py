@@ -1,18 +1,22 @@
 """Tests for /kanban inline workspace: 10k/archive query, board pinning, focus/resume, seams, and 40x12/80x24/120x36 layout."""
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_contains
 import shutil
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 from threading import Event, current_thread
 from unittest.mock import patch
+import sqlite3
+from contextlib import closing
 
 from omh.tui.gateway import ServerRequest
-from omh.tui.kanban_actions import COMMENT, KanbanClient
+from omh.tui.kanban_actions import COMMENT, KanbanClient, Action, TASK_ID, Ticket, TicketRef
 from omh.tui.kanban_guards import PreconditionPin
-from omh.tui.kanban_query import BoardQuery, LENSES
+from omh.tui.kanban_query import BoardQuery, LENSES, query_board_sqlite, query_tickets_memory
 from omh.tui.kanban_ticket import TicketEvidenceReader
 from omh.tui.kanban_view import ActionOption, KanbanView
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, Key, Paste
@@ -62,11 +66,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         return KanbanClient({"HERMES_KANBAN_HOME": str(self.fixture_home)})
 
     def test_fractional_task_times_survive_page_boundaries(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
-        from omh.tui.kanban_query import query_board_sqlite
-
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
                        "model_override, provider_override, created_at REAL)")
@@ -88,9 +87,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         page1 = client.query(BoardQuery(board="default", lens="all", limit=50))
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self.assertTrue(page1.exact_totals)
-        self.assertEqual(page1.total_matching, 9300)
-        self.assertEqual(page1.board_total, 9300)
-        self.assertEqual(page1.archive_count, 750)
+        assert_attributes(self, page1, total_matching=9300, board_total=9300, archive_count=750)
         self.assertTrue(page1.has_more)
         self.assertEqual(len(page1.tickets), 50)
         self.assertIsNotNone(page1.next_cursor)
@@ -142,9 +139,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
 
         boards = client.boards()
         slugs = [b.slug for b in boards]
-        self.assertIn("default", slugs)
-        self.assertIn("alpha-ops", slugs)
-        self.assertIn("beta-release", slugs)
+        assert_contains(self, slugs, "default", "alpha-ops", "beta-release")
         self.assertNotIn("legacy-board", slugs)
 
         app, _ = make_app()
@@ -166,8 +161,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("    default (") for line in menu))
         key(app, ENTER)
         settled(view, wake)
-        self.assertEqual(view.board, "alpha-ops")
-        self.assertEqual(view.page, "list")
+        assert_attributes(self, view, board="alpha-ops", page="list")
         screen = "\n".join(drawn(app))
         self.assertIn("alpha-ops (pinned)", screen)
 
@@ -175,11 +169,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertEqual(before_current, after_current)
 
     def test_bad_ids_never_consume_page_slots(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
-        from omh.tui.kanban_query import query_board_sqlite
-
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
                        "model_override, provider_override, created_at REAL)")
@@ -191,8 +180,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
                 query = BoardQuery(board="default", lens="all", limit=1, cursor=cursor)
                 page = query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef)
                 self.assertEqual([ticket.ref.id for ticket in page.tickets], [expected])
-                self.assertEqual(page.total_matching, 2)
-                self.assertEqual(page.board_total, 2)
+                assert_attributes(self, page, total_matching=2, board_total=2)
                 cursor = page.next_cursor
             self.assertIsNone(cursor)
 
@@ -325,11 +313,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertFalse(client.writes)
 
     def test_missing_scope_fields_do_not_broaden_board_queries(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
-        from omh.tui.kanban_query import query_board_sqlite, query_tickets_memory
-
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
                        "model_override, provider_override, created_at REAL)")
@@ -351,6 +334,34 @@ class KanbanWorkspaceTests(unittest.TestCase):
             db.execute("ALTER TABLE tasks ADD COLUMN tenant TEXT DEFAULT 'B'")
             self.assertEqual(len(page(BoardQuery(board="default", lens="all", project_filter="a",
                                                 tenant_filter="b")).tickets), 1)
+
+    def test_search_finds_equivalent_text_in_any_case_in_the_store_and_in_memory(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
+                       "model_override, provider_override, body, created_at REAL)")
+            titles = {"t-00001": unicodedata.normalize("NFC", "한글 Café"), "t-00002": unicodedata.normalize("NFD", "한글 Café"),
+                      "t-00003": "100% done", "t-00004": "1000 done"}
+            db.executemany("INSERT INTO tasks (id, title, status) VALUES (?, ?, 'todo')", titles.items())
+            db.execute("INSERT INTO tasks (id, title, status, body) VALUES ('t-00005', 'body only', 'todo', ?)",
+                       (unicodedata.normalize("NFD", "ガイド"),))
+
+            def found(search):
+                db.commit()
+                query = BoardQuery(board="default", lens="all", search=search)
+                return [t.ref.id for t in query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef).tickets]
+
+            db.commit()
+            every = query_board_sqlite(db, BoardQuery(board="default", lens="all"), None, TASK_ID, Ticket, TicketRef).tickets
+            self.assertEqual({t.ref.id: t.title for t in every if t.ref.id in titles}, titles)  # shown as stored
+            for form in ("NFC", "NFD"):
+                for search in ("한글", "CAFÉ"):
+                    with self.subTest(form=form, search=search):
+                        typed = unicodedata.normalize(form, search)
+                        self.assertEqual(found(typed), ["t-00001", "t-00002"])
+                        memory = query_tickets_memory(every, BoardQuery(board="default", lens="all", search=typed))
+                        self.assertEqual([t.ref.id for t in memory.tickets], ["t-00001", "t-00002"])
+                self.assertEqual(found(unicodedata.normalize(form, "ガイド")), ["t-00005"])
+            self.assertEqual(found("0%"), ["t-00003"])  # a wildcard is still literal
 
     def test_orphaned_target_keeps_draft_and_blocks_submit(self) -> None:
         app, _ = make_app()
@@ -548,8 +559,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
                     wake.clear()
                     key(app, CHAR, "a")
                     settled(view, wake)
-                    self.assertEqual(view.page, "actions")
-                    self.assertEqual(view.problem, "")
+                    assert_attributes(self, view, page="actions", problem="")
                     keys = {opt.action.key for opt in view._action_options()}
                     self.assertTrue({"drilldown", "edit", "link", "attach"}.issubset(keys))
                     self.assertTrue({"comment", "unblock", "archive"}.issubset(keys))
@@ -585,8 +595,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertFalse(client.writes)
 
     def test_cancelled_action_load_cannot_change_a_confirmed_actions_pin(self) -> None:
-        from omh.tui.kanban_actions import Action, Ticket, TicketRef
-
         ticket = Ticket(TicketRef("demo", "t_aaaa1111"), "Target", "ready")
         old_pin = PreconditionPin(expected_revision="old")
         shown_pin = PreconditionPin(expected_revision="shown")
@@ -632,8 +640,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
             release.set()
 
     def test_action_options_cached_and_confirm_gate_enforced_with_cancel_default(self) -> None:
-        from omh.tui.kanban_actions import Action, Ticket, TicketRef
-        from omh.tui.kanban_view import ActionOption, KanbanView
         from omh.tui.keys import UP
 
         ref = TicketRef("demo", "t_aaaa1111")

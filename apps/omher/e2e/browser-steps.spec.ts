@@ -8,36 +8,19 @@
 // these tests cover the page side: what the page does with the events the bridge sends. They cannot catch a bridge
 // regression; that guarantee is pinned in `bridge/tests/test_browser_steps.py` and `tests/test_omher_boundary.py`.
 import { expect, test, type Page } from "@playwright/test";
+import { openKamiWithHistory, openKami, sendComposer } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 /** What the mocked calls type into the page (e2e/mock-bridge.mjs BROWSER_TYPED). */
 const TYPED = "hunter2-typed-in-page";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 /** Runs the scripted browser turn in Kami's chat and opens its step list once it is done. */
 async function browserTurn(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
-  await page.getByTestId("composer").fill("/browser log in to the shop");
-  await page.getByTestId("composer").press("Enter");
+  await openKamiWithHistory(page);
+  await sendComposer(page, "/browser log in to the shop");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();
@@ -46,9 +29,7 @@ async function browserTurn(page: Page) {
   return steps;
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("each browser step reads as its label, method or action; one without a label is a plain line", async ({ page }) => {
   const steps = await browserTurn(page);
@@ -103,8 +84,7 @@ test("an open lightbox stays open when newer screenshots elsewhere push its thum
     }
   }
   await mock("mock.emit", { events });
-  await expect(steps.nth(0).getByTestId("activity-step-shot")).toHaveCount(0);
-  await expect(steps.nth(5).getByTestId("activity-step-shot")).toHaveCount(0);
+  for (const index of [0, 5]) await expect(steps.nth(index).getByTestId("activity-step-shot")).toHaveCount(0);
   // the image it opened with is still there until the person closes it
   await expect(box).toBeVisible();
   await expect(box.locator("img")).toHaveAttribute("src", src!);
@@ -123,16 +103,14 @@ test("a computer_use capture shows a thumbnail too", async ({ page }) => {
 });
 
 test("what the bot typed into the page never appears in it", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // every text the live line shows on the way, recorded from inside the page
   await page.evaluate(() => {
     const seen: string[] = [];
     (window as any).__seen = seen;
     new MutationObserver(() => seen.push(document.body.innerText)).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  await page.getByTestId("composer").fill("/browser log in to the shop");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "/browser log in to the shop");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();

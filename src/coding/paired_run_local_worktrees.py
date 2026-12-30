@@ -27,6 +27,12 @@ from .paired_run_arm_home import ArmHomeRun
 from .paired_run_hermes_adapter import run_hermes_paired_cell
 from .paired_run_local_models import PairedRunLocalRunnerConfig
 
+# `git worktree add` and `remove` read every other worktree's record under
+# `.git/worktrees`, and exit 128 on a `commondir` file that a concurrent `add`
+# has not written yet or a concurrent `remove` has just deleted. Cells run
+# together; these short calls take turns.
+_WORKTREE_GIT_LOCK = Lock()
+
 
 def execute_local_paired_plan(
     plan: PairedRunDispatchPlan,
@@ -175,13 +181,14 @@ def execute_local_paired_plan(
 
 
 def _add_worktree(repo: Path, path: Path, revision: str) -> int:
-    completed = signal_safe_unit_runner(
-        ["git", "worktree", "add", "--detach", str(path), revision],
-        cwd=str(repo),
-        text=True,
-        capture_output=True,
-        timeout=120,
-    )
+    with _WORKTREE_GIT_LOCK:
+        completed = signal_safe_unit_runner(
+            ["git", "worktree", "add", "--detach", str(path), revision],
+            cwd=str(repo),
+            text=True,
+            capture_output=True,
+            timeout=120,
+        )
     return int(completed.returncode)
 
 
@@ -245,11 +252,12 @@ def _cleanup_owned_path(
 
 
 def _remove_worktree(repo: Path, path: Path) -> int:
-    completed = signal_safe_unit_runner(
-        ["git", "worktree", "remove", "--force", str(path)],
-        cwd=str(repo),
-        text=True,
-        capture_output=True,
-        timeout=120,
-    )
+    with _WORKTREE_GIT_LOCK:
+        completed = signal_safe_unit_runner(
+            ["git", "worktree", "remove", "--force", str(path)],
+            cwd=str(repo),
+            text=True,
+            capture_output=True,
+            timeout=120,
+        )
     return int(completed.returncode)

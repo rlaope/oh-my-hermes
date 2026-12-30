@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import hashlib
 import io
 import json
 import os
@@ -144,7 +145,7 @@ _UNREADABLE_WRAPPER_OPTIONS: Final[Mapping[str, frozenset[str]]] = {"env": froze
 _RELOCATING_WRAPPER_OPTIONS: Final[Mapping[str, frozenset[str]]] = {
     "env": frozenset({"-C", "--chdir"}), "sudo": frozenset({"-D", "--chdir"}),
 }
-_ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=")
+_ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)(\+?=)(.*)$", re.DOTALL)
 # Variables that redirect or reprogram git or gh: their `-c`, `--repo` and
 # `--exec-path` in another spelling.
 # Plus the variables git, gh or a pager they start read as a program to run
@@ -153,9 +154,15 @@ _ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=")
 # GIT_SSH_COMMAND, GIT_PAGER, GIT_EXTERNAL_DIFF, GIT_PROXY_COMMAND; gh's
 # environment help: GH_EDITOR, GH_BROWSER, GH_PAGER, BROWSER; less(1):
 # LESS, LESSOPEN, LESSCLOSE, LESSKEY*; man(1): MANPAGER).
-_ENV_NAMES: Final = (r"GIT_\w*|GH_\w*|GITHUB_\w*|PATH|HOME|XDG_CONFIG_HOME|EDITOR|VISUAL|PAGER|MANPAGER|LESS\w*|"
-                     r"SSH_ASKPASS|BROWSER")
+_ENV_NAMES: Final = (
+    r"GIT_\w*|GH_\w*|GITHUB_\w*|PATH|HOME|XDG_CONFIG_HOME|LD_PRELOAD|DYLD_INSERT_LIBRARIES|"
+    r"EDITOR|VISUAL|PAGER|MANPAGER|LESS\w*|SSH_ASKPASS|BROWSER"
+)
 _FORGE_ENV: Final = re.compile(rf"^(?:{_ENV_NAMES})$", re.IGNORECASE)
+_SAFE_EDITOR_VARS: Final = frozenset({"editor", "visual", "git_editor", "git_sequence_editor", "gh_editor"})
+_SAFE_EDITOR_VALUES: Final = frozenset({"true", ":", "/bin/true", "/usr/bin/true"})
+_SAFE_PAGER_VARS: Final = frozenset({"pager", "git_pager", "gh_pager", "manpager"})
+_SAFE_PAGER_VALUES: Final = frozenset({"", "cat", "/bin/cat", "/usr/bin/cat"})
 _DECLARERS: Final = frozenset({"export", "declare", "typeset", "readonly", "local", "set", "setx"})
 # Marks in a command word that a shell resolves before it runs it: POSIX
 # expansion and quoting, cmd.exe's `^` escape and `%VAR%`, PowerShell's backtick.
@@ -271,6 +278,8 @@ _GH_API_VALUE: Final = _aliases(
 _GH_API_BOOL: Final = _aliases(("-i", "--include"), ("--paginate", "--paginate"), ("--silent", "--silent"),
                                ("--verbose", "--verbose"), ("--slurp", "--slurp"))
 _GH_API_BODY: Final = frozenset({"--raw-field", "--field", "--input"})
+_GH_AUTH_STATUS_VALUE: Final = _aliases(("-h", "--hostname"))
+_GH_AUTH_STATUS_BOOL: Final = _aliases(("-a", "--active"), ("--no-refresh", "--no-refresh"), ("--help", "--help"))
 _MERGE_ENDPOINT: Final = re.compile(r"(?:^|/)(?:merge|merges|auto-merge)(?:$|[/?])", re.IGNORECASE)
 # A comment line that is a command to a bot (`/merge`, `@bot merge`, `bors r+`).
 _BOT_COMMAND_LINE: Final = re.compile(r"^\W*(?:[/!]|@\S+\s+\S|bors\b)|\b(?:merge|automerge|squash|rebase)\b",
@@ -303,6 +312,24 @@ _LINKERS: Final = frozenset({"ln", "mklink", "new-item", "ni", "cp", "mv", "inst
 # environment. Pagers, `find`, `tree`, `rg`, `sed`, `awk`, `xargs`, `sort` and
 # anything with an output-file or preprocessor option are not on it.
 _READERS: Final = frozenset({"cat", "head", "tail", "ls", "stat", "wc", "grep", "egrep", "fgrep"})
+_GREP_READERS: Final = frozenset({"grep", "egrep", "fgrep"})
+_COMMENT_TAIL_UNSAFE: Final = frozenset("\"'`\\$<>;|&()\n\r")
+_SAFE_SUBST_INNER_UNSAFE: Final = frozenset("()'\"\\$`<>;|&\n\r")
+_SAFE_SUBST_OUTER_COMMANDS: Final = frozenset({"echo", "printf"})
+_SUBST_PLACEHOLDER: Final = "omh_subst_value"
+_SAFE_PURE_PYTHON_BUILTINS: Final = frozenset({
+    "abs", "all", "any", "bin", "bool", "chr", "dict", "divmod", "enumerate", "float", "frozenset",
+    "hex", "int", "len", "list", "oct", "ord", "pow", "print", "range", "repr", "reversed", "round",
+    "set", "str", "sum", "tuple", "zip",
+})
+_ALLOWED_PURE_PYTHON_AST: Final = (
+    ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.AnnAssign, ast.If, ast.For, ast.While,
+    ast.Break, ast.Continue, ast.Pass, ast.Name, ast.Load, ast.Store, ast.Constant, ast.JoinedStr,
+    ast.FormattedValue, ast.List, ast.Tuple, ast.Set, ast.Dict, ast.ListComp, ast.SetComp, ast.DictComp,
+    ast.GeneratorExp, ast.comprehension, ast.Subscript, ast.Slice, ast.Starred, ast.IfExp, ast.NamedExpr,
+    ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.operator, ast.unaryop, ast.boolop, ast.cmpop,
+    ast.Call, ast.keyword,
+)
 # A variable that makes a reader (or a pager it starts) run something, anywhere on the line.
 _READER_ENV: Final = re.compile(r"\b(?:LESS\w*|PAGER|GIT_PAGER|MANPAGER|MORE|GREP_\w*|LS_\w*)\b")
 _FORGE_API_HOST: Final = re.compile(r"api\.github\.com|/api/v3/|/api/graphql", re.IGNORECASE)
@@ -367,7 +394,208 @@ class _Context:
         self.pr_creates = 0
         self.segments = 0
         self.line = ""
+        self.has_pipe_or_out_redirect = False
         self.relocated = False
+        self.trigger_class = LOCAL
+        self.trigger = ""
+
+    def note(self, forge_class: str, trigger: str) -> str:
+        """Record the highest-severity refusal trigger observed during classification."""
+        if forge_class not in (LOCAL, NOT_GOVERNED) and trigger:
+            if (
+                _SEVERITY.index(forge_class) < _SEVERITY.index(self.trigger_class)
+                or (forge_class == self.trigger_class and not self.trigger)
+            ):
+                self.trigger_class = forge_class
+                self.trigger = trigger
+        return forge_class
+
+
+_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
+
+
+def _safe_label(text: str, limit: int = 32) -> str:
+    """Short, redacted, quote-free label safe to include in a refusal message."""
+    cleaned = _URL_USERINFO.sub(r"\1[redacted]@", str(text or ""))
+    cleaned = pr_delivery.redact_command(cleaned)
+    cleaned = "".join(ch if ch.isprintable() and ch not in "'\"`" else " " for ch in cleaned)
+    cleaned = " ".join(cleaned.split())
+    if not cleaned:
+        return "<redacted>"
+    return cleaned if len(cleaned) <= limit else f"{cleaned[:limit - 3]}..."
+
+
+def _is_safe_helper_assignment(name: str, op: str, value: str, *, has_command: bool) -> bool:
+    """Exact no-op editor/pager overrides for a single command (never bare, append, or export)."""
+    if not has_command or op != "=":
+        return False
+    lowered = name.lower()
+    if lowered in _SAFE_EDITOR_VARS:
+        return value in _SAFE_EDITOR_VALUES
+    if lowered in _SAFE_PAGER_VARS:
+        return value in _SAFE_PAGER_VALUES
+    return False
+
+
+def _has_pipe_or_output_redirect(tokens: list[str]) -> bool:
+    return any(_OPERATOR_RUN.fullmatch(tok) and (">" in tok or ("|" in tok and tok != "||")) for tok in tokens)
+
+
+def _is_command_lookup(words: list[str]) -> bool:
+    """POSIX `command -v` / `command -V` inspects a single name without executing it."""
+    if not words or _basename(words[0]).lower() != "command":
+        return False
+    lookup = False
+    index = 1
+    while index < len(words):
+        token = words[index]
+        if token == "--":
+            index += 1
+            break
+        if not token.startswith("-") or token == "-":
+            break
+        if token.startswith("--") or not set(token[1:]) <= {"p", "v", "V"}:
+            return False
+        if "v" in token[1:] or "V" in token[1:]:
+            lookup = True
+        index += 1
+    # Only a single lookup operand (`command -v zsh`, not `command -v git push`).
+    return lookup and len(words) - index == 1
+
+
+def _printf_v_target(words: list[str]) -> tuple[bool, str]:
+    """Return ``(uses_v, target_var)`` when ``printf`` uses Bash's ``-v <var>`` option."""
+    if not words or _basename(words[0]).lower() != "printf":
+        return False, ""
+    index = 1
+    while index < len(words):
+        token = words[index]
+        if token == "--" or (not token.startswith("-") or token == "-"):
+            return False, ""
+        if "v" in token[1:]:
+            v_pos = token.index("v", 1)
+            attached = token[v_pos + 1:]
+            if attached:
+                return True, attached
+            target = words[index + 1] if index + 1 < len(words) else ""
+            return True, target
+        index += 1
+    return False, ""
+
+
+def _split_single_line_comment(command: str) -> str | None:
+    """Return the command before a plain unquoted trailing `# comment`, else None."""
+    command = command.rstrip("\r\n")
+    if not command or "\n" in command or "\r" in command or "$'" in command:
+        return None
+    in_single = False
+    in_double = False
+    escaped = False
+    at_word_start = True
+    for index, ch in enumerate(command):
+        if escaped:
+            escaped = False
+            at_word_start = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            at_word_start = False
+            continue
+        if ch == "\\":
+            escaped = True
+            at_word_start = False
+            continue
+        if in_double:
+            if ch == '"':
+                in_double = False
+            at_word_start = False
+            continue
+        if ch == "'":
+            in_single = True
+            at_word_start = False
+        elif ch == '"':
+            in_double = True
+            at_word_start = False
+        elif ch in " \t":
+            at_word_start = True
+        elif ch == "#" and at_word_start:
+            prefix = command[:index].rstrip()
+            tail = command[index + 1:]
+            if not prefix or any(mark in tail for mark in _COMMENT_TAIL_UNSAFE):
+                return None
+            return prefix
+        else:
+            at_word_start = False
+    return None
+
+
+def _extract_safe_substitutions(command: str) -> tuple[str, list[str]] | None:
+    """Replace simple single-line `$(...)` outside single quotes with a placeholder; None if unsafe."""
+    command = command.rstrip("\r\n")
+    if not command or "\n" in command or "\r" in command or "`" in command or "<(" in command or ">(" in command or "$'" in command:
+        return None
+    out: list[str] = []
+    inners: list[str] = []
+    in_single = False
+    in_double = False
+    escaped = False
+    index = 0
+    length = len(command)
+    while index < length:
+        ch = command[index]
+        if escaped:
+            out.append(ch)
+            escaped = False
+            index += 1
+            continue
+        if in_single:
+            out.append(ch)
+            if ch == "'":
+                in_single = False
+            index += 1
+            continue
+        if ch == "\\":
+            out.append(ch)
+            escaped = True
+            index += 1
+            continue
+        if ch == '"' and not in_double:
+            in_double = True
+            out.append(ch)
+            index += 1
+            continue
+        if ch == '"' and in_double:
+            in_double = False
+            out.append(ch)
+            index += 1
+            continue
+        if ch == "'" and not in_double:
+            in_single = True
+            out.append(ch)
+            index += 1
+            continue
+        if ch == "$":
+            # Fail closed on any expandable `$` outside single quotes other than plain `$(...)`,
+            # including `${...}` (which can hold nested double quotes in Bash) and `$VAR`.
+            if index + 1 >= length or command[index + 1] != "(":
+                return None
+            end = command.find(")", index + 2)
+            if end < 0:
+                return None
+            inner = command[index + 2:end]
+            if not inner.strip() or any(mark in inner for mark in _SAFE_SUBST_INNER_UNSAFE):
+                return None
+            inners.append(inner.strip())
+            out.append(_SUBST_PLACEHOLDER)
+            index = end + 1
+            continue
+        out.append(ch)
+        index += 1
+    rewritten = "".join(out)
+    if in_single or in_double or escaped or not inners or "$(" in rewritten:
+        return None
+    return rewritten, inners
 
 
 def _gh_hosts_path() -> Path:
@@ -512,6 +740,79 @@ def _worst(classes: list[str]) -> str:
     return min(classes, key=_SEVERITY.index) if classes else LOCAL
 
 
+# A deliberately small command language. Match at the current raw offset, never
+# search for a flag inside another value, and never join shell continuations.
+_CREATE_FIELD = re.compile(
+    r" +(?:(--draft)|(--head|--repo|--base|--title) +([a-zA-Z0-9_./:~-]+|'[a-zA-Z0-9_./: ,()-]+'))"
+)
+_LITERAL_BODY = re.compile(r" +--body +'([^'\\$\x00-\x09\x0b-\x1f\x7f]+)'")
+
+
+def _literal_create(command: str) -> bool:
+    """Prove one final literal body in the raw Bash grammar, before shlex."""
+    start = "gh pr create"
+    if not command.startswith(start):
+        return False
+    pos = len(start)
+    seen: set[str] = set()
+    while field := _CREATE_FIELD.match(command, pos):
+        flag = field[1] or field[2]
+        if flag in seen or (field[3] and field[3].strip("'").startswith(("-", "~"))):
+            return False
+        seen.add(flag)
+        pos = field.end()
+    match = _LITERAL_BODY.fullmatch(command, pos)
+    if not match or "--head" not in seen:
+        return False
+    body = match[1]
+    if not (body.startswith("#") or "`" in body or "\n" in body):
+        return False
+    if not body.replace("\n", "").isprintable() or re.match(r"-\S", body):
+        return False
+    if any(mark in body for mark in ("<(", ">(", "<<")):
+        return False
+    return _tokens(command) == [*_tokens(command[:pos]), "--body", body]
+
+
+def _local_bash(task_id: object) -> bool:
+    if not isinstance(task_id, str) or not task_id or os.name != "posix":
+        return False
+    try:
+        from terminal_backends.local import _find_bash
+        from tools.terminal_tool import _planned_backends
+
+        return _planned_backends(task_id) == {"local"} and _find_bash() in ("/bin/bash", "/usr/bin/bash")
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, LookupError):
+        return False
+
+
+def _classify_with_trigger(
+    command: object,
+    *,
+    literal: bool = False,
+    prefix: str,
+    opened: frozenset[tuple[str, int]] = frozenset(),
+    gh_login: str = "",
+    upstreams: frozenset[str] = frozenset(),
+) -> tuple[str, str]:
+    """Return `(forge_class, trigger_label)` for one command line."""
+    context = _Context(prefix, opened, gh_login=gh_login, upstreams=upstreams)
+    result = _standalone(command, context, literal)
+    if result in (LOCAL, NOT_GOVERNED):
+        return result, ""
+    trigger = context.trigger if context.trigger_class == result else ""
+    return result, trigger or _DESCRIPTIONS.get(result, result)
+
+
+def _standalone(command: object, context: _Context, literal: bool) -> str:
+    result = _classify(command, context, 0, literal=literal)
+    if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
+        # One PR, as a command of its own: nothing else in the line can print
+        # into its output, and a loop cannot open many.
+        result = context.note(UNCLASSIFIED, "gh pr create combined with other commands")
+    return result
+
+
 def classify_command(
     command: object,
     *,
@@ -521,56 +822,113 @@ def classify_command(
     upstreams: frozenset[str] = frozenset(),
 ) -> str:
     """The forge class of one command line. Pure; reads no file."""
-    context = _Context(prefix, opened, gh_login=gh_login, upstreams=upstreams)
-    result = _classify(command, context, 0)
-    if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
-        # One PR, as a command of its own: nothing else in the line can print
-        # into its output, and a loop cannot open many.
-        return UNCLASSIFIED
-    return result
+    return _classify_with_trigger(command, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)[0]
 
 
-def _classify(command: object, context: _Context, depth: int) -> str:
+def _classify(command: object, context: _Context, depth: int, *, literal: bool = False) -> str:
     if not isinstance(command, str) or not command.strip():
         return LOCAL
     if depth > _MAX_DEPTH:
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "nested command depth limit")
     if len(command) > _MAX_READ_CHARS and _FORGE_WORD.search(command):
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "command exceeds 256 KB limit")
+    literal = literal and _literal_create(command)
     command = _join_continuations(command)
     mentions_forge = _FORGE_WORD.search(command.replace("\\", "/")) is not None
-    if mentions_forge and _command_word_is_a_windows_path(command):
-        return UNCLASSIFIED  # the program run is named by a Windows path, which the POSIX lexer would misread
-    if _CREDENTIAL.search(command):
-        return UNCLASSIFIED  # printing a forge credential takes the next step outside this gate
-    if mentions_forge and ("`" in command or "$(" in command or "<(" in command or ">(" in command):
-        return UNCLASSIFIED
-    lines = command.splitlines()
+    cred_match = _CREDENTIAL.search(command)
+    if cred_match is not None:
+        return context.note(UNCLASSIFIED, f"forge credential reference ({_safe_label(cred_match.group(0))})")
+    if mentions_forge and not literal and ("`" in command or "$(" in command or "<(" in command or ">(" in command):
+        extracted = _extract_safe_substitutions(command)
+        if extracted is not None:
+            rewritten, inners = extracted
+            rewritten_tokens = _tokens(rewritten)
+            outer_ok = (
+                bool(rewritten_tokens)
+                and not _has_pipe_or_output_redirect(rewritten_tokens)
+                and not any(_REDIRECT.match(tok) for tok in rewritten_tokens)
+            )
+            if outer_ok:
+                for seg in _segments(rewritten_tokens):
+                    if not any(_SUBST_PLACEHOLDER in tok for tok in seg):
+                        continue
+                    seg_assigns, seg_words = _split_assignments(seg)
+                    if (
+                        seg_assigns
+                        or not seg_words
+                        or _SUBST_PLACEHOLDER in seg_words[0]
+                        or _basename(seg_words[0]).lower() not in _SAFE_SUBST_OUTER_COMMANDS
+                        or _printf_v_target(seg_words)[0]
+                    ):
+                        outer_ok = False
+                        break
+            if outer_ok:
+                inner_blocked = ""
+                for inner in inners:
+                    probe = _Context(context.prefix, context.opened, gh_login=context.gh_login, upstreams=context.upstreams)
+                    inner_cls = _classify(inner, probe, depth + 1)
+                    if inner_cls != LOCAL:
+                        inner_blocked = probe.trigger or inner_cls
+                        break
+                if inner_blocked:
+                    return context.note(UNCLASSIFIED, f"command substitution ($(...)) containing {inner_blocked}")
+                command = rewritten
+                mentions_forge = _FORGE_WORD.search(command.replace("\\", "/")) is not None
+            else:
+                return context.note(UNCLASSIFIED, "command substitution ($(...))")
+        else:
+            if "`" in command:
+                subst_trigger = "backtick command substitution"
+            elif "<(" in command or ">(" in command:
+                subst_trigger = "process substitution"
+            else:
+                subst_trigger = "command substitution ($(...))"
+            return context.note(UNCLASSIFIED, subst_trigger)
+    lines = [command] if literal else command.splitlines()
     if len(lines) > 1 and "<<" in command and mentions_forge:
         # A heredoc's body is lines too, and its extent is not tracked here.
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "multi-line heredoc beside git/gh")
     whole = _tokens(command)
     if not whole:
-        return UNCLASSIFIED if mentions_forge else LOCAL
-    if mentions_forge and any(token.startswith("#") for token in whole):
-        return UNCLASSIFIED  # a comment: what bash drops and what this reads must not differ
+        return context.note(UNCLASSIFIED, "unbalanced quote or unparseable syntax") if mentions_forge else LOCAL
+    if mentions_forge and _command_word_is_a_windows_path(command):
+        return context.note(UNCLASSIFIED, "Windows path command word")
+    if mentions_forge and any(token.startswith("#") for token in (whole[:-1] if literal else whole)):
+        prefix_cmd = _split_single_line_comment(command)
+        if prefix_cmd is not None:
+            probe = _Context(context.prefix, context.opened, gh_login=context.gh_login, upstreams=context.upstreams)
+            if _classify(prefix_cmd, probe, depth + 1) == LOCAL:
+                return LOCAL
+        return context.note(UNCLASSIFIED, "shell comment (#) beside git/gh")
     if _defines_forge_function(whole):
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "shell function named git/gh")
     for index, token in enumerate(whole[:-1]):
         # A here-string or redirection hands its target to the program as input.
         if _REDIRECT.match(token) and (_FORGE_WORD.search(whole[index + 1]) or _configures_forge(whole[index + 1])):
-            return UNCLASSIFIED
+            return context.note(UNCLASSIFIED, "redirection targeting git/gh or forge config")
     segments = _segments(whole)
     if depth == 0:
         context.segments = len(segments) if len(lines) <= 1 else len(segments) + len(lines)
-        context.line = command
-    classes = [_classify_segment(segment, context, depth, len(lines) <= 1) for segment in segments]
-    # The per-line pass catches a push on its own line, which `shlex` reads as
-    # more arguments of the line before; a line that does not tokenize alone
-    # is inside a quoted string the whole pass already read.
-    if len(lines) > 1:
-        for line in lines:
-            classes.extend(_classify_segment(segment, context, depth, True) for segment in _segments(_tokens(line)))
+    prev_line = context.line
+    prev_pipe_or_out = context.has_pipe_or_out_redirect
+    context.line = command
+    context.has_pipe_or_out_redirect = _has_pipe_or_output_redirect(whole)
+    try:
+        classes = [_classify_segment(segment, context, depth, len(lines) <= 1) for segment in segments]
+        # The per-line pass catches a push on its own line, which `shlex` reads as
+        # more arguments of the line before; a line that does not tokenize alone
+        # is inside a quoted string the whole pass already read.
+        if len(lines) > 1:
+            for line in lines:
+                line_tokens = _tokens(line)
+                if not line_tokens:
+                    continue
+                context.line = line
+                context.has_pipe_or_out_redirect = _has_pipe_or_output_redirect(line_tokens)
+                classes.extend(_classify_segment(segment, context, depth, True) for segment in _segments(line_tokens))
+    finally:
+        context.line = prev_line
+        context.has_pipe_or_out_redirect = prev_pipe_or_out
     return _worst(classes)
 
 
@@ -606,7 +964,7 @@ def _raw_command_word(segment: list[str]) -> str:
             index += 1
             continue
         name = _basename(token.strip("'\"")).lower()
-        if name not in _WRAPPERS:
+        if name not in _WRAPPERS or (name == "command" and _is_command_lookup(segment[index:])):
             return token
         parsed = _parse_wrapper_options(name, segment[index:])
         if isinstance(parsed, str):
@@ -633,12 +991,12 @@ def _runs_only_a_script(name: str, args: list[str]) -> bool:
     return False
 
 
-def _plain_read(name: str, assignments: list[str], line: str) -> bool:
+def _plain_read(name: str, assignments: list[tuple[str, str, str]], line: str) -> bool:
     """A reader on `_READERS` with no assignment in its segment and no reader variable on the line.
 
-    It earns exactly one exception: a protected path it names is neither the
-    protected-path refusal's business nor a forge word for the fallback.
-    Every other check runs on it as on any program.
+    It earns its exception to the protected-path refusal only when clean; grep
+    readers also skip the fallback forge-word refusal when unpiped and free of
+    expandable `$`.
     """
     return name in _READERS and not assignments and not _READER_ENV.search(line)
 
@@ -668,16 +1026,16 @@ def _basename(token: str) -> str:
     return _WINDOWS_EXECUTABLE.sub("", name)
 
 
-def _split_assignments(words: list[str]) -> tuple[list[str], list[str]]:
-    names: list[str] = []
+def _split_assignments(words: list[str]) -> tuple[list[tuple[str, str, str]], list[str]]:
+    assignments: list[tuple[str, str, str]] = []
     index = 0
     while index < len(words):
         match = _ASSIGNMENT.match(words[index])
         if match is None:
             break
-        names.append(match.group(1))
+        assignments.append((match.group(1), match.group(2), match.group(3)))
         index += 1
-    return names, words[index:]
+    return assignments, words[index:]
 
 
 def _parse_wrapper_options(name: str, words: list[str]) -> tuple[int, bool] | str:
@@ -715,18 +1073,20 @@ def _parse_wrapper_options(name: str, words: list[str]) -> tuple[int, bool] | st
     return index + _WRAPPER_POSITIONALS.get(name, 0), relocated
 
 
-def _unwrap(segment: list[str]) -> tuple[list[str], list[str], bool] | str:
-    """(assignment names, segment from its real command on, relocated), or hidden text when unreadable."""
-    names, words = _split_assignments(segment)
+def _unwrap(segment: list[str]) -> tuple[list[tuple[str, str, str]], list[str], bool] | str:
+    """(assignments, segment from its real command on, relocated), or hidden text when unreadable."""
+    assignments, words = _split_assignments(segment)
     relocated = False
     while words and (name := _basename(words[0]).lower()) in _WRAPPERS:
+        if name == "command" and _is_command_lookup(words):
+            break
         parsed = _parse_wrapper_options(name, words)
         if isinstance(parsed, str):
             return parsed
         relocated = relocated or parsed[1]
         more, words = _split_assignments(words[parsed[0]:])
-        names.extend(more)
-    return names, words, relocated
+        assignments.extend(more)
+    return assignments, words, relocated
 
 
 def _shell_payload(words: list[str]) -> str | None:
@@ -772,76 +1132,112 @@ def _classify_segment(segment: list[str], context: _Context, depth: int, one_lin
     if isinstance(unwrapped, str):
         hidden = unwrapped.replace("\\", "/")
         has_forge = forge_text or _FORGE_WORD.search(hidden) or (_FORGE_API_HOST.search(hidden) and _WRITE_METHOD.search(hidden))
-        return UNCLASSIFIED if has_forge else LOCAL
-    names, words, wrapper_relocated = unwrapped
+        return context.note(UNCLASSIFIED, "unreadable wrapper option (e.g. env -S/-P)") if has_forge else LOCAL
+    assignments, words, wrapper_relocated = unwrapped
     prev_relocated = context.relocated
     context.relocated = prev_relocated or wrapper_relocated
     try:
-        return _classify_unwrapped_segment(segment, text, forge_text, names, words, context, depth, one_line)
+        return _classify_unwrapped_segment(segment, text, forge_text, assignments, words, context, depth, one_line)
     finally:
         context.relocated = prev_relocated
 
 
 def _classify_unwrapped_segment(
-    segment: list[str], text: str, forge_text: bool, names: list[str], words: list[str], context: _Context, depth: int,
-    one_line: bool,
+    segment: list[str], text: str, forge_text: bool, assignments: list[tuple[str, str, str]], words: list[str],
+    context: _Context, depth: int, one_line: bool,
 ) -> str:
-    if any(_FORGE_ENV.match(name) for name in names) or any(_POWERSHELL_ENV.match(word) for word in segment):
-        return UNCLASSIFIED
+    bad_env = next(
+        (var for var, op, val in assignments if _FORGE_ENV.match(var)
+         and not _is_safe_helper_assignment(var, op, val, has_command=bool(words))),
+        "",
+    )
+    if bad_env:
+        return context.note(UNCLASSIFIED, f"environment variable assignment ({_safe_label(bad_env)})")
+    ps_match = next((m for word in segment if (m := _POWERSHELL_ENV.match(word)) is not None), None)
+    if ps_match is not None:
+        return context.note(UNCLASSIFIED, f"PowerShell environment assignment ({_safe_label(ps_match.group(0))})")
     if not words:
         return LOCAL
     head = words[0]
     name = _basename(head).lower()
     if name == "setx" and len(words) > 1 and _FORGE_ENV.match(words[1]):
-        return UNCLASSIFIED  # cmd.exe's `setx NAME value`, with no `=`
+        return context.note(UNCLASSIFIED, f"environment variable setx ({_safe_label(words[1])})")
+    if name == "printf":
+        uses_v, target_var = _printf_v_target(words)
+        if uses_v and (not target_var or _FORGE_ENV.match(target_var) or "$" in target_var):
+            label = _safe_label(target_var) if target_var and _FORGE_ENV.match(target_var) else "option"
+            return context.note(UNCLASSIFIED, f"environment variable printf -v ({label})")
     if name in _DECLARERS:
         declared = [_ASSIGNMENT.match(word) for word in words[1:]]
-        if any(match is not None and _FORGE_ENV.match(match.group(1)) for match in declared):
-            return UNCLASSIFIED
-    if name in _DEFINERS and forge_text:
-        return UNCLASSIFIED
-    if any(mark in head for mark in _HIDING_MARKS) and _FORGE_VERB.search(text):
-        return UNCLASSIFIED
-    if _FORGE_CLI.match(name):
-        # Single-quoted `$` inside `gh api` (GraphQL variable syntax like `$owner`) is never shell-expanded.
-        dollar_carried = (
-            _has_expandable_dollar(context.line)
-            if name == "gh" and len(words) > 1 and words[1] == "api"
-            else any("$" in word for word in words[1:])
+        bad_declared = next(
+            (match.group(1) for match in declared if match is not None and _FORGE_ENV.match(match.group(1))),
+            "",
         )
-        carried = (dollar_carried
-                   or any(_EXEC_URL.search(word) for word in words[1:])
-                   or any(word.split("=", 1)[0] in _EXEC_CARRIERS for word in words[1:]))
-        if carried:
-            return UNCLASSIFIED
+        if bad_declared:
+            return context.note(UNCLASSIFIED, f"environment variable {name} ({_safe_label(bad_declared)})")
+    if name in _DEFINERS and forge_text:
+        return context.note(UNCLASSIFIED, f"shell {name} naming git/gh")
+    if any(mark in head for mark in _HIDING_MARKS) and _FORGE_VERB.search(text):
+        return context.note(UNCLASSIFIED, f"quoted or escaped command word ({_safe_label(head)})")
+    if _FORGE_CLI.match(name):
+        # Single-quoted `$` is literal text; only `$` outside single quotes is shell-expanded.
+        if any("$" in word for word in words[1:]) and _has_expandable_dollar(context.line):
+            return context.note(UNCLASSIFIED, f"shell variable expansion ($) in {name} command")
+        exec_url = next((word for word in words[1:] if _EXEC_URL.search(word)), "")
+        if exec_url:
+            scheme = _EXEC_URL.search(exec_url)
+            label = scheme.group(0).lstrip(":=").lower() if scheme else "ext::"
+            return context.note(UNCLASSIFIED, f"{name} remote transport ({label})")
+        exec_flag = next((word.split("=", 1)[0] for word in words[1:] if word.split("=", 1)[0] in _EXEC_CARRIERS), "")
+        if exec_flag:
+            return context.note(UNCLASSIFIED, f"{name} execution flag ({_safe_label(exec_flag)})")
         return _classify_git(words[1:], context, depth) if name == "git" else _classify_gh(words[1:], context)
     if name in _WINDOWS_SHELLS:
         # Decided by the executable, never by the flag spelling: PowerShell
         # accepts any unambiguous prefix of `-EncodedCommand`, and cmd runs
         # `/c`, `/k` and `/r`. Only a plain script file stays a script residual.
-        return LOCAL if _runs_only_a_script(name, words[1:]) and not forge_text else UNCLASSIFIED
+        if _runs_only_a_script(name, words[1:]) and not forge_text:
+            return LOCAL
+        return context.note(UNCLASSIFIED, f"Windows shell invocation ({name})")
     if name in _LINKERS and any(_names_forge_config(word) for word in words[1:]):
-        return UNCLASSIFIED  # a link to `.git` or a git config lets a later plain write land there
-    reader = _plain_read(name, names, context.line)
+        return context.note(UNCLASSIFIED, f"{name} targeting git/gh config path")
+    reader = _plain_read(name, assignments, context.line)
     if not reader and any(_names_forge_config(word) for word in words[1:]) and not _FORGE_CLI.match(name):
-        return UNCLASSIFIED  # a shell write into `.git/` or a git or gh config file
+        return context.note(UNCLASSIFIED, f"command targeting git/gh config path ({_safe_label(name)})")
     if name in _SHELLS:
         payload = _shell_payload(words)
         if payload is not None:
-            return UNCLASSIFIED if "$" in payload else _classify(payload, context, depth + 1)
+            if "$" in payload:
+                return context.note(UNCLASSIFIED, f"shell variable expansion ($) in {name} -c")
+            return _classify(payload, context, depth + 1)
         if _shell_reads_stdin(words, one_line):
-            return UNCLASSIFIED  # a pipe or a redirection this gate cannot read
+            return context.note(UNCLASSIFIED, f"shell reading stdin ({name})")
     elif name == "eval":
-        return UNCLASSIFIED if any("$" in word for word in words[1:]) else _nested(words[1:], context, depth)
+        if any("$" in word for word in words[1:]):
+            return context.note(UNCLASSIFIED, "shell variable expansion ($) in eval")
+        return _nested(words[1:], context, depth)
     if name in _HTTP_CLIENTS and _FORGE_API_HOST.search(text) and _WRITE_METHOD.search(text):
-        return OTHER_PR_OR_REPO  # a forge API write that skips gh
+        return context.note(OTHER_PR_OR_REPO, f"forge API write via {name}")
     if reader:
-        # The one exception: protected paths a plain reader names are not forge words. The rest of
-        # its text is judged by the fallback exactly as for any other program.
+        # Plain readers exempt protected paths from the config refusal; plain
+        # unpiped grep/egrep/fgrep searches without expandable `$` also skip the
+        # fallback forge-word heuristic.
         text = " ".join(word for word in words if not _names_forge_config(word))
         forge_text = _FORGE_WORD.search(text) is not None
-    if forge_text and _FORGE_VERB.search(text):
-        return UNCLASSIFIED
+        if (
+            name in _GREP_READERS
+            and not context.has_pipe_or_out_redirect
+            and not _has_expandable_dollar(context.line)
+        ):
+            return LOCAL
+    verb_match = _FORGE_VERB.search(text) if forge_text else None
+    if forge_text and verb_match is not None:
+        cli_match = _FORGE_WORD.search(text)
+        cli_word = cli_match.group(0).lower() if cli_match else "git/gh"
+        return context.note(
+            UNCLASSIFIED,
+            f"{_safe_label(name)} naming {cli_word} with forge verb ({verb_match.group(0).lower()})",
+        )
     return LOCAL
 
 
@@ -857,18 +1253,20 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
         elif option not in _GIT_GLOBAL_BOOL:
             # `-c`, `--config-env`, `--exec-path` and anything unknown can
             # reprogram what the subcommand runs or where it pushes.
-            return UNCLASSIFIED
+            return context.note(UNCLASSIFIED, f"git global option ({_safe_label(option)})")
         index += 1
     if index >= len(args):
         return LOCAL
     subcommand, rest = args[index], args[index + 1:]
     if subcommand == "push":
         # Another checkout's `origin` is another repository: push from the work tree itself.
-        return UNCLASSIFIED if relocated else _classify_push(rest, context)
+        if relocated:
+            return context.note(UNCLASSIFIED, "relocated git push (-C/--git-dir/--work-tree/--chdir)")
+        return _classify_push(rest, context)
     if subcommand == "config":
-        return _classify_git_config(rest)
+        return _classify_git_config(rest, context)
     if subcommand == "remote":
-        return _classify_git_remote(rest)
+        return _classify_git_remote(rest, context)
     if subcommand == "submodule" and "foreach" in rest:
         return _nested(rest[rest.index("foreach") + 1:], context, depth)
     if subcommand == "bisect" and rest[:1] == ["run"]:
@@ -876,22 +1274,28 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     if subcommand == "rebase":
         return _classify_rebase(rest, context, depth)
     if subcommand == "grep" and any(word.startswith("-O") for word in rest):
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "git grep -O (external pager)")
     if subcommand == "clone" and any(word.startswith("-u") for word in rest):
-        return UNCLASSIFIED
-    return LOCAL if subcommand in _GIT_LOCAL else UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "git clone -u (upload-pack)")
+    if subcommand in _GIT_LOCAL:
+        return LOCAL
+    return context.note(UNCLASSIFIED, f"git subcommand ({_safe_label(subcommand)})")
 
 
-def _classify_git_remote(rest: list[str]) -> str:
+def _classify_git_remote(rest: list[str], context: _Context) -> str:
     index = 0
     while index < len(rest) and (rest[index] == "--verbose" or (rest[index].startswith("-") and set(rest[index][1:]) == {"v"})):
         index += 1
-    return LOCAL if index >= len(rest) or rest[index] in _GIT_REMOTE_READ_VERBS else UNCLASSIFIED
+    if index >= len(rest) or rest[index] in _GIT_REMOTE_READ_VERBS:
+        return LOCAL
+    return context.note(UNCLASSIFIED, f"git remote {_safe_label(rest[index])}")
 
 
-def _classify_git_config(rest: list[str]) -> str:
-    if not rest or rest[0] in _GIT_CONFIG_READ_SUBCOMMANDS:
-        return LOCAL if rest else UNCLASSIFIED
+def _classify_git_config(rest: list[str], context: _Context) -> str:
+    if not rest:
+        return context.note(UNCLASSIFIED, "git config (missing subcommand or flag)")
+    if rest[0] in _GIT_CONFIG_READ_SUBCOMMANDS:
+        return LOCAL
     index = 1 if rest[0] in _GIT_CONFIG_WRITE_SUBCOMMANDS else 0
     saw_read, saw_write, saw_file = False, index == 1, False
     positionals: list[str] = []
@@ -922,24 +1326,45 @@ def _classify_git_config(rest: list[str]) -> str:
             if not has_value:
                 index += 1
         else:
-            return UNCLASSIFIED
+            return context.note(UNCLASSIFIED, f"git config option ({_safe_label(option)})")
     if (saw_read and not saw_write) or (not saw_file and positionals and positionals[0].lower() in _GIT_CONFIG_SAFE_KEYS):
         return LOCAL
     # A write to any other key can run a program or redirect a remote
     # (`core.sshCommand`, `core.hooksPath`, `url.*.pushInsteadOf`, `alias.*`).
-    return UNCLASSIFIED
+    key = positionals[0] if positionals else "config"
+    key_label = "url.*" if key.lower().startswith("url.") else _safe_label(key)
+    return context.note(UNCLASSIFIED, f"git config write ({key_label})")
 
 
 def _classify_rebase(rest: list[str], context: _Context, depth: int) -> str:
     classes = [LOCAL]
-    for position, token in enumerate(rest):
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token == "--":
+            break
         if token in ("-x", "--exec"):
-            nested = rest[position + 1] if position + 1 < len(rest) else ""
-            classes.append(_classify(nested, context, depth + 1) if nested else UNCLASSIFIED)
+            nested = rest[index + 1] if index + 1 < len(rest) else ""
+            if nested:
+                classes.append(_classify(nested, context, depth + 1))
+                index += 2
+                continue
+            classes.append(context.note(UNCLASSIFIED, "git rebase --exec (missing command)"))
         elif token.startswith("--exec="):
             classes.append(_classify(token.split("=", 1)[1], context, depth + 1))
-        elif token.startswith("-x") and len(token) > 2:
-            classes.append(_classify(token[2:], context, depth + 1))
+        elif token.startswith("-") and not token.startswith("--") and "x" in token[1:]:
+            x_pos = token.index("x", 1)
+            attached = token[x_pos + 1:]
+            if attached:
+                classes.append(_classify(attached, context, depth + 1))
+            else:
+                nested = rest[index + 1] if index + 1 < len(rest) else ""
+                if nested:
+                    classes.append(_classify(nested, context, depth + 1))
+                    index += 2
+                    continue
+                classes.append(context.note(UNCLASSIFIED, "git rebase -x (missing command)"))
+        index += 1
     return _worst(classes)
 
 
@@ -947,6 +1372,7 @@ def _classify_push(args: list[str], context: _Context) -> str:
     positionals: list[str] = []
     repository = ""
     wide = False
+    wide_flag = ""
     dry_run = False
     index = 0
     options_ended = False
@@ -962,14 +1388,15 @@ def _classify_push(args: list[str], context: _Context) -> str:
         if token.startswith("--"):
             option, has_value, value = token.partition("=")
             if option in _FORCE_LONG:
-                return FORCE_PUSH
+                return context.note(FORCE_PUSH, f"git push {option}")
             if option == "--push-option":
-                return OTHER_PR_OR_REPO  # a push option can open or merge a request on the forge
+                return context.note(OTHER_PR_OR_REPO, "git push --push-option")
             if option in _WIDE_LONG:
                 wide = True
+                wide_flag = option
             elif option == "--dry-run":
                 if has_value:
-                    return UNCLASSIFIED
+                    return context.note(UNCLASSIFIED, "git push --dry-run= value")
                 dry_run = True
             elif option == "--repo":
                 if not has_value:
@@ -979,47 +1406,62 @@ def _classify_push(args: list[str], context: _Context) -> str:
             elif option in _PUSH_LONG_OPTIONAL_VALUE:
                 if option == "--recurse-submodules" and value not in ("check", "no"):
                     wide = True
+                    wide_flag = option
             elif option not in _PUSH_LONG_BOOL:
-                return UNCLASSIFIED
+                return context.note(UNCLASSIFIED, f"git push option ({_safe_label(option)})")
             continue
         for letter in token[1:]:
             if letter in "fd":
-                return FORCE_PUSH
+                return context.note(FORCE_PUSH, f"git push -{letter}")
             if letter == "o":
-                return OTHER_PR_OR_REPO
+                return context.note(OTHER_PR_OR_REPO, "git push -o")
             if letter == "n":
                 dry_run = True
             elif letter not in "uqv46":
-                return UNCLASSIFIED
+                return context.note(UNCLASSIFIED, f"git push option (-{_safe_label(letter)})")
     if dry_run:
         return LOCAL
     if wide:
-        return PUSH_OUTSIDE
+        return context.note(PUSH_OUTSIDE, f"git push {wide_flag}")
     if not repository and positionals:
         repository, positionals = positionals[0], positionals[1:]
     if not repository or not positionals:
-        return UNQUALIFIED
-    refspecs = [_classify_refspec(spec, context.prefix) for spec in positionals]
+        return context.note(UNQUALIFIED, "git push without explicit remote and refspec")
+    refspecs = [_classify_refspec(spec, context) for spec in positionals]
     if repository != _PUSH_REMOTE:
-        refspecs.append(PUSH_OUTSIDE)
+        remote_trigger = (
+            "git push non-origin remote URL"
+            if ("://" in repository or "@" in repository)
+            else f"git push remote ({_safe_label(repository)})"
+        )
+        refspecs.append(context.note(PUSH_OUTSIDE, remote_trigger))
     return _worst(refspecs)
 
 
-def _classify_refspec(spec: str, prefix: str) -> str:
+def _classify_refspec(spec: str, context: _Context) -> str:
+    prefix = context.prefix
     if spec.startswith("+"):
-        return FORCE_PUSH
+        return context.note(FORCE_PUSH, f"git push force refspec ({_safe_label(spec)})")
     source, colon, destination = spec.partition(":")
     if not colon:
         if source in ("HEAD", "@") or _NOT_LITERAL.search(source):
-            return UNQUALIFIED
+            return context.note(UNQUALIFIED, f"git push refspec ({_safe_label(spec)})")
         # A bare name may be remapped by `remote.<name>.push`, so even a name
         # under the prefix is not a named destination.
-        return UNQUALIFIED if _under_prefix(source, prefix) else PUSH_OUTSIDE
+        if _under_prefix(source, prefix):
+            return context.note(UNQUALIFIED, f"git push bare branch ({_safe_label(source)})")
+        return context.note(PUSH_OUTSIDE, f"git push outside {prefix} ({_safe_label(source)})")
     if not source:
-        return FORCE_PUSH if destination else PUSH_OUTSIDE  # `:dst` deletes; `:` pushes every matching branch
+        if destination:
+            return context.note(FORCE_PUSH, f"git push delete refspec ({_safe_label(spec)})")
+        return context.note(PUSH_OUTSIDE, "git push matching refspec (:)")
     if not destination or _NOT_LITERAL.search(destination) or ":" in destination:
-        return PUSH_OUTSIDE if "*" in destination else UNQUALIFIED
-    return PUSH_BOT_BRANCH if _under_prefix(destination, prefix) else PUSH_OUTSIDE
+        if "*" in destination:
+            return context.note(PUSH_OUTSIDE, f"git push wildcard refspec ({_safe_label(spec)})")
+        return context.note(UNQUALIFIED, f"git push destination ({_safe_label(spec)})")
+    if _under_prefix(destination, prefix):
+        return context.note(PUSH_BOT_BRANCH, f"git push {_safe_label(destination)}")
+    return context.note(PUSH_OUTSIDE, f"git push outside {prefix} ({_safe_label(destination)})")
 
 
 def _under_prefix(ref: str, prefix: str) -> bool:
@@ -1073,9 +1515,29 @@ def _classify_gh(args: list[str], context: _Context) -> str:
         return LOCAL
     if group == "auth":
         # A token or a widened scope takes the next step outside this gate.
-        return LOCAL if rest == ["status"] else UNCLASSIFIED
+        if rest and rest[0] == "status":
+            options, positionals, known = _options(rest[1:], _GH_AUTH_STATUS_VALUE, _GH_AUTH_STATUS_BOOL)
+            hostname = options.get("--hostname", "")
+            host_ok = "--hostname" not in options or (bool(hostname) and not hostname.startswith("-"))
+            if known and not positionals and host_ok:
+                return LOCAL
+            if not host_ok:
+                return context.note(UNCLASSIFIED, "gh auth status --hostname")
+            if positionals:
+                return context.note(UNCLASSIFIED, "gh auth status unexpected argument")
+            bad_flag = next(
+                (tok.partition("=")[0] for tok in rest[1:]
+                 if tok.startswith("-") and (
+                     (tok.partition("=")[0] not in _GH_AUTH_STATUS_VALUE and tok.partition("=")[0] not in _GH_AUTH_STATUS_BOOL)
+                     or ("=" in tok and tok.partition("=")[0] in _GH_AUTH_STATUS_BOOL)
+                 )),
+                "option",
+            )
+            return context.note(UNCLASSIFIED, f"gh auth status option ({_safe_label(bad_flag)})")
+        sub = f"gh auth {_safe_label(rest[0])}" if rest else "gh auth"
+        return context.note(UNCLASSIFIED, sub)
     if group == "api":
-        return _classify_gh_api(rest)
+        return _classify_gh_api(rest, context)
     verb, verb_args = _first_verb(rest)
     if verb_args in (["--help"], ["-h"]):
         return LOCAL
@@ -1083,73 +1545,91 @@ def _classify_gh(args: list[str], context: _Context) -> str:
         return _classify_gh_pr(verb, verb_args, context)
     if group == "repo" and verb == "set-default":
         # It picks the repository every later gh command acts on, like `--repo`.
-        return LOCAL if verb_args in (["--view"], ["-v"]) else UNCLASSIFIED
+        if verb_args in (["--view"], ["-v"]):
+            return LOCAL
+        return context.note(UNCLASSIFIED, "gh repo set-default")
     if group in _GH_REPO_GROUPS:
-        return LOCAL if not verb or verb in _GH_READ_VERBS else OTHER_PR_OR_REPO
+        if not verb or verb in _GH_READ_VERBS:
+            return LOCAL
+        return context.note(OTHER_PR_OR_REPO, f"gh {group} {_safe_label(verb)}")
     if group in _GH_NOT_GOVERNED_GROUPS:
         if not verb or verb in _GH_READ_VERBS:
             return LOCAL
-        return OTHER_PR_OR_REPO if verb in _GH_GOVERNED_VERBS.get(group, ()) else NOT_GOVERNED
+        if verb in _GH_GOVERNED_VERBS.get(group, ()):
+            return context.note(OTHER_PR_OR_REPO, f"gh {group} {_safe_label(verb)}")
+        return NOT_GOVERNED
     if group == "config" and verb in ("get", "list"):
         return LOCAL
-    return UNCLASSIFIED
+    label = f"gh {_safe_label(group)}" + (f" {_safe_label(verb)}" if verb else "")
+    return context.note(UNCLASSIFIED, label)
 
 
 def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
     if not verb or verb in _GH_READ_VERBS:
         return LOCAL
     if verb == "merge":
-        return FORGE_MERGE
+        return context.note(FORGE_MERGE, "gh pr merge")
     if verb in _GH_PR_MUTATIONS:
-        return OTHER_PR_OR_REPO
+        return context.note(OTHER_PR_OR_REPO, f"gh pr {_safe_label(verb)}")
     if verb == "create":
         options, positionals, known = _options(args, _GH_PR_CREATE_VALUE, _GH_PR_CREATE_BOOL)
-        if not known or positionals or "--body-file" in options:
-            return UNCLASSIFIED  # a body file is read off disk into a public PR
+        if not known:
+            return context.note(UNCLASSIFIED, "gh pr create unknown option")
+        if positionals:
+            return context.note(UNCLASSIFIED, "gh pr create unexpected argument")
+        if "--body-file" in options:
+            return context.note(UNCLASSIFIED, "gh pr create --body-file")
         if "--dry-run" in options:
             return LOCAL
-        if options.keys() & {"--label", "--milestone", "--project"}:
+        meta_flag = next((flag for flag in ("--label", "--milestone", "--project") if flag in options), "")
+        if meta_flag:
             # A label, milestone or project can be an auto-merge rule's condition.
-            return OTHER_PR_OR_REPO
+            return context.note(OTHER_PR_OR_REPO, f"gh pr create {meta_flag}")
         if _asks_a_bot(options.get("--title", "") + "\n" + options.get("--body", "")):
-            return FORGE_MERGE
+            return context.note(FORGE_MERGE, "merge trigger in PR title/body")
         head = options.get("--head", "")
         if not head:
-            return UNQUALIFIED
+            return context.note(UNQUALIFIED, "gh pr create without --head")
         if ":" in head:
             head_owner, _, head_branch = head.partition(":")
             if not context.gh_login or head_owner.lower() != context.gh_login:
-                return OTHER_PR_OR_REPO
+                return context.note(OTHER_PR_OR_REPO, f"gh pr create --head owner ({_safe_label(head_owner)})")
             if ":" in head_branch or not _under_prefix(head_branch, context.prefix):
-                return PUSH_OUTSIDE
+                return context.note(PUSH_OUTSIDE, f"gh pr create --head outside {context.prefix} ({_safe_label(head_branch)})")
             if "--repo" in options:
                 # Only an upstream the person recorded with `on --upstream`, and only on github.com, the host
                 # the login was read for: any other repository or host is not this grant's.
                 target = pr_delivery.normalize_upstream(options["--repo"])
                 if not target or target not in context.upstreams:
-                    return OTHER_PR_OR_REPO
+                    return context.note(OTHER_PR_OR_REPO, "gh pr create --repo (unlisted repository)")
         else:
             if "--repo" in options:
                 # Without `<bot-login>:` on `--head`, `--repo` targets a branch in another repository.
-                return OTHER_PR_OR_REPO
+                return context.note(OTHER_PR_OR_REPO, "gh pr create --repo (missing bot login prefix)")
             if not _under_prefix(head, context.prefix):
-                return PUSH_OUTSIDE
+                return context.note(PUSH_OUTSIDE, f"gh pr create --head outside {context.prefix} ({_safe_label(head)})")
         if context.relocated:
-            return UNCLASSIFIED
+            return context.note(UNCLASSIFIED, "relocated gh pr create (--chdir)")
         context.pr_head = head
         context.pr_creates += 1
-        return OPEN_PR
+        return context.note(OPEN_PR, f"gh pr create --head {_safe_label(head)}")
     if verb == "comment":
         options, positionals, known = _options(args, _GH_PR_COMMENT_VALUE, _GH_PR_COMMENT_BOOL)
-        if not known or len(positionals) > 1 or "--body-file" in options:
-            return UNCLASSIFIED
+        if not known:
+            return context.note(UNCLASSIFIED, "gh pr comment unknown option")
+        if len(positionals) > 1:
+            return context.note(UNCLASSIFIED, "gh pr comment unexpected argument")
+        if "--body-file" in options:
+            return context.note(UNCLASSIFIED, "gh pr comment --body-file")
         if _asks_a_bot(options.get("--body", "")):
-            return FORGE_MERGE
+            return context.note(FORGE_MERGE, "merge trigger in PR comment body")
         pr = _selected_pr(positionals[0] if positionals else "", options.get("--repo", ""))
         if pr is None:
-            return UNQUALIFIED
-        return COMMENT_OWN_PR if pr in context.opened else OTHER_PR_OR_REPO
-    return UNCLASSIFIED
+            return context.note(UNQUALIFIED, "gh pr comment without explicit PR URL or --repo")
+        if pr in context.opened:
+            return context.note(COMMENT_OWN_PR, f"gh pr comment #{pr[1]}")
+        return context.note(OTHER_PR_OR_REPO, f"gh pr comment on unrecorded PR #{pr[1]}")
+    return context.note(UNCLASSIFIED, f"gh pr {_safe_label(verb)}")
 
 
 def _asks_a_bot(text: str) -> bool:
@@ -1286,17 +1766,17 @@ def _is_readonly_graphql(query: str) -> bool:
     return brace_depth == 0 and paren_depth == 0 and saw_selection and first_top_token in ("{", "query", "fragment")
 
 
-def _classify_gh_api(args: list[str]) -> str:
+def _classify_gh_api(args: list[str], context: _Context) -> str:
     options, fields, positionals, known = _api_options(args)
     if not known or len(positionals) != 1:
-        return UNCLASSIFIED
+        return context.note(UNCLASSIFIED, "gh api unknown option or endpoint")
     endpoint = positionals[0].split("?", 1)[0]
     if endpoint.strip("/").lower() == "graphql":
         if "--input" in options:
-            return OTHER_PR_OR_REPO
+            return context.note(OTHER_PR_OR_REPO, "gh api graphql --input")
         method = options.get("--method", "").upper()
         if method and method not in ("GET", "POST"):
-            return OTHER_PR_OR_REPO
+            return context.note(OTHER_PR_OR_REPO, f"gh api graphql -X {_safe_label(method)}")
         if not fields and not method:
             return LOCAL
         queries = [
@@ -1306,19 +1786,24 @@ def _classify_gh_api(args: list[str]) -> str:
             if sep == "=" and key == "query"
         ]
         if len(queries) != 1:
-            return OTHER_PR_OR_REPO
+            return context.note(OTHER_PR_OR_REPO, "gh api graphql query count")
         if "--hostname" in options:
-            return OTHER_PR_OR_REPO  # another host than the one gh is set up for, as on main
+            return context.note(OTHER_PR_OR_REPO, "gh api graphql --hostname")
         if any(flag == "--field" and raw.partition("=")[2].startswith("@") for flag, raw in fields):
-            return OTHER_PR_OR_REPO  # `-F <name>=@file` reads a variable's value off disk
+            return context.note(OTHER_PR_OR_REPO, "gh api graphql -F @file")
         flag, query_text = queries[0]
         if flag == "--field" and query_text.startswith("@"):
-            return OTHER_PR_OR_REPO  # `-F query=@file.graphql` reads off disk
-        return LOCAL if _is_readonly_graphql(query_text) else OTHER_PR_OR_REPO
+            return context.note(OTHER_PR_OR_REPO, "gh api graphql -F query=@file")
+        if _is_readonly_graphql(query_text):
+            return LOCAL
+        return context.note(OTHER_PR_OR_REPO, "gh api graphql non-readonly query")
     method = options.get("--method", "").upper() or ("POST" if _GH_API_BODY & options.keys() else "GET")
     if method == "GET":
         return LOCAL
-    return FORGE_MERGE if _MERGE_ENDPOINT.search(endpoint) else OTHER_PR_OR_REPO
+    if _MERGE_ENDPOINT.search(endpoint):
+        return context.note(FORGE_MERGE, f"gh api {_safe_label(method)} merge endpoint")
+    endpoint_label = "endpoint URL" if ("://" in endpoint or "@" in endpoint) else _safe_label(endpoint)
+    return context.note(OTHER_PR_OR_REPO, f"gh api {_safe_label(method)} {endpoint_label}")
 
 
 # Directives -------------------------------------------------------------------
@@ -1635,9 +2120,7 @@ def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
     if not head_tokens or not _PYTHON_EXEC_RE.match(head_tokens[0].replace("\\", "/")):
         return None
     tail_args = _extract_python_tail_args(tail)
-    if tail_args is None:
-        return None
-    if not _valid_python_stdin_args(head_tokens[1:] + tail_args):
+    if tail_args is None or not _valid_python_stdin_args(head_tokens[1:] + tail_args):
         return None
     tag = match.group("tag1") or match.group("tag2")
     strip_tabs = match.group("op") == "<<-"
@@ -1879,37 +2362,261 @@ def _resolved(target: str, task_id: object) -> str:
         return target
 
 
-def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tuple[str, int]],
-                task_id: object = None, gh_login: str = "", upstreams: frozenset[str] = frozenset()) -> str:
+def _is_safe_pure_python_code(code: str) -> bool:
+    """True only for pure local computation/printing with no imports, attrs, file writes, or forge phrases."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_PURE_PYTHON_AST):
+            return False
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            return False
+    string_parts: list[str] = []
+
+    def check_target(target: ast.AST, defined: set[str]) -> bool:
+        if isinstance(target, ast.Name):
+            if target.id.startswith("__") or target.id in _SAFE_PURE_PYTHON_BUILTINS:
+                return False
+            defined.add(target.id)
+            return True
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return all(check_target(elt, defined) for elt in target.elts)
+        if isinstance(target, ast.Starred):
+            return check_target(target.value, defined)
+        if isinstance(target, ast.Subscript):
+            return check_expr(target.value, defined) and check_expr(target.slice, defined)
+        return False
+
+    def check_comp_generators(generators: list[ast.comprehension], scope: set[str]) -> bool:
+        for gen in generators:
+            if gen.is_async or not check_expr(gen.iter, scope):
+                return False
+            if not check_target(gen.target, scope):
+                return False
+            if not all(check_expr(cond, scope) for cond in gen.ifs):
+                return False
+        return True
+
+    def check_expr(node: ast.AST | None, defined: set[str]) -> bool:
+        if node is None:
+            return True
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                string_parts.append(node.value)
+            elif isinstance(node.value, bytes):
+                string_parts.append(node.value.decode("utf-8", errors="ignore"))
+            return True
+        if isinstance(node, ast.Name):
+            return node.id in defined or node.id in _SAFE_PURE_PYTHON_BUILTINS
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name) or node.func.id not in _SAFE_PURE_PYTHON_BUILTINS:
+                return False
+            if any(kw.arg is None for kw in node.keywords):
+                return False
+            return all(check_expr(arg, defined) for arg in node.args) and all(
+                check_expr(kw.value, defined) for kw in node.keywords
+            )
+        if isinstance(node, ast.NamedExpr):
+            return check_expr(node.value, defined) and check_target(node.target, defined)
+        if isinstance(node, ast.ListComp):
+            scope = set(defined)
+            return check_comp_generators(node.generators, scope) and check_expr(node.elt, scope)
+        if isinstance(node, ast.SetComp):
+            scope = set(defined)
+            return check_comp_generators(node.generators, scope) and check_expr(node.elt, scope)
+        if isinstance(node, ast.GeneratorExp):
+            scope = set(defined)
+            return check_comp_generators(node.generators, scope) and check_expr(node.elt, scope)
+        if isinstance(node, ast.DictComp):
+            scope = set(defined)
+            return (
+                check_comp_generators(node.generators, scope)
+                and check_expr(node.key, scope)
+                and check_expr(node.value, scope)
+            )
+        if isinstance(node, ast.Dict):
+            return all(check_expr(k, defined) for k in node.keys) and all(check_expr(v, defined) for v in node.values)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return all(check_expr(elt, defined) for elt in node.elts)
+        if isinstance(node, ast.JoinedStr):
+            return all(check_expr(v, defined) for v in node.values)
+        if isinstance(node, ast.FormattedValue):
+            return check_expr(node.value, defined) and check_expr(node.format_spec, defined)
+        if isinstance(node, ast.Subscript):
+            return check_expr(node.value, defined) and check_expr(node.slice, defined)
+        if isinstance(node, ast.Slice):
+            return (
+                check_expr(node.lower, defined)
+                and check_expr(node.upper, defined)
+                and check_expr(node.step, defined)
+            )
+        if isinstance(node, ast.Starred):
+            return check_expr(node.value, defined)
+        if isinstance(node, ast.IfExp):
+            return (
+                check_expr(node.test, defined)
+                and check_expr(node.body, defined)
+                and check_expr(node.orelse, defined)
+            )
+        if isinstance(node, ast.BinOp):
+            return check_expr(node.left, defined) and check_expr(node.right, defined)
+        if isinstance(node, ast.UnaryOp):
+            return check_expr(node.operand, defined)
+        if isinstance(node, ast.BoolOp):
+            return all(check_expr(v, defined) for v in node.values)
+        if isinstance(node, ast.Compare):
+            return check_expr(node.left, defined) and all(check_expr(c, defined) for c in node.comparators)
+        return False
+
+    def check_stmts(stmts: list[ast.stmt], defined: set[str]) -> bool:
+        for stmt in stmts:
+            if isinstance(stmt, ast.Expr):
+                if not check_expr(stmt.value, defined):
+                    return False
+            elif isinstance(stmt, ast.Assign):
+                if not check_expr(stmt.value, defined):
+                    return False
+                if not all(check_target(target, defined) for target in stmt.targets):
+                    return False
+            elif isinstance(stmt, ast.AugAssign):
+                if not isinstance(stmt.target, ast.Name) or stmt.target.id not in defined:
+                    return False
+                if stmt.target.id in _SAFE_PURE_PYTHON_BUILTINS or not check_expr(stmt.value, defined):
+                    return False
+            elif isinstance(stmt, ast.AnnAssign):
+                if not check_expr(stmt.annotation, defined):
+                    return False
+                if stmt.value is None:
+                    if isinstance(stmt.target, ast.Name):
+                        if stmt.target.id.startswith("__") or stmt.target.id in _SAFE_PURE_PYTHON_BUILTINS:
+                            return False
+                    elif isinstance(stmt.target, ast.Subscript):
+                        if not (check_expr(stmt.target.value, defined) and check_expr(stmt.target.slice, defined)):
+                            return False
+                    else:
+                        return False
+                elif not check_expr(stmt.value, defined) or not check_target(stmt.target, defined):
+                    return False
+            elif isinstance(stmt, ast.If):
+                if not check_expr(stmt.test, defined):
+                    return False
+                body_scope = set(defined)
+                else_scope = set(defined)
+                if not check_stmts(stmt.body, body_scope) or not check_stmts(stmt.orelse, else_scope):
+                    return False
+                defined.update(body_scope & else_scope)
+            elif isinstance(stmt, ast.For):
+                if not check_expr(stmt.iter, defined):
+                    return False
+                body_scope = set(defined)
+                if not check_target(stmt.target, body_scope):
+                    return False
+                if not check_stmts(stmt.body, body_scope) or not check_stmts(stmt.orelse, set(defined)):
+                    return False
+            elif isinstance(stmt, ast.While):
+                if not check_expr(stmt.test, defined):
+                    return False
+                if not check_stmts(stmt.body, set(defined)) or not check_stmts(stmt.orelse, set(defined)):
+                    return False
+            elif isinstance(stmt, (ast.Break, ast.Continue, ast.Pass)):
+                continue
+            else:
+                return False
+        return True
+
+    if not check_stmts(tree.body, set()):
+        return False
+    for part in string_parts:
+        if _configures_forge(part) or _CREDENTIAL.search(part):
+            return False
+    joined = " ".join(string_parts)
+    return not (_FORGE_WORD.search(joined) and _FORGE_VERB.search(joined))
+
+
+def _classify_code(code: str) -> tuple[str, str]:
+    """Classify Python `execute_code` with trigger details; allow strictly pure local snippets."""
+    word_match = _FORGE_WORD.search(code)
+    verb_match = _FORGE_VERB.search(code) if word_match else None
+    if not (word_match and verb_match) or _is_safe_pure_python_code(code):
+        return LOCAL, ""
+    return (
+        UNCLASSIFIED,
+        f"execute_code naming {word_match.group(0).lower()} with forge verb ({verb_match.group(0).lower()})",
+    )
+
+
+# One-use evidence for the post hook only. Never re-resolve a potentially
+# changed backend after a successful call, or the session could lose its cap.
+_LITERAL_PENDING: dict[tuple[str, str, str], bytes] = {}
+_LITERAL_LOCK = threading.Lock()
+
+
+def _literal_key(tool_input: object) -> bytes | None:
+    if not isinstance(tool_input, Mapping) or set(tool_input) - {"command", "workdir", "timeout", "background", "pty"}:
+        return None
+    if any(tool_input.get(k, False) is not False for k in ("background", "pty")):
+        return None
+    command = _text_arg(tool_input, "command")
+    if len(command) > _MAX_READ_CHARS or not _literal_create(command):
+        return None
+    return hashlib.sha256(command.encode("utf-8", "surrogatepass")).digest()
+
+
+def _tool_class_with_trigger(
+    tool: str,
+    tool_input: object,
+    prefix: str,
+    opened: frozenset[tuple[str, int]],
+    task_id: object = None,
+    gh_login: str = "",
+    upstreams: frozenset[str] = frozenset(),
+    literal: bool = False,
+) -> tuple[str, str]:
     if tool == TERMINAL_TOOL:
-        return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login,
-                                upstreams=upstreams)
+        return _classify_with_trigger(
+            _text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams,
+            literal=literal,
+        )
     if tool in PROCESS_TOOLS:
         data = _process_data(tool_input, tool)
         if data is None:
-            return LOCAL
+            return LOCAL, ""
         if data.rstrip("\r\n").endswith("\\"):
-            return UNCLASSIFIED  # a line continuation joins this send with the next one
+            return UNCLASSIFIED, "process write ending in line continuation"
         if _text_arg(tool_input, "action") != "submit" and data and not data.endswith("\n"):
             # A partial line is joined with the next write by the program
             # reading it, so no single write can be judged.
-            return UNCLASSIFIED
-        result = classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)
+            return UNCLASSIFIED, "partial process write without trailing newline"
+        result, trigger = _classify_with_trigger(
+            data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams
+        )
         # Background stdin has no synchronous exit_code/stdout for observe_opened_pr to record or cap a PR.
-        return UNCLASSIFIED if result == OPEN_PR else result
+        if result == OPEN_PR:
+            return UNCLASSIFIED, "gh pr create over background process stdin"
+        return result, trigger
     if tool == CODE_TOOL:
-        code = _text_arg(tool_input, "code")
-        return UNCLASSIFIED if _FORGE_WORD.search(code) and _FORGE_VERB.search(code) else LOCAL
+        return _classify_code(_text_arg(tool_input, "code"))
     if tool in FILE_TOOLS:
         # A file under `.git/` (a hook, the config) runs on the next git command. Read both as
         # written and resolved: a symlinked or junctioned parent (`g -> .git`) must not hide it.
         targets = _edit_targets(tool, dict(tool_input) if isinstance(tool_input, Mapping) else {})
-        return UNCLASSIFIED if any(_configures_forge(target) or _configures_forge(_resolved(target, task_id))
-                                   for target in targets) else LOCAL
+        for target in targets:
+            if _configures_forge(target) or _configures_forge(_resolved(target, task_id)):
+                return UNCLASSIFIED, f"file write to git/gh config path ({_safe_label(_basename(target))})"
+        return LOCAL, ""
     lowered = tool.lower()
     if (lowered.startswith("mcp") or "github" in lowered or "gitlab" in lowered) and _MCP_FORGE_WRITE.search(tool):
-        return OTHER_PR_OR_REPO
-    return LOCAL
+        return OTHER_PR_OR_REPO, f"MCP forge write tool ({_safe_label(tool)})"
+    return LOCAL, ""
+
+
+def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tuple[str, int]],
+                task_id: object = None, gh_login: str = "", upstreams: frozenset[str] = frozenset()) -> str:
+    return _tool_class_with_trigger(
+        tool, tool_input, prefix, opened, task_id=task_id, gh_login=gh_login, upstreams=upstreams
+    )[0]
 
 
 def _configures_forge(target: str) -> bool:
@@ -2005,7 +2712,10 @@ def delivery_directive(
         if calls is None:
             text = _raw_tool_input_text(tool_input)
             if _FORGE_WORD.search(text) and _FORGE_VERB.search(text):
-                return {"action": "block", "message": _refusal(UNCLASSIFIED, {}, "", False)}
+                return {
+                    "action": "block",
+                    "message": _refusal(UNCLASSIFIED, {}, "", False, trigger="unreadable bridged tool_call"),
+                }
             return None
         return _first_bridged(
             delivery_directive, calls=calls, session_id=session_id,
@@ -2021,34 +2731,60 @@ def delivery_directive(
     opened = pr_delivery.opened_prs(omh_home, hermes_home) if reads_commands else frozenset()
     gh_login = _gh_authenticated_login() if reads_commands else ""
     upstreams = pr_delivery.upstream_repos(grant)
-    forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
+    key = _literal_key(tool_input) if tool == TERMINAL_TOOL and session_id and not _bridged else None
+    forge_class, trigger = _tool_class_with_trigger(
+        tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams,
+        literal=key is not None and _local_bash(task_id),
+    )
     if _bridged and forge_class == OPEN_PR:
         # A raw `tool_call` is neither observed by `observe_opened_pr` nor capped across batched calls.
         forge_class = UNCLASSIFIED
+        trigger = "gh pr create inside raw tool_call bridge"
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
     if tool == CODE_TOOL:
         # Python cannot be read for what it runs, so any code naming git or gh beside a forge verb
-        # is held; a text write that only mentions one belongs to the file tools.
-        return {"action": "block", "message": _CODE_REFUSAL}
+        # is held unless it fits the strict pure-Python allowlist; a text write belongs to the file tools.
+        return {"action": "block", "message": _code_refusal(trigger)}
     delegated = _delegated(session_id, omh_home=omh_home)
     if forge_class in GRANT_COVERED and grant.get("state") == "on" and not delegated:
-        if forge_class != OPEN_PR or pr_delivery.opened_count(omh_home, hermes_home, session_id) < 1:
+        if forge_class != OPEN_PR:
             return None
-        return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True)}
-    return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated)}
+        scope = (str(omh_home), str(hermes_home), session_id)
+        with _LITERAL_LOCK:
+            if scope in _LITERAL_PENDING or (key is not None and len(_LITERAL_PENDING) >= 256):
+                return {"action": "block", "message": _refusal(UNCLASSIFIED, grant, prefix, delegated,
+                                                               trigger="pending PR observation")}
+            if pr_delivery.opened_count(omh_home, hermes_home, session_id) >= 1:
+                return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True,
+                                                               trigger=trigger)}
+            if key is not None:
+                _LITERAL_PENDING[scope] = key
+        return None
+    return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, trigger=trigger)}
 
 
-_CODE_REFUSAL: Final = (
-    "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run this Python "
-    "code: it names git or gh with a word such as push or merge, and OMH cannot see what Python code runs. "
-    "To change a file, use write_file or patch; to run git or gh, use a terminal command of its own. " + _BLOCK_SUFFIX
-)
+def _code_refusal(trigger: str = "") -> str:
+    trigger_note = f" Trigger: {_safe_label(trigger, limit=80)}." if trigger else ""
+    return (
+        "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run this Python "
+        f"code.{trigger_note} It names git or gh with a word such as push or merge, and OMH cannot see what Python "
+        "code runs. To change a file, use write_file or patch; to run git or gh, use a terminal command of its own. "
+        + _BLOCK_SUFFIX
+    )
 
 
-def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegated: bool, capped: bool = False) -> str:
+def _refusal(
+    forge_class: str,
+    grant: Mapping[str, object],
+    prefix: str,
+    delegated: bool,
+    capped: bool = False,
+    trigger: str = "",
+) -> str:
     what = _DESCRIPTIONS.get(forge_class, "this command")
     lead = f"[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run {what}."
+    trigger_note = f" Trigger: {_safe_label(trigger, limit=80)}." if trigger else ""
     if capped:
         detail = ("This run already opened a pull request; a second one is a person's decision. Report the first "
                   "PR and hand any further one to a person's turn.")
@@ -2071,7 +2807,7 @@ def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegat
     else:
         detail = ("That is never run without a person, whatever the PR delivery grant says "
                   f"(state: {grant.get('state', 'off')}). Hand it to a person's turn with the evidence.")
-    return f"{lead} {detail} {_BLOCK_SUFFIX}"
+    return f"{lead}{trigger_note} {detail} {_BLOCK_SUFFIX}"
 
 
 def observe_opened_pr(
@@ -2086,17 +2822,42 @@ def observe_opened_pr(
     """
     if str(tool_name or "").strip() != TERMINAL_TOOL:
         return False
+    key = _literal_key(tool_input)
+    if key is not None:
+        scope = (str(omh_home), str(hermes_home), session_id)
+        with _LITERAL_LOCK:
+            if _LITERAL_PENDING.get(scope) != key:
+                return False
+            recorded = _record_create(tool_input, result, session_id, omh_home, hermes_home, literal=True)
+            # An ambiguous success or failed append must not release the cap.
+            if recorded or _explicit_failure(result):
+                del _LITERAL_PENDING[scope]
+            else:
+                _LITERAL_PENDING[scope] = b""
+            return recorded
+    return _record_create(tool_input, result, session_id, omh_home, hermes_home, literal=False)
+
+
+def _explicit_failure(result: object) -> bool:
+    try:
+        parsed = json.loads(result) if isinstance(result, str) else None
+    except (ValueError, RecursionError):
+        return False
+    code = parsed.get("exit_code") if isinstance(parsed, dict) else None
+    return type(code) is int and code != 0
+
+
+def _record_create(tool_input: object, result: object, session_id: str, omh_home: str, hermes_home: str,
+                   *, literal: bool) -> bool:
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     if grant.get("state") != "on":
         return False
     command = _text_arg(tool_input, "command")
     gh_login = _gh_authenticated_login()
     upstreams = pr_delivery.upstream_repos(grant)
-    if classify_command(command, prefix=pr_delivery.branch_prefix(grant), gh_login=gh_login,
-                        upstreams=upstreams) != OPEN_PR:
-        return False
     context = _Context(pr_delivery.branch_prefix(grant), frozenset(), gh_login=gh_login, upstreams=upstreams)
-    _ = _classify(command, context, 0)
+    if _standalone(command, context, literal) != OPEN_PR:
+        return False
     url = _last_output_line(result)
     if not url:
         return False

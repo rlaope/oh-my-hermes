@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from src.quality.cross_harness_adapter_evidence import (
     adapter_evidence_payload,
     adapter_request_payload,
@@ -95,10 +95,9 @@ class ExistingBenchmarkCharacterizationTests(unittest.TestCase):
         }
         for command, digest in expected.items():
             with self.subTest(command=command):
-                status, stdout, stderr = run_cli(
+                stdout = assert_cli_ok(self, run_cli(
                     ["benchmark", command, "--input", str(EXAMPLE)]
-                )
-                self.assertEqual(status, 0, stderr)
+                ))
                 self.assertEqual(hashlib.sha256(stdout.encode()).hexdigest(), digest)
 
 

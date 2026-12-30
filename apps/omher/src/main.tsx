@@ -1,10 +1,8 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { BridgeGate } from "./app/BridgeGate";
-import { NARROW_QUERY, PHONE_QUERY } from "./app/narrow";
-import { phonePage } from "./app/remote";
+import { PHONE_QUERY } from "./app/narrow";
 import { getSessions } from "./sessions/sessions";
-import { prepareTerminalStorage } from "./sessions/storageKeys";
 import { bootResume } from "./app/resumeBoot";
 import { listenSessionEnd } from "./app/sessionEnd";
 import { startTermLinks } from "./sessions/termLinkOpen";
@@ -19,7 +17,7 @@ import { learnThisHost } from "./terminal/host";
 document.documentElement.dataset.theme = resolveTheme(readTheme());
 // And the phone's mark on the page, for the same reason: the gate and portals live outside `.window`, so the phone's
 // sizes and touch rings reach them through `:root[data-narrow="true"]`.
-const narrowWindow = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(phonePage() ? NARROW_QUERY : PHONE_QUERY) : null;
+const narrowWindow = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(PHONE_QUERY) : null;
 const markNarrow = () => {
   if (narrowWindow?.matches) document.documentElement.dataset.narrow = "true";
   else delete document.documentElement.dataset.narrow;
@@ -52,5 +50,4 @@ function launch() {
   if (import.meta.env.DEV && import.meta.env.VITE_OMHER_BENCH) void import("./bench/windowBench").then((b) => b.startBench(String(import.meta.env.VITE_OMHER_BENCH)));
 }
 
-if (phonePage()) void prepareTerminalStorage().catch(() => undefined).then(launch);
-else launch();
+launch();

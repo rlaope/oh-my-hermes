@@ -3,65 +3,15 @@
 // presses Allow once on that request's own card; Deny, or no answer, types nothing.
 // Shots: OMHER_SHOTS=<dir> -> term-link-bot-card-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { captureShots } from "./screenshots";
+import { newTerm, openLinkedTerminal } from "./terminal-actions";
+import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const mock = mockReply(mockPort(), "tb1", "result");
 const SHOTS = process.env.OMHER_SHOTS || "";
 const FOLDER = "/home/you/code/web-app";
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "tb1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "tb1", op, ...params }));
-  });
-  ws.close();
-  return reply.result;
-}
-
-async function shot(page: Page, name: string) {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.waitForTimeout(250);
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled", caret: "initial" });
-}
-
-async function open(page: Page, theme?: "dark" | "light") {
-  await page.addInitScript(
-    ([folder, th]) => {
-      if (!sessionStorage.getItem("__kept")) {
-        for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "__omherMockHistory"]) localStorage.removeItem(k);
-        sessionStorage.setItem("__kept", "1");
-      }
-      if (th) localStorage.setItem("omher.theme", th);
-      const w = window as unknown as Record<string, unknown>;
-      w.__omherPickFolder = folder;
-      w.__omherMockAgents = ["claude", "codex", "grok", "omh", "pi"];
-    },
-    [FOLDER, theme ?? ""] as const,
-  );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
-}
-
-async function newTerm(page: Page, agent: string): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
+const shot = captureShots(SHOTS);
 
 type W = {
   __omherSessions: { linkOf(id: string): string | null; rename(id: string, n: string): void; ptyOf(id: string): number | null; close(id: string): void };
@@ -85,13 +35,22 @@ const writes = (page: Page, id: string) =>
 /** A bot puts a request in the session's inbox (what the OMH tool writes). */
 const ask = (page: Page, link: string, prompt: string, from = "Kami") =>
   page.evaluate(([l, p, f]) => ((window as unknown as W).__omherMockInbox ??= []).push({ id: `${Date.now()}`, link: l!, prompt: p!, from: f!, session: "s-1" }), [link, prompt, from] as const);
+/** Session `id`'s program works on the prompt it just got: it prints lines for more than a second. omher types the next
+ *  allowed prompt once it saw that work and its end, or 15 s after the last Enter (termDeliver.ts TAKE_MS). The mock
+ *  shell answers in one burst, which does not count as work (workSignal.ts). */
+const work = (page: Page, id: string) =>
+  page.evaluate(async (i) => {
+    const w = window as unknown as W & { __omherMockOut(id: number, d: string): boolean };
+    for (let n = 1; n <= 4; n++) {
+      await new Promise((r) => setTimeout(r, 400));
+      w.__omherMockOut(w.__omherSessions.ptyOf(i)!, `step ${n}\r\n`);
+    }
+  }, id);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("a TERMINALS session has a status file with its title, CLI, folder, state and last line, gone when it closes", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const id = await newTerm(page, "claude");
   const link = await linkId(page, id);
   await page.evaluate(([i]) => (window as unknown as W).__omherSessions.rename(i!, "checkout build"), [id] as const);
@@ -109,7 +68,7 @@ test("a TERMINALS session has a status file with its title, CLI, folder, state a
 });
 
 test("a bot's request shows a card and types nothing until Allow; Deny types nothing", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
   await expect.poll(async () => Object.keys(await files(page))).toContain(link);
@@ -141,7 +100,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
 });
 
 test("on the dark sidebar the waiting triangle is the bright needs amber", async ({ page }) => {
-  await open(page, "dark");
+  await openLinkedTerminal(page, FOLDER, "dark");
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
   await expect.poll(async () => Object.keys(await files(page))).toContain(link);
@@ -152,7 +111,7 @@ test("on the dark sidebar the waiting triangle is the bright needs amber", async
 });
 
 test("Allow once types the prompt, then Enter as its own write; the next request asks again", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
   await expect.poll(async () => Object.keys(await files(page))).toContain(link);
@@ -168,7 +127,7 @@ test("Allow once types the prompt, then Enter as its own write; the next request
 });
 
 test("every request asks: two from Kami are two cards, and the second types nothing until its own Allow", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
   await expect.poll(async () => Object.keys(await files(page))).toContain(la);
@@ -183,6 +142,8 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect.poll(ours).toEqual(["one"]);
   await expect(card).toHaveCount(0);
+  await work(page, a);
+  const asked = await writes(page, a);
   // the same sender name again: its own card, nothing typed while it waits
   await ask(page, la, "two");
   await expect(card).toHaveCount(1);
@@ -190,13 +151,41 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
   await page.waitForTimeout(3500);
   expect(await ours()).toEqual(["one"]);
+  expect(await writes(page, a), "not even a paste without its Enter").toEqual(asked);
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect.poll(ours).toEqual(["one", "two"]);
   await expect(card).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(await ours(), "typed once").toEqual(["one", "two"]);
+});
+
+test("after a command that showed no work an allowed prompt waits its turn, says so, and Send now types it with its Enter", async ({ page }) => {
+  await openLinkedTerminal(page, FOLDER);
+  const a = await newTerm(page, "shell");
+  const la = await linkId(page, a);
+  await expect.poll(async () => Object.keys(await files(page))).toContain(la);
+  // the shell's first line is too old to count together with the command's own output (workSignal.ts WINDOW_MS)
+  await page.waitForTimeout(4000);
+  const before = (await writes(page, a)).length;
+  const ours = async () => (await writes(page, a)).slice(before);
+  const card = page.getByTestId("term-share-card");
+  await ask(page, la, "one");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(ours).toEqual(["one", "\r"]);
+  await expect(card).toHaveCount(0);
+  await ask(page, la, "two");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card).toContainText("Waiting: the agent is taking the previous prompt");
+  expect(await ours()).toEqual(["one", "\r"]);
+  await card.getByRole("button", { name: "Send now" }).click();
+  await expect.poll(ours).toEqual(["one", "\r", "two", "\r"]);
+  await expect(card).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(await ours(), "typed once").toEqual(["one", "\r", "two", "\r"]);
 });
 
 test("an allowed many-line prompt is one bracketed paste, then Enter, while its terminal is parked", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
   await expect.poll(async () => Object.keys(await files(page))).toContain(la);
@@ -208,6 +197,8 @@ test("an allowed many-line prompt is one bracketed paste, then Enter, while its 
   await ask(page, la, "first prompt");
   await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
   await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("prompt"))).toEqual(["\x1b[200~first prompt\x1b[201~"]);
+  await expect(page.getByTestId("term-share-card")).toHaveCount(0); // its Enter was pressed
+  await work(page, a);
   // another session on the page; the first one is parked (short thresholds, as the park tests use)
   await newTerm(page, "shell");
   await page.evaluate(() => (window as unknown as { __omherPark: { set(o: object): void } }).__omherPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
@@ -215,6 +206,7 @@ test("an allowed many-line prompt is one bracketed paste, then Enter, while its 
   await ask(page, la, "first line\nsecond line");
   // its card is on a's terminal, which is hidden and parked: the same Allow once, answered without showing it
   await expect.poll(() => page.evaluate(() => (window as unknown as { __omherShare: { pending(): unknown[] } }).__omherShare.pending().length)).toBe(1);
+  expect((await writes(page, a)).filter((d) => d.includes("line")), "nothing before the answer").toEqual([]);
   await page.evaluate(() => {
     const s = (window as unknown as { __omherShare: { pending(): { key: string }[]; answer(k: string, c: string): Promise<void> } }).__omherShare;
     return s.answer(s.pending()[0]!.key, "once");
@@ -223,7 +215,7 @@ test("an allowed many-line prompt is one bracketed paste, then Enter, while its 
 });
 
 test("a request to a paused terminal shows its card there: Deny, or Resume and send, which types it once", async ({ page }) => {
-  await open(page);
+  await openLinkedTerminal(page, FOLDER);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
   await expect.poll(async () => Object.keys(await files(page))).toContain(la);
@@ -256,7 +248,7 @@ test.describe("shots", () => {
   for (const theme of ["dark", "light"] as const) {
     test(`shots: a bot's request card on a terminal (${theme})`, async ({ page }) => {
       test.skip(!SHOTS, "no shot folder");
-      await open(page, theme);
+      await openLinkedTerminal(page, FOLDER, theme);
       const id = await newTerm(page, "claude");
       await page.evaluate(([i]) => (window as unknown as W).__omherSessions.rename(i!, "checkout build"), [id] as const);
       const link = await linkId(page, id);
@@ -267,7 +259,7 @@ test.describe("shots", () => {
     });
     test(`shots: a request card on a paused terminal (${theme})`, async ({ page }) => {
       test.skip(!SHOTS, "no shot folder");
-      await open(page, theme);
+      await openLinkedTerminal(page, FOLDER, theme);
       const id = await newTerm(page, "shell");
       const link = await linkId(page, id);
       await expect.poll(async () => Object.keys(await files(page))).toContain(link);

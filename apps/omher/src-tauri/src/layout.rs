@@ -85,7 +85,8 @@ If the JSON is invalid, omher falls back to the default layout and shows a 1-cli
 
 ## Field Rules
 - `version`: must be `1`.
-- `view`: `\"default\"` | `\"kanban\"` | `\"focus-terminals\"` (default `\"default\"`).
+- `view`: `\"default\"` | `\"kanban\"` | `\"focus-terminals\"` | `lead` (default `\"default\"`).
+- `lead`: optional `pinnedBot` (profile or peer:profile), `multiBotScope` (all-tracked-local or lead-only), `openTarget` (peek or replace), `peekWidth` (320..640, default 400), `quietThreadToasts` (default true), `untrackedBots` (max 64) and `untrackedSpaces` (max 128 opaque ids). Presentation only.
 - `topBar.enabled`: boolean — shows the live Ops top bar (working/needs-you counts, CPU/Disk chips, quick links, Reset).
 - `topBar.showWorkingCount`, `topBar.showCpu`, `topBar.showDisk`: booleans (default `true`).
 - `topBar.title`: optional short label (max 80 chars).
@@ -147,6 +148,63 @@ pub enum LayoutView {
     Default,
     Kanban,
     FocusTerminals,
+    Lead,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeadScope {
+    #[default]
+    AllTrackedLocal,
+    LeadOnly,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenTarget {
+    #[default]
+    Peek,
+    Replace,
+}
+
+fn default_peek_width() -> u32 {
+    400
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_bot: Option<String>,
+    #[serde(default)]
+    pub multi_bot_scope: LeadScope,
+    #[serde(default)]
+    pub open_target: OpenTarget,
+    #[serde(default = "default_peek_width")]
+    pub peek_width: u32,
+    #[serde(default = "default_true")]
+    pub quiet_thread_toasts: bool,
+    #[serde(default)]
+    pub untracked_spaces: Vec<String>,
+    #[serde(default)]
+    pub untracked_bots: Vec<String>,
+}
+
+impl LeadConfig {
+    fn valid(&self) -> bool {
+        let slug = |s: &str| {
+            (1..=64).contains(&s.len())
+                && s.as_bytes()[0].is_ascii_alphanumeric()
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        };
+        let bot = |s: &String| s.split(':').count() <= 2 && s.split(':').all(slug);
+        (320..=640).contains(&self.peek_width)
+            && self.pinned_bot.iter().all(bot)
+            && self.untracked_bots.len() <= 64
+            && self.untracked_bots.iter().all(bot)
+            && self.untracked_spaces.len() <= 128
+            && self.untracked_spaces.iter().all(|s| slug(s))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -237,6 +295,8 @@ pub struct LayoutConfig {
     pub version: u32,
     #[serde(default)]
     pub view: LayoutView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<LeadConfig>,
     #[serde(default)]
     pub top_bar: TopBarConfig,
     #[serde(default)]
@@ -254,6 +314,7 @@ impl Default for LayoutConfig {
         Self {
             version: 1,
             view: LayoutView::Default,
+            lead: None,
             top_bar: TopBarConfig::default(),
             sidebar: SidebarConfig::default(),
             kanban: KanbanConfig::default(),
@@ -271,6 +332,18 @@ pub struct LayoutState {
     pub custom: bool,
     pub path: String,
     pub error: Option<String>,
+}
+
+impl LayoutState {
+    /// A missing layout and a rejected custom layout both display the built-in configuration.
+    fn fallback(path: String, custom: bool, error: Option<String>) -> Self {
+        Self {
+            config: LayoutConfig::default(),
+            custom,
+            path,
+            error,
+        }
+    }
 }
 
 /// Sanitize a single-line text label, collapsing control characters and capping Unicode char count.
@@ -318,6 +391,9 @@ pub fn valid_quick_link_url(url: &str) -> bool {
 impl LayoutConfig {
     /// Validate every field and apply safe clamping / normalization.
     pub fn validate_and_normalize(mut self) -> Result<Self, String> {
+        if self.lead.as_ref().is_some_and(|lead| !lead.valid()) {
+            return Err("invalid lead preferences".into());
+        }
         if self.version != 1 {
             return Err(format!("unsupported layout version {} (expected 1)", self.version));
         }
@@ -496,111 +572,56 @@ pub fn read_state(home: &Path) -> LayoutState {
     let path_str = path.to_string_lossy().into_owned();
 
     if let Err(err) = ensure_safe_dir(home) {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(err),
-        };
+        return LayoutState::fallback(path_str, true, Some(err));
     }
 
     // Missing file: clean default state.
     let meta = match fs::symlink_metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: false,
-                path: path_str,
-                error: None,
-            };
+            return LayoutState::fallback(path_str, false, None);
         }
         Err(e) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: false,
-                path: path_str,
-                error: Some(format!("could not read layout metadata: {e}")),
-            };
+            return LayoutState::fallback(path_str, false, Some(format!("could not read layout metadata: {e}")));
         }
     };
 
     if meta.file_type().is_symlink() {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some("layout file must not be a symlink".into()),
-        };
+        return LayoutState::fallback(path_str, true, Some("layout file must not be a symlink".into()));
     }
     if !meta.is_file() {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some("layout path is not a regular file".into()),
-        };
+        return LayoutState::fallback(path_str, true, Some("layout path is not a regular file".into()));
     }
 
     let file = match open_regular_no_follow(&path) {
         Ok(f) => f,
         Err(err) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some(err),
-            };
+            return LayoutState::fallback(path_str, true, Some(err));
         }
     };
 
     let file_len = match file.metadata() {
         Ok(m) => m.len(),
         Err(e) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some(format!("cannot stat layout file: {e}")),
-            };
+            return LayoutState::fallback(path_str, true, Some(format!("cannot stat layout file: {e}")));
         }
     };
     if file_len > MAX_FILE {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("layout file exceeds {MAX_FILE} bytes")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("layout file exceeds {MAX_FILE} bytes")));
     }
 
     let mut buf = Vec::new();
     if let Err(e) = file.take(MAX_FILE + 1).read_to_end(&mut buf) {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("could not read layout file: {e}")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("could not read layout file: {e}")));
     }
     if buf.len() as u64 > MAX_FILE {
-        return LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(format!("layout file exceeds {MAX_FILE} bytes")),
-        };
+        return LayoutState::fallback(path_str, true, Some(format!("layout file exceeds {MAX_FILE} bytes")));
     }
 
     let text = match String::from_utf8(buf) {
         Ok(s) => s,
         Err(_) => {
-            return LayoutState {
-                config: LayoutConfig::default(),
-                custom: true,
-                path: path_str,
-                error: Some("layout file is not valid UTF-8".into()),
-            };
+            return LayoutState::fallback(path_str, true, Some("layout file is not valid UTF-8".into()));
         }
     };
 
@@ -611,12 +632,7 @@ pub fn read_state(home: &Path) -> LayoutState {
             path: path_str,
             error: None,
         },
-        Err(err) => LayoutState {
-            config: LayoutConfig::default(),
-            custom: true,
-            path: path_str,
-            error: Some(err),
-        },
+        Err(err) => LayoutState::fallback(path_str, true, Some(err)),
     }
 }
 
@@ -734,12 +750,7 @@ pub fn reset_config(home: &Path) -> Result<LayoutState, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("could not remove {}: {e}", path.display())),
     }
-    Ok(LayoutState {
-        config: LayoutConfig::default(),
-        custom: false,
-        path: path.to_string_lossy().into_owned(),
-        error: None,
-    })
+    Ok(LayoutState::fallback(path.to_string_lossy().into_owned(), false, None))
 }
 
 /// Atomically write the agent schema guide to `~/.omher/LAYOUT_AGENTS.md` (mode `0600`).
@@ -843,12 +854,7 @@ impl LayoutWatcher {
             },
             None => WatchState {
                 stamp: FileStamp::Missing,
-                last: LayoutState {
-                    config: LayoutConfig::default(),
-                    custom: false,
-                    path: String::new(),
-                    error: None,
-                },
+                last: LayoutState::fallback(String::new(), false, None),
             },
         };
         let state = Arc::new(Mutex::new(initial));
@@ -1101,6 +1107,26 @@ mod tests {
         assert_eq!(too_big.sidebar.width, Some(SIDEBAR_MAX));
         let in_range = parse_config(r#"{"version":1,"sidebar":{"width":320}}"#).unwrap();
         assert_eq!(in_range.sidebar.width, Some(320));
+    }
+
+    #[test]
+    fn lead_is_opt_in_and_only_accepts_bounded_identifiers() {
+        let cfg = parse_config(r#"{"view":"lead","lead":{"pinnedBot":"desk:coder"}}"#).unwrap();
+        assert_eq!(cfg.view, LayoutView::Lead);
+        assert_eq!(cfg.lead.as_ref().unwrap().peek_width, 400);
+        assert_eq!(parse_config(&serde_json::to_string(&cfg).unwrap()).unwrap(), cfg);
+        for bad in [
+            r#"{"pinnedBot":"../other"}"#,
+            r#"{"untrackedSpaces":["/private"]}"#,
+            r#"{"multiBotScope":"everything"}"#,
+            r#"{"peekWidth":319}"#,
+            r#"{"quietThreadToasts":1}"#,
+            r#"{"unknown":true}"#,
+        ] {
+            assert!(parse_config(&format!(r#"{{"lead":{bad}}}"#)).is_err());
+        }
+        let too_many = serde_json::json!({"lead": {"untrackedBots": vec!["bot"; 65]}});
+        assert!(parse_config(&too_many.to_string()).is_err());
     }
 
     #[test]

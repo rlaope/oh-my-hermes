@@ -1522,6 +1522,27 @@ pub async fn user_device_revoke_all(
 mod tests {
     use super::*;
 
+    fn shell_request(
+        device_id: String,
+        exec_id: String,
+        grant: String,
+        command: String,
+        timeout_s: u64,
+        session_key: Option<String>,
+    ) -> ExecParams {
+        ExecParams {
+            device_id,
+            exec_id,
+            grant,
+            command,
+            login: false,
+            timeout_s: Some(timeout_s),
+            stdin: None,
+            cwd: None,
+            session_key,
+        }
+    }
+
     fn temp_home(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "omher-user-device-{tag}-{}-{}",
@@ -1552,17 +1573,9 @@ mod tests {
         assert!(!mint.ok);
         assert_eq!(mint.error.unwrap().code, ERR_REFUSED);
 
-        let exec = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e1".into(),
-            grant: "fake".into(),
-            command: "echo hi".into(),
-            login: false,
-            timeout_s: Some(5),
-            stdin: None,
-            cwd: None,
-            session_key: None,
-        });
+        let exec = dev.run_exec(shell_request(
+            st.device_id.clone(), "e1".into(), "fake".into(), "echo hi".into(), 5, None,
+        ));
         assert!(!exec.ok);
         assert_eq!(exec.error.unwrap().code, ERR_REFUSED);
         let _ = fs::remove_dir_all(home);
@@ -1578,17 +1591,9 @@ mod tests {
         assert!(!mint.ok);
         assert_eq!(mint.error.unwrap().code, ERR_WRONG_DEVICE);
 
-        let exec = dev.run_exec(ExecParams {
-            device_id: "other_device_1234".into(),
-            exec_id: "e1".into(),
-            grant: "tok".into(),
-            command: "echo hi".into(),
-            login: false,
-            timeout_s: Some(5),
-            stdin: None,
-            cwd: None,
-            session_key: None,
-        });
+        let exec = dev.run_exec(shell_request(
+            "other_device_1234".into(), "e1".into(), "tok".into(), "echo hi".into(), 5, None,
+        ));
         assert!(!exec.ok);
         assert_eq!(exec.error.unwrap().code, ERR_WRONG_DEVICE);
 
@@ -1618,17 +1623,9 @@ mod tests {
         let grant = mint.grant.unwrap();
 
         // Wrong session_key refused even for Once grants without consuming it.
-        let wrong_sess = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e-once-wrong".into(),
-            grant: grant.clone(),
-            command: "echo wrong".into(),
-            login: false,
-            timeout_s: Some(5),
-            stdin: None,
-            cwd: None,
-            session_key: Some("chat-2".into()),
-        });
+        let wrong_sess = dev.run_exec(shell_request(
+            st.device_id.clone(), "e-once-wrong".into(), grant.clone(), "echo wrong".into(), 5, Some("chat-2".into()),
+        ));
         assert!(!wrong_sess.ok);
         assert_eq!(wrong_sess.error.unwrap().code, ERR_REFUSED);
 
@@ -1656,17 +1653,9 @@ mod tests {
         assert!(audit[0].summary.contains("printf"));
 
         // Replaying the same once-grant MUST be refused with 4403.
-        let replay = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e-once-2".into(),
-            grant,
-            command: "echo replay".into(),
-            login: false,
-            timeout_s: Some(10),
-            stdin: None,
-            cwd: None,
-            session_key: Some("chat-1".into()),
-        });
+        let replay = dev.run_exec(shell_request(
+            st.device_id.clone(), "e-once-2".into(), grant, "echo replay".into(), 10, Some("chat-1".into()),
+        ));
         assert!(!replay.ok);
         assert_eq!(replay.error.unwrap().code, ERR_REFUSED);
         let _ = fs::remove_dir_all(home);
@@ -1693,33 +1682,17 @@ mod tests {
         let grant = mint.grant.unwrap();
 
         // Wrong session key refused with 4403.
-        let wrong = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e-s-wrong".into(),
-            grant: grant.clone(),
-            command: "echo no".into(),
-            login: false,
-            timeout_s: Some(5),
-            stdin: None,
-            cwd: None,
-            session_key: Some("chat-B".into()),
-        });
+        let wrong = dev.run_exec(shell_request(
+            st.device_id.clone(), "e-s-wrong".into(), grant.clone(), "echo no".into(), 5, Some("chat-B".into()),
+        ));
         assert!(!wrong.ok);
         assert_eq!(wrong.error.unwrap().code, ERR_REFUSED);
 
         // Matching session key works twice, and audit records EACH actual command.
         for (eid, cmd) in [("e-s-1", "echo first-cmd"), ("e-s-2", "echo second-cmd")] {
-            let ok = dev.run_exec(ExecParams {
-                device_id: st.device_id.clone(),
-                exec_id: eid.into(),
-                grant: grant.clone(),
-                command: cmd.into(),
-                login: false,
-                timeout_s: Some(5),
-                stdin: None,
-                cwd: None,
-                session_key: Some("chat-A".into()),
-            });
+            let ok = dev.run_exec(shell_request(
+                st.device_id.clone(), eid.into(), grant.clone(), cmd.into(), 5, Some("chat-A".into()),
+            ));
             assert!(ok.ok);
         }
         let audit = dev.state().audit;
@@ -1729,17 +1702,9 @@ mod tests {
         // Changing mode drops all grants immediately.
         dev.set_mode(DeviceMode::Always).unwrap();
         assert!(dev.state().grants.is_empty());
-        let after = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e-s-3".into(),
-            grant,
-            command: "echo stale".into(),
-            login: false,
-            timeout_s: Some(5),
-            stdin: None,
-            cwd: None,
-            session_key: Some("chat-A".into()),
-        });
+        let after = dev.run_exec(shell_request(
+            st.device_id.clone(), "e-s-3".into(), grant, "echo stale".into(), 5, Some("chat-A".into()),
+        ));
         assert!(!after.ok);
         assert_eq!(after.error.unwrap().code, ERR_REFUSED);
         let _ = fs::remove_dir_all(home);
@@ -1757,17 +1722,10 @@ mod tests {
 
         // Background descendant holding stdout pipe MUST NOT hang past shell exit.
         let started = Instant::now();
-        let bg = dev.run_exec(ExecParams {
-            device_id: st.device_id.clone(),
-            exec_id: "e-bg".into(),
-            grant: grant.clone(),
-            command: "(sleep 30 &); echo done-fast".into(),
-            login: false,
-            timeout_s: Some(10),
-            stdin: None,
-            cwd: None,
-            session_key: Some("chat-bg".into()),
-        });
+        let bg = dev.run_exec(shell_request(
+            st.device_id.clone(), "e-bg".into(), grant.clone(),
+            "(sleep 30 &); echo done-fast".into(), 10, Some("chat-bg".into()),
+        ));
         assert!(bg.ok);
         assert!(bg.output.as_deref().unwrap_or("").contains("done-fast"));
         assert!(started.elapsed() < Duration::from_secs(5), "background descendant hung pipe");
@@ -1776,17 +1734,9 @@ mod tests {
         let did = st.device_id.clone();
         let g1 = grant.clone();
         let runner = thread::spawn(move || {
-            dev_run.run_exec(ExecParams {
-                device_id: did,
-                exec_id: "e-long".into(),
-                grant: g1,
-                command: "sleep 30".into(),
-                login: false,
-                timeout_s: Some(30),
-                stdin: None,
-                cwd: None,
-                session_key: Some("chat-bg".into()),
-            })
+            dev_run.run_exec(shell_request(
+                did, "e-long".into(), g1, "sleep 30".into(), 30, Some("chat-bg".into()),
+            ))
         });
 
         let wait_deadline = Instant::now() + Duration::from_secs(5);
@@ -1808,17 +1758,9 @@ mod tests {
         let dev_run2 = Arc::clone(&dev);
         let did2 = st.device_id.clone();
         let runner2 = thread::spawn(move || {
-            dev_run2.run_exec(ExecParams {
-                device_id: did2,
-                exec_id: "e-revoke".into(),
-                grant,
-                command: "sleep 30".into(),
-                login: false,
-                timeout_s: Some(30),
-                stdin: None,
-                cwd: None,
-                session_key: Some("chat-bg".into()),
-            })
+            dev_run2.run_exec(shell_request(
+                did2, "e-revoke".into(), grant, "sleep 30".into(), 30, Some("chat-bg".into()),
+            ))
         });
         let wait_deadline2 = Instant::now() + Duration::from_secs(5);
         while dev.state().running_count == 0 && Instant::now() < wait_deadline2 {

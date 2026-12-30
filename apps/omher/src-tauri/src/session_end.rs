@@ -870,6 +870,23 @@ mod tests {
         }
     }
 
+    /// The files that `lib` (lib.rs) compiles into test builds only: their one `mod` line stands under a `cfg` that
+    /// needs `test`. The app never has them, so what they start asks no gate.
+    fn test_only(lib: &str) -> Vec<String> {
+        let lib = lib.replace("\r\n", "\n");
+        let re = regex::Regex::new(r"(?m)^#\[cfg\((?:test|all\(test, \w+\))\)\]\nmod (\w+);$").unwrap();
+        re.captures_iter(&lib).filter(|c| lib.matches(&format!("mod {};", &c[1])).count() == 1).map(|c| format!("{}.rs", &c[1])).collect()
+    }
+
+    #[test]
+    fn only_a_module_that_needs_a_test_build_is_test_only() {
+        assert_eq!(test_only("#[cfg(test)]\nmod a;\n#[cfg(all(test, unix))]\r\nmod b;\r\n"), ["a.rs", "b.rs"]);
+        for app in ["mod a;", "#[cfg(unix)]\nmod a;", "#[cfg(any(test, unix))]\nmod a;", "#[cfg(not(test))]\nmod a;", "#[cfg(test)]\nmod b {}\nmod a;", "#[cfg(test)]\nmod a;\n#[cfg(not(test))]\nmod a;"] {
+            assert!(test_only(app).is_empty(), "{app}");
+        }
+        assert_eq!(test_only(include_str!("lib.rs")), ["pty_bench.rs", "ssh_bench.rs", "test_program.rs"]);
+    }
+
     /// `(offset, name)` of each `fn` in `src`.
     fn fns(src: &str) -> Vec<(usize, String)> {
         let re = regex::Regex::new(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)").unwrap();
@@ -897,8 +914,12 @@ mod tests {
         let mut found: Vec<(String, String)> = Vec::new();
         let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
         files.sort();
+        let test_only = test_only(include_str!("lib.rs"));
         for path in &files {
             let file = path.file_name().unwrap().to_string_lossy().to_string();
+            if test_only.contains(&file) {
+                continue;
+            }
             let src = production(&std::fs::read_to_string(path).unwrap());
             let all = fns(&src);
             for word in words {

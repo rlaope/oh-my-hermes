@@ -1,0 +1,673 @@
+/* The phone page's own screens: the bot list, what needs an answer, settings, a room, the thread list. A chat is the
+   desktop's chat under `.window.narrow` (chat/phone.css). Solid surfaces only (DESIGN.md); every control is 44px. */
+.window.phone {
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  background: var(--bg);
+  color: var(--body);
+}
+.window.phone > .main {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.window.phone > .menu-b {
+  top: calc(env(safe-area-inset-top, 0px) + 2px);
+  left: env(safe-area-inset-left, 0px);
+}
+.phone {
+  -webkit-tap-highlight-color: transparent;
+}
+.phone button:focus-visible,
+.ph-reply textarea:focus-visible,
+.phone label:focus-within:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring, var(--quiet));
+  outline-offset: -2px;
+}
+.phone .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.phone .ic {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* every title of the phone page in one face, a thread's as well */
+.window.phone.narrow .head-title,
+.ph-top h1 {
+  margin: 0;
+  font-family: var(--font);
+  font-weight: 600;
+  color: var(--ink);
+}
+.phone h1.head-title {
+  font-size: inherit;
+}
+.phone .head div.who-btn {
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+
+/* the message bar's controls: a finger each by their own box, not by a ring that reaches over the text above; on a
+   small screen the model's name gives way */
+.window.phone.narrow .composer :is(.att-plus, .voice-mic, .voice-call-btn, .voice-call-chev, .send) {
+  min-width: 44px;
+  min-height: 44px;
+}
+.window.phone.narrow .composer .mp-wrap {
+  flex-shrink: 1;
+  min-width: 44px;
+}
+.window.phone.narrow .composer .mp-wrap > .mp {
+  min-height: 44px;
+  max-width: 100%;
+  background: none;
+}
+/* the model's name keeps to one line; the level beside it is in the menu */
+.window.phone.narrow .composer .mp-l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 479px) {
+  .window.phone.narrow .composer .mp > :is(.sep, .eff) {
+    display: none;
+  }
+  /* room for the name: the controls' own 44px boxes already keep them apart */
+  .window.phone.narrow :is(.composer-bar, .composer-left, .composer-right) {
+    gap: 2px;
+  }
+  .window.phone.narrow .composer-left .att-wrap {
+    margin: 0;
+  }
+}
+@media (max-width: 359px) {
+  /* five controls and the model's mark take the card's own side padding too */
+  .window.phone.narrow .composer-bar {
+    margin-inline: -13px;
+    gap: 0;
+  }
+  .window.phone.narrow :is(.composer-left, .composer-right) {
+    gap: 0;
+  }
+  .window.phone.narrow .composer .mp-wrap {
+    margin: 0;
+  }
+  /* the maker's mark alone: its menu names the model and the level */
+  .window.phone.narrow .composer .mp > :is(.mp-l, .sep, .eff, svg:last-child) {
+    display: none;
+  }
+  .window.phone.narrow .composer .mp {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+/* the rest of an approval's choices */
+.window.phone.narrow .card-more {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* a closed card's line: no pointer to read a cut one with, so it takes up to three lines */
+.window.phone div.card-line {
+  height: auto;
+  min-height: 24px;
+  align-items: baseline;
+}
+.window.phone div.card-line .line-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* a message's hover buttons stand past its edge: the chat never moves sideways */
+.window.phone .thread {
+  overflow-x: hidden;
+}
+/* copy and read aloud hang 22px under their answer: room for them, or the next bubble covers them and the last pair
+   lies on the message box's coloured line. From the first word on: the text does not move when they come */
+.window.phone .msg.a:not(.bm-in) .b.md {
+  margin-bottom: 14px;
+}
+/* a thread: the bot's whole face over its answer, as in the main chat */
+.window.phone.narrow .msg.a.face > span.msg-face {
+  width: 28px;
+  height: 28px;
+}
+/* and one line at the top: the bot's name and the thread's title are each as wide as they are, and only where both do
+   not fit the longer one ends in "…" */
+.window.phone.narrow .main .th-head {
+  flex-wrap: nowrap;
+}
+.window.phone.narrow .main .th-head .who-btn {
+  flex: 1 1 40%;
+  max-width: max-content;
+}
+.window.phone.narrow .main .th-head-title {
+  flex: 1 1 40%;
+  max-width: max-content;
+}
+
+/* ---- a tab: title, list, tabs ---- */
+.ph-top {
+  flex: none;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ph-top.back {
+  padding-left: 48px;
+}
+.ph-top h1 {
+  font-size: 17px;
+  line-height: 1.35;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding-bottom: 16px;
+}
+.ph-tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--side);
+  border-top: 1px solid var(--line);
+  padding: 4px 0 calc(8px + env(safe-area-inset-bottom, 0px));
+}
+/* `.window` first: the narrow window's own button height is 32px */
+.window.phone .ph-tabs button {
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 12px/1.3 var(--font);
+}
+.window.phone .ph-tabs button[aria-current] {
+  color: var(--accent);
+}
+.ph-tab-i {
+  position: relative;
+  display: grid;
+}
+.ph-n {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9999px;
+  background: var(--accent-fill, var(--a1));
+  color: var(--on-accent);
+  font: 600 11px/1 var(--font);
+}
+.ph-tab-i .ph-n {
+  position: absolute;
+  left: 12px;
+  top: -3px;
+}
+.ph-n.needs {
+  background: var(--needs-text);
+  color: var(--bg);
+}
+
+/* ---- rows ---- */
+.ph-list,
+.ph-needs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ph-row {
+  position: relative;
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--body);
+  text-align: left;
+  font: 400 14px/1.4 var(--font);
+}
+.ph-row.slim {
+  min-height: 52px;
+  padding-block: 6px;
+}
+.ph-row:active,
+.ph-row[aria-current] {
+  background: var(--active-row);
+}
+.ph-face {
+  position: relative;
+  flex: none;
+  display: grid;
+}
+.ph-wait {
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--needs);
+  outline: 2px solid var(--bg);
+}
+.ph-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.ph-l1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.ph-name,
+.ph-time,
+.ph-l2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-name {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ph-time {
+  flex: none;
+  margin-left: auto;
+  max-width: 50%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ph-l2 {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ph-l2.needs {
+  color: var(--needs-text);
+  font-weight: 500;
+}
+.ph-h {
+  margin: 0;
+  padding: 18px 16px 6px;
+  font: 600 13px/1.4 var(--font);
+  color: var(--muted);
+}
+.ph-empty {
+  margin: 0;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.ph-needs li {
+  padding: 4px 16px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ph-need-who {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 400 14px/1.4 var(--font);
+  text-align: left;
+}
+.ph-need-who .ic {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+}
+.ph-need-who .ph-time {
+  margin-left: 0;
+}
+
+/* ---- buttons, lines ---- */
+/* over the 32px floor every narrow button has (app.css) */
+.window.phone.narrow :is(.ph-b, .ph-need-who, .ph-needs input, .ph-needs textarea, .ph-needs .st-btn, .thread .row-clarify input) {
+  min-width: 44px;
+  min-height: 44px;
+}
+.ph-b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink);
+  font: 500 14px/1.2 var(--font);
+}
+.ph-b.on {
+  background: var(--accent-fill, var(--a1));
+  color: var(--on-accent);
+}
+.ph-b:disabled {
+  background: var(--raise2);
+  color: var(--muted);
+}
+.ph-b.wide {
+  background: var(--raise2);
+  color: var(--ink);
+  width: calc(100% - 32px);
+  margin: 12px 16px 0;
+}
+/* a side panel, Finder and a path to copy are the computer's */
+.window.phone .media-acts,
+.window.phone .media-box-video .media-view > svg {
+  display: none;
+}
+.ph-conn,
+.ph-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 16px;
+  background: var(--raise);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ph-conn strong {
+  color: var(--ink);
+}
+.ph-conn span {
+  flex-basis: 100%;
+}
+.ph-notice {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  z-index: 40;
+  flex-wrap: nowrap;
+  margin: 56px 12px 0; /* under the header: Back stays free */
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.ph-notice span {
+  flex: 1;
+}
+/* the three lists have no Back: there the line is a row of its own, and covers nothing */
+.window.phone[data-view="home"]:has(> .ph-notice) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.window.phone[data-view="home"] > .ph-notice {
+  margin-top: 8px;
+}
+.window.phone[data-view="home"] > .ph-notice ~ .main {
+  grid-row: 2;
+}
+
+/* ---- settings ---- */
+.ph-set {
+  padding-bottom: 24px;
+}
+.ph-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.ph-choice > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 6px;
+  padding: 0 16px;
+}
+.ph-choice label {
+  position: relative;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  font-size: 14px;
+}
+.ph-choice label.on {
+  background: var(--active-row);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ph-choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+.ph-push,
+.ph-kv,
+.ph-note {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ph-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ph-kv strong {
+  color: var(--ink);
+}
+.ph-note {
+  padding-block: 6px;
+  color: var(--muted);
+}
+.ph-set > .ph-note {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* the settings page's rows, one under the other: beside each other the buttons lay on the words */
+.ph-push {
+  padding: 0;
+}
+.ph-push .st-row:not(:has(> .st-v > [role="switch"])) {
+  display: block;
+}
+.ph-push .st-row {
+  padding-inline: 16px;
+}
+.ph-push .st-row:not(:has(> .st-v > [role="switch"])) > .st-v {
+  max-width: none;
+  margin-top: 8px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.ph-push .st-pair {
+  flex-wrap: wrap;
+}
+.ph-push :is(.st-btn, .st-check) {
+  min-height: 44px;
+}
+.ph-push .st-upd-note {
+  text-align: left;
+}
+.ph-add {
+  padding: 4px 16px 0;
+}
+
+/* ---- a room ---- */
+.ph-room {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+.ph-room article {
+  max-width: 100%;
+  min-width: 0;
+}
+.ph-room article.me {
+  align-self: flex-end;
+  max-width: 86%;
+}
+.ph-said {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ph-bubble {
+  padding: 8px 12px;
+  border-radius: var(--r-bubble);
+  background: var(--bub-bot);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-msg);
+  line-height: var(--lh-msg);
+}
+.me > .ph-bubble {
+  background: var(--bub-me);
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.ph-err {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  color: var(--danger);
+}
+.ph-reply {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 12px max(8px, env(safe-area-inset-bottom, 0px), var(--vv-bottom, 0px));
+  border-top: 1px solid var(--line-soft);
+}
+.ph-reply textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 40dvh;
+  field-sizing: content;
+  resize: none;
+  padding: 11px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-bubble);
+  background: var(--raise);
+  color: var(--ink);
+  /* 16px: Safari on iOS zooms into a smaller field */
+  font: 400 16px/1.3 var(--font);
+}
+
+/* ---- the thread list ---- */
+.ph-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 80dvh;
+  margin: auto auto 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: var(--r-bubble) var(--r-bubble) 0 0;
+  background: var(--pop);
+  color: var(--body);
+}
+.ph-sheet::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+/* a login or a code: the card without its own frame, its fields as large as a finger needs */
+.ph-ask:focus {
+  outline: 0;
+}
+.ph-ask .card-secure {
+  max-width: none;
+  margin: 0;
+  padding: 4px 16px 8px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.ph-ask .secure-field .card-in {
+  height: 44px;
+  /* 16px: Safari on iOS zooms into a smaller field */
+  font-size: 16px;
+}
+.ph-ask .secure-eye {
+  min-width: 44px;
+}
+.ph-ask .card-acts {
+  gap: 8px;
+}
+.ph-ask .card-acts > .card-btn {
+  flex: 1;
+  min-height: 44px;
+}
+.ph-sheet-b {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+.ph-sheet header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 16px;
+  background: var(--pop);
+}
+.ph-sheet h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+.ph-line {
+  margin: 0 12px 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}

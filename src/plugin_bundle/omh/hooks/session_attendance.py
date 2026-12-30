@@ -53,9 +53,13 @@ and single-query sessions can also carry a delivery or CLI platform.
 
 A standalone single-query process sets `HERMES_SINGLE_QUERY_SESSION`.
 The gateway can bind `HERMES_SESSION_SOURCE=oneshot` for a CLI turn, or
-the host can report `platform="oneshot"`. Both the approval and PR delivery
-guards use `is_single_query_session` so a tool worker still sees the recorded
-session marker after the gateway context ends.
+the host can report `platform="oneshot"`. Since `hermes chat -q` runs through
+the gateway (observed on Hermes 1.1.1), neither is there: the turn reaches the
+hook as platform `cli`, and the host keeps the fact on the turn's admission
+(`gateway.session_finite.finite_turn_required`, which its own approval layer
+reads). A Kanban worker is admitted the same way. Both the approval and PR
+delivery guards use `is_single_query_session` so a tool worker still sees the
+recorded session marker after the gateway context ends.
 
 **Cron is not visible from the process environment, and this predicate
 does not read it.** `HERMES_CRON_SESSION` is a ContextVar name, never a
@@ -157,6 +161,17 @@ def _env_marker_set(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in _TRUTHY or _host_session_env(name).strip().lower() in _TRUTHY
 
 
+def host_finite_turn() -> bool | None:
+    """The gateway's own word on the turn it admitted, None when no gateway admitted one.
+
+    True for a turn that ends its run with nobody left to answer (`hermes chat -q`, `-z`, a Kanban worker),
+    False for any other admitted turn. Read from the already-loaded module, as `_host_session_env` does.
+    """
+    getter = getattr(sys.modules.get("gateway.session_finite"), "finite_turn_required", None)
+    value = getter() if callable(getter) else None
+    return value if isinstance(value, bool) else None
+
+
 def note_session_platform(session_id: object, platform: object) -> None:
     """Remember the surface the host said this session runs on.
 
@@ -167,8 +182,10 @@ def note_session_platform(session_id: object, platform: object) -> None:
     """
     key = _session_key(session_id)
     value = str(platform or "").strip().lower()
+    finite = host_finite_turn()
     if key and (
-        value == "oneshot"
+        finite is True
+        or value == "oneshot"
         or _env_marker_set(SINGLE_QUERY_SESSION_ENV)
         or _host_session_env(SESSION_SOURCE_ENV).strip().lower() == "oneshot"
     ):
@@ -176,6 +193,9 @@ def note_session_platform(session_id: object, platform: object) -> None:
         _SINGLE_QUERY_SESSIONS[key] = True
         while len(_SINGLE_QUERY_SESSIONS) > MAX_TRACKED_SESSIONS:
             _ = _SINGLE_QUERY_SESSIONS.popitem(last=False)
+    elif finite is False:
+        # A person resumed the session of an earlier `chat -q` (`hermes --resume <id>`) and is there now.
+        _ = _SINGLE_QUERY_SESSIONS.pop(key, None)
     if not key or not value:
         return
     _ = _SESSION_PLATFORMS.pop(key, None)
@@ -196,14 +216,15 @@ def session_platform(session_id: object) -> str:
 def is_single_query_session(session_id: object) -> bool:
     """Whether this session is a one-turn headless/single-query run (`hermes chat -q`, `oneshot`).
 
-    Checks process/ContextVar `HERMES_SINGLE_QUERY_SESSION`, `HERMES_SESSION_SOURCE == "oneshot"`
-    (bound by the Hermes gateway daemon on `chat -q` turns where `platform` is `"cli"`),
+    Checks the gateway's admission of the turn (`host_finite_turn`, a Kanban worker included),
+    process/ContextVar `HERMES_SINGLE_QUERY_SESSION`, `HERMES_SESSION_SOURCE == "oneshot"`,
     the session-scoped latch captured during `pre_llm_call` (so worker threads without
     the turn's ContextVar still observe it), and the recorded session platform.
     """
     key = _session_key(session_id)
     return (
         (bool(key) and _SINGLE_QUERY_SESSIONS.get(key, False))
+        or host_finite_turn() is True
         or _env_marker_set(SINGLE_QUERY_SESSION_ENV)
         or _host_session_env(SESSION_SOURCE_ENV).strip().lower() == "oneshot"
         or session_platform(session_id) == "oneshot"

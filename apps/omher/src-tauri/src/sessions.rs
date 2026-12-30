@@ -846,12 +846,197 @@ fn is_windows_absolute(p: &str) -> bool {
     (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || p.starts_with(r"\\")
 }
 
+/// Error prefix returned when a terminal's folder lives under an external or network volume that is
+/// not currently mounted. Kept distinct from `"not a folder: "` so the UI preserves the row's
+/// original folder and restore state instead of treating the folder as deleted.
+pub const DRIVE_NOT_MOUNTED_PREFIX: &str = "drive not mounted: ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VolumeHost {
+    Mac,
+    Linux,
+    Windows,
+}
+
+impl VolumeHost {
+    const fn current() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::Mac
+        }
+        #[cfg(windows)]
+        {
+            Self::Windows
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            Self::Linux
+        }
+    }
+}
+
+fn posix_segments(raw: &str) -> Option<Vec<&str>> {
+    let rest = raw.strip_prefix('/')?;
+    let mut out = Vec::new();
+    for seg in rest.split('/') {
+        if seg.is_empty() {
+            continue;
+        }
+        if seg == "." || seg == ".." {
+            return None;
+        }
+        out.push(seg);
+    }
+    Some(out)
+}
+
+fn windows_volume_root(raw: &str) -> Option<String> {
+    let b = raw.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
+        if raw[3..].split(['\\', '/']).any(|s| s == "..") {
+            return None;
+        }
+        return Some(format!("{}:\\", (b[0] as char).to_ascii_uppercase()));
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\") {
+        let mut parts = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+        let server = parts.next()?;
+        let share = parts.next()?;
+        if server == "." || server == ".." || share == "." || share == ".." || parts.any(|s| s == "..") {
+            return None;
+        }
+        return Some(format!(r"\\{server}\{share}\"));
+    }
+    None
+}
+
+fn unmounted_volume_with<D, S, E>(wanted: &str, host: VolumeHost, is_dir: D, same_dev: S, is_empty_dir: E) -> Option<PathBuf>
+where
+    D: Fn(&Path) -> bool,
+    S: Fn(&Path, &Path) -> bool,
+    E: Fn(&Path) -> bool,
+{
+    if wanted.is_empty() {
+        return None;
+    }
+    if host == VolumeHost::Windows {
+        let root = windows_volume_root(wanted)?;
+        if is_dir(Path::new(wanted)) {
+            return None;
+        }
+        let root_path = Path::new(&root);
+        return (!is_dir(root_path)).then(|| root_path.to_path_buf());
+    }
+    let segs = posix_segments(wanted)?;
+    let is_volume_candidate = match host {
+        VolumeHost::Mac => segs.len() >= 2 && segs[0] == "Volumes",
+        VolumeHost::Linux => {
+            (segs.len() >= 4 && segs[0] == "run" && segs[1] == "media")
+                || (segs.len() >= 2 && matches!(segs[0], "media" | "mnt"))
+        }
+        VolumeHost::Windows => unreachable!(),
+    };
+    if !is_volume_candidate || is_dir(Path::new(wanted)) {
+        return None;
+    }
+    let check_mount = |parent: &Path, mount: &Path, wanted_is_mount: bool| -> Option<PathBuf> {
+        if !is_dir(mount) {
+            return Some(mount.to_path_buf());
+        }
+        if !wanted_is_mount && same_dev(parent, mount) && is_empty_dir(mount) {
+            return Some(mount.to_path_buf());
+        }
+        None
+    };
+    match host {
+        VolumeHost::Mac => {
+            if segs.len() >= 2 && segs[0] == "Volumes" {
+                let mount = PathBuf::from(format!("/Volumes/{}", segs[1]));
+                return check_mount(Path::new("/Volumes"), &mount, segs.len() == 2);
+            }
+            None
+        }
+        VolumeHost::Linux => {
+            if segs.len() >= 3 && segs[0] == "run" && segs[1] == "media" {
+                if segs.len() == 3 {
+                    return None;
+                }
+                let parent = PathBuf::from(format!("/run/media/{}", segs[2]));
+                let mount = parent.join(segs[3]);
+                if !is_dir(&parent) {
+                    return Some(mount);
+                }
+                return check_mount(&parent, &mount, segs.len() == 4);
+            }
+            if segs.len() >= 2 && segs[0] == "media" {
+                let first = PathBuf::from(format!("/media/{}", segs[1]));
+                if !is_dir(&first) {
+                    return Some(first);
+                }
+                if segs.len() >= 3 && same_dev(Path::new("/media"), &first) {
+                    let mount = first.join(segs[2]);
+                    return check_mount(&first, &mount, segs.len() == 3);
+                }
+                return None;
+            }
+            if segs.len() >= 2 && segs[0] == "mnt" {
+                let mount = PathBuf::from(format!("/mnt/{}", segs[1]));
+                return check_mount(Path::new("/mnt"), &mount, segs.len() == 2);
+            }
+            None
+        }
+        VolumeHost::Windows => unreachable!(),
+    }
+}
+
+fn paths_same_dev(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        false
+    }
+}
+
+fn path_is_empty_dir(p: &Path) -> bool {
+    std::fs::read_dir(p).ok().is_some_and(|mut it| it.next().is_none())
+}
+
+/// The unmounted external or network volume root that `wanted` lives under, if `wanted` does not exist
+/// because that volume is not mounted; `None` when `wanted` exists or lives on a mounted volume.
+pub fn unmounted_volume(wanted: &Path) -> Option<PathBuf> {
+    let raw = wanted.to_str()?;
+    unmounted_volume_with(raw, VolumeHost::current(), |p| p.is_dir(), paths_same_dev, path_is_empty_dir)
+}
+
 /// Where a terminal-panel shell starts: `wanted` when it is an absolute path to an existing folder, else `home`.
 pub fn shell_cwd(wanted: Option<&str>, home: &Path) -> PathBuf {
     match wanted.map(Path::new) {
         Some(p) if p.is_absolute() && p.is_dir() => p.to_path_buf(),
         _ => home.to_path_buf(),
     }
+}
+
+/// Where a shell starts: `wanted` when it is an existing absolute folder; an error prefixed with
+/// [`DRIVE_NOT_MOUNTED_PREFIX`] when `wanted` lives under an unmounted external or network volume;
+/// otherwise `home` (matching [`shell_cwd`] for a folder that was really deleted).
+pub fn resolve_shell_cwd(wanted: Option<&str>, home: &Path) -> Result<PathBuf, String> {
+    if let Some(raw) = wanted.filter(|s| !s.is_empty()) {
+        let p = Path::new(raw);
+        if (p.is_absolute() || is_windows_absolute(raw)) && !p.is_dir() {
+            if let Some(vol) = unmounted_volume(p) {
+                return Err(format!("{DRIVE_NOT_MOUNTED_PREFIX}{}", vol.display()));
+            }
+        }
+    }
+    Ok(shell_cwd(wanted, home))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1218,6 +1403,11 @@ impl Sessions {
     {
         crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         if !cwd.is_absolute() || !cwd.is_dir() {
+            if cwd.is_absolute() {
+                if let Some(vol) = unmounted_volume(cwd) {
+                    return Err(format!("{DRIVE_NOT_MOUNTED_PREFIX}{}", vol.display()));
+                }
+            }
             return Err(format!("not a folder: {}", cwd.display()));
         }
         let folder_use = crate::worktrees::occupy(cwd)?;
@@ -1558,7 +1748,7 @@ impl Sessions {
         let env = terminal_env("shell", link)?;
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
-        let at = shell_cwd(cwd, home);
+        let at = resolve_shell_cwd(cwd, home)?;
         let started = argv.clone();
         let id = self.spawn(argv, &at, None, &env, cols, rows, sink)?;
         self.mark_shell(id, &started);
@@ -1579,7 +1769,7 @@ impl Sessions {
         let env = terminal_env("shell", link)?;
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
-        let at = shell_cwd(cwd, home);
+        let at = resolve_shell_cwd(cwd, home)?;
         let mut line = None;
         if let Some(r) = resume.as_ref().filter(|r| r.take) {
             // one-shot: the record is out of the store before anything starts, whatever happens next
@@ -3661,7 +3851,6 @@ mod tests {
     fn pty_runs_the_chatgpt_apps_codex_wrapper() {
         // the layout and wrapper the ChatGPT app ships: bin/codex is a sh script that resolves its own folder
         // and execs ../CodexCLI.app/Contents/MacOS/codex with the arguments
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-bundle-{}", std::process::id()));
         let bin = root.join("ChatGPT.app/Contents/Resources/codex-cli/bin");
         let real = root.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS");
@@ -3669,8 +3858,7 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let wrapper = "#!/bin/sh\nset -eu\nentry=\"$0\"\nwhile [ -L \"$entry\" ]; do\n  parent=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\n  entry=$(readlink \"$entry\")\n  case \"$entry\" in /*) ;; *) entry=\"$parent/$entry\" ;; esac\ndone\nbin_dir=$(CDPATH= cd -P -- \"$(dirname -- \"$entry\")\" && pwd)\nexec \"$bin_dir/../CodexCLI.app/Contents/MacOS/codex\" \"$@\"\n";
         for (p, body) in [(bin.join("codex"), wrapper), (real.join("codex"), "#!/bin/sh\necho \"bundled codex $*\"\n")] {
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write(&p, body);
         }
         let path = resolve("codex", &[bin.clone()], is_program_file, Os::Unix).expect("wrapper found");
         let argv = argv_for(&path, Os::Unix).unwrap();
@@ -3709,12 +3897,10 @@ mod tests {
     /// A folder with a fake `claude` (`#!/bin/sh` running `body`) for a session's PATH.
     #[cfg(unix)]
     fn fake_claude(tag: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-fg-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("claude");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&p, format!("#!/bin/sh\n{body}\n"));
         dir
     }
 
@@ -4446,6 +4632,150 @@ mod tests {
     }
 
     #[test]
+    fn detects_unmounted_volumes_across_macos_linux_and_windows_without_false_positives() {
+        let none_dir = |_: &Path| false;
+        let diff_dev = |_: &Path, _: &Path| false;
+        let same_dev = |_: &Path, _: &Path| true;
+        let empty = |_: &Path| true;
+        let nonempty = |_: &Path| false;
+
+        // macOS: missing /Volumes/<vol> or stale empty stub on the root fs is unmounted.
+        assert_eq!(
+            unmounted_volume_with("/Volumes/Ext/work/app", VolumeHost::Mac, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from("/Volumes/Ext"))
+        );
+        assert_eq!(
+            unmounted_volume_with("/Volumes/Ext", VolumeHost::Mac, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from("/Volumes/Ext"))
+        );
+        assert_eq!(
+            unmounted_volume_with("/Volumes/Ext/work", VolumeHost::Mac, |p| p == Path::new("/Volumes/Ext"), same_dev, empty),
+            Some(PathBuf::from("/Volumes/Ext"))
+        );
+        // Mounted /Volumes/Ext (different device) with deleted subfolder -> really deleted, not unmounted.
+        assert_eq!(
+            unmounted_volume_with("/Volumes/Ext/deleted", VolumeHost::Mac, |p| p == Path::new("/Volumes/Ext"), diff_dev, empty),
+            None
+        );
+        // Non-volume path on macOS -> really deleted, not unmounted.
+        assert_eq!(
+            unmounted_volume_with("/Users/alice/deleted", VolumeHost::Mac, none_dir, diff_dev, nonempty),
+            None
+        );
+
+        // Linux: /run/media/<user>/<vol>, /media/<user>/<vol>, /media/<vol>, and /mnt/<vol>.
+        assert_eq!(
+            unmounted_volume_with("/run/media/alice/SSD/repo", VolumeHost::Linux, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from("/run/media/alice/SSD"))
+        );
+        assert_eq!(
+            unmounted_volume_with(
+                "/media/alice/SSD/repo",
+                VolumeHost::Linux,
+                |p| p == Path::new("/media/alice"),
+                same_dev,
+                nonempty
+            ),
+            Some(PathBuf::from("/media/alice/SSD"))
+        );
+        assert_eq!(
+            unmounted_volume_with(
+                "/media/alice/SSD/deleted",
+                VolumeHost::Linux,
+                |p| p == Path::new("/media/alice") || p == Path::new("/media/alice/SSD"),
+                |a, b| a == Path::new("/media") && b == Path::new("/media/alice"),
+                empty
+            ),
+            None
+        );
+        assert_eq!(
+            unmounted_volume_with("/mnt/nas/repo", VolumeHost::Linux, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from("/mnt/nas"))
+        );
+        assert_eq!(
+            unmounted_volume_with("/mnt/nas/repo", VolumeHost::Linux, |p| p == Path::new("/mnt/nas"), same_dev, empty),
+            Some(PathBuf::from("/mnt/nas"))
+        );
+        assert_eq!(
+            unmounted_volume_with("/home/alice/deleted", VolumeHost::Linux, none_dir, diff_dev, nonempty),
+            None
+        );
+
+        // Windows: missing drive letter or UNC share is unmounted; mounted C:\ with deleted subfolder is not.
+        assert_eq!(
+            unmounted_volume_with(r"E:\work\app", VolumeHost::Windows, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from(r"E:\"))
+        );
+        assert_eq!(
+            unmounted_volume_with(r"C:\deleted", VolumeHost::Windows, |p| p == Path::new(r"C:\"), diff_dev, nonempty),
+            None
+        );
+        assert_eq!(
+            unmounted_volume_with(r"\\nas\share\app", VolumeHost::Windows, none_dir, diff_dev, nonempty),
+            Some(PathBuf::from(r"\\nas\share\"))
+        );
+        assert_eq!(
+            unmounted_volume_with(r"\\nas\share\deleted", VolumeHost::Windows, |p| p == Path::new(r"\\nas\share\"), diff_dev, nonempty),
+            None
+        );
+        // Traversal segments are never classified as an unmounted volume.
+        assert_eq!(
+            unmounted_volume_with("/Volumes/Ext/../Users/alice", VolumeHost::Mac, none_dir, diff_dev, nonempty),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn start_shell_resumable_refuses_unmounted_drive_before_taking_program_resume_record() {
+        use crate::program_resume as pr;
+        let base = std::env::temp_dir().join(format!("omher-unmounted-pr-{}-{}", std::process::id(), pr::new_run()));
+        let (home, store_dir) = (base.join("home"), base.join("store"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&store_dir).unwrap();
+        let key = "abcdefghij".to_string();
+        let rec = pr::Record {
+            argv: vec!["vim".into()],
+            cwd: Some(home.to_string_lossy().into_owned()),
+            cwd_reported: false,
+            pid: 1,
+            start: 0,
+            uid: 0,
+            time: 1,
+            run: 1,
+        };
+        let seed = serde_json::json!({ "records": { &key: &rec } });
+        std::fs::write(store_dir.join("resume.json"), serde_json::to_vec(&seed).unwrap()).unwrap();
+        let store = pr::Store::open(store_dir);
+
+        #[cfg(target_os = "macos")]
+        let missing = format!("/Volumes/omher-unmounted-{}/project", std::process::id());
+        #[cfg(not(target_os = "macos"))]
+        let missing = format!("/mnt/omher-unmounted-{}/project", std::process::id());
+
+        let s = Sessions::default();
+        let err = match s.start_shell_resumable(
+            Some(&missing),
+            None,
+            Some(&key),
+            Some(ShellResume { key: key.clone(), store: store.clone(), take: true }),
+            false,
+            &home,
+            80,
+            24,
+            |_| {},
+        ) {
+            Ok(_) => panic!("unmounted drive must refuse before starting shell"),
+            Err(e) => e,
+        };
+        assert!(err.starts_with(DRIVE_NOT_MOUNTED_PREFIX), "err: {err}");
+        assert_eq!(s.count(), 0);
+        // The Program Resume record must still be in the store for when the drive mounts.
+        assert_eq!(store.take(&key), Some(rec));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn the_shell_is_not_an_agent_id_and_no_other_program_is_launchable() {
         // the panel's shell has its own start (`start_shell`) and is not on the agent allow-list
         let s = Sessions::default();
@@ -4455,6 +4785,18 @@ mod tests {
             assert!(s.start_agent(bad, &std::env::temp_dir(), None, None, None, &[], false, 80, 24, |_| {}).unwrap_err().contains("unknown agent"));
         }
         assert_eq!(s.count(), 0);
+    }
+
+    #[cfg(unix)]
+    fn capture_output() -> (Arc<Mutex<Vec<u8>>>, impl FnMut(Output)) {
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let o = out.clone();
+        let capture = move |ev| {
+            if let Output::Data(b) = ev {
+                o.lock().unwrap().extend(b);
+            }
+        };
+        (out, capture)
     }
 
     /// The real start: a login shell in the folder (else home), echoing what is typed, stopped by close.
@@ -4467,14 +4809,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (wanted, expect) in [(dir.to_str().unwrap().to_string(), &dir), (base.join("gone").to_str().unwrap().to_string(), &home)] {
             let s = Sessions::default();
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let (id, at, missing) = s
-                .start_shell(Some(&wanted), None, None, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell(Some(&wanted), None, None, &home, 120, 24, capture)
                 .unwrap();
             assert_eq!(&at, expect);
             assert_eq!(missing, None);
@@ -4511,14 +4848,9 @@ mod tests {
         let key = "q2w3e4r5t6";
         let s = Sessions::default();
         let store = pr::Store::open(dir.clone());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let started = s
-            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, capture)
             .unwrap();
         assert!(started.resume_line.is_none());
         s.write(started.id, format!("sh '{}'\r", script.display()).as_bytes()).unwrap();
@@ -4568,14 +4900,9 @@ mod tests {
         let store = crate::program_resume::Store::open(dir.clone());
         let s = Sessions::default();
         let grab = |r: Option<ShellResume>| {
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let st = s
-                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, capture)
                 .unwrap();
             s.write(st.id, b"echo \"to\"\"k:[${OSC7577_TOKEN:-none}]\"\r").unwrap();
             assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("tok:[")));
@@ -4601,14 +4928,9 @@ mod tests {
         let s = Sessions::default();
         assert_eq!(s.start_shell(None, None, Some("NOT-A-LINK"), &home, 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
         assert_eq!(s.count(), 0);
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, Some("q2w3e4r5t6"), &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, Some("q2w3e4r5t6"), &home, 120, 24, capture)
             .unwrap();
         s.write(id, b"echo \"link:$OMHER_TERMINAL_LINK:\"\r").unwrap();
         assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("link:q2w3e4r5t6:")), "{:?}", String::from_utf8_lossy(&out.lock().unwrap()));
@@ -4629,14 +4951,9 @@ mod tests {
     fn a_shell_replaced_by_exec_is_the_shell_only_while_a_shell_runs_there() {
         let home = std::env::temp_dir();
         let s = Arc::new(Sessions::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, None, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, None, &home, 120, 24, capture)
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
@@ -4670,14 +4987,9 @@ mod tests {
     fn a_shell_replaced_by_a_program_is_not_the_shell() {
         let home = std::env::temp_dir();
         let s = Arc::new(Sessions::default());
-        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let o = out.clone();
+        let (out, capture) = capture_output();
         let (id, _, _) = s
-            .start_shell(None, None, None, &home, 120, 24, move |ev| {
-                if let Output::Data(b) = ev {
-                    o.lock().unwrap().extend(b);
-                }
-            })
+            .start_shell(None, None, None, &home, 120, 24, capture)
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
@@ -4754,14 +5066,9 @@ mod tests {
             if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
                 continue; // macOS's /bin/bash 3.2: no integration
             }
-            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let o = out.clone();
+            let (out, capture) = capture_output();
             let id = s
-                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, move |ev| {
-                    if let Output::Data(b) = ev {
-                        o.lock().unwrap().extend(b);
-                    }
-                })
+                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, capture)
                 .unwrap()
                 .id;
             let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();

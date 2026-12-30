@@ -44,6 +44,7 @@ from omh.tui.terminal import (
     BACKGROUND_QUERY_SECONDS,
     CURSOR_POSITION_QUERY,
     DEVICE_ATTRIBUTES_QUERY,
+    KITTY_GRAPHICS_QUERY,
     RESTORE_SEQUENCE,
     Terminal,
     background_from_colorfgbg,
@@ -576,12 +577,13 @@ class TerminalPtyTests(unittest.TestCase):
             os.write(self.master, b"ab\x1b]11;rgb:ffff/ffff/ffff\x07\x1b[7;1R\x1b[?62;22cz")
             colour, typed, row = term.query_background()
             self.assertEqual((colour, typed, row), ("#FFFFFF", b"abz", 7))
-            written = BACKGROUND_QUERY + CURSOR_POSITION_QUERY + XTVERSION_QUERY + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY
+            written = BACKGROUND_QUERY + CURSOR_POSITION_QUERY + KITTY_GRAPHICS_QUERY + XTVERSION_QUERY + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY
             self.assertEqual(self.master_output(), written.encode())  # DA1 last: its answer still ends the wait
 
     def test_every_terminal_is_asked_for_its_kitty_flags_and_the_answer_goes_to_the_decoder(self) -> None:
-        startup = (BACKGROUND_QUERY + CURSOR_POSITION_QUERY + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY).encode()
         for program in ("kitty", "WezTerm", "ghostty", "Apple_Terminal", "otty"):
+            graphics = "" if program == "Apple_Terminal" else KITTY_GRAPHICS_QUERY
+            startup = (BACKGROUND_QUERY + CURSOR_POSITION_QUERY + graphics + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY).encode()
             with self.subTest(program=program):
                 with Terminal(self.slave, self.slave, environ={"TERM_PROGRAM": program}) as term:
                     self.master_output()
@@ -600,7 +602,7 @@ class TerminalPtyTests(unittest.TestCase):
 
     def test_an_unnamed_terminal_gets_the_push_only_when_xtversion_names_a_known_one(self) -> None:
         # Over SSH TERM_PROGRAM rarely arrives: the terminal is asked its name (XTVERSION) with the kitty query.
-        startup = BACKGROUND_QUERY + CURSOR_POSITION_QUERY + XTVERSION_QUERY + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY
+        startup = BACKGROUND_QUERY + CURSOR_POSITION_QUERY + KITTY_GRAPHICS_QUERY + XTVERSION_QUERY + KITTY_KEYBOARD_QUERY + DEVICE_ATTRIBUTES_QUERY
         cases = {
             b"\x1bP>|kitty(0.35.2)\x1b\\": True,
             b"\x1bP>|WezTerm 20240203-110809-5046fc22\x07": True,
@@ -649,7 +651,8 @@ class TerminalPtyTests(unittest.TestCase):
                     os.write(self.master, b"\x1b[?62;22c")
                     self.assertEqual(term.query_background(timeout=5.0), (None, b"", None))
                     asked = "" if environ.get("OMH_TUI_KEYBOARD") else KITTY_KEYBOARD_QUERY
-                    written = (BACKGROUND_QUERY + CURSOR_POSITION_QUERY + asked + DEVICE_ATTRIBUTES_QUERY).encode()
+                    graphics = "" if environ["TERM_PROGRAM"] == "Apple_Terminal" else KITTY_GRAPHICS_QUERY
+                    written = (BACKGROUND_QUERY + CURSOR_POSITION_QUERY + graphics + asked + DEVICE_ATTRIBUTES_QUERY).encode()
                     self.assertEqual(self.master_output(), written)
                     self.assertFalse(term.keyboard_protocol)
 

@@ -2,11 +2,11 @@
   "name": "omher",
   "private": true,
   "license": "MIT",
-  "version": "1.3.10",
+  "version": "1.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --config vite.phone.config.ts",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",

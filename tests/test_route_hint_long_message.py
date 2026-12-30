@@ -9,14 +9,15 @@ that the message-level reads happen once per hint, and that reading them once ch
 
 from __future__ import annotations
 
+import time
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import awareness, domain_signals  # noqa: E402
+from omh.routing import policy  # noqa: E402
+from omh.routing.chat import route_chat_message  # noqa: E402
 
 LONG_RELAYED = (
     "[ASYNC DELEGATION BATCH COMPLETE]\n"
@@ -126,6 +127,48 @@ class DomainCueMessageReadOnceTest(unittest.TestCase):
                 "no bug fix today. we need a market sizing", "market sizing"
             )
         )
+
+
+class RepeatedCharacters(unittest.TestCase):
+    def test_a_long_run_of_one_character_is_read_in_one_pass(self) -> None:
+        # a pattern that tries each place of a run took 15 seconds and more on these; one pass takes a tenth of one
+        for run in (" ", "\n", "\t", ",", ".", "。", "!", ":", "<", "(", "ㅋ", ". "):
+            for message in ("x{}y", "영상 {} 만들어줘", "dag ulw로 결제 모듈{}고쳐줘", "dag ulw fix the bug{}and tell me about the results"):
+                with self.subTest(run=run, message=message):
+                    began = time.perf_counter()
+                    awareness.awareness_route_hint_context(message.format(run * (60_000 // len(run))))
+                    self.assertLess(time.perf_counter() - began, 5)
+
+    def test_a_long_gap_changes_no_answer(self) -> None:
+        for message in ("dag ulw fix the bug and tell me about the results", "dag ulw로 결제 모듈 고쳐줘", "결제 모듈 고쳐줘 ㅎㅎ"):
+            head, tail = message.rsplit(" ", 1)
+            short, long = (awareness.awareness_route_hint_context(f"{head}{gap}{tail}") for gap in ("  ", " " * 400))
+            self.assertEqual(short, long)
+            # with line breaks: the longest gap that is left as it is, and one character more
+            for kept, folded in (("\n" + " " * 7, "\n" + " " * 8), ("\n" * 8, "\n" * 9)):
+                with self.subTest(message=message, gap=folded):
+                    self.assertEqual(*(awareness.awareness_route_hint_context(f"{head}{gap}{tail}") for gap in (kept, folded)))
+
+    def test_the_router_reads_a_long_run_in_one_pass(self) -> None:
+        # tried as a file path from each of its dots or hyphens, the run took more than 20 seconds; one pass takes about one
+        for run in (".", "-", "...", ".-"):
+            with self.subTest(run=run):
+                began = time.perf_counter()
+                route_chat_message("fix the login bug" + run * (150_000 // len(run)) + "x")
+                self.assertLess(time.perf_counter() - began, 8)
+
+    def test_only_paths_are_left_out_of_a_message(self) -> None:
+        for message, left in (
+            ("see src/memory/store.py now", "see   now"), ("files under context/", "files under  "), ("~/.config/memory/ is full", "  is full"),
+            ("memory/context and and/or", "memory/context and and/or"), ("wait... well-known", "wait... well-known"),
+            ("https://a.b/memory", "https://a.b/memory"), ("a//.b/ c", "a//.  c"),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(policy._PATH_LIKE_RE.sub(lambda m: m[1] or " ", message), left)
+        # each hyphen of a long path was a new start too
+        began = time.perf_counter()
+        policy._PATH_LIKE_RE.sub(lambda m: m[1] or " ", "well-known/" * 15_000 + "x")
+        self.assertLess(time.perf_counter() - began, 2)
 
 
 if __name__ == "__main__":

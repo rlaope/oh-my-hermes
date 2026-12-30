@@ -26,9 +26,7 @@ describe("login days left", () => {
   it("unknown or unreadable: nothing", () => {
     expect(loginLeft(null, NOW)).toBeNull();
     expect(loginLeft(undefined, NOW)).toBeNull();
-    expect(loginLeft("", NOW)).toBeNull();
-    expect(loginLeft("not a date", NOW)).toBeNull();
-    expect(loginLeft("2026-13-45T99:00:00Z", NOW)).toBeNull();
+    for (const date of ["", "not a date", "2026-13-45T99:00:00Z"]) expect(loginLeft(date, NOW)).toBeNull();
   });
   it("a calendar day that does not exist shows nothing (the browser would roll it into the next month)", () => {
     expect(loginLeft("2026-11-31T00:00:00Z", NOW)).toBeNull();

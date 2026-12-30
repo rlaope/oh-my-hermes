@@ -6,11 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _paired_run_local_support import git
 
 load_local_package()
 
@@ -24,7 +25,12 @@ from omh.coding.paired_run_dispatch import (  # noqa: E402
     SharedResourceMode,
     plan_paired_run_dispatch,
 )
+from omh.coding.paired_run_execution_model import (  # noqa: E402
+    ExecutionState,
+    PairedRunExecutionOutcome,
+)
 from omh.coding.paired_run_local_models import PairedRunLocalRunnerConfig  # noqa: E402
+from omh.coding import paired_run_local_worktrees  # noqa: E402
 from omh.coding.paired_run_local_worktrees import execute_local_paired_plan  # noqa: E402
 from omh.quality.paired_run_decision import build_paired_run_decision  # noqa: E402
 from omh.quality.paired_run_model import (  # noqa: E402
@@ -66,7 +72,7 @@ def _decision(revision: str):
     )
 
 
-def _plan(decision):
+def _plan(decision, concurrency: int = 1):
     one = CostTimeBound(1, 1)
     targets = tuple(
         ArmDispatchTarget(arm, "hermes", "local", model, one, one)
@@ -82,9 +88,9 @@ def _plan(decision):
             False,
             SharedResourceMode.SERIALIZE,
             DispatchBudgets(
-                1,
-                (NamedConcurrencyBudget("hermes", 1),),
-                (NamedConcurrencyBudget("local", 1),),
+                concurrency,
+                (NamedConcurrencyBudget("hermes", concurrency),),
+                (NamedConcurrencyBudget("local", concurrency),),
                 CostTimeBound(2, 2),
                 CostTimeBound(2, 2),
             ),
@@ -196,6 +202,65 @@ class PairedRunLocalFailureTests(unittest.TestCase):
                     for parent in parents
                 )
             )
+
+    def test_worktree_git_calls_never_overlap_while_cells_run_together(self) -> None:
+        # `git worktree add` and `remove` read every sibling's record under
+        # .git/worktrees, and exit 128 on one that is half written or half removed.
+        real_git = paired_run_local_worktrees.signal_safe_unit_runner
+        guard = Lock()
+        second_call = Event()
+        running: list[str] = []
+        overlaps: list[tuple[str, ...]] = []
+        calls: list[str] = []
+        cells_together = Barrier(2)
+
+        def watched_git(argv, **options):
+            with guard:
+                calls.append(argv[2])
+                running.append(argv[2])
+                if len(running) > 1:
+                    overlaps.append(tuple(running))
+                    second_call.set()
+            try:
+                # Hold the call open, so an unserialized sibling always meets it.
+                second_call.wait(timeout=0.3)
+                return real_git(argv, **options)
+            finally:
+                with guard:
+                    running.remove(argv[2])
+
+        def cell_run(*_args):
+            cells_together.wait(timeout=20)
+            return PairedRunExecutionOutcome(ExecutionState.FAILED, None)
+
+        with TemporaryDirectory(prefix="omh-paired-overlap-") as raw:
+            root = Path(raw)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            git(repo, "-c", "user.name=tests", "-c", "user.email=tests@example.test",
+                "commit", "-q", "--allow-empty", "-m", "seed")
+            decision = _decision(git(repo, "rev-parse", "HEAD"))
+            with (
+                patch.object(paired_run_local_worktrees, "signal_safe_unit_runner", watched_git),
+                patch.object(paired_run_local_worktrees, "run_hermes_paired_cell", cell_run),
+            ):
+                report = execute_local_paired_plan(
+                    _plan(decision, concurrency=2),
+                    decision,
+                    {"task-a": "content"},
+                    PairedRunLocalRunnerConfig(
+                        OmhPaths(root / ".omh", root / ".hermes"), repo, "provider"
+                    ),
+                )
+
+        self.assertEqual(sorted(calls), ["add", "add", "remove", "remove"])
+        self.assertEqual(overlaps, [])
+        # Both cells passed the barrier: only the git calls take turns.
+        self.assertEqual(
+            [(item.state.value, item.crash_reason) for item in report.receipts],
+            [("failed", None)] * 2,
+        )
 
 
 if __name__ == "__main__":

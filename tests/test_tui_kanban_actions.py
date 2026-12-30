@@ -1,4 +1,5 @@
 """Direct Kanban actions, prompt focus, and rendered operator states."""
+from _assertions import assert_contains
 from dataclasses import replace
 import json
 import os
@@ -74,6 +75,16 @@ def key(app, name, char="", **mods):
     app._on_input(Key(name, char, **mods))
 
 
+def open_actions(app, view, wake):
+    key(app, CHAR, "a")
+    settled(view, wake)
+
+
+def enter_and_wait(app, view, wake):
+    key(app, ENTER)
+    settled(view, wake)
+
+
 class KanbanActionsTests(unittest.TestCase):
     def test_direct_actions_and_optional_details_share_the_same_ticket_without_touching_chat(self):
         app, gateway = make_app()
@@ -83,13 +94,11 @@ class KanbanActionsTests(unittest.TestCase):
         draft = chat.text, chat.caret, chat.expanded(), dict(chat.pastes)
         client = FixtureBoard()
         view, wake = open_board(app, client, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         self.assertEqual(view.page, "actions")
         self.assertEqual(view.selected.ref, BLOCKED.ref)
         screen = "\n".join(drawn(app))
-        self.assertIn("Reply & unblock", screen)
-        self.assertIn("Which date can we publish?", screen)
+        assert_contains(self, screen, "Reply & unblock", "Which date can we publish?")
         key(app, ENTER)
         key(app, ENTER)  # empty is not a submit
         self.assertFalse(client.writes)
@@ -101,11 +110,9 @@ class KanbanActionsTests(unittest.TestCase):
         settled(view, wake)
         self.assertEqual(client.writes, [(BLOCKED.ref, "unblock", "December 12\nAfter noon")])
         self.assertIn("Reply posted & unblocked", "\n".join(drawn(app)))
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         self.assertEqual(view.page, "details")
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         self.assertEqual(view.page, "actions")
         self.assertEqual(view.selected.ref, BLOCKED.ref)
         key(app, ESCAPE)
@@ -132,8 +139,7 @@ class KanbanActionsTests(unittest.TestCase):
         key(app, CHAR, "n")
         settled(view, wake)
         key(app, DOWN)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         menu = drawn(app)
         self.assertIn(f"    {CHOICE_MARK}Assign bot", menu)
         key(app, DOWN)
@@ -150,8 +156,7 @@ class KanbanActionsTests(unittest.TestCase):
         profiles = drawn(app)
         self.assertIn(f"    {CHOICE_MARK}writer", profiles)
         self.assertIn("      default", profiles)
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         self.assertEqual(client.writes, [(READY.ref, "assign", "writer")])
         self.assertIn("Assigned to writer", "\n".join(drawn(app)))
 
@@ -159,8 +164,7 @@ class KanbanActionsTests(unittest.TestCase):
         app, gateway = make_app()
         client = FixtureBoard()
         view, wake = open_board(app, client, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "Unsubmitted reply")
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "example"}))
@@ -202,8 +206,7 @@ class KanbanActionsTests(unittest.TestCase):
                     self.assertIn(f"[bot] {i:02} ", active)
                     self.assertIn("… · blocked", active)
                     self.assertIn(f"{i}/30", "\n".join(screen))
-                key(app, CHAR, "a")
-                settled(view, wake)
+                open_actions(app, view, wake)
                 screen = drawn(app)
                 self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}30 ") and "… · blocked" in line for line in screen))
                 self.assertTrue(any("Reply & unblock" in line for line in screen))
@@ -253,36 +256,29 @@ class KanbanActionsTests(unittest.TestCase):
 
         client.apply = changed
         view, wake = open_board(app, client, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         for word in ("First line", "Second line", "Third line", "Fourth line", "Last line"):
             type_text(app, word)
             key(app, ENTER, shift=True)
         type_text(app, "End of the reply")
         frame = "\n".join(drawn(app))
-        self.assertIn("Confirm the rollout date", frame)
-        self.assertIn("End of the reply", frame)
-        key(app, ENTER)
-        settled(view, wake)
+        assert_contains(self, frame, "Confirm the rollout date", "End of the reply")
+        enter_and_wait(app, view, wake)
         frame = "\n".join(drawn(app))
-        self.assertIn("Ticket changed", frame)
-        self.assertIn("Esc", frame)
+        assert_contains(self, frame, "Ticket changed", "Esc")
         self.assertFalse(client.writes)
 
     def test_unblocking_last_needs_you_ticket_keeps_the_receipt_visible(self):
         app, _ = make_app()
         view, wake = open_board(app, FixtureBoard(), needs=True)
         settled(view, wake)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "Use December 12")
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         screen = "\n".join(drawn(app))
-        self.assertIn("Reply posted & unblocked", screen)
-        self.assertIn("No blocked tickets need your input.", screen)
+        assert_contains(self, screen, "Reply posted & unblocked", "No blocked tickets need your input.")
 
     def test_escape_cancels_a_read_not_the_board_and_ignores_late_result(self):
         app, _ = make_app()
@@ -304,8 +300,7 @@ class KanbanActionsTests(unittest.TestCase):
         self.assertIs(app.kanban_focus, view)
         self.assertEqual(view.page, "list")
         key(app, DOWN)
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         self.assertEqual(view.selected.ref, READY.ref)
         release.set()
         self.assertTrue(wake.wait(2))
@@ -317,12 +312,10 @@ class KanbanActionsTests(unittest.TestCase):
         client = FixtureBoard()
         client.apply = lambda *args: (_ for _ in ()).throw(RefreshRequired("Ticket changed. Nothing was submitted."))
         view, wake = open_board(app, client, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "A note")
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         self.assertIn("Nothing was submitted", "\n".join(drawn(app)))
         key(app, ENTER)
         self.assertFalse(view.writing)
@@ -339,12 +332,10 @@ class KanbanActionsTests(unittest.TestCase):
 
         client.apply = boom
         view, wake = open_board(app, client, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "A note")
-        key(app, ENTER)
-        settled(view, wake)
+        enter_and_wait(app, view, wake)
         screen = "\n".join(drawn(app))
         self.assertIn("Could not complete the Hermes Kanban action.", screen)
         self.assertTrue(view.refresh_required)
@@ -365,8 +356,7 @@ class KanbanActionsTests(unittest.TestCase):
                     self.assertIn(f"    [bot] {BLOCKED.title} · blocked", listing)
                 else:
                     self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] Plan the next") for line in listing))
-                key(app, CHAR, "a")
-                settled(view, wake)
+                open_actions(app, view, wake)
                 menu = drawn(app)
                 anchor = (f"  {CHOICE_MARK}{READY.title} · ready" if cols >= 36 else f" {CHOICE_MARK}{READY.title}")
                 self.assertIn(anchor, menu)
@@ -374,13 +364,11 @@ class KanbanActionsTests(unittest.TestCase):
                 self.assertIn("Esc", "\n".join(menu))
                 key(app, ESCAPE)
                 key(app, UP)
-                key(app, CHAR, "a")
-                settled(view, wake)
+                open_actions(app, view, wake)
                 key(app, ENTER)
                 type_text(app, "December 12")
                 form = "\n".join(drawn(app))
-                self.assertIn("Confirm the rollout date", form)
-                self.assertIn("December 12", form)
+                assert_contains(self, form, "Confirm the rollout date", "December 12")
                 self.assertTrue("Enter submit" in form or "↵ submit" in form)
 
     def test_down_focuses_the_rendered_row_and_a_opens_inline_actions(self):
@@ -424,8 +412,7 @@ class KanbanActionsTests(unittest.TestCase):
                 self.assertFalse(client.writes)
                 wake = Event()
                 view.wake = wake.set
-                key(app, CHAR, "a")
-                settled(view, wake)
+                open_actions(app, view, wake)
                 menu = drawn(app)
                 i = next(i for i, line in enumerate(menu) if "2345abcd" in line)
                 self.assertIn("Reply & unblock", menu[i + 1])
@@ -437,8 +424,7 @@ class KanbanActionsTests(unittest.TestCase):
                 type_text(app, "December 12")
                 self.assertIn("Reply: December 12", "\n".join(drawn(app)))
                 self.assertEqual(app.composer.text, "")
-                key(app, ENTER)
-                settled(view, wake)
+                enter_and_wait(app, view, wake)
                 self.assertEqual(client.writes, [(BLOCKED.ref, "unblock", "December 12")])
                 self.assertIn("Reply posted & unblocked", "\n".join(drawn(app)))
                 key(app, ESCAPE)
@@ -495,8 +481,7 @@ class KanbanActionsTests(unittest.TestCase):
     def test_ctrl_o_over_an_open_reply_keeps_the_reply(self):
         app, _ = make_app()
         view, wake = open_board(app, FixtureBoard(), visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "half a reply")
         with patch.object(type(app), "_details_view") as details:
@@ -519,8 +504,7 @@ class KanbanActionsTests(unittest.TestCase):
         board = SlowBoard()
         self.addCleanup(board.gate.set)
         view, wake = open_board(app, board, visible=True)
-        key(app, CHAR, "a")
-        settled(view, wake)
+        open_actions(app, view, wake)
         key(app, ENTER)
         type_text(app, "December 12")
         key(app, ENTER)
@@ -558,8 +542,7 @@ class KanbanActionsTests(unittest.TestCase):
         self.assertIsNotNone(view)
         settled(view, wake)
         frame = "\n".join(drawn(app))
-        self.assertIn("Needs You", frame)
-        self.assertIn("Ask Hermes anything", frame)
+        assert_contains(self, frame, "Needs You", "Ask Hermes anything")
         self.assertIsNone(app.pager)
 
 
@@ -574,6 +557,9 @@ class RealHermesKanbanTests(unittest.TestCase):
                if not key.startswith(("HERMES_", "OMH_")) and key not in {"PYTHONPATH", "VIRTUAL_ENV"}}
         # Pin only HERMES_KANBAN_HOME so Hermes uses the already-prepared default install environment.
         env["HERMES_KANBAN_HOME"] = tmp.name
+        # That default home also holds the developer's plugins, which every CLI call would load: seconds each,
+        # enough on a loaded machine to pass the timeout. Safe mode skips them and keeps the prepared environment.
+        env["HERMES_SAFE_MODE"] = "1"
 
         def cli(*args):
             out = subprocess.run([binary, "kanban", *args], env=env, capture_output=True, text=True, timeout=30)

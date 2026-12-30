@@ -177,6 +177,9 @@ class BareLaunchWorktreeLifecycleTests(unittest.TestCase):
             def __init__(self, *_args, **_kwargs) -> None:
                 self.terminal = FakeTerminal()
 
+            def announce_graphics(self, *_args, **_kwargs) -> None:
+                return None
+
             def adopt_background(self, *_args, **_kwargs) -> None:
                 return None
 

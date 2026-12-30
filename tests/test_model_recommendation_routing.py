@@ -4,9 +4,8 @@ import json
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_contains_at, assert_fields
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 
@@ -33,26 +32,35 @@ _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
 _OPUS = _active("claude-opus-5-6", "ccapi", "claude")
 _GROK = _active("grok-build-0.1", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
-# Artistry's Gemini entry is Gemini 4 Neon since 2026-12-10 (owner decision),
-# on a Gemini API key here.
 _GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
-# Shipped chain members (the superseded GLM 5.2 Ultrafast and Fable 5
-# entries left the chains on 2026-09-11): the quick head, the entry right
-# behind Opus 5.6 in writing, and the
-# visual-engineering head, Fable 5.2 since 2026-11-10. Each category is
-# exercised on a model that its own chain ranks above Kimi K3.1 Pro, the
-# companion every chain ends on.
-_GLM_FLASH = _active("glm-5.3-flash", "zai", "glm")
-_FABLE = _active("claude-fable-5-2", "ccapi", "claude")
-_SONNET = _active("claude-sonnet-5-6", "ccapi", "claude")
+_DEEPSEEK_FLASH = _active("deepseek-flash", "deepseek", "deepseek")
 
 
 _CATEGORY_ACTIVE = {
-    "quick": _GLM_FLASH,
-    "writing": _SONNET,
+    "quick": _DEEPSEEK_FLASH,
+    "writing": _GEMINI_NEON,
     "artistry": _GEMINI_NEON,
-    "visual-engineering": _FABLE,
+    "visual-engineering": _OPUS,
 }
+
+
+def _active_runtime_model(provider, model_id):
+    return {
+        "source": RUNTIME_CONFIG_SOURCE, "provider": provider, "model_id": model_id,
+        "variant": "", "timestamp": "", "status": "confirmed_active",
+    }
+
+
+def _recommendation(model, family, *, provider, effort, reasoning):
+    return [
+        {
+            "model_alias": model,
+            "model_family": family,
+            "preferred_provider_families": [provider],
+            "reasoning_effort": effort,
+            "reasoning": reasoning,
+        }
+    ]
 
 
 class HermesRecommendationRoutingTests(unittest.TestCase):
@@ -148,6 +156,18 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 self.assertEqual(route["role"], "implementation")
                 self.assertEqual(route["selected_model"], f"{active['provider']}/{active['model_id']}")
 
+    def test_retired_flash_inventory_cannot_restore_a_shipped_route(self) -> None:
+        active = [
+            _active("glm-5.3-flash", "zai", "glm"),
+            _active("glm-5.3-flash-ultrafast", "og", "glm"),
+            _active("glm-5.3-ultrafast", "og", "glm"),
+        ]
+        for category in ("quick", "swarm"):
+            with self.subTest(category=category):
+                route = resolve_model_route("hermes", requested_category=category, active_models=active)
+                self.assertEqual(route["status"], "model_unrouted")
+                self.assertEqual(route["selected_model"], "")
+
     def test_non_category_text_does_not_trigger_a_category(self) -> None:
         from omh.coding.model_routing import category_from_text
 
@@ -181,8 +201,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[_OPUS],
         )
 
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "recommendation_chain_head")
+        assert_fields(self, route, status="routed", provenance="recommendation_chain_head")
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(
             [entry["model_id"] for entry in route["chain"]],
@@ -240,17 +259,15 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[],
         )
 
-        self.assertEqual(route["status"], "model_unrouted")
-        self.assertEqual(route["provenance"], "executor_default")
-        self.assertEqual(route["selected_model"], "")
-        self.assertEqual(route["chain"], [])
+        assert_fields(self, route,
+            status="model_unrouted", provenance="executor_default", selected_model="", chain=[],
+        )
         self.assertEqual(route["recommendation"]["status"], "owner_default")
         outcomes = {
             entry["stage"]: entry["outcome"]
             for entry in route["attempted"]
         }
-        self.assertEqual(outcomes["recommendation_chain"], "owner_default")
-        self.assertEqual(outcomes["executor_default"], "selected")
+        assert_fields(self, outcomes, recommendation_chain="owner_default", executor_default="selected")
 
     def test_dead_category_chain_routes_hermes_through_the_shared_last_resort(self) -> None:
         route = resolve_model_route(
@@ -260,8 +277,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[_OPUS],
         )
 
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["provenance"], "recommendation_chain_head")
+        assert_fields(self, route, status="routed", provenance="recommendation_chain_head")
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
@@ -280,8 +296,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         self.assertEqual(route["recommendation"]["source"], "recommendation_chain")
         self.assertEqual(route["recommendation"]["projection"]["binding"], "xai/grok-build-0.1")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
-        self.assertEqual(outcomes["domain_affinity"], "reordered")
-        self.assertEqual(outcomes["recommendation_chain"], "selected")
+        assert_fields(self, outcomes, domain_affinity="reordered", recommendation_chain="selected")
 
     def test_domain_last_resort_never_outranks_an_active_category_candidate(self) -> None:
         route = resolve_model_route(
@@ -289,13 +304,13 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             role="implementation",
             requested_category="quick",
             requested_domain="x_platform_data",
-            active_models=[_GLM_FLASH, _OPUS],
+            active_models=[_DEEPSEEK_FLASH, _OPUS],
         )
 
-        self.assertEqual(route["selected_model"], "zai/glm-5.3-flash")
+        self.assertEqual(route["selected_model"], "deepseek/deepseek-flash")
         self.assertEqual(
             route["recommendation"]["projection"]["binding"],
-            "zai/glm-5.3-flash",
+            "deepseek/deepseek-flash",
         )
         affinity = next(
             entry for entry in route["attempted"] if entry["stage"] == "domain_affinity"
@@ -349,8 +364,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             requested_model="gemini-4-argon",
             active_models=[_GROK, _KIMI, _GEMINI],
         )
-        self.assertEqual(active["provenance"], "request_named_model")
-        self.assertEqual(active["selected_model"], "google/gemini-4-argon")
+        assert_fields(self, active, provenance="request_named_model", selected_model="google/gemini-4-argon")
 
         missing = resolve_model_route(
             "hermes",
@@ -359,25 +373,19 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             requested_model="qwen3-coder",
             active_models=[_GROK, _KIMI, _GEMINI],
         )
-        self.assertEqual(missing["status"], "choice_required")
-        self.assertEqual(missing["provenance"], "request_named_model_unavailable")
-        self.assertEqual(missing["selected_model"], "")
-        self.assertEqual(missing["requested_model"], "qwen3-coder")
-        self.assertEqual(missing["chain"], [])
+        assert_fields(self, missing,
+            status="choice_required", provenance="request_named_model_unavailable", selected_model="",
+            requested_model="qwen3-coder", chain=[],
+        )
 
     def test_editable_qwen_recommendation_routes_without_pi_family_catalog_relabeling(self) -> None:
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "deep": [
-                    {
-                        "model_alias": "qwen3-coder",
-                        "model_family": "qwen",
-                        "preferred_provider_families": ["qwen-oauth"],
-                        "reasoning_effort": "high",
-                        "reasoning": "Operator-selected deep coding route.",
-                    }
-                ]
+                "deep": _recommendation(
+                    "qwen3-coder", "qwen", provider="qwen-oauth", effort="high",
+                    reasoning="Operator-selected deep coding route.",
+                )
             },
         }
         route = resolve_model_route(
@@ -421,30 +429,23 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 self.assertEqual(len(stepped), 0 if category == "ultrabrain" else 1)
                 for entry in stepped:
                     self.assertEqual(entry["outcome"], "no_active_candidate")
-                    self.assertIn("`ultrabrain`", entry["reason"])
-                    self.assertIn("`deep` selected", entry["reason"])
+                    assert_contains_at(self, entry, ("reason",), "`ultrabrain`", "`deep` selected")
 
     def test_research_deep_and_scale_large_step_to_deep_too(self) -> None:
         for kwargs in ({"role": "research", "requested_depth": "deep"}, {"role": "review", "requested_scale": "large"}):
             with self.subTest(**kwargs):
                 route = resolve_model_route("hermes", active_models=[_KIMI], **kwargs)
                 self.assertEqual(route["selected_model"], "apitopia/kimi-k3.1-pro")
-                self.assertEqual(route["selected_reasoning_effort"], "high")
-                self.assertEqual(route["category"], "deep")
+                assert_fields(self, route, selected_reasoning_effort="high", category="deep")
 
     def test_a_non_generative_ultrabrain_candidate_does_not_stop_the_step(self) -> None:
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "ultrabrain": [
-                    {
-                        "model_alias": "jev-1.13.0",
-                        "model_family": "jev",
-                        "preferred_provider_families": ["typesafe"],
-                        "reasoning_effort": "low",
-                        "reasoning": "Operator-selected head.",
-                    }
-                ]
+                "ultrabrain": _recommendation(
+                    "jev-1.13.0", "jev", provider="typesafe", effort="low",
+                    reasoning="Operator-selected head.",
+                )
             },
         }
         jev = _active("jev-1.13.0", "typesafe", "jev")
@@ -452,35 +453,26 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             "hermes", role="brain", active_models=[jev, _OPUS], recommendation_overrides=overrides
         )
         self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(route["selected_reasoning_effort"], "high")
-        self.assertEqual(route["category"], "deep")
+        assert_fields(self, route, selected_reasoning_effort="high", category="deep")
 
     def test_requested_category_is_never_widened(self) -> None:
         sol = _active("gpt-6.2-sol", "openai-codex", "gpt")
         route = resolve_model_route(
             "hermes", role="brain", requested_category="ultrabrain", active_models=[sol]
         )
-        self.assertEqual(route["category"], "ultrabrain")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
+        assert_fields(self, route, category="ultrabrain", selected_reasoning_effort="medium")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         self.assertNotIn("recommendation_category", [entry["stage"] for entry in route["attempted"]])
 
         kimi = resolve_model_route(
             "hermes", role="brain", requested_category="ultrabrain", active_models=[_KIMI]
         )
-        self.assertEqual(kimi["status"], "model_unrouted")
-        self.assertEqual(kimi["provenance"], "executor_default")
+        assert_fields(self, kimi, status="model_unrouted", provenance="executor_default")
 
     def test_without_a_deep_candidate_the_ultrabrain_resolution_stands(self) -> None:
-        dead = [
-            {
-                "model_alias": "qwen3-coder",
-                "model_family": "qwen",
-                "preferred_provider_families": ["qwen-oauth"],
-                "reasoning_effort": "high",
-                "reasoning": "Inactive on purpose.",
-            }
-        ]
+        dead = _recommendation(
+            "qwen3-coder", "qwen", provider="qwen-oauth", effort="high", reasoning="Inactive on purpose.",
+        )
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {"ultrabrain": dead, "deep": dead},
@@ -489,8 +481,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             "hermes", role="brain", active_models=[_OPUS], recommendation_overrides=overrides
         )
         self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
+        assert_fields(self, route, selected_model="ccapi/claude-opus-5-6", selected_reasoning_effort="medium")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         self.assertEqual(route["category"], "ultrabrain")
         self.assertEqual(
@@ -501,8 +492,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
     def test_the_step_never_reaches_a_role_that_does_not_head_on_ultrabrain(self) -> None:
         # Values as origin/main resolves them before the step existed.
         glm = resolve_model_route("hermes", role="implementation", active_models=[_active("glm-5.3", "zai", "glm")])
-        self.assertEqual(glm["status"], "model_unrouted")
-        self.assertEqual(glm["category"], "unspecified-high")
+        assert_fields(self, glm, status="model_unrouted", category="unspecified-high")
         self.assertEqual(
             [entry["stage"] + ":" + entry["outcome"] for entry in glm["attempted"]],
             ["requested_model:skipped", "recommendation_chain:owner_default", "executor_default:selected"],
@@ -510,8 +500,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         haiku = _active("claude-haiku-5-5", "ccapi", "claude")
         research = resolve_model_route("hermes", role="research", active_models=[haiku, _OPUS])
         self.assertEqual(research["selected_model"], "ccapi/claude-opus-5-6")
-        self.assertEqual(research["selected_reasoning_effort"], "medium")
-        self.assertEqual(research["category"], "unspecified-low")
+        assert_fields(self, research, selected_reasoning_effort="medium", category="unspecified-low")
         self.assertEqual(research["recommendation"]["source"], "last_resort_chain")
         self.assertEqual(
             [entry["stage"] + ":" + entry["outcome"] for entry in research["attempted"]],
@@ -522,15 +511,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         overrides = {
             "schema_version": MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
             "categories": {
-                "deep": [
-                    {
-                        "model_alias": "qwen3-coder",
-                        "model_family": "qwen",
-                        "preferred_provider_families": ["qwen-oauth"],
-                        "reasoning_effort": "high",
-                        "reasoning": "Operator-selected deep coding route.",
-                    }
-                ]
+                "deep": _recommendation(
+                    "qwen3-coder", "qwen", provider="qwen-oauth", effort="high",
+                    reasoning="Operator-selected deep coding route.",
+                )
             },
         }
         qwen = _active("qwen3-coder", "qwen-oauth", "qwen")
@@ -546,14 +530,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         inventory = {
             "model_discovery": {
                 "observations": [
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "zai",
-                        "model_id": "glm-5.3-flash",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    }
+                    _active_runtime_model("deepseek", "deepseek-flash")
                 ]
             }
         }
@@ -567,38 +544,15 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             )
         self.assertEqual((code, stderr), (0, ""))
         route = json.loads(stdout)
-        self.assertEqual(route["category"], "quick")
-        self.assertEqual(route["role"], "implementation")
-        self.assertEqual(route["selected_model"], "zai/glm-5.3-flash")
+        assert_fields(self, route, category="quick", role="implementation", selected_model="deepseek/deepseek-flash")
 
     def test_cli_routes_hermes_from_confirmed_discovery_and_freezes_missing_explicit(self) -> None:
         inventory = {
             "model_discovery": {
                 "observations": [
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "xai",
-                        "model_id": "grok-build-0.1",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "apitopia",
-                        "model_id": "kimi-k3.1-pro",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
-                    {
-                        "source": RUNTIME_CONFIG_SOURCE,
-                        "provider": "google",
-                        "model_id": "gemini-4-argon",
-                        "variant": "",
-                        "timestamp": "",
-                        "status": "confirmed_active",
-                    },
+                    _active_runtime_model("xai", "grok-build-0.1"),
+                    _active_runtime_model("apitopia", "kimi-k3.1-pro"),
+                    _active_runtime_model("google", "gemini-4-argon"),
                 ]
             }
         }

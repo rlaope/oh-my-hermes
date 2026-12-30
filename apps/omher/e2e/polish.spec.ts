@@ -1,31 +1,15 @@
 // The v0.2 polish pass: what each fix promises, measured. (The sidebar split is in sessions.spec.ts, the graph in
 // runs.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
+import { openKami as open, draftSession } from "./chat-actions";
+import { mockAck, mockResetHook, trackRequests } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-}
-async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
-
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+const mock = mockAck(MOCK, "x1", "with-params");
+test.beforeEach(mockResetHook(mock));
 
 test("the first-run screen is drawn in the person's theme: light, though the app has not mounted", async ({ page }) => {
   // `__OMHER_GATE__` stands in for the Tauri shell and reports Hermes missing: the setup screen shows and <App>
@@ -50,13 +34,7 @@ test("the first-run screen is drawn in the person's theme: light, though the app
 
 test("no bots: the empty pane says, in one line, that Hermes has no bot and where to connect one", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {
@@ -100,15 +78,52 @@ test("a chat with no messages says hi in the middle of the column, with the bot'
   await expect(page.getByTestId("timeline").locator(".day", { hasText: "Say hi" })).toHaveCount(0);
 });
 
-test("the bridge goes away: the composer says so and waits, then comes back by itself", async ({ page }) => {
+test("a link lost for a moment moves nothing; a bot that is offline says so beside the words already typed", async ({ page }) => {
+  let drop: (() => void) | null = null;
+  let status = "";
+  await page.routeWebSocket((u) => u.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (status) for (const b of Array.isArray(m.result?.bots) ? m.result.bots : []) if (b.name === "kami") b.status = status;
+      ws.send(JSON.stringify(m));
+    });
+    drop = () => { void ws.close({ code: 1011, reason: "bridge died" }); void server.close(); };
+  });
+  await open(page);
+  const composer = page.getByTestId("composer");
+  await composer.fill("private");
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__lines = 0;
+    new MutationObserver(() => { if (document.querySelector('[data-testid="composer-away"]')) w.__lines++; }).observe(document.body, { childList: true, subtree: true });
+  });
+  drop!();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByTestId("send")).toBeEnabled({ timeout: 10_000 });
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => (window as any).__lines)).toBe(0);
+  status = "offline";
+  drop!();
+  await expect(page.getByTestId("composer-away")).toHaveText("Kami is offline", { timeout: 10_000 });
+  await expect(composer).toHaveValue("private");
+  await expect(page.getByTestId("send")).toBeDisabled();
+});
+
+test("the bridge goes away: the composer says so, keeps what is typed and sends nothing, then comes back by itself", async ({ page }) => {
   let drop: (() => void) | null = null;
   let away = false;
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+  const sent: { bot: string; text: string }[] = [];
+  await page.routeWebSocket((u) => u.port === String(MOCK), (ws) => {
     // while the bridge is away every reconnect is refused, so the waiting state stays (a routed socket left unhandled
     // would open, and the app would think it was back)
     if (away) return void ws.close({ code: 1011, reason: "bridge down" });
     const server = ws.connectToServer();
-    ws.onMessage((raw) => server.send(raw));
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.op === "chat.send") sent.push({ bot: m.bot, text: m.text });
+      server.send(raw);
+    });
     drop = () => {
       away = true;
       ws.close({ code: 1011, reason: "bridge died" });
@@ -116,16 +131,35 @@ test("the bridge goes away: the composer says so and waits, then comes back by i
   });
   await open(page);
   const composer = page.getByTestId("composer");
+  const note = page.getByTestId("composer-away");
   await expect(composer).toBeEnabled();
   await expect(composer).toHaveAttribute("placeholder", "Message Kami");
+  await composer.click();
   drop!();
-  await expect(composer).toBeDisabled();
   await expect(composer).toHaveAttribute("placeholder", "Connecting to Hermes…");
+  await expect(note).toHaveCount(0); // the empty box says it itself
+  await page.keyboard.type("private");
+  await expect(note).toHaveText("Connecting to Hermes…");
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("send")).toBeDisabled();
   // it holds through the retries (250ms, 500ms, 1s…), not only until the first one
   await page.waitForTimeout(1500);
-  await expect(composer).toBeDisabled();
-  await expect(composer).toHaveAttribute("placeholder", "Connecting to Hermes…");
+  await page.keyboard.type(" and more");
+  await page.keyboard.press("Enter");
+  await expect(composer).toHaveValue("private and more");
+  await expect(note).toHaveText("Connecting to Hermes…");
+  await expect(page.getByTestId("send")).toBeDisabled();
+  // back: the words are still there for the same bot, and nothing went by itself
+  away = false;
+  await expect(page.getByTestId("send")).toBeEnabled({ timeout: 10_000 });
+  await expect(note).toHaveCount(0);
+  await expect(composer).toHaveAttribute("placeholder", "Message Kami");
+  await expect(composer).toHaveValue("private and more");
+  await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  await expect(composer).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent).toEqual([{ bot: "kami", text: "private and more" }]);
 });
 
 test("one divider across the window: the side panel's tab bar ends where the chat header ends", async ({ page }) => {
@@ -259,13 +293,7 @@ test("five asks: the Needs list ends on the third, whole, and a '+2 more' row op
   // away) ask at once
   const extra = ["n1", "n2", "n3", "n4", "n5"];
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const server = ws.connectToServer();
-    const ops = new Map<string, string>();
-    ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      ops.set(msg.id, msg.op);
-      server.send(raw);
-    });
+    const { server, ops } = trackRequests(ws);
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (ops.get(msg.id) === "bots.list" && msg.ok) {
@@ -381,10 +409,7 @@ test.skip("a running terminal session's dot: 6px, solid, inside its tile, readab
       theme,
     );
     await open(page);
-    await page.getByTestId("session-new").click();
-    await page.getByTestId("session-agent-grok").click();
-    await page.getByTestId("session-folder").click();
-    await page.getByTestId("session-choose").click();
+    await draftSession(page, "grok");
     await page.getByTestId("session-go").click();
     const dot = page.locator("[data-testid=session-list] [data-testid=live-dot]").first();
     await expect(dot).toBeVisible();
@@ -436,8 +461,7 @@ test("an answer being written shows a whole line at a time in one bubble, never 
   // whole lines only: the half-typed last line and the commentary before the tool call are not there
   await expect(live).toContainText("expired keep-alive connections.");
   await expect(live).toContainText("Cause: upstream connection reuse");
-  await expect(live).not.toContainText("raised the idle");
-  await expect(live).not.toContainText("check the gateway log");
+  for (const text of ["raised the idle", "check the gateway log"]) await expect(live).not.toContainText(text);
   // and the caret ends its last line, not a line of its own
   const caret = await live.locator(".b").evaluate((el) => {
     const on = (e: Element) => getComputedStyle(e, "::after").content !== "none";

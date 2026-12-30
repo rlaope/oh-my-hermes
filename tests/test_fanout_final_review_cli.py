@@ -8,9 +8,7 @@ from tempfile import TemporaryDirectory
 import textwrap
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import build_parser  # noqa: E402
 from omh.coding.fanout_final_review_hook import (  # noqa: E402
@@ -83,6 +81,36 @@ print("<verdict>PASS</verdict>")
 """
 
 
+def _run_integrated_review(root: Path, script: str) -> tuple[Path, dict[str, object] | None]:
+    repo, tree = _repository(root)
+    hermes = root / "hermes.py"
+    hermes.write_text(
+        textwrap.dedent(script).lstrip(),
+        encoding="utf-8",
+    )
+    hermes.chmod(0o755)
+    engine = HermesFinalReviewEngine(
+        FinalReviewLocalEngineConfig(
+            worktree=repo,
+            goal_text="Review the integrated implementation.",
+            provider="fake-provider",
+            model="fake-model",
+            reasoning="medium",
+            timeout_seconds=5,
+            hermes=str(hermes),
+        )
+    )
+
+    result = run_final_review_after_integration(
+        engine,
+        integrated_revision=tree,
+        integration_green=True,
+        producer_evidence=True,
+        workspace_revision=lambda: tree,
+    )
+    return repo, result
+
+
 class FanoutFinalReviewCliTests(unittest.TestCase):
     def test_final_review_is_an_explicit_fanout_option(self) -> None:
         base = [
@@ -104,32 +132,7 @@ class FanoutFinalReviewCliTests(unittest.TestCase):
     ) -> None:
         with TemporaryDirectory(prefix="omh-final-review-") as raw:
             root = Path(raw)
-            repo, tree = _repository(root)
-            hermes = root / "hermes.py"
-            hermes.write_text(
-                textwrap.dedent(_FAKE_HERMES).lstrip(),
-                encoding="utf-8",
-            )
-            hermes.chmod(0o755)
-            engine = HermesFinalReviewEngine(
-                FinalReviewLocalEngineConfig(
-                    worktree=repo,
-                    goal_text="Review the integrated implementation.",
-                    provider="fake-provider",
-                    model="fake-model",
-                    reasoning="medium",
-                    timeout_seconds=5,
-                    hermes=str(hermes),
-                )
-            )
-
-            result = run_final_review_after_integration(
-                engine,
-                integrated_revision=tree,
-                integration_green=True,
-                producer_evidence=True,
-                workspace_revision=lambda: tree,
-            )
+            _, result = _run_integrated_review(root, _FAKE_HERMES)
 
         self.assertEqual(result["final_review_status"], "PASS")
         self.assertEqual(len(result["final_review_records"]), 4)
@@ -164,32 +167,7 @@ class FanoutFinalReviewCliTests(unittest.TestCase):
     def test_mutating_child_is_contained_and_cannot_pass(self) -> None:
         with TemporaryDirectory(prefix="omh-final-review-isolation-") as raw:
             root = Path(raw)
-            repo, tree = _repository(root)
-            hermes = root / "hermes.py"
-            hermes.write_text(
-                textwrap.dedent(_MUTATING_FAKE_HERMES).lstrip(),
-                encoding="utf-8",
-            )
-            hermes.chmod(0o755)
-            engine = HermesFinalReviewEngine(
-                FinalReviewLocalEngineConfig(
-                    worktree=repo,
-                    goal_text="Review the integrated implementation.",
-                    provider="fake-provider",
-                    model="fake-model",
-                    reasoning="medium",
-                    timeout_seconds=5,
-                    hermes=str(hermes),
-                )
-            )
-
-            result = run_final_review_after_integration(
-                engine,
-                integrated_revision=tree,
-                integration_green=True,
-                producer_evidence=True,
-                workspace_revision=lambda: tree,
-            )
+            repo, result = _run_integrated_review(root, _MUTATING_FAKE_HERMES)
 
             self.assertEqual(result["final_review_status"], "BLOCK")
             self.assertFalse((repo / "review-mutation.txt").exists())

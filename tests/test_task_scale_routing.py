@@ -11,6 +11,7 @@ phrasing would make model cost depend on wording.
 
 from __future__ import annotations
 
+from _assertions import assert_fields
 import json
 import tempfile
 import unittest
@@ -99,12 +100,9 @@ class TaskScaleResolutionTests(unittest.TestCase):
         small = resolve_model_route("codex", role="implementation", requested_scale="small")
         standard = resolve_model_route("codex", role="implementation", requested_scale="standard")
         large = resolve_model_route("codex", role="implementation", requested_scale="large")
-        self.assertEqual(small["selected_model"], "gpt-6.2-sol")
-        self.assertEqual(small["selected_reasoning_effort"], "low")
-        self.assertEqual(standard["selected_model"], "gpt-6.2-sol")
-        self.assertEqual(standard["selected_reasoning_effort"], "medium")
-        self.assertEqual(large["selected_model"], "gpt-6.3-astra")
-        self.assertEqual(large["selected_reasoning_effort"], "xhigh")
+        assert_fields(self, small, selected_model="gpt-6.2-sol", selected_reasoning_effort="low")
+        assert_fields(self, standard, selected_model="gpt-6.2-sol", selected_reasoning_effort="medium")
+        assert_fields(self, large, selected_model="gpt-6.3-astra", selected_reasoning_effort="xhigh")
 
     def test_scale_moves_the_selected_model_on_claude_code(self) -> None:
         self.assertEqual(
@@ -129,8 +127,7 @@ class TaskScaleResolutionTests(unittest.TestCase):
 
     def test_an_unknown_scale_is_named_not_rejected(self) -> None:
         route = resolve_model_route("codex", role="implementation", requested_scale="enormous")
-        self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "gpt-6.2-sol")
+        assert_fields(self, route, status="routed", selected_model="gpt-6.2-sol")
         self.assertEqual(_scale_stage(route)["outcome"], "unknown_scale")
 
     def test_research_keeps_its_depth_dial_and_says_so(self) -> None:
@@ -146,8 +143,7 @@ class TaskScaleResolutionTests(unittest.TestCase):
         route = resolve_model_route(
             "codex", role="implementation", requested_scale="large", requested_model="gpt-5.6-sol"
         )
-        self.assertEqual(route["selected_model"], "gpt-5.6-sol")
-        self.assertEqual(route["provenance"], "request_named_model")
+        assert_fields(self, route, selected_model="gpt-5.6-sol", provenance="request_named_model")
 
     def test_scale_is_never_inferred_from_request_text(self) -> None:
         # The resolver takes no text at all; this pins that the only way to
@@ -283,8 +279,7 @@ class TaskScaleLocalInventoryTests(unittest.TestCase):
                 for scale in TASK_SCALES
             }
             self.assertEqual(selected["small"], "openai/gpt-5.6-luna")
-            self.assertEqual(selected["standard"], "openai/gpt-5.6-sol")
-            self.assertEqual(selected["large"], "openai/gpt-5.6-terra")
+            assert_fields(self, selected, standard="openai/gpt-5.6-sol", large="openai/gpt-5.6-terra")
 
     def test_no_dead_research_scale_chain_is_derived(self) -> None:
         # The resolver skips scale for research, so a `research:small` chain

@@ -255,6 +255,13 @@ class ToolTests(HostCase):
         self.names()
         self.assertIsNone(self.before("read_file"))
 
+    def test_a_chat_can_keep_a_target_without_a_second_task(self) -> None:
+        self.open("Keep the number of open todos below five.")
+        tools = {tool["function"]["name"]: tool["function"]["description"] for tool in self.request()}
+        for part in ("kanban_comment", "Target: keep at most N", "Budget: N tokens", "ask for approval"):
+            self.assertIn(part, tools["kanban_create"])
+        self.assertNotIn("Target: keep", tools["read_file"])
+
     def test_the_instruction_travels_on_the_tool_it_names(self) -> None:
         folder = Path("/work/shop-app")
         with mock.patch.object(main_session.runtime_paths, "runtime_cwd", return_value=folder):
@@ -1342,7 +1349,7 @@ class GroupTests(BoardCase):
         self.person("the ledger", **self.ANA)
         with self.chat(**self.ANA):
             self.assertEqual(self.before("kanban_unblock", {"task_id": asks})["action"], "modify")
-        self.assertEqual(self.state(asks)[1], ["the ledger\n\n(The person's message before that one: wait, which ones are there?)"])
+        self.assertEqual(self.state(asks)[1], ["the ledger"])
 
     def test_a_thread_is_one_conversation(self) -> None:
         ana, bo = ({**who, "thread": "th-1"} for who in (self.ANA, self.BO))
@@ -1562,6 +1569,83 @@ class ChangeTests(BoardCase):
         with kbc.connect_closing() as conn:
             self.assertEqual((kb.get_task(conn, tid).title, kb.get_task(conn, tid).body), ("Old", CARD))
 
+    def test_signal_revision_accepts_one_of_the_owners_two_ids(self) -> None:
+        route = dict(platform="signal", chat="room")
+        for user, alt in (("+1555", ""), ("uuid-a", ""), ("", "uuid-a")):
+            tid = self.task("Old", **route, user="+1555", alt="uuid-a")
+            self.work(tid, done="First pass")
+            args = {"task_id": tid, "body": f"Title: New\n{NEW}"}
+            with self.chat(**route, user="+1777", alt="uuid-b"):
+                self.open("Use JSON instead.")
+                self.names()
+                self.assertEqual(self.before("kanban_comment", args)["action"], "block")
+            with self.subTest(user=user, alt=alt), self.chat(**route, user=user, alt=alt):
+                self.open("Use JSON instead.")
+                self.names()
+                result = self.before("kanban_comment", args)
+                self.assertEqual(result["action"], "modify", result)
+
+    def test_only_a_direct_chat_can_revise_without_sender_ids(self) -> None:
+        route = dict(platform="discord", chat="chat-1")
+        tid = self.task("Old", **route)
+        self.work(tid, done="First pass")
+        args = {"task_id": tid, "body": f"Title: New\n{NEW}"}
+        for kind, user, expected in (("group", "", "block"), ("dm", "42", "block"), ("dm", "", "modify")):
+            with self.subTest(kind=kind, user=user), self.chat(**route, kind=kind, user=user):
+                self.open("Use JSON instead.")
+                self.names()
+                result = self.before("kanban_comment", args)
+                self.assertEqual(result["action"], expected, result)
+
+    def test_messenger_revision_requires_a_live_return_route(self) -> None:
+        for platform in ("discord", "telegram"):
+            route = dict(platform=platform, chat="47", thread="8", user="42")
+            tid = self.task("Old", **route)
+            self.work(tid, done="First pass")
+            self.assertEqual(self.collect(**route), [tid])
+            args = {"task_id": tid, "body": f"Title: New\n{NEW}"}
+            for key in ("user", "chat", "thread", "profile"):
+                with self.subTest(platform=platform, changed=key), self.chat(**(route | {key: "99"})):
+                    self.open("Use JSON instead.")
+                    self.names()
+                    self.assertEqual(self.before("kanban_comment", args)["action"], "block")
+            with self.chat(**route):
+                self.open("Use JSON instead.")
+                self.names()
+                self.assertEqual(self.before("kanban_comment", args)["action"], "modify")
+            self.work(tid, done="New JSON result")
+            self.assertEqual(self.collect(**route), [tid])
+            self.assertEqual(self.collect(**route), [])
+            self.assertIn("New JSON result", self.wake(tid, **route)["context"])
+
+    def test_expiry_before_or_during_revision_does_not_restart_work(self) -> None:
+        def expire(*_) -> str:
+            with kbc.connect_closing() as db, mock.patch.object(time, "time", return_value=time.time() + 31 * 86400):
+                self.assertEqual(kbn.purge_stale_done_notify_subs(db), 1)
+            return ""
+
+        for platform in ("discord", "telegram"):
+            for during in (False, True):
+                route = dict(platform=platform, chat="47", user="42")
+                tid = self.task("Old", **route)
+                self.work(tid, done="First pass")
+                if not during:
+                    expire()
+                LostNewsTests.died(self)
+                with self.subTest(platform=platform, during=during), self.chat(**route):
+                    self.open("Use JSON instead.")
+                    self.names()
+                    with mock.patch.object(chat_card, "already_passes", side_effect=expire if during else None, return_value=""), \
+                            mock.patch.object(kanban_lifecycle, "unpin_card") as unpin:
+                        result = self.before("kanban_comment", {"task_id": tid, "body": f"Title: New\n{NEW}"})
+                    self.assertEqual(result["action"], "block", result)
+                    self.assertIn("return route", result["message"])
+                    unpin.assert_not_called()
+                    with kbc.connect_closing() as db:
+                        card = kb.get_task(db, tid)
+                        self.assertEqual((card.title, card.body, card.status), ("Old", CARD, "done"))
+                        self.assertEqual(kbn.list_notify_subs(db, tid), [])
+
     def test_a_card_that_finished_just_before_runs_again(self) -> None:
         tid, child = self.task("Old"), self.task("Next step")
         with kbc.connect_closing() as conn:
@@ -1722,6 +1806,8 @@ class AnswerTests(BoardCase):
                 self.wake(tid)
                 self.assertIn(tid, self.person(file))
                 self.assertEqual(self.answer(tid)["action"], "modify")
+                with kbc.connect_closing() as conn:
+                    self.assertTrue(kb.unblock_task(conn, tid))  # do not leave a second logo question open
                 [body] = self.state(tid)[1]
                 self.assertIn("/tmp/a.jpg", body)
                 self.assertEqual("this one" in body, "this one" in file)
@@ -1733,11 +1819,10 @@ class AnswerTests(BoardCase):
         self.wake(first)
         self.wake(second)
         self.person("Blue.")
-        self.person("I meant the paint")
+        self.person(first)
         self.assertEqual(self.answer(first)["action"], "modify")
-        [body] = self.state(first)[1]
-        for words in ("Blue.", "I meant the paint"):
-            self.assertIn(words, body)
+        self.assertEqual(self.state(first)[1], ["Blue."])
+        self.assertEqual(self.state(second), ("blocked", []))
         self.person("Left.")
         self.answer(second)
         self.assertEqual(self.state(second)[1], ["Left."], "what went to the first is not for the second")
@@ -1748,9 +1833,9 @@ class AnswerTests(BoardCase):
         self.person("my password is in the drawer")
         self.work(tid, ask="Which table?")
         self.wake(tid)
-        self.person("the ledger")
+        self.person("Refunds: the ledger")
         self.assertEqual(self.answer(tid)["action"], "modify")
-        self.assertEqual(self.state(tid)[1], ["the ledger"])
+        self.assertEqual(self.state(tid)[1], ["Refunds: the ledger"])
 
     def test_nobody_but_the_person_answers(self) -> None:
         tid = self.ask()
@@ -1812,7 +1897,8 @@ class AnswerTests(BoardCase):
         self.assertEqual(self.person("the ledger", platform="discord"), "")
         self.notice(tid, board="ops")
         self.assertIn(tid, self.person("the ledger", platform="discord"))
-        self.assertEqual(self.answer(tid), {"action": "modify", "args": {"board": "ops"}})
+        with self.chat("discord"):
+            self.assertEqual(self.before("kanban_unblock", {"task_id": tid}), {"action": "modify", "args": {"board": "ops"}})
         self.assertEqual(self.state(tid, "ops")[1], ["the ledger"])
 
 

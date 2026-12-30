@@ -113,13 +113,20 @@ from ..plugin_bundle.omh.todo_store import (
 )
 from .common import (
     _paths,
+    _json_ok,
     _print_json,
+    _print_requested_json,
     _print_label_value,
     _print_wrapped,
     _terminal_columns,
     _wants_json,
     _wants_legacy_pipe_json,
     add_text_or_json_arguments,
+    add_command,
+    add_flag,
+    add_group,
+    add_json_flag,
+    command_errors,
 )
 from .decision_gate import add_runtime_decision_gate_commands
 
@@ -220,8 +227,7 @@ def cmd_runtime_runs(args: argparse.Namespace) -> int:
         {"run_id": run["run_id"], **run, "lifecycle": show_run(paths, run["run_id"]).get("lifecycle", {})}
         for run in list_runs(paths, limit=_bounded_limit(args))
     ]
-    _print_json({"runs": runs})
-    return 0
+    return _json_ok({"runs": runs})
 
 
 def _history_limit(args: argparse.Namespace) -> int | None:
@@ -302,8 +308,7 @@ def cmd_runtime_record(args: argparse.Namespace) -> int:
             "cleanup_outcome": args.cleanup_outcome or "",
         },
     )
-    _print_json({"run": run})
-    return 0
+    return _json_ok({"run": run})
 
 
 def cmd_runtime_delegate(args: argparse.Namespace) -> int:
@@ -321,7 +326,7 @@ def cmd_runtime_delegate(args: argparse.Namespace) -> int:
     else:
         result = result or "not_available"
     participants = [item.strip() for item in (args.participants or "").split(",") if item.strip()]
-    try:
+    with command_errors(ValueError):
         delegation = write_delegation(
             run_dir,
             {
@@ -333,10 +338,7 @@ def cmd_runtime_delegate(args: argparse.Namespace) -> int:
                 "message": args.message or "",
             },
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"delegation": delegation})
-    return 0
+    return _json_ok({"delegation": delegation})
 
 
 def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
@@ -344,7 +346,7 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
     run_dir = paths.runtime_runs_dir / args.run_id
     if not (run_dir / RUN_FILE).exists():
         raise OmhError(f"runtime run not found: {args.run_id}")
-    try:
+    with command_errors(ValueError):
         wrapper = write_wrapper_contract(
             run_dir,
             {
@@ -356,10 +358,7 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
                 "message": args.message or "",
             },
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"wrapper": wrapper})
-    return 0
+    return _json_ok({"wrapper": wrapper})
 
 
 def cmd_runtime_review(args: argparse.Namespace) -> int:
@@ -374,7 +373,7 @@ def cmd_runtime_review(args: argparse.Namespace) -> int:
     review_status = preflight.get("review", {})
     if args.status == "not_required" and isinstance(review_status, dict) and review_status.get("required"):
         raise OmhError("cannot mark required review as not_required")
-    try:
+    with command_errors(ValueError):
         review = write_review_record(
             run_dir,
             {
@@ -385,10 +384,7 @@ def cmd_runtime_review(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"review": review, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"review": review, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_ci(args: argparse.Namespace) -> int:
@@ -403,7 +399,7 @@ def cmd_runtime_ci(args: argparse.Namespace) -> int:
     ci_status = preflight.get("ci", {})
     if args.status == "not_required" and isinstance(ci_status, dict) and ci_status.get("required"):
         raise OmhError("cannot mark required CI as not_required")
-    try:
+    with command_errors(ValueError):
         ci = write_ci_record(
             run_dir,
             {
@@ -415,10 +411,7 @@ def cmd_runtime_ci(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"ci": ci, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"ci": ci, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_merge(args: argparse.Namespace) -> int:
@@ -454,7 +447,7 @@ def cmd_runtime_merge(args: argparse.Namespace) -> int:
     }
     if status in allowed_preflight and preflight.get("next_action") not in allowed_preflight[status]:
         raise OmhError(f"cannot record merge {status} while next_action is {preflight.get('next_action')}")
-    try:
+    with command_errors(ValueError):
         merge = write_merge_record(
             run_dir,
             {
@@ -465,10 +458,7 @@ def cmd_runtime_merge(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"merge": merge, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"merge": merge, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_observe(args: argparse.Namespace) -> int:
@@ -487,7 +477,7 @@ def cmd_runtime_observe(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime {target_type} not found: {target_id}")
     write_legacy_observation = _validate_runtime_observation_target(target_dir, target_type, args.runtime_profile)
     participants = [item.strip() for item in (args.participants or "").split(",") if item.strip()]
-    try:
+    with command_errors(ValueError):
         observation_payload = {
             "target_type": target_type,
             "target_id": target_id,
@@ -521,22 +511,19 @@ def cmd_runtime_observe(args: argparse.Namespace) -> int:
                     "worker_ref": args.worker_ref or "",
                 },
             )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     payload: dict[str, object] = {"observation": observation}
     if journal_event:
         payload["journal_event"] = journal_event
     if target_type == "run":
         payload["status"] = summarize_delegated_coding_status(paths, target_id)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
     paths = _paths(args)
     target_type, target_id = _progress_target(args)
     _require_progress_target(paths, target_type, target_id)
-    try:
+    with command_errors(ExecutorProgressError):
         binding = build_progress_binding(
             target_type=target_type,
             target_id=target_id,
@@ -556,10 +543,7 @@ def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
             evidence_refs=args.evidence_ref or [],
         )
         write_progress_binding(paths, binding)
-    except ExecutorProgressError as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"binding": binding})
-    return 0
+    return _json_ok({"binding": binding})
 
 
 def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
@@ -571,7 +555,7 @@ def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
         raise OmhError(f"executor progress binding could not be read: {exc}") from exc
     if not binding:
         raise OmhError(f"executor progress binding not found for {target_type}: {target_id}")
-    try:
+    with command_errors(OSError, ValueError, ExecutorProgressError):
         codex_summary = summarize_codex_jsonl_file(args.codex_log_jsonl, evidence_refs=args.evidence_ref or []) if args.codex_log_jsonl else None
         profile_summary = _profile_progress_summary(args)
         _reject_ignored_progress_inputs(
@@ -597,12 +581,9 @@ def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
             signal,
             source_language=args.source_language or "",
         )
-    except (OSError, ValueError, ExecutorProgressError) as exc:
-        raise OmhError(str(exc)) from exc
     if not bool(getattr(args, "full", False)) and not payload.get("reported"):
         payload = smaller_payload(payload, compact_suppressed_observation(payload))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_runtime_progress_status(args: argparse.Namespace) -> int:
@@ -828,7 +809,7 @@ def _add_progress_bind_args(parser: argparse.ArgumentParser) -> None:
         required=True,
         help="codex, claude-code/claude_code, or hermes_local with observed execution.",
     )
-    parser.add_argument("--observed-hermes-execution", action="store_true")
+    add_flag(parser, "--observed-hermes-execution")
     parser.add_argument("--codex-session-ref", default="")
     parser.add_argument("--codex-thread-ref", default="")
     parser.add_argument("--claude-session-ref", default="")
@@ -846,11 +827,7 @@ def _add_progress_bind_args(parser: argparse.ArgumentParser) -> None:
 
 def _add_progress_observe_args(parser: argparse.ArgumentParser) -> None:
     _add_progress_target_args(parser)
-    parser.add_argument(
-        "--full",
-        action="store_true",
-        help="Print the complete binding record even when the observation reported nothing.",
-    )
+    add_flag(parser, "--full", "Print the complete binding record even when the observation reported nothing.")
     parser.add_argument("--process-status", default="")
     # Default None, not "": passing the flag with an empty value means "git was
     # checked and reports nothing changed", which is what contradicts a reported
@@ -892,13 +869,9 @@ def _add_progress_observe_args(parser: argparse.ArgumentParser) -> None:
 
 def _add_progress_status_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--limit", type=int, default=50)
-    parser.add_argument("--all", action="store_true")
-    parser.add_argument(
-        "--full",
-        action="store_true",
-        help="Always print the full projection, even when nothing changed since the last call.",
-    )
-    parser.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
+    add_flag(parser, "--all")
+    add_flag(parser, "--full", "Always print the full projection, even when nothing changed since the last call.")
+    add_json_flag(parser)
     parser.set_defaults(func=cmd_runtime_progress_status)
 
 
@@ -948,9 +921,7 @@ def cmd_runtime_receipts(args: argparse.Namespace) -> int:
             compact_external_effect_receipt(receipt) for receipt in _bounded_tail(unbound, limit)
         ]
         payload["unbound_receipt_count"] = len(unbound)
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_receipts_text(payload))
     return 0
 
@@ -988,9 +959,7 @@ def cmd_runtime_egress_attempts(args: argparse.Namespace) -> int:
         "limit": limit,
         "claim_boundary": "A durable local attempt is not remote delivery. Unknown outcomes must not be replayed automatically.",
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(f"Egress attempts ({len(attempts)} shown)")
         for attempt in attempts.values():
             print(f"  {attempt['tool_name']} - {attempt['terminal_state']} - {attempt['attempt_id']}")
@@ -1133,15 +1102,13 @@ def cmd_runtime_action_readiness(args: argparse.Namespace) -> int:
         "external_effect_receipt": len(from_receipts),
     }
 
-    try:
+    with command_errors(ExternalActionReadinessError):
         answer = answer_external_action_readiness(
             outcome_id=outcome_id,
             action=action,
             surface=surface,
             evidence=evidence,
         )
-    except ExternalActionReadinessError as exc:
-        raise OmhError(str(exc)) from exc
 
     store_errors = [str(error) for error in (*plugin_errors, *mcp_errors)]
     payload: dict[str, object] = {
@@ -1152,9 +1119,7 @@ def cmd_runtime_action_readiness(args: argparse.Namespace) -> int:
         "store_errors": store_errors[:MAX_ACTION_READINESS_STORE_ERRORS],
         "store_error_count": len(store_errors),
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_action_readiness_text(payload))
     return 0
 
@@ -1238,9 +1203,7 @@ def cmd_runtime_approvals(args: argparse.Namespace) -> int:
         "expires_after_seconds": APPROVAL_TTL_SECONDS,
         "claim_boundary": APPROVAL_CLAIM_BOUNDARY,
     }
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(_render_approvals_text(payload))
     return 0
 
@@ -1304,9 +1267,7 @@ def cmd_runtime_artifacts(args: argparse.Namespace) -> int:
         retention_days=retention_days,
         limit=limit,
     )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
+    if not _print_requested_json(args, payload):
         print(render_generated_artifact_cleanup_preview_text(payload))
     return 0
 
@@ -1318,7 +1279,7 @@ def cmd_runtime_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_runtime_export(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         export_runtime(
             _paths(args),
             redacted=args.redacted,
@@ -1327,15 +1288,13 @@ def cmd_runtime_export(args: argparse.Namespace) -> int:
             run_id=args.run_id,
         )
     )
-    return 0
 
 
 def cmd_runtime_team_readiness(args: argparse.Namespace) -> int:
     target_limit = None if getattr(args, "all", False) else int(getattr(args, "limit", DEFAULT_RUNTIME_TARGET_SCAN_LIMIT))
     if target_limit is not None and target_limit < 1:
         raise OmhError("--limit must be at least 1 unless --all is set")
-    _print_json(build_team_worker_readiness(_paths(args), target_limit=target_limit))
-    return 0
+    return _json_ok(build_team_worker_readiness(_paths(args), target_limit=target_limit))
 
 
 def _bounded_limit(args: argparse.Namespace) -> int | None:
@@ -1386,7 +1345,7 @@ def cmd_runtime_todo_set(args: argparse.Namespace) -> int:
     except (TodoValidationError, TodoStoreError) as error:
         _print_json({"status": "invalid_todo", "error": str(error)})
         return 1
-    _print_json(
+    return _json_ok(
         {
             "status": "written",
             "path": str(todo_path(paths.omh_home, session_ref)),
@@ -1394,7 +1353,6 @@ def cmd_runtime_todo_set(args: argparse.Namespace) -> int:
             "claim_boundary": TODO_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_runtime_todo_clear(args: argparse.Namespace) -> int:
@@ -1405,18 +1363,17 @@ def cmd_runtime_todo_clear(args: argparse.Namespace) -> int:
     except TodoStoreError as error:
         _print_json({"status": "invalid_todo", "error": str(error)})
         return 1
-    _print_json(
+    return _json_ok(
         {
             "status": "cleared" if cleared else "already_absent",
             "path": str(todo_path(paths.omh_home, session_ref)),
         }
     )
-    return 0
 
 
 def cmd_runtime_todo_show(args: argparse.Namespace) -> int:
     payload = build_hud_payload(_paths(args), session_ref=args.session_ref)
-    _print_json(
+    return _json_ok(
         {
             "status": "read",
             "todo": payload["todo"],
@@ -1424,7 +1381,6 @@ def cmd_runtime_todo_show(args: argparse.Namespace) -> int:
             "claim_boundary": TODO_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_runtime_verdict_show(args: argparse.Namespace) -> int:
@@ -1445,6 +1401,13 @@ def cmd_runtime_verdict_show(args: argparse.Namespace) -> int:
     return 0 if payload["status"] == "read" else 1
 
 
+def _add_receipt_options(parser: argparse.ArgumentParser, item: str, run_help: str) -> None:
+    parser.add_argument("--run", dest="run_id", default=None, help=run_help)
+    parser.add_argument("--limit", type=int, default=50, help=f"Maximum recent {item}s to return. Use --all for every {item}.")
+    add_flag(parser, "--all", f"Return all {item}s.")
+    add_json_flag(parser)
+
+
 def _add_runtime_commands(sub) -> None:
     from .run_efficiency import add_runtime_efficiency_command
     from .run_health import add_runtime_health_summary_command
@@ -1452,27 +1415,26 @@ def _add_runtime_commands(sub) -> None:
     from .session_activity import add_runtime_session_receipt_commands
     from .workflow_artifacts import add_runtime_workflow_artifact_commands
 
-    runtime = sub.add_parser("runtime", help="Read and record local prepared-vs-observed runtime evidence.")
-    runtime_sub = runtime.add_subparsers(dest="runtime_command", required=True)
+    runtime_sub = add_group(sub, "runtime", help="Read and record local prepared-vs-observed runtime evidence.")
 
-    runtime_status = runtime_sub.add_parser("status", help="Inspect local runtime store paths and state.")
+    runtime_status = add_command(runtime_sub, "status", cmd_runtime_status, "Inspect local runtime store paths and state.")
     add_text_or_json_arguments(runtime_status)
-    runtime_status.set_defaults(func=cmd_runtime_status)
 
-    egress_attempts = runtime_sub.add_parser("egress-attempts", help="Read bounded write-ahead egress attempt metadata.")
+    egress_attempts = add_command(
+        runtime_sub, "egress-attempts", cmd_runtime_egress_attempts,
+        "Read bounded write-ahead egress attempt metadata.",
+    )
     egress_attempts.add_argument("--limit", type=int, default=50, help="Maximum recent attempts to show (1-200).")
-    egress_attempts.set_defaults(func=cmd_runtime_egress_attempts)
 
     add_runtime_efficiency_command(runtime_sub)
     add_runtime_health_summary_command(runtime_sub)
     add_runtime_session_receipt_commands(runtime_sub)
 
-    runtime_runs = runtime_sub.add_parser("runs")
+    runtime_runs = add_command(runtime_sub, "runs", cmd_runtime_runs)
     runtime_runs.add_argument("--limit", type=int, default=50, help="Maximum recent runs to return. Use --all for an unbounded listing.")
-    runtime_runs.add_argument("--all", action="store_true", help="Return all runs.")
-    runtime_runs.set_defaults(func=cmd_runtime_runs)
+    add_flag(runtime_runs, "--all", "Return all runs.")
 
-    runtime_show = runtime_sub.add_parser("show")
+    runtime_show = add_command(runtime_sub, "show", cmd_runtime_show)
     runtime_show.add_argument("run_id")
     runtime_show.add_argument(
         "--limit",
@@ -1481,18 +1443,12 @@ def _add_runtime_commands(sub) -> None:
         default=None,
         help=f"Tail size for events, runtime observations, and journal events (default: {DEFAULT_RUN_HISTORY_LIMIT}).",
     )
-    runtime_show.add_argument(
-        "--full",
-        action="store_true",
-        help="Emit the full run history and bypass the observe-context budget. Expensive for agent context.",
-    )
-    runtime_show.set_defaults(func=cmd_runtime_show)
+    add_flag(runtime_show, "--full", "Emit the full run history and bypass the observe-context budget. Expensive for agent context.")
 
-    runtime_delegation_status = runtime_sub.add_parser("delegation-status")
+    runtime_delegation_status = add_command(runtime_sub, "delegation-status", cmd_runtime_delegation_status)
     runtime_delegation_status.add_argument("--run", dest="run_id", required=True)
-    runtime_delegation_status.set_defaults(func=cmd_runtime_delegation_status)
 
-    runtime_record = runtime_sub.add_parser("record")
+    runtime_record = add_command(runtime_sub, "record", cmd_runtime_record)
     runtime_record.add_argument("--skill", required=True)
     runtime_record.add_argument("--harness", required=True)
     runtime_record.add_argument("--status", choices=RUN_STATUSES, default="unknown")
@@ -1510,64 +1466,56 @@ def _add_runtime_commands(sub) -> None:
         default="",
         help="What an ai-slop-cleaner pass concluded; a goal carrying AC-SLOP reads this field, never the summaries.",
     )
-    runtime_record.set_defaults(func=cmd_runtime_record)
 
-    runtime_delegate = runtime_sub.add_parser("delegate")
+    runtime_delegate = add_command(runtime_sub, "delegate", cmd_runtime_delegate)
     runtime_delegate.add_argument("--run", dest="run_id", required=True)
-    runtime_delegate.add_argument("--requested", action="store_true")
+    add_flag(runtime_delegate, "--requested")
     observation = runtime_delegate.add_mutually_exclusive_group()
-    observation.add_argument("--observed", action="store_true")
-    observation.add_argument("--not-observed", action="store_true")
+    add_flag(observation, "--observed")
+    add_flag(observation, "--not-observed")
     runtime_delegate.add_argument("--result", choices=DELEGATION_RESULTS, default=None)
     runtime_delegate.add_argument("--participants", default="")
     runtime_delegate.add_argument("--evidence-ref", action="append")
     runtime_delegate.add_argument("--message", default="")
-    runtime_delegate.set_defaults(func=cmd_runtime_delegate)
 
-    runtime_wrapper = runtime_sub.add_parser("wrapper")
+    runtime_wrapper = add_command(runtime_sub, "wrapper", cmd_runtime_wrapper)
     runtime_wrapper.add_argument("--run", dest="run_id", required=True)
-    runtime_wrapper.add_argument("--prompt-dispatched", action="store_true")
-    runtime_wrapper.add_argument("--response-observed", action="store_true")
-    runtime_wrapper.add_argument("--verification-observed", action="store_true")
+    add_flag(runtime_wrapper, "--prompt-dispatched")
+    add_flag(runtime_wrapper, "--response-observed")
+    add_flag(runtime_wrapper, "--verification-observed")
     runtime_wrapper.add_argument("--completion-status", choices=WRAPPER_COMPLETION_STATUSES, default="unknown")
     runtime_wrapper.add_argument("--gap", action="append")
     runtime_wrapper.add_argument("--message", default="")
-    runtime_wrapper.set_defaults(func=cmd_runtime_wrapper)
 
-    runtime_review = runtime_sub.add_parser("review")
+    runtime_review = add_command(runtime_sub, "review", cmd_runtime_review)
     runtime_review.add_argument("--run", dest="run_id", required=True)
     runtime_review.add_argument("--status", choices=REVIEW_STATUSES, required=True)
     runtime_review.add_argument("--reviewer", default="")
     runtime_review.add_argument("--evidence-ref", action="append")
     runtime_review.add_argument("--summary", default="")
-    runtime_review.set_defaults(func=cmd_runtime_review)
 
-    runtime_ci = runtime_sub.add_parser("ci")
+    runtime_ci = add_command(runtime_sub, "ci", cmd_runtime_ci)
     runtime_ci.add_argument("--run", dest="run_id", required=True)
     runtime_ci.add_argument("--status", choices=CI_STATUSES, required=True)
     runtime_ci.add_argument("--provider", default="")
     runtime_ci.add_argument("--check", action="append")
     runtime_ci.add_argument("--evidence-ref", action="append")
     runtime_ci.add_argument("--summary", default="")
-    runtime_ci.set_defaults(func=cmd_runtime_ci)
 
-    runtime_merge = runtime_sub.add_parser("merge")
+    runtime_merge = add_command(runtime_sub, "merge", cmd_runtime_merge)
     runtime_merge.add_argument("--run", dest="run_id", required=True)
     merge_status = runtime_merge.add_mutually_exclusive_group()
-    merge_status.add_argument("--ready", action="store_true")
-    merge_status.add_argument("--merged", action="store_true")
-    merge_status.add_argument("--blocked", action="store_true")
+    add_flag(merge_status, "--ready")
+    add_flag(merge_status, "--merged")
+    add_flag(merge_status, "--blocked")
     merge_status.add_argument("--status", choices=MERGE_STATUSES, default=None)
     runtime_merge.add_argument("--target-branch", default="")
     runtime_merge.add_argument("--merge-commit", default="")
     runtime_merge.add_argument("--evidence-ref", action="append")
     runtime_merge.add_argument("--summary", default="")
-    runtime_merge.set_defaults(func=cmd_runtime_merge)
 
-    runtime_observe = runtime_sub.add_parser("observe")
-    target = runtime_observe.add_mutually_exclusive_group(required=True)
-    target.add_argument("--run", dest="run_id", default=None)
-    target.add_argument("--session", dest="session_id", default=None)
+    runtime_observe = add_command(runtime_sub, "observe", cmd_runtime_observe)
+    _add_progress_target_args(runtime_observe)
     runtime_observe.add_argument("--runtime-profile", type=canonical_executor_profile, choices=CODING_RUNTIME_HANDOFF_TARGETS, required=True)
     # The milestone ladder plus the three terminal events. Before this the CLI
     # offered the ladder only, so `cancelled` was journalable in principle --
@@ -1580,67 +1528,32 @@ def _add_runtime_commands(sub) -> None:
     runtime_observe.add_argument("--worker-ref", default="")
     runtime_observe.add_argument("--evidence-ref", action="append")
     runtime_observe.add_argument("--summary", default="")
-    runtime_observe.set_defaults(func=cmd_runtime_observe)
 
-    progress_bind = runtime_sub.add_parser(
-        "progress-bind",
-        help="Create a metadata-only executor progress binding for a run or wrapper session.",
+    # Both spellings expose the same ordered verbs and options.
+    progress_commands = (
+        ("bind", "Create a metadata-only executor progress binding for a run or wrapper session.", _add_progress_bind_args),
+        ("observe", "Record one safe executor progress observation and compact report.", _add_progress_observe_args),
+        ("status", "Project active/stale executor progress from persisted artifacts only.", _add_progress_status_args),
     )
-    _add_progress_bind_args(progress_bind)
-
-    progress_observe = runtime_sub.add_parser(
-        "progress-observe",
-        help="Record one safe executor progress observation and compact report.",
-    )
-    _add_progress_observe_args(progress_observe)
-
-    progress_status = runtime_sub.add_parser(
-        "progress-status",
-        help="Project active/stale executor progress from persisted artifacts only.",
-    )
-    _add_progress_status_args(progress_status)
-
-    progress = runtime_sub.add_parser(
-        "progress",
-        help="Create, observe, and project live executor progress reports.",
-    )
+    for verb, help_text, configure in progress_commands:
+        configure(runtime_sub.add_parser(f"progress-{verb}", help=help_text))
+    progress = runtime_sub.add_parser("progress", help="Create, observe, and project live executor progress reports.")
     progress_sub = progress.add_subparsers(dest="runtime_progress_command", required=True)
-    progress_bind_nested = progress_sub.add_parser(
-        "bind",
-        help="Create a metadata-only executor progress binding for a run or wrapper session.",
-    )
-    _add_progress_bind_args(progress_bind_nested)
-    progress_observe_nested = progress_sub.add_parser(
-        "observe",
-        help="Record one safe executor progress observation and compact report.",
-    )
-    _add_progress_observe_args(progress_observe_nested)
-    progress_status_nested = progress_sub.add_parser(
-        "status",
-        help="Project active/stale executor progress from persisted artifacts only.",
-    )
-    _add_progress_status_args(progress_status_nested)
+    for verb, help_text, configure in progress_commands:
+        configure(progress_sub.add_parser(verb, help=help_text))
 
-    runtime_receipts = runtime_sub.add_parser(
-        "receipts",
-        help="Read observed external effect receipts. Read-only: receipts come only from acting surfaces.",
+    runtime_receipts = add_command(
+        runtime_sub, "receipts", cmd_runtime_receipts,
+        "Read observed external effect receipts. Read-only: receipts come only from acting surfaces.",
     )
-    runtime_receipts.add_argument(
-        "--run",
-        dest="run_id",
-        default=None,
-        help=(
-            "Limit to one runtime run. Run-less effects, such as adapter deliveries, are still listed "
-            "separately, and unrecorded mints are never scoped away."
-        ),
+    _add_receipt_options(
+        runtime_receipts, "receipt",
+        "Limit to one runtime run. Run-less effects, such as adapter deliveries, are still listed "
+        "separately, and unrecorded mints are never scoped away.",
     )
-    runtime_receipts.add_argument("--limit", type=int, default=50, help="Maximum recent receipts to return. Use --all for every receipt.")
-    runtime_receipts.add_argument("--all", action="store_true", help="Return all receipts.")
-    runtime_receipts.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    runtime_receipts.set_defaults(func=cmd_runtime_receipts)
 
-    runtime_action_readiness = runtime_sub.add_parser(
-        "action-readiness",
+    runtime_action_readiness = add_command(
+        runtime_sub, "action-readiness", cmd_runtime_action_readiness,
         help=(
             "Answer whether one requested external outcome can be done now, from recorded evidence only. "
             "Read-only: readiness above the installed tier cannot be asserted, only observed."
@@ -1668,31 +1581,19 @@ def _add_runtime_commands(sub) -> None:
         default=DEFAULT_ACTION_READINESS_SCAN_LIMIT,
         help="Maximum recent records to scan per evidence store.",
     )
-    runtime_action_readiness.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    runtime_action_readiness.set_defaults(func=cmd_runtime_action_readiness)
+    add_json_flag(runtime_action_readiness)
 
-    runtime_approvals = runtime_sub.add_parser(
-        "approvals",
-        help="Read recorded approval receipts. Read-only: approvals come only from the confirmation flow.",
+    runtime_approvals = add_command(
+        runtime_sub, "approvals", cmd_runtime_approvals,
+        "Read recorded approval receipts. Read-only: approvals come only from the confirmation flow.",
     )
-    runtime_approvals.add_argument(
-        "--run",
-        dest="run_id",
-        default=None,
-        help="Limit to one runtime run. Unrecorded answers are never scoped away.",
+    _add_receipt_options(
+        runtime_approvals, "approval",
+        "Limit to one runtime run. Unrecorded answers are never scoped away.",
     )
-    runtime_approvals.add_argument(
-        "--limit",
-        type=int,
-        default=50,
-        help="Maximum recent approvals to return. Use --all for every approval.",
-    )
-    runtime_approvals.add_argument("--all", action="store_true", help="Return all approvals.")
-    runtime_approvals.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    runtime_approvals.set_defaults(func=cmd_runtime_approvals)
 
-    runtime_artifacts = runtime_sub.add_parser(
-        "artifacts",
+    runtime_artifacts = add_command(
+        runtime_sub, "artifacts", cmd_runtime_artifacts,
         help=(
             "Show which locally generated artifacts are current or superseded, what replaced them, why each "
             "is retained, and which could be removed. Dry run: this never deletes anything."
@@ -1711,31 +1612,28 @@ def _add_runtime_commands(sub) -> None:
         default=DEFAULT_ARTIFACT_SCAN_LIMIT,
         help=f"Maximum recent artifacts to project per kind (default: {DEFAULT_ARTIFACT_SCAN_LIMIT}).",
     )
-    runtime_artifacts.add_argument("--all", action="store_true", help="Project every stored artifact.")
-    runtime_artifacts.add_argument("--json", action="store_true", help="Emit the machine payload instead of plain text.")
-    runtime_artifacts.set_defaults(func=cmd_runtime_artifacts)
+    add_flag(runtime_artifacts, "--all", "Project every stored artifact.")
+    add_json_flag(runtime_artifacts)
     runtime_artifacts_sub = runtime_artifacts.add_subparsers(dest="runtime_artifacts_command")
     add_runtime_artifacts_show_shape_command(runtime_artifacts_sub)
 
     add_runtime_decision_gate_commands(runtime_sub)
     add_runtime_workflow_artifact_commands(runtime_sub)
 
-    runtime_validate = runtime_sub.add_parser("validate")
+    runtime_validate = add_command(runtime_sub, "validate", cmd_runtime_validate)
     runtime_validate.add_argument("--run", dest="run_id", default=None)
-    runtime_validate.set_defaults(func=cmd_runtime_validate)
 
-    runtime_export = runtime_sub.add_parser("export")
+    runtime_export = add_command(runtime_sub, "export", cmd_runtime_export)
     runtime_export.add_argument("--redacted", action="store_true", default=True)
     runtime_export.add_argument("--no-redact", dest="redacted", action="store_false")
     runtime_export.add_argument("--limit", type=int, default=50, help="Maximum recent runs and wrapper sessions to include. Use --all to export all.")
-    runtime_export.add_argument("--all", action="store_true", help="Export all runs and wrapper sessions.")
+    add_flag(runtime_export, "--all", "Export all runs and wrapper sessions.")
     runtime_export.add_argument("--run", dest="run_id", default=None, help="Export one runtime run and its journal events.")
-    runtime_export.add_argument("--summary", action="store_true", help="Export run/session records without full event payloads.")
-    runtime_export.set_defaults(func=cmd_runtime_export)
+    add_flag(runtime_export, "--summary", "Export run/session records without full event payloads.")
 
-    runtime_team_readiness = runtime_sub.add_parser(
-        "team-readiness",
-        help="Inspect Hermes/team/swarm worker contract readiness without claiming worker execution.",
+    runtime_team_readiness = add_command(
+        runtime_sub, "team-readiness", cmd_runtime_team_readiness,
+        "Inspect Hermes/team/swarm worker contract readiness without claiming worker execution.",
     )
     runtime_team_readiness.add_argument(
         "--limit",
@@ -1743,18 +1641,19 @@ def _add_runtime_commands(sub) -> None:
         default=DEFAULT_RUNTIME_TARGET_SCAN_LIMIT,
         help="Maximum recent runtime targets to inspect for observations. Use --all for an unbounded scan.",
     )
-    runtime_team_readiness.add_argument("--all", action="store_true", help="Inspect all runtime targets.")
-    runtime_team_readiness.set_defaults(func=cmd_runtime_team_readiness)
+    add_flag(runtime_team_readiness, "--all", "Inspect all runtime targets.")
 
-    runtime_todo = runtime_sub.add_parser(
-        "todo",
+    todo_sub = add_group(
+        runtime_sub, "todo", dest="runtime_todo_command",
         help=(
             "Agent/operator surface: declare, clear, or read the metadata-only plan todo "
             "list rendered by OMH HUD surfaces."
         ),
     )
-    todo_sub = runtime_todo.add_subparsers(dest="runtime_todo_command", required=True)
-    todo_set = todo_sub.add_parser("set", help="Write the todo list (agent/operator surface; items are declarations, not evidence).")
+    todo_set = add_command(
+        todo_sub, "set", cmd_runtime_todo_set,
+        "Write the todo list (agent/operator surface; items are declarations, not evidence).",
+    )
     todo_set.add_argument("--title", default="", help="Optional short plan title for the panel header.")
     todo_items = todo_set.add_mutually_exclusive_group(required=True)
     todo_items.add_argument(
@@ -1769,11 +1668,8 @@ def _add_runtime_commands(sub) -> None:
         default=None,
         help='JSON array of {"text", "state"} objects with state pending, active, or done.',
     )
-    todo_set.set_defaults(func=cmd_runtime_todo_set)
-    todo_clear = todo_sub.add_parser("clear", help="Remove the todo list from the HUD surfaces.")
-    todo_clear.set_defaults(func=cmd_runtime_todo_clear)
-    todo_show = todo_sub.add_parser("show", help="Read the current todo projection exactly as HUD surfaces see it.")
-    todo_show.set_defaults(func=cmd_runtime_todo_show)
+    todo_clear = add_command(todo_sub, "clear", cmd_runtime_todo_clear, "Remove the todo list from the HUD surfaces.")
+    todo_show = add_command(todo_sub, "show", cmd_runtime_todo_show, "Read the current todo projection exactly as HUD surfaces see it.")
     for todo_command in (todo_set, todo_clear, todo_show):
         todo_command.add_argument(
             "--session",
@@ -1785,17 +1681,16 @@ def _add_runtime_commands(sub) -> None:
             ),
         )
 
-    runtime_verdict = runtime_sub.add_parser(
-        "verdict",
+    verdict_sub = add_group(
+        runtime_sub, "verdict", dest="runtime_verdict_command",
         help=(
             "Agent/operator surface: read the verification verdicts, review finding sets, and QA "
             "results sessions declared through `omh_todo action=record`. Read-only; every row is a "
             "model declaration, never observed evidence."
         ),
     )
-    verdict_sub = runtime_verdict.add_subparsers(dest="runtime_verdict_command", required=True)
-    verdict_show = verdict_sub.add_parser(
-        "show",
+    verdict_show = add_command(
+        verdict_sub, "show", cmd_runtime_verdict_show,
         help=(
             "Read the completion store of this OMH home: store_state absent/empty/present, and per "
             "checkpoint the declared rows with their claimed evidence state kept as written."
@@ -1813,18 +1708,11 @@ def _add_runtime_commands(sub) -> None:
         default="",
         help="One checkpoint id as `omh_todo action=recall` lists it.",
     )
-    verdict_show.add_argument(
-        "--revision",
-        default=None,
-        help=(
-            "With --environment: the revision fingerprint to judge freshness against; rows declared "
-            "for another revision read as stale. Without both, freshness is `unbound` and no "
-            "completion judgment is made."
-        ),
-    )
-    verdict_show.add_argument(
-        "--environment",
-        default=None,
-        help="With --revision: the environment fingerprint to judge freshness against.",
-    )
-    verdict_show.set_defaults(func=cmd_runtime_verdict_show)
+    for option, description in (
+        ("--revision",
+         "With --environment: the revision fingerprint to judge freshness against; rows declared "
+         "for another revision read as stale. Without both, freshness is `unbound` and no "
+         "completion judgment is made."),
+        ("--environment", "With --revision: the environment fingerprint to judge freshness against."),
+    ):
+        verdict_show.add_argument(option, default=None, help=description)

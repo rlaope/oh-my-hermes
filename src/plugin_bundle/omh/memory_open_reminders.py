@@ -36,7 +36,7 @@ from .memory_recall_support import (
     _record_staleness,
     _redact_admitted_text,
 )
-from .memory_records import RECORD_SUMMARY_LIMIT_CHARS
+from .memory_records import RECORD_SUMMARY_LIMIT_CHARS, has_open_resolution
 from .memory_state_files import write_text_atomic
 from .memory_store_io import guard_store_write
 
@@ -144,8 +144,7 @@ def select_open_reminder(
             continue
         # Only an explicit open question can reach the open verdict. Avoid
         # re-reading local source evidence for every ordinary fact here.
-        raw = record.get("staleness")
-        if not isinstance(raw, dict) or str(raw.get("resolution") or "") != "open":
+        if not has_open_resolution(record):
             continue
         verdict = _record_staleness(record, now=now)
         if str(verdict.get("state", "")) != "open":

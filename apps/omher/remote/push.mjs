@@ -43,12 +43,18 @@ const DEFAULT_DONE_MIN_TURN_MS = 15_000;
 const DEFAULT_DONE_DELAY_MS = 1200;
 
 export const ALERT_KINDS = Object.freeze(["permission", "question", "done", "error"]);
+/** Notices for the two prompts a phone may answer (rule 121). They follow the "Questions" switch. */
+const SECURE_NOTES = ["login", "code"];
+const SECURE_KINDS = { "vault.save_login": "login", "vault.code": "code" };
+const FOCUS_RECHECK_MS = 1000;
 const VALID_LANGS = new Set(["en", "ko", "ja", "zh"]);
 
 const COPY = {
   en: {
     permissionTitle: (who) => `${who} needs your approval`,
     questionTitle: (who) => `${who} has a question`,
+    loginTitle: (who) => `${who} is waiting for a login`,
+    codeTitle: (who) => `${who} is waiting for a code`,
     doneTitle: (who) => `${who} finished`,
     errorTitle: (who) => `${who} stopped with an error`,
     allow: "Allow once",
@@ -64,6 +70,8 @@ const COPY = {
   ko: {
     permissionTitle: (who) => `${who} 승인이 필요해요`,
     questionTitle: (who) => `${who} 질문이 있어요`,
+    loginTitle: (who) => `${who} 로그인 대기 중`,
+    codeTitle: (who) => `${who} 인증 코드 대기 중`,
     doneTitle: (who) => `${who} 작업이 끝났어요`,
     errorTitle: (who) => `${who} 오류로 멈췄어요`,
     allow: "이번만 허용",
@@ -79,6 +87,8 @@ const COPY = {
   ja: {
     permissionTitle: (who) => `${who} が承認を待っています`,
     questionTitle: (who) => `${who} から質問があります`,
+    loginTitle: (who) => `${who} がログインを待っています`,
+    codeTitle: (who) => `${who} がコードを待っています`,
     doneTitle: (who) => `${who} の作業が完了しました`,
     errorTitle: (who) => `${who} がエラーで停止しました`,
     allow: "1回だけ許可",
@@ -94,6 +104,8 @@ const COPY = {
   zh: {
     permissionTitle: (who) => `${who} 需要你的批准`,
     questionTitle: (who) => `${who} 有一个问题`,
+    loginTitle: (who) => `${who} 正在等待登录`,
+    codeTitle: (who) => `${who} 正在等待验证码`,
     doneTitle: (who) => `${who} 已完成任务`,
     errorTitle: (who) => `${who} 因出错而停止`,
     allow: "仅本次允许",
@@ -583,6 +595,9 @@ export function createPushService({
   doneMinTurnMs = DEFAULT_DONE_MIN_TURN_MS,
   unansweredFallbackMs = DEFAULT_UNANSWERED_FALLBACK_MS,
   transport = null,
+  // whether any phone page is connected now. A page that was killed says nothing, and its last word on what it shows
+  // counts for 90 s; but the bridge starts to count a waiting login down when that page's connection ends.
+  phoneHere = () => true,
   log = () => {},
 } = {}) {
   let vapid = null;
@@ -1100,12 +1115,15 @@ export function createPushService({
     const who = note.who || note.bot || "omher";
     if (note.kind === "permission") return { ...note, title: c.permissionTitle(who), body: note.body || c.waiting };
     if (note.kind === "question") return { ...note, title: c.questionTitle(who), body: note.body || c.waiting };
+    // rule 121: that a bot waits and for which of the two, never the site
+    if (note.kind === "login") return { ...note, title: c.loginTitle(who), body: c.waiting };
+    if (note.kind === "code") return { ...note, title: c.codeTitle(who), body: c.waiting };
     if (note.kind === "error") return { ...note, title: c.errorTitle(who), body: note.body || c.failed };
     return { ...note, title: c.doneTitle(who), body: note.body || c.finished };
   }
 
   function enabledFor(note) {
-    return !stopped && !stateError && vapid && config.enabled && config.kinds[note.kind] !== false
+    return !stopped && !stateError && vapid && config.enabled && config.kinds[SECURE_NOTES.includes(note.kind) ? "question" : note.kind] !== false
       && !isTargetMuted(note.bot, note.session);
   }
 
@@ -1117,7 +1135,10 @@ export function createPushService({
     const fire = async () => {
       pendingTimers.delete(tag);
       if (!enabledFor(note) || (note.promptKey && livePrompts.get(note.promptKey)?.tag !== note.tag)) return;
-      if (isTargetFocused(note.bot, note.session)) {
+      const secure = SECURE_NOTES.includes(note.kind);
+      if (isTargetFocused(note.bot, note.session) && (!secure || phoneHere())) {
+        // the person has the chat open and may leave it to look up the code: from then on only a notice keeps the bot waiting
+        if (secure) return scheduleNotification(note, FOCUS_RECHECK_MS);
         if ((note.kind === "permission" || note.kind === "question") && note.promptKey && unansweredFallbackMs > 0) {
           const prevSent = sentNotifications.get(tag);
           if (prevSent?.fallbackTimer) clearTimeout(prevSent.fallbackTimer);
@@ -1130,7 +1151,8 @@ export function createPushService({
         }
         return;
       }
-      await dispatchNotification(note);
+      const sent = await dispatchNotification(note);
+      note.told?.(sent.webpush.some((x) => x.ok));
     };
     if (delayMs <= 0) {
       void fire();
@@ -1245,6 +1267,40 @@ export function createPushService({
     }, askDelayMs);
   }
 
+  /** A bot waits for a login or a code. A notice says so, with no site; and the bridge is told whether a push service
+   *  took it, since it keeps the bot waiting only for a phone that was really told (`secure.hold`, rule 121). */
+  function announceSecure(ev, bot, session) {
+    const promptKey = occurrence("secure", bot, session, ev.request_id);
+    if (settledPrompts.has(promptKey)) return;
+    const hold = (accepted) => {
+      void bridgeCall?.("secure.hold", { bot, ...(session ? { session } : {}), request_id: ev.request_id, kind: ev.kind, accepted })
+        .catch(() => log("push secure hold refused"));
+    };
+    const deadline = Number.isFinite(ev.left_s) ? Date.now() + Math.min(ev.left_s * 1000, 0x7fffffff) : Infinity;
+    const prior = livePrompts.get(promptKey);
+    if (prior) {
+      shortenExpiry(promptKey, prior, deadline);
+      if (prior.accepted) hold(true); // raised again by a bridge that may have forgotten it
+      return;
+    }
+    if (deadline <= Date.now()) return rememberClosed(promptKey);
+    const kind = SECURE_KINDS[ev.kind];
+    if (livePrompts.size >= MAX_TRACKED_MAPS || !enabledFor({ kind, bot, session })) return hold(false);
+    const tag = "ask:" + crypto.randomBytes(16).toString("hex");
+    const prompt = { type: "secure", bot, session, requestId: ev.request_id, tag, choices: [], deadline: Infinity };
+    livePrompts.set(promptKey, prompt);
+    shortenExpiry(promptKey, prompt, deadline);
+    scheduleNotification({
+      kind, bot, session, tag, promptKey,
+      url: chatUrl(bot, session),
+      told: (accepted) => {
+        if (livePrompts.get(promptKey) !== prompt) return;
+        prompt.accepted = accepted;
+        hold(accepted);
+      },
+    }, askDelayMs);
+  }
+
   function handleBridgeEvent(ev) {
     if (stopped || !ev || typeof ev !== "object" || typeof ev.event !== "string") return;
     const bot = typeof ev.bot === "string" ? ev.bot : "";
@@ -1260,39 +1316,6 @@ export function createPushService({
       turnStarts.delete(JSON.stringify([bot, ev.thread]));
       return;
     }
-    if (ev.event === "accounts.quota" && typeof ev.cli === "string" && typeof ev.kind === "string") {
-      const cli = ev.cli.slice(0, 32);
-      const kind = ev.kind;
-      if (kind === "switched") {
-        const toLabel = String(ev.to_label || ev.to_account || "").slice(0, 64);
-        scheduleNotification({
-          kind: "done",
-          rawTitle: `Quota switched (${cli})`,
-          rawBody: toLabel ? `New sessions now use ${toLabel}.` : `Switched to a healthier ${cli} account.`,
-          tag: `quota:${cli}:switched`,
-          url: "/?omherPage=accounts",
-        }, 0);
-      } else if (kind === "reset_ready") {
-        const label = String(ev.label || ev.account || "").slice(0, 64);
-        scheduleNotification({
-          kind: "done",
-          rawTitle: `Quota reset ready (${cli})`,
-          rawBody: label ? `${label} quota has reset and is ready to resume.` : `${cli} quota has reset.`,
-          tag: `quota:${cli}:reset`,
-          url: "/?omherPage=home",
-        }, 0);
-      } else if (kind === "limited") {
-        const label = String(ev.label || ev.account || "").slice(0, 64);
-        scheduleNotification({
-          kind: "error",
-          rawTitle: `Quota limit reached (${cli})`,
-          rawBody: label ? `${label} hit its usage limit.` : `${cli} hit its usage limit.`,
-          tag: `quota:${cli}:limited`,
-          url: "/?omherPage=home",
-        }, 0);
-      }
-      return;
-    }
     if (ev.event === "turn.start") {
       turnStarts.set(chatKey, Date.now());
       pruneBoundedMap(turnStarts, MAX_TRACKED_MAPS);
@@ -1303,11 +1326,15 @@ export function createPushService({
       announcePrompt(ev, bot, session);
       return;
     }
+    if (ev.event === "secure.waiting" && bot && Object.hasOwn(SECURE_KINDS, ev.kind) && typeof ev.request_id === "string" && ev.request_id) {
+      announceSecure(ev, bot, session);
+      return;
+    }
     if (ev.event === "approval.resolved" || ev.event === "clarify.resolved" || ev.event === "prompt.expired") {
       const kind = ev.event.startsWith("approval") ? "approval" : ev.event.startsWith("clarify") ? "clarify" : "";
       const rid = typeof ev.request_id === "string" ? ev.request_id : "";
       if (bot && rid) {
-        for (const type of kind ? [kind] : ["approval", "clarify"]) rememberClosed(occurrence(type, bot, session, rid));
+        for (const type of kind ? [kind] : ["approval", "clarify", "secure"]) rememberClosed(occurrence(type, bot, session, rid));
       }
       endPrompts(p => p.bot === bot && p.session === session && (!rid || p.requestId === rid)
         && (!kind || p.type === kind), true);
@@ -1339,36 +1366,6 @@ export function createPushService({
     }
   }
 
-  function handleTerminalState(link, info) {
-    if (stopped || !link) return;
-    const promptKey = `term:${link}`;
-    const tag = `term:${link}:ask`;
-    if (info?.waiting) {
-      const kind = info.wait === "permission" ? "permission" : "question";
-      if (!livePrompts.has(promptKey) && livePrompts.size < MAX_TRACKED_MAPS) {
-        livePrompts.set(promptKey, {
-          type: "terminal",
-          session: link,
-          tag,
-          createdAt: Date.now(),
-        });
-        scheduleNotification({
-          kind,
-          session: link,
-          who: info.name || link,
-          body: "",
-          tag,
-          url: `/?omherSession=${encodeURIComponent(link)}`,
-          promptKey,
-          actions: [],
-        }, askDelayMs);
-      }
-    } else if (livePrompts.has(promptKey)) {
-      livePrompts.delete(promptKey);
-      void dismissNotification(tag);
-    }
-  }
-
   async function answerPrompt({ promptKey, action, actionToken }) {
     if (typeof promptKey !== "string" || typeof action !== "string") {
       return { ok: false, status: 400, error: "bad_request" };
@@ -1380,9 +1377,6 @@ export function createPushService({
     const prompt = livePrompts.get(promptKey);
     if (!prompt || tokenClaims.tag !== prompt.tag || Date.now() >= prompt.deadline) {
       return { ok: false, status: 409, error: "stale_prompt" };
-    }
-    if (prompt.type === "terminal") {
-      return { ok: false, status: 409, error: "open_terminal_required" };
     }
     if (!bridgeCall || stateError || stopped) {
       return { ok: false, status: 503, error: "bridge_unavailable" };
@@ -1439,7 +1433,7 @@ export function createPushService({
 
   function setBridgeCaller(fn) {
     if (bridgeCall && bridgeCall !== fn) {
-      endPrompts((p) => p.type !== "terminal");
+      endPrompts(() => true);
       turnStarts.clear();
     }
     bridgeCall = typeof fn === "function" ? fn : null;
@@ -1472,7 +1466,6 @@ export function createPushService({
     sendTestPush,
     answerPrompt,
     handleBridgeEvent,
-    handleTerminalState,
     dismissNotification,
     setBridgeCaller,
     watchEnabled,
@@ -1654,17 +1647,14 @@ export function startPushWatcher(options) {
   };
 }
 
-function watchBridge({ push, findBridge, relay, pollMs = 5000, log = () => {} }) {
+function watchBridge({ push, findBridge, log = () => {}, way = "unknown" }) {
   let stopped = false;
   let ws = null;
   let connecting = false;
-  let pollingTerminals = false;
   let reconnectTimer = null;
-  let pollTimer = null;
   let reqSeq = 1;
   const inflight = new Map();
   let recovery = null;
-  const lastTermLinks = new Set();
 
   const sendReq = (op, params = {}) => new Promise((resolve, reject) => {
     if (!ws || ws.readyState !== 1) { reject(Object.assign(new Error("bridge not open"), { sent: false })); return; }
@@ -1704,7 +1694,7 @@ function watchBridge({ push, findBridge, relay, pollMs = 5000, log = () => {} })
       return;
     }
     try {
-      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone" } });
+      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone", "X-Omher-Push": "1", "X-Omher-Way": way } });
       ws = sock;
       sock.onopen = () => {
         if (ws !== sock || stopped) return;
@@ -1750,75 +1740,14 @@ function watchBridge({ push, findBridge, relay, pollMs = 5000, log = () => {} })
     }
   };
 
-  const pollTerminals = async () => {
-    if (stopped || !relay || pollingTerminals) return;
-    pollingTerminals = true;
-    try {
-      const sessions = await relay.invokeAsServer("remote_sessions", {}, 2000);
-      if (stopped || !Array.isArray(sessions)) return;
-      const seen = new Set();
-      const asks = [];
-      const byPty = new Map();
-      for (const s of sessions) {
-        if (!s || typeof s.link !== "string") continue;
-        seen.add(s.link);
-        if (typeof s.id === "number" && (s.agent === "claude" || s.agent === "codex")) {
-          asks.push({ pty: s.id, agent: s.agent, list: true, ...(s.conv ? { conversation: s.conv } : {}) });
-          byPty.set(s.id, s);
-        }
-      }
-      for (const prev of lastTermLinks) {
-        if (!seen.has(prev)) push.handleTerminalState(prev, { waiting: false });
-      }
-      lastTermLinks.clear();
-      for (const k of seen) lastTermLinks.add(k);
-      if (!asks.length) return;
-      const states = await relay.invokeAsServer("agent_state", { asks }, 3000);
-      if (!stopped && Array.isArray(states)) {
-        for (const st of states) {
-          const meta = typeof st?.pty === "number" ? byPty.get(st.pty) : null;
-          if (!meta) continue;
-          const link = meta.link;
-          const wf = typeof st.waitingFor === "string" ? st.waitingFor.trim().toLowerCase() : "";
-          const waitFromList = st.status === "waiting" && wf
-            ? (wf.includes("perm") || wf.includes("approv") ? "permission" : "question")
-            : null;
-          const waitFromTail = st.tail?.question === true && st.tail?.turn === "open" ? "question" : null;
-          const oscWaiting = st.oscState?.state === "waiting" || st.oscState?.rawState === "blocked";
-          const waitFromOsc = oscWaiting
-            ? (st.oscState?.kind === "permission" ? "permission" : "question")
-            : null;
-          const wait = waitFromList || waitFromOsc || waitFromTail;
-          const waiting = Boolean(wait);
-          const reason = (typeof st.oscState?.label === "string" && st.oscState.label) || (typeof st.waitingFor === "string" && st.waitingFor) || "";
-          const folder = String(meta.cwd || "").split(/[\\/]/).filter(Boolean).pop() || meta.cwd || "";
-          push.handleTerminalState(link, {
-            waiting,
-            wait: wait || "question",
-            name: folder ? `${folder} · ${meta.agent}` : meta.agent,
-            reason,
-          });
-        }
-      }
-    } catch { /* no host or agent_state not supported */ } finally {
-      pollingTerminals = false;
-    }
-  };
-
   void connectBridge();
-  if (pollMs > 0) {
-    pollTimer = setInterval(() => void pollTerminals(), pollMs);
-    pollTimer.unref?.();
-  }
 
   return {
     close() {
       stopped = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (pollTimer) clearInterval(pollTimer);
       recovery?.close();
       recovery = null;
-      for (const link of lastTermLinks) push.handleTerminalState(link, { waiting: false });
       for (const q of inflight.values()) {
         clearTimeout(q.timer);
         q.reject(new Error("watcher closed"));

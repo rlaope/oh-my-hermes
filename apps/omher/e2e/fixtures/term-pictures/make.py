@@ -21,6 +21,8 @@ png(f"{T}/night.png", W, H, night)
 def lines(x, y): return (205, 215, 225) if x % 90 < 3 else (20, 28, 48)
 png(f"{D}/lines-3000.png", 3000, 300, lines)
 png(f"{D}/clear.png", 320, 200, lambda x, y: (255, 240, 200, 255 * x // 319), alpha=True)
+# three bands, partly clear everywhere: a browser blends such a pixel up to a step away from the plain sum
+png(f"{D}/partly-clear.png", 96, 60, lambda x, y: ((120, 200, 90, 201), (90, 160, 250, 170), (180, 220, 240, 140))[x // 32], alpha=True)
 def sips(*a): subprocess.run(["sips", *a], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def srgb(x): return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4

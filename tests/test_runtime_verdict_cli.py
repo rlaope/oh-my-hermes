@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh import completion_store as store
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
@@ -30,9 +31,7 @@ from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
 class RuntimeVerdictCliTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home = self.root / 'omh'
         self.hermes = self.root / 'hermes'
         env = patch.dict(os.environ, {'OMH_HOME': str(self.home), 'HERMES_HOME': str(self.hermes)})
@@ -71,11 +70,10 @@ class RuntimeVerdictCliTest(unittest.TestCase):
     def test_absent_store_is_absent_not_clean_and_nothing_is_created(self):
         status, payload, stderr = self.show()
         self.assertEqual((status, stderr), (0, ''))
-        self.assertEqual(payload['schema_version'], 'native_completion_read/v1')
-        self.assertEqual(payload['status'], 'read')
-        self.assertEqual(payload['store_state'], 'absent')
-        self.assertEqual(payload['checkpoint_count'], 0)
-        self.assertEqual(payload['dossiers'], [])
+        assert_fields(self, payload,
+            schema_version='native_completion_read/v1', status='read', store_state='absent', checkpoint_count=0,
+            dossiers=[],
+        )
         self.assertIsNone(payload['binding'])
         self.assertEqual(payload['standing'], 'model_declaration')
         self.assertIn('not permission or observed execution', payload['claim_boundary'])
@@ -87,9 +85,7 @@ class RuntimeVerdictCliTest(unittest.TestCase):
         path.write_text(json.dumps({'schema_version': 'native_completion/v1', 'checkpoints': []}))
         status, payload, _ = self.show()
         self.assertEqual(status, 0)
-        self.assertEqual(payload['store_state'], 'empty')
-        self.assertEqual(payload['checkpoint_count'], 0)
-        self.assertEqual(payload['dossiers'], [])
+        assert_fields(self, payload, store_state='empty', checkpoint_count=0, dossiers=[])
 
     # The three tests named after the issue's acceptance lines (#1782).
 
@@ -105,8 +101,7 @@ class RuntimeVerdictCliTest(unittest.TestCase):
         self.assertEqual(self.tool('clear')['status'], 'cleared')
         status, payload, _ = self.show()
         self.assertEqual(status, 0)
-        self.assertEqual(payload['store_state'], 'present')
-        self.assertEqual(payload['checkpoint_count'], 1)
+        assert_fields(self, payload, store_state='present', checkpoint_count=1)
         self.assertIsNone(payload['binding'])
         self.assertEqual(payload['standing'], 'model_declaration')
         [dossier] = payload['dossiers']
@@ -187,8 +182,7 @@ class RuntimeVerdictCliTest(unittest.TestCase):
         self.assertEqual(dossier['completion']['status'], 'not_verified')
         self.assertEqual(len(dossier['checkpoint']['results']), 4)
         for row in dossier['checkpoint']['results']:
-            self.assertEqual(row['claimed_evidence_state'], 'observed')
-            self.assertEqual(row['standing'], 'model_declaration')
+            assert_fields(self, row, claimed_evidence_state='observed', standing='model_declaration')
             self.assertIs(row['observed'], False)
         self.assertNotIn('"observed": true', json.dumps(payload))
         # The one way to put `observed: true` in the store is to edit the
@@ -257,8 +251,7 @@ class RuntimeVerdictCliTest(unittest.TestCase):
                 status, payload, _ = self.show(*extra)
                 self.assertEqual(status, 0)
                 # A filter that matches nothing is not an absent store.
-                self.assertEqual(payload['store_state'], 'present')
-                self.assertEqual(payload['checkpoint_count'], 1)
+                assert_fields(self, payload, store_state='present', checkpoint_count=1)
                 self.assertEqual(len(payload['dossiers']), count)
         status, payload, stderr = self.show('--checkpoint', 'not-an-id')
         self.assertEqual(status, 2)
@@ -276,10 +269,8 @@ class RuntimeVerdictCliTest(unittest.TestCase):
                 path.write_text(corrupt)
                 status, payload, _ = self.show()
                 self.assertEqual(status, 1)
-                self.assertEqual(payload['status'], 'malformed')
-                self.assertEqual(payload['standing'], 'model_declaration')
-                self.assertNotIn('dossiers', payload)
-                self.assertNotIn('store_state', payload)
+                assert_fields(self, payload, status='malformed', standing='model_declaration')
+                assert_excludes(self, payload, 'dossiers', 'store_state')
                 self.assertEqual(path.read_text(), corrupt)
 
     def test_reader_redacts_like_the_tool_and_writes_nothing(self):

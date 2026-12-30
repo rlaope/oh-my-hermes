@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from production_readiness_test_support import (
     CREATED,
-    FRESH_AFTER,
     REVISION,
     TASK_ID,
     TRUST_CONTEXT,
@@ -17,9 +16,7 @@ from production_readiness_test_support import (
 
 class ReadinessMatrixTestsMixin:
     def test_local_observations_are_row_bound_and_globally_unique(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             replayed = copy.deepcopy(matrix)
             replayed["rows"][1]["evidence"] = copy.deepcopy(replayed["rows"][0]["evidence"])
 
@@ -32,9 +29,7 @@ class ReadinessMatrixTestsMixin:
             self.assertIn("verdict must match derived verdict HOLD", rendered)
 
     def test_forged_observed_state_is_rejected(self) -> None:
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=complete_rows(), created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=complete_rows())
             matrix["rows"][2]["requires_external_observation"] = True
             self.assertIn("external observed success requires", "; ".join(validate_readiness_matrix(matrix)))
             self.assertIn("verdict must match derived verdict", "; ".join(validate_readiness_matrix(matrix)))
@@ -45,33 +40,25 @@ class ReadinessMatrixTestsMixin:
             rows = complete_rows()
             rows[2] = external_row("ci", evidence)
             with self.assertRaisesRegex(ValueError, "requires observed_postcondition/v1"):
-                build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                build_readiness_matrix(rows=rows)
 
     def test_receipt_postcondition_mismatch_does_not_observe(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci", post_effect_id="readiness:other"))
             with self.assertRaisesRegex(ValueError, "effect_id must match"):
-                build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                build_readiness_matrix(rows=rows)
 
     def test_stale_evidence_holds_and_future_evidence_is_rejected(self) -> None:
             stale_rows = complete_rows()
             stale_rows[0]["evidence"] = [observed_check("build", observed_at="2026-08-26T10:59:59Z")]
-            matrix = build_readiness_matrix(
-                scope="release-1119", rows=stale_rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-            )
+            matrix = build_readiness_matrix(rows=stale_rows)
             self.assertEqual(matrix["rows"][0]["evidence_state"], "missing")
             self.assertEqual(matrix["verdict"], "HOLD")
 
             future_rows = complete_rows()
             future_rows[0]["evidence"] = [observed_check("build", observed_at="2026-08-26T12:00:01Z")]
             with self.assertRaisesRegex(ValueError, "must not be after matrix created_at"):
-                build_readiness_matrix(
-                    scope="release-1119", rows=future_rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                build_readiness_matrix(rows=future_rows)
 
     def test_stale_receipt_or_postcondition_does_not_observe(self) -> None:
             for evidence in (
@@ -84,9 +71,7 @@ class ReadinessMatrixTestsMixin:
             ):
                 rows = complete_rows()
                 rows[2] = external_row("ci", evidence)
-                matrix = build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                matrix = build_readiness_matrix(rows=rows)
                 self.assertEqual(matrix["rows"][2]["evidence_state"], "missing")
                 self.assertEqual(matrix["verdict"], "HOLD")
 
@@ -101,21 +86,12 @@ class ReadinessMatrixTestsMixin:
                     rows = complete_rows()
                     rows[0]["evidence"] = [{"schema_version": schema, "result": "passed", "observed_at": CREATED}]
                     with self.assertRaisesRegex(ValueError, "unsupported readiness evidence schema"):
-                        build_readiness_matrix(
-                            scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                        )
+                        build_readiness_matrix(rows=rows)
 
     def test_external_binding_is_exact_across_matrix_row_receipt_and_postcondition(self) -> None:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci"))
-            matrix = build_readiness_matrix(
-                scope="release-1119",
-                task_id=TASK_ID,
-                revision=REVISION,
-                rows=rows,
-                created_at=CREATED,
-                evidence_fresh_after=FRESH_AFTER,
-            )
+            matrix = build_readiness_matrix(task_id=TASK_ID, revision=REVISION, rows=rows)
             self.assertEqual(matrix["verdict"], "GO")
             self.assertEqual(validate_readiness_matrix(matrix, trusted_context=TRUST_CONTEXT), [])
 
@@ -123,14 +99,7 @@ class ReadinessMatrixTestsMixin:
             rows = complete_rows()
             rows[2] = external_row("ci", external_evidence("ci", run_id="run-unrelated"))
             with self.assertRaisesRegex(ValueError, "receipt run_id must match external_identity.run_id"):
-                build_readiness_matrix(
-                    scope="release-1119",
-                    task_id=TASK_ID,
-                    revision=REVISION,
-                    rows=rows,
-                    created_at=CREATED,
-                    evidence_fresh_after=FRESH_AFTER,
-                )
+                build_readiness_matrix(task_id=TASK_ID, revision=REVISION, rows=rows)
 
     def test_external_binding_rejects_absent_mismatched_and_forged_associations(self) -> None:
             cases = {
@@ -149,14 +118,7 @@ class ReadinessMatrixTestsMixin:
                     rows = complete_rows()
                     rows[2] = row
                     with self.assertRaises(ValueError):
-                        build_readiness_matrix(
-                            scope="release-1119",
-                            task_id=TASK_ID,
-                            revision=REVISION,
-                            rows=rows,
-                            created_at=CREATED,
-                            evidence_fresh_after=FRESH_AFTER,
-                        )
+                        build_readiness_matrix(task_id=TASK_ID, revision=REVISION, rows=rows)
 
     def test_duplicate_external_associations_are_rejected(self) -> None:
             duplicate = external_evidence("ci")
@@ -165,14 +127,7 @@ class ReadinessMatrixTestsMixin:
             row["evidence"].append(copy.deepcopy(duplicate))
             rows[2] = row
             with self.assertRaisesRegex(ValueError, "exactly one external readiness association"):
-                build_readiness_matrix(
-                    scope="release-1119",
-                    task_id=TASK_ID,
-                    revision=REVISION,
-                    rows=rows,
-                    created_at=CREATED,
-                    evidence_fresh_after=FRESH_AFTER,
-                )
+                build_readiness_matrix(task_id=TASK_ID, revision=REVISION, rows=rows)
 
     def test_duplicate_receipt_association_across_rows_is_rejected(self) -> None:
             evidence = external_evidence("ci")
@@ -180,9 +135,7 @@ class ReadinessMatrixTestsMixin:
             rows[2] = external_row("ci", evidence)
             rows[3] = external_row("ci", copy.deepcopy(evidence), effect_id="readiness:ci")
             with self.assertRaisesRegex(ValueError, "duplicate external readiness receipt associations"):
-                build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                build_readiness_matrix(rows=rows)
 
     def test_duplicate_postcondition_association_across_rows_is_rejected(self) -> None:
             first = external_evidence("ci")
@@ -192,6 +145,4 @@ class ReadinessMatrixTestsMixin:
             rows[2] = external_row("ci", first)
             rows[3] = external_row("ci", second, run_id="run-second")
             with self.assertRaisesRegex(ValueError, "duplicate external readiness postcondition associations"):
-                build_readiness_matrix(
-                    scope="release-1119", rows=rows, created_at=CREATED, evidence_fresh_after=FRESH_AFTER
-                )
+                build_readiness_matrix(rows=rows)

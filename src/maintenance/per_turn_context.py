@@ -261,15 +261,18 @@ def _run_pre_llm_call(
     # `section` is whether the host rendered the awareness system prompt
     # section for this session, as every admitted host does; without it the
     # primer rides the fenced context, as on a host that lacks the API.
+    from ..plugin_bundle.omh.console_choices import GRAPHICS_FILE_ENV
     from ..plugin_bundle.omh.plan_follow_on import reset_plan_follow_on_state
     from ..plugin_bundle.omh.defect_fix_method import reset_method_block_state
     from ..plugin_bundle.omh.skill_shortlist import reset_candidate_line_state
+    import os
 
     llm_hooks._reset_awareness_section_state()
     # Every scenario runs under one session id; each measures a fresh session.
     reset_candidate_line_state()
     reset_method_block_state()
     reset_plan_follow_on_state()
+    previous_graphics_file = os.environ.pop(GRAPHICS_FILE_ENV, None)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / "omh"
@@ -290,6 +293,8 @@ def _run_pre_llm_call(
                 **kwargs,
             )
     finally:
+        if previous_graphics_file is not None:
+            os.environ[GRAPHICS_FILE_ENV] = previous_graphics_file
         llm_hooks._reset_awareness_section_state()
     return len(str((payload or {}).get("context", "")))
 

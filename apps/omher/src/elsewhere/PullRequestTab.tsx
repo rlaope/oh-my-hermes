@@ -1,6 +1,6 @@
 // Read-only Pull Request inspection panel: PR summary, CI checks, failure logs, and review threads.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { phonePage, useServerMode } from "../app/remote";
+import { useServerMode } from "../app/remote";
 import { panelDraftKey, panelTarget, type PanelSelection } from "../files/panelTarget";
 import { appendQuoteToDraft } from "../files/utils";
 import { t, type Key } from "../i18n";
@@ -52,7 +52,7 @@ async function readReview(workspace: Workspace): Promise<Review | Key> {
 export function PullRequestTab(selection: PullRequestTabProps) {
   const mode = useServerMode();
   const current = panelTarget(selection);
-  if (!current || current.remote || (mode.mode === "remote" && !phonePage())) {
+  if (!current || current.remote || mode.mode === "remote") {
     return (
       <div className="pr-root" data-testid="panel-pr">
         <div className="pr-notice">{t("prp.noWorkspace")}</div>

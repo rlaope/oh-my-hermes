@@ -15,11 +15,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _cli_harness import run_cli
+from _assertions import assert_contains, assert_contains_at, assert_fields
+from _test_temp_root import temporary_path, temporary_project, temporary_root
+from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.capabilities.toggles import (
     read_capability_policy,
     write_capability_policy,
@@ -106,8 +105,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertIn("omh setup", str(caught.exception))
 
     def test_a_corrupt_profile_names_the_file_instead_of_raising_a_decoder_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             paths.setup_profile_path.write_text("{not json", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError) as caught:
@@ -116,8 +114,7 @@ class SetupProfilePackExportTests(_PackFixture):
             self.assertIn(str(paths.setup_profile_path), str(caught.exception))
 
     def test_the_pack_carries_every_configured_ingredient(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             self._with_hermes_aliases(paths, {"main": "anthropic/claude-opus-5"})
             self._with_mcp_record(paths)
 
@@ -125,16 +122,13 @@ class SetupProfilePackExportTests(_PackFixture):
 
         self.assertEqual(pack["schema_version"], SETUP_PROFILE_PACK_SCHEMA_VERSION)
         self.assertEqual(pack["profile"]["default_executor"], "codex")
-        self.assertEqual(pack["profile"]["operating_model_id"], "small-team")
-        self.assertEqual(pack["profile"]["memory_mode"], "auto-safe")
+        assert_fields(self, pack, "profile", operating_model_id="small-team", memory_mode="auto-safe")
         self.assertEqual(pack["capability_policy"]["disabled_families"], ["retain_knowledge"])
-        self.assertEqual(pack["mcp"]["status"], "recorded")
-        self.assertEqual(pack["mcp"]["host"], "codex")
+        assert_fields(self, pack, "mcp", status="recorded", host="codex")
         self.assertEqual(pack["model_aliases"]["aliases"], {"main": "anthropic/claude-opus-5"})
 
     def test_the_manifest_is_content_addressed_and_names_its_builder(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             first = build_setup_profile_pack(paths)
             second = build_setup_profile_pack(paths)
 
@@ -144,8 +138,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertIn("not execution", first["manifest"]["claim_boundary"])
 
     def test_a_secret_is_absent_from_the_artifact_and_named_as_withheld(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             self._inject_profile_keys(
                 paths,
                 {"github_token": _SOURCE_SECRET, "operator_note": _SOURCE_ACCESS_KEY},
@@ -159,15 +152,13 @@ class SetupProfilePackExportTests(_PackFixture):
         withheld = {entry["field"]: entry["reason"] for entry in pack["withheld"]}
         # The point of the criterion: absent AND announced. A quiet drop would
         # pass the two assertions above and still be the failure mode.
-        self.assertIn("profile.github_token", withheld)
-        self.assertIn("profile.operator_note", withheld)
+        assert_contains(self, withheld, "profile.github_token", "profile.operator_note")
         self.assertIn("credential", withheld["profile.github_token"])
         self.assertIn("credential-shaped", withheld["profile.operator_note"])
         self.assertEqual(pack["manifest"]["withheld_field_count"], len(pack["withheld"]))
 
     def test_machine_local_paths_are_withheld_with_their_own_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = self._configured_source(root)
             write_org_rule_source_policy(
                 paths,
@@ -194,15 +185,13 @@ class SetupProfilePackExportTests(_PackFixture):
 
         self.assertIn("claim_boundary", pack["profile"])
         self.assertTrue(pack["profile"]["choices"])
-        self.assertEqual(pack["profile"]["local_only"], True)
-        self.assertEqual(pack["profile"]["network_calls"], False)
+        assert_fields(self, pack, "profile", local_only=True, network_calls=False)
 
     def test_an_absent_hermes_config_reports_why_rather_than_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pack = build_setup_profile_pack(self._configured_source(Path(tmp)))
 
-        self.assertEqual(pack["model_aliases"]["status"], "no_hermes_config")
-        self.assertEqual(pack["model_aliases"]["aliases"], {})
+        assert_fields(self, pack, "model_aliases", status="no_hermes_config", aliases={})
         self.assertTrue(pack["model_aliases"]["reason"])
 
 
@@ -214,9 +203,7 @@ class SetupProfilePackVersionTests(_PackFixture):
 
         refusal = pack_version_refusal(pack)
 
-        self.assertIn("newer OMH", refusal)
-        self.assertIn("omh_setup_profile_pack/v2", refusal)
-        self.assertIn("update OMH", refusal)
+        assert_contains(self, refusal, "newer OMH", "omh_setup_profile_pack/v2", "update OMH")
 
     def test_an_unrecognized_pack_is_refused_without_claiming_it_is_newer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,8 +223,7 @@ class SetupProfilePackVersionTests(_PackFixture):
         self.assertIn("newer OMH", pack_version_refusal(pack))
 
     def test_a_version_mismatch_writes_no_partial_profile(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             pack["schema_version"] = "omh_setup_profile_pack/v2"
             target = self._paths(root / "target")
@@ -251,8 +237,7 @@ class SetupProfilePackVersionTests(_PackFixture):
 
 class SetupProfilePackApplyTests(_PackFixture):
     def test_applying_to_an_empty_profile_reproduces_the_configured_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             pack = build_setup_profile_pack(source)
             target = self._paths(root / "target")
@@ -284,8 +269,7 @@ class SetupProfilePackApplyTests(_PackFixture):
             self.assertIn(row["status"], ("applied", "not_applied"))
 
     def test_a_dry_run_reports_the_same_fields_and_writes_nothing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             target = self._paths(root / "target")
 
@@ -299,8 +283,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertIn("default_executor", would)
 
     def test_a_field_this_omh_cannot_accept_is_reported_with_its_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             pack["profile"]["default_executor"] = "future-executor"
             pack["profile"]["operating_model_id"] = "future-model"
@@ -311,8 +294,7 @@ class SetupProfilePackApplyTests(_PackFixture):
 
         rows = {row["field"]: row for row in report["fields"]}
         self.assertEqual(rows["default_executor"]["status"], "not_applied")
-        self.assertIn("future-executor", rows["default_executor"]["reason"])
-        self.assertIn("codex", rows["default_executor"]["reason"])
+        assert_contains_at(self, rows, ("default_executor", "reason"), "future-executor", "codex")
         self.assertEqual(rows["operating_model_id"]["status"], "not_applied")
         self.assertIn("future-model", rows["operating_model_id"]["reason"])
         # The rest of the pack still lands: one unknown name must not cost the
@@ -322,8 +304,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertIn("default_executor", report["not_applied_fields"])
 
     def test_a_list_with_one_unknown_entry_applies_the_rest_and_says_which_fell(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             pack["capability_policy"]["disabled_families"] = ["retain_knowledge", "future_family"]
             target = self._paths(root / "target")
@@ -335,14 +316,12 @@ class SetupProfilePackApplyTests(_PackFixture):
         # `not_applied` beside a value that did land would send the reader
         # looking for a write that already happened, so a partial list reports
         # the write it made and names only what fell out.
-        self.assertEqual(row["status"], "applied")
-        self.assertEqual(row["value"], ["retain_knowledge"])
+        assert_fields(self, row, status="applied", value=["retain_knowledge"])
         self.assertIn("future_family", row["reason"])
         self.assertEqual(policy["disabled_families"], ["retain_knowledge"])
 
     def test_a_list_whose_every_entry_is_unknown_is_reported_as_not_applied(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             pack["capability_policy"]["disabled_families"] = ["future_family"]
             target = self._paths(root / "target")
@@ -356,8 +335,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertEqual(policy["disabled_families"], [])
 
     def test_the_report_states_what_matching_means_on_both_sides(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
 
             report = apply_setup_profile_pack(self._paths(root / "target"), pack, dry_run=False)
@@ -367,8 +345,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertEqual(report["configured_after"]["disabled_families"], ["retain_knowledge"])
 
     def test_model_aliases_are_carried_reported_and_handed_back_as_a_command(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._with_hermes_aliases(
                 source, {"main": "anthropic/claude-opus-5", "fast": "openai/gpt-6-astra"}
@@ -391,8 +368,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         )
 
     def test_an_edited_parallelism_block_is_reported_rather_than_reset_in_silence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             profile = json.loads(source.setup_profile_path.read_text(encoding="utf-8"))
             profile["parallelism"]["global_concurrency"] = 3
@@ -404,14 +380,12 @@ class SetupProfilePackApplyTests(_PackFixture):
             written = read_setup_profile(target)
 
         rows = {row["field"]: row for row in report["fields"]}
-        self.assertEqual(rows["parallelism"]["status"], "not_applied")
-        self.assertEqual(rows["parallelism"]["value"], {"global_concurrency": 3})
+        assert_fields(self, rows, "parallelism", status="not_applied", value={"global_concurrency": 3})
         self.assertIn("accepts no parallelism flag", rows["parallelism"]["reason"])
         self.assertEqual(written["parallelism"]["global_concurrency"], 8)
 
     def test_a_default_parallelism_block_produces_no_row(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
 
             report = apply_setup_profile_pack(self._paths(root / "target"), pack, dry_run=False)
@@ -419,8 +393,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertNotIn("parallelism", {row["field"] for row in report["fields"]})
 
     def test_the_mcp_recipe_is_not_written_without_the_explicit_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._with_mcp_record(source)
             pack = build_setup_profile_pack(source)
@@ -435,8 +408,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         )
 
     def test_with_mcp_writes_the_host_entry_through_the_existing_setup_writer(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._with_mcp_record(source)
             pack = build_setup_profile_pack(source)
@@ -456,8 +428,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertEqual(rows["mcp.host_config"]["status"], "applied")
 
     def test_with_mcp_on_a_dry_run_writes_no_host_config(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._with_mcp_record(source)
             pack = build_setup_profile_pack(source)
@@ -476,8 +447,7 @@ class SetupProfilePackApplyTests(_PackFixture):
         self.assertEqual(rows["mcp.host_config"]["status"], "would_apply")
 
     def test_the_withheld_list_travels_into_the_apply_report(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._inject_profile_keys(source, {"github_token": _SOURCE_SECRET})
             pack = build_setup_profile_pack(source)
@@ -491,8 +461,7 @@ class SetupProfilePackApplyTests(_PackFixture):
 
 class SetupProfilePackFileTests(_PackFixture):
     def test_a_written_pack_reads_back_unchanged(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = self._configured_source(root)
             target = root / "nested" / "pack.json"
 
@@ -501,16 +470,14 @@ class SetupProfilePackFileTests(_PackFixture):
             self.assertEqual(read_setup_profile_pack(target), written)
 
     def test_a_non_object_pack_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "pack.json"
+        with temporary_path("pack.json") as path:
             path.write_text("[1, 2]", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError):
                 read_setup_profile_pack(path)
 
     def test_invalid_json_is_refused_with_a_readable_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "pack.json"
+        with temporary_path("pack.json") as path:
             path.write_text("{not json", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError) as caught:
@@ -523,18 +490,14 @@ class SetupProfilePackCliTests(_PackFixture):
     def _cli(self, root: Path, *args: str) -> tuple[int, dict]:
         status, stdout, _ = run_cli(
             [
-                "--omh-home",
-                str(root / ".omh"),
-                "--hermes-home",
-                str(root / ".hermes"),
+                *cli_homes(root / ".omh", root / ".hermes"),
                 *args,
             ]
         )
         return status, json.loads(stdout)
 
     def test_export_writes_the_pack_and_reports_what_it_withheld(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = self._configured_source(root)
             self._inject_profile_keys(paths, {"github_token": _SOURCE_SECRET})
             output = root / "pack.json"
@@ -550,8 +513,7 @@ class SetupProfilePackCliTests(_PackFixture):
         self.assertIn("no network calls", payload["transport_boundary"])
 
     def test_export_without_output_prints_the_pack_for_piping(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self._configured_source(root)
 
             status, payload = self._cli(root, "setup-profile", "export")
@@ -563,8 +525,7 @@ class SetupProfilePackCliTests(_PackFixture):
         self.assertEqual(payload["configured"]["disabled_families"], ["retain_knowledge"])
 
     def test_apply_is_a_dry_run_until_apply_is_passed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source_root = root / "source"
             write_setup_profile_pack(self._configured_source(source_root), root / "pack.json")
             target_root = root / "target"
@@ -591,8 +552,7 @@ class SetupProfilePackCliTests(_PackFixture):
         self.assertEqual(applied["profile_after"]["default_executor"], "codex")
 
     def test_apply_refuses_a_newer_pack_at_the_cli(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             pack_path = root / "pack.json"
             pack = build_setup_profile_pack(self._configured_source(root / "source"))
             pack["schema_version"] = "omh_setup_profile_pack/v2"
@@ -601,10 +561,7 @@ class SetupProfilePackCliTests(_PackFixture):
 
             status, stdout, stderr = run_cli(
                 [
-                    "--omh-home",
-                    str(target_root / ".omh"),
-                    "--hermes-home",
-                    str(target_root / ".hermes"),
+                    *cli_homes(target_root / ".omh", target_root / ".hermes"),
                     "setup-profile",
                     "apply",
                     "--from",
@@ -618,21 +575,16 @@ class SetupProfilePackCliTests(_PackFixture):
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertFalse((target_root / ".omh" / "setup-profile.json").exists())
-        self.assertIn("newer OMH", stderr)
-        self.assertIn("Nothing was written", stderr)
+        assert_contains(self, stderr, "newer OMH", "Nothing was written")
 
     def test_the_human_export_output_names_every_withheld_field(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = self._configured_source(root)
             self._inject_profile_keys(paths, {"github_token": _SOURCE_SECRET})
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "--hermes-home",
-                    str(root / ".hermes"),
+                    *cli_homes(root / ".omh", root / ".hermes"),
                     "setup-profile",
                     "export",
                 ],
@@ -644,8 +596,7 @@ class SetupProfilePackCliTests(_PackFixture):
         self.assertNotIn(_SOURCE_SECRET, stdout)
 
     def test_the_human_apply_output_names_each_field_and_its_verdict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             source = self._configured_source(root / "source")
             self._with_hermes_aliases(source, {"main": "anthropic/claude-opus-5"})
             write_setup_profile_pack(source, root / "pack.json")
@@ -653,10 +604,7 @@ class SetupProfilePackCliTests(_PackFixture):
 
             status, stdout, _ = run_cli(
                 [
-                    "--omh-home",
-                    str(target_root / ".omh"),
-                    "--hermes-home",
-                    str(target_root / ".hermes"),
+                    *cli_homes(target_root / ".omh", target_root / ".hermes"),
                     "setup-profile",
                     "apply",
                     "--from",
@@ -668,8 +616,7 @@ class SetupProfilePackCliTests(_PackFixture):
 
         self.assertEqual(status, 0)
         self.assertIn("[applied] default_executor = codex", stdout)
-        self.assertIn("[not applied] model_aliases", stdout)
-        self.assertIn("--apply-model-config", stdout)
+        assert_contains(self, stdout, "[not applied] model_aliases", "--apply-model-config")
 
 
 if __name__ == "__main__":

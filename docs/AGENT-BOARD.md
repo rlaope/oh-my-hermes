@@ -282,8 +282,29 @@ marks that OMH can run, does not start; the board shows what is missing. The
 card closes once `omh coding verify-task` has passed on the workspace's current
 commit, so the workspace is a git repository. `kanban_complete` is refused
 until then. Hermes offers no veto for a close from a terminal, so OMH moves
-such a card back to blocked right after it, with the reason. Cards that
-prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+such a card back to blocked right after it, with the reason. Persistent goals
+and Outcomes keep their own rules.
+
+The chat that files cards can be a plain Hermes without OMH. Set OMH up in the
+worker's profile alone, here one named `builder`; later runs of `omh update`
+leave the main chat plain. Hermes gives a chat its board tools only when you
+turn them on, so the last command names the place you chat in:
+
+```bash
+hermes profile create builder
+omh --hermes-home ~/.hermes/profiles/builder setup
+hermes -p builder config set plugins.entries.omh.settings.card_contract on
+hermes tools enable kanban --platform discord
+```
+
+That chat may write in any language: only the five labels are English, and the
+refusal on the card names them. A close from a profile without OMH stays, since
+OMH does not run there. What tells the two apart is a comment from `omh`,
+"✓ OMH checked the close of 2026-12-27 05:18:22: ... passed on commit ...". It
+belongs to that close alone, the "completed" time of the card: a card that was
+reopened and closed again needs a new line. An Outcome has OMH's own report
+("◎ OMH: ...") instead.
+
 A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
 for something from outside, which no commit holds. When its checks only look at
 files, such as `test -s data/june.csv`, OMH runs them again at every close (a
@@ -291,7 +312,67 @@ check that needs more than 20 seconds rests on the worker's `verify-task`), and 
 file that is untracked or outside the repository counts as it is, without a
 commit. A changed file that git tracks still has to be committed.
 
+#### Hand over a plan from a Space thread
+
+In the local desktop app, type `/handover` at the start of a new thread message,
+then your instruction. For example: `/handover Use the agreed save behavior and add a reload test. Leave the layout alone.`
+The command menu can fill the name. Send plain text directly, not a restored
+draft, quote or attachment. No need to leave the thread or rewrite the plan.
+
+The same bot’s Bot Chat needs Handover enabled, an available worker and a
+registered project. The local receipt needs private file locks and no-follow
+directory access. A busy Bot Chat queues the request separately. Keep chatting:
+later messages cannot change the submitted snapshot. The new instruction wins;
+earlier excerpts are references, not approvals. A request to verify only must
+not become an implementation task. If the thread is too long or a decision
+is missing, supply the missing scope in a new command. No new right to publish,
+merge or deploy comes with the command.
+
+**Check receipt** looks up the same request, including after reconnect. If the
+result is uncertain, check Kanban before sending again: deliberately sending
+the same words creates a new request. Select the confirmed task to open it.
+A queued request is not a card, a ready card is not a running worker, and only
+`done` reports completion. Manage the task in Bot Chat or Kanban.
+
 #### Where to work on a Handover card
+
+Name a Hermes Project by ID or slug to work from outside its folders, even
+from another project. The chat sees the registered Git roots of one candidate,
+not the project list. OMH looks for literal IDs and slugs in the current
+profile. Multiple matches or an archived match stop the handover. Without
+a match, Hermes looks up the chat directory, not the last active project.
+For a direct thread handover only, the revalidated source Space replaces
+Bot Chat’s directory. A conflicting project or changed registration stops it.
+Ordinary single-folder chats keep their existing handover.
+
+Hermes decides what the person wants changed. A fix and its regression
+test can be one job. A comparison, quote, exclusion or technology name
+is not permission to change a repository. Inspect the candidates read-only;
+for example, only one may contain the invoice calculation. If the intended
+project is missing, the evidence is unclear or more than one repository
+needs changes, ask what would narrow the work. Do not file a partial job.
+
+For `kanban_create`, confirm the offered project with `project` (ID or
+slug). After `Reply:` give two lines:
+
+- `Scope:` a JSON array with `"one"`, a short exact phrase identifying the
+  change and a role for every root in display order. Use `target` for an
+  explicit edit (cite the change with its name, not just the name), `context` for every other
+  mention including exclusions, `owner` for an unmentioned repository found
+  by inspection and `unused` for the remaining roots. OMH removes this line
+  before the board write.
+- `Repository: named` for the single `target`, or `Repository:` and a unique
+  tracked relative file for the single `owner`. Explain the connection in
+  `Known facts:`. For example, `Scope: ["one", "invoice rounding", "unused", "owner"]`
+  with `Repository: billing/rounding.py` selects the second root.
+
+Before a baseline or acceptance check OMH rechecks registration, board,
+root order, literal mentions, citation and evidence. It supplies the project,
+board and absolute root. Linked checkouts, symlink aliases and subdirectories
+are not anchors. Neither a file nor a workspace argument can override the
+declared roles. These checks cannot prove the model understood intent,
+classified a prohibition correctly or picked a relevant file. They do not
+sandbox a worker.
 
 For isolated Git changes, create the card with `workspace_kind: worktree`
 and the absolute repository root as `workspace_path`. Hermes assigns a linked
@@ -423,13 +504,13 @@ An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
 ```
 
 `check` is one plain line of at most 240 characters, without shell
-metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
-other key is refused with `invalid_criteria`. `omh_gather_evidence` compares
+metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks).
+`control` pairs a defect check with an adjacent example. An unchecked
+criterion may give a reason in `waived`. Unknown keys are refused with
+`invalid_criteria`. `omh_gather_evidence` compares
 parsed arguments, preserving spaces inside quoted values. Kanban receipt
 reuse compares SHA-256 digests of the command strings after trimming leading
 and trailing whitespace.
-The tool schema still lists only
-`id` and `text`; the handler accepts `check`.
 
 On every local run, a verify handoff still needs a marked line with evidence
 for each criterion. A criterion with a `check` also needs a passing receipt
@@ -447,7 +528,7 @@ continues to require that evidence on bound runs.
   must pass that tool's allowlist (by default prefixes such as
   `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
   some `omh` commands), so a `check` outside it never gets a receipt.
-- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` that `omh coding verify-task`
+- On Kanban-bound runs without a paired control for this criterion, an existing `kanban_verification_receipt/v1` that `omh coding verify-task`
   wrote with `ok: true` and `dirty: false`. Every check in it passed, and the `command_digest` of one
   of them is the digest of this `check`. The task's registered contract must still exist and carry
   the receipt's `checks_digest`: if it is missing, unreadable or its checks change, run `verify-task` again.
@@ -473,6 +554,50 @@ Docker and SSH checks stay `unobserved` because a host probe cannot attest
 the remote tree. Runs with checks distinguish observed passes from reported
 prose in status. These labels describe the accepted attempt at settle time.
 Prose-only runs keep the handoff contract and their existing display.
+
+### Verify a defect against a nearby example
+
+In chat or a local DAG, put the reported symptom and a passing example in
+two named unittest methods of the same class. Each method must contain one direct assertion
+on the same function with distinct positional literal inputs and distinct expected results, such as
+`self.assertTrue(matches("CI", "ci"))` and
+`self.assertFalse(matches("CI", "CD"))`. Before editing the implementation,
+call `omh_gather_evidence` with these arguments.
+
+```json
+{
+  "commands": [
+    "python3 -m unittest -v test_search.Search.test_find",
+    "python3 -m unittest -v test_search.Search.test_exclude"
+  ],
+  "behavior": {"phase": "before", "ids": ["case-search"]}
+}
+```
+
+The first method must fail an assertion in the method itself. A load error,
+skipped test, empty control or unrelated command cannot establish the pair.
+After editing, repeat the call with `phase` set to `after`. For a DAG, declare
+the two commands as `check` and `control` on the criterion with the same
+`id`. Make the after call during the open verify attempt in the workspace
+root. Each command still passes the existing allowlist. No declaration
+launches a probe.
+
+Supply two commands per id in list order, up to four pairs. Repeat a pair
+and its id for intermittent failures. Before and after trial counts must
+match, at least one symptom must fail before the change, all controls must
+pass and every after trial must pass. The tool shows open requirements
+first and keeps individual command outcomes separate from its combined
+`all_pass` verdict. Keep the same test files, interpreter and probe
+environment. After reopening, use the same call with `phase` set to
+`status` to check the current tree without rerunning tests. Even an
+unrelated workspace edit can make the receipt stale.
+
+The profile-local comparison ledger stores fingerprints and outcome labels
+under `runtime/kanban_dag_evidence/behavior/`, scoped by project directory
+and conversation. The ordinary DAG receipt still records the declared
+commands. Inspect the selected tests for relevance. The pairing check
+compares syntax and observed unittest outcomes, so it cannot establish
+semantic coverage or defend against dishonest test code.
 
 ## Native boundaries (observed on the reviewed host)
 

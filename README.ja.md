@@ -26,6 +26,14 @@ Hermes にパッチを当てたり置き換えたりせず、計画しただけ�
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — 複数のエージェントを連携させ、結果を検証する Hermes Agent プラグイン"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Hermes と会話しながらモデルを選び、タスクの進捗を確認できるアプリ"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — 複数の Hermes ボット、スレッド、共有ルームを管理するアプリ"></a>
+</p>
+
+<br>
+
 ## インストール
 
 ```sh
@@ -76,30 +84,38 @@ omh setup
 
 <br>
 
-<div align="center">
+## Oh-My-Hermes Desktop
 
-### omher desktop
+OMH Desktop では、Hermes と会話しながらエージェントの作業をリアルタイムで確認できます。<br>
+会話に使うモデルを選び、DAG を開くと各エージェントの担当と進捗がわかります。
 
-<a href="https://omher.app/ja/#omher"><img src="assets/omher-hero.webp" alt="ダークモードの omher デスクトップアプリ: 左サイドバーに Tasks・ボット Kami（スレッド付き）・Friren・Juno・Pip と web-app の Claude Code／Codex ターミナル、中央に Kami チャット、右側に 6 ノードの Docs dark mode DAG グラフ" width="1000"></a>
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="OMH Desktop の新規チャットから 4 つのモデルで 8 ノードの DAG を実行し、結果を検証する様子" width="100%"></a>
 
-Hermes ボットとコーディングエージェントを 1 つのウィンドウに — ボット別スレッドモード、インライン回答プレビュー、公式 `/new`・`/undo` セッション制御に対応。
-
-[ライブプレビュー →](https://omher.app/ja/#omher) · [macOS (Apple silicon)](https://omher.app/ja/#omher) · [macOS (Intel)](https://omher.app/ja/#omher) · [Linux](https://omher.app/ja/#omher) · [Windows](https://omher.app/ja/#omher) · [全リリース →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
-
-</div>
+[macOS・Windows・Linux 版をダウンロード →](https://omher.app/ja/#desktop) · [デスクトップ版ガイド](apps/omh-desktop/DESKTOP.md) · [デモを見る (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 
-## Graph Engineering
+## omher desktop
 
-**作業を分け、必要な順序で実行し、結果を検証します。**
+Hermes のボットと会話スレッドを 1 つのウィンドウで管理できます。<br>
+ボットを選んで返信や実行中のタスクの確認ができるほか、複数のボットを同じルームに招待できます。
+
+<a href="https://omher.app/ja/#omher"><img src="assets/omher-hero.webp" alt="ボットとの会話と進行中の作業計画を並べて表示する omher" width="100%"></a>
+
+[プレビューを試す →](https://omher.app/ja/#omher) · [omher をダウンロード](https://omher.app/desktop/download/) · [すべてのリリース](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH は複数のエージェントを連携させ、作業結果を検証する Hermes Agent のプラグインです。<br>
+`omh` を開き、`/dag` で共通の目標を伝えます。
 
 ```text
 /dag ログイン API を作り、画面に接続して両方をテストして
 ```
 
-目標は小さなノードのグラフになり、ノードごとに自分のモデルで並列に走ります。<br>
-別のノードが目標を検証してから、報告が届きます。
+互いに依存しないステップは並列に実行されます。Hermes は別のステップで結果を検証してから報告します。
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw を実行する OMH TUI: プロンプトを入力すると 7 レーンのボックスグラフが定義され、レーンが Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3、Kimi K3.1 Pro でレイヤーごとに走り、すべて accepted で終わります" width="1000">

@@ -1,5 +1,6 @@
 // Session right panel: 7 tabs (Details / Terminal / Worktrees / Diff / PR / Files / Plans) and panel maximize.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useWidth } from "../lib/useWidth";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentRun, AgentRunSummary, CliAgent, RunDetail, RunNode } from "../lib/runs";
 import { countsOf, sortRuns } from "../lib/runs";
 import { getStore, lostWithSocket, normalizeSessionTab, subagentEnded, useBridgeOpen, useStore, type Chat, type SubagentRow } from "../state/store";
@@ -35,7 +36,7 @@ import { PanelBlobs } from "../runs/PanelBlobs";
 import { isLive, LIVE_POLL_MS } from "../runs/live";
 import { SubagentLine, waitingSubs } from "../chat/activity/Subagents";
 import { getSessions, useSessions } from "./sessions";
-import { phonePage, useServerMode } from "../app/remote";
+import { useServerMode } from "../app/remote";
 import type { SessionRec } from "./agents";
 import { termDraftKey } from "./termConv";
 import { folderName, splitPaneName, termMarkAgent } from "./agents";
@@ -53,20 +54,6 @@ import "../runs/runs.css";
 const SESSION_TABS = TABS.filter(
   (tab) => tab.id === "details" || tab.id === "terminal" || tab.id === "worktrees" || tab.id === "diff" || tab.id === "pr" || tab.id === "files" || tab.id === "runs",
 );
-
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    setW(el.clientWidth);
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
-}
 
 function ChevronSvg({ up }: { up: boolean }) {
   return (
@@ -687,7 +674,7 @@ export function SessionPanel({ onClose }: { onClose: () => void }) {
   // on a server (rule 47) a session of this computer has no Plans: the server cannot read its agent's records here
   const remote = useServerMode().mode === "remote";
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
-  if (!rec || (remote && !phonePage())) return null;
+  if (!rec || remote) return null;
   const key = getSessions().chatKey(rec.id);
   return <SessionPlans key={rec.id} rec={rec} chat={key ? s.chats[key] : undefined} onClose={onClose} />;
 }

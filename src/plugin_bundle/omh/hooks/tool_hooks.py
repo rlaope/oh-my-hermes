@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import main_session, persistent_worker, pr_delivery, runtime_paths
+from .. import main_session, persistent_worker, pr_delivery, runtime_paths, source_policy
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
@@ -220,9 +220,13 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     try:
         directive = _pre_tool_call(kwargs, timing)
     except Exception:  # Hermes runs the call when this hook raises
+        if main_session.relay_create(kwargs):
+            return {"action": "block", "message": "Thread card checks failed."}
         if refused := main_session.held(kwargs):
             return refused
         raise
+    if directive and directive.get("action") != "block" and main_session.relay_create(kwargs):
+        return {"action": "block", "message": "Competing card directives. Check the original thread."}
     # After the gates, so nothing here can skip one: a person's free chat refuses work tools and passes on an answer.
     if not directive or directive.get("action") != "block":
         free_chat = main_session.before_tool(kwargs, _tool_arguments(kwargs))
@@ -236,6 +240,8 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
 
 
 def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[str, object] | None:
+    if blocked := source_policy.pre_tool_call(kwargs.get("tool_name"), _tool_arguments(kwargs)):
+        return blocked
     # First, before any gate can return early: a new turn's first tool call drops the impact
     # check's state from an earlier turn of this session, whatever happens to the call itself.
     forget_other_turn(str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or ""), kwargs.get("turn_id"))
@@ -328,7 +334,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         # process per file signature.
         return runtime_binding_degradation(exc)
     timing.enter("session_observation")
-    _ = observe_plugin_hook_call("pre_tool_call", kwargs)
+    _ = observe_plugin_hook_call("pre_tool_call", kwargs, bound_homes=(omh_root, hermes_root))
     session_id = str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or "")
     # The approval-bypass ledger observes session state, not this call's
     # outcome, so it ticks before the rule gate — a blocked call still sees
@@ -635,7 +641,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         return runtime_binding_degradation(exc)
     persistent_worker.after(hermes_home, omh_home, kwargs, _tool_arguments(kwargs))
     main_session.after_tool(kwargs, _tool_arguments(kwargs))
-    _ = observe_plugin_hook_call("post_tool_call", kwargs)
+    _ = observe_plugin_hook_call("post_tool_call", kwargs, bound_homes=(omh_root, hermes_root))
     observe_engagement_outcome(
         tool_name=kwargs.get("tool_name"), result=kwargs.get("result"),
         args=_tool_arguments(kwargs), session_id=str(kwargs.get("session_id") or ""),

@@ -1,5 +1,7 @@
 // Shell: sidebar, timeline bubbles, composer send/stop, theme, header right side, screenshots.
 import { expect, test, type Page } from "@playwright/test";
+import { openBotList, sendComposer } from "./chat-actions";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,23 +13,7 @@ const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 test.use({ colorScheme: "dark" });
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls). */
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 async function setTheme(page: Page, theme: "system" | "dark" | "light") {
   await page.evaluate(async (t) => {
@@ -37,16 +23,13 @@ async function setTheme(page: Page, theme: "system" | "dark" | "light") {
 }
 
 async function open(page: Page) {
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   // init selects the first bot and opens its chat
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("sidebar lists the mock bots and search filters them", async ({ page }) => {
   await open(page);
@@ -62,8 +45,7 @@ test("sidebar lists the mock bots and search filters them", async ({ page }) => 
   await expect(page.getByTestId("bot-kami").getByTestId("live-ring")).toBeVisible();
   await page.getByLabel("Search bots and terminals").fill("fri");
   await expect(page.getByTestId("bot-friren")).toBeVisible();
-  await expect(page.getByTestId("bot-kami")).toHaveCount(0);
-  await expect(page.getByTestId("bot-default")).toHaveCount(0);
+  for (const id of ["bot-kami", "bot-default"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.getByLabel("Search bots and terminals").fill("");
   await expect(page.getByTestId("bot-default")).toBeVisible();
 });
@@ -113,8 +95,7 @@ test("Enter sends: user bubble, Stop during the turn, reply bubble arrives", asy
 
 test("Stop interrupts the running turn", async ({ page }) => {
   await open(page);
-  await page.getByTestId("composer").fill("long job");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "long job");
   await page.getByTestId("stop").click();
   await expect(page.getByTestId("stop")).toHaveCount(0);
   const ops = (await mock("mock.calls")).calls.map((c: any) => c.op);
@@ -138,8 +119,7 @@ test("header right holds the panel button and composer holds the model pill; nam
   // one control in header right: the panel button; model pill sits in the composer
   expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   await expect(right.locator(":scope > *").last()).toHaveAttribute("data-testid", "panel-button");
-  await expect(page.getByTestId("model-pill")).toContainText("Opus 5.5");
-  await expect(page.getByTestId("model-pill")).toContainText("high");
+  for (const text of ["Opus 5.5", "high"]) await expect(page.getByTestId("model-pill")).toContainText(text);
   const details = page.getByTestId("details");
   expect((await details.boundingBox())?.width ?? 0).toBeLessThan(2);
   await page.getByTestId("who").click();
@@ -158,8 +138,7 @@ test("theme follows the store; dark and light screenshots", async ({ page }) => 
   await open(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   // a finished turn in the timeline makes the shot closer to the sketch
-  await page.getByTestId("composer").fill("Check the 502s please");
-  await page.getByTestId("composer").press("Enter");
+  await sendComposer(page, "Check the 502s please");
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "expired keep-alive" })).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("composer").blur();
   await page.screenshot({ path: join(SHOTS, "shell-dark.png") });

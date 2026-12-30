@@ -22,10 +22,7 @@ describe("parse133", () => {
     expect(parse133("C;ssh host; echo")).toEqual({ kind: "C", exit: null });
   });
   it("reads nothing from another letter or an empty mark", () => {
-    expect(parse133("")).toBeNull();
-    expect(parse133("P;k=v")).toBeNull();
-    expect(parse133("a")).toBeNull();
-    expect(parse133("AB")).toBeNull();
+    for (const payload of ["", "P;k=v", "a", "AB"]) expect(parse133(payload)).toBeNull();
   });
 });
 
@@ -56,11 +53,8 @@ describe("parseOsc7", () => {
     expect(parseOsc7(`file:///${"a".repeat(5000)}`)).toBeNull();
   });
   it("refuses every scheme but file", () => {
-    expect(parseOsc7("http://localhost/tmp")).toBeNull();
-    expect(parseOsc7("https:///tmp")).toBeNull();
-    expect(parseOsc7("kitty-shell-cwd://localhost/tmp")).toBeNull();
-    expect(parseOsc7("/tmp")).toBeNull();
-    expect(parseOsc7("")).toBeNull();
+    for (const payload of ["http://localhost/tmp", "https:///tmp", "kitty-shell-cwd://localhost/tmp", "/tmp", ""])
+      expect(parseOsc7(payload)).toBeNull();
   });
   it("takes the scheme in any case and a Windows drive path", () => {
     expect(parseOsc7("FILE:///tmp")).toBe("/tmp");
@@ -70,19 +64,13 @@ describe("parseOsc7", () => {
 
 describe("parseProgress", () => {
   it("reads working for states 1, 2 and 3 and done for 0", () => {
-    expect(parseProgress("4;1;50")).toBe("busy");
-    expect(parseProgress("4;2;10")).toBe("busy");
-    expect(parseProgress("4;3")).toBe("busy");
-    expect(parseProgress("4;3;0")).toBe("busy");
+    for (const payload of ["4;1;50", "4;2;10", "4;3", "4;3;0"]) expect(parseProgress(payload)).toBe("busy");
     expect(parseProgress("4;0")).toBe("done");
     expect(parseProgress("4;0;0")).toBe("done");
   });
   it("reads no progress from a message or another report", () => {
-    expect(parseProgress("Needs your approval")).toBeNull();
-    expect(parseProgress("4;4;10")).toBeNull();
-    expect(parseProgress("4")).toBeNull();
-    expect(parseProgress("4;1;50;extra")).toBeNull();
-    expect(parseProgress("1;2")).toBeNull();
+    for (const payload of ["Needs your approval", "4;4;10", "4", "4;1;50;extra", "1;2"])
+      expect(parseProgress(payload)).toBeNull();
   });
 });
 

@@ -11,6 +11,8 @@
 // "after"), each before the first assertion on the new parts, so the same spec on the unfixed tree writes the
 // before shots.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, draftSession, sendWithKeyboard } from "./chat-actions";
+import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -34,18 +36,7 @@ const WAITING: Record<Lang, string> = {
 /** "running" as each language's header would say it. */
 const RUNNING = /running|실행|実行|运行/i;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  await new Promise<void>((res) => {
-    ws.onmessage = () => res();
-    ws.send(JSON.stringify({ id: "bh1", op, ...params }));
-  });
-  ws.close();
-}
+const mock = mockAck(MOCK, "bh1", "with-params");
 
 type Call = { op: string; input?: { kind: string; [k: string]: unknown } };
 const interrupts = async (page: Page) =>
@@ -63,16 +54,11 @@ async function session(page: Page, first: string, theme: Theme = "dark", lang: L
     },
     [lang, `claude:${CLAUDE_SESSION}`, NAME] as const,
   );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   // staged shots never show a bot named after the product
   await mock("bots.rename", { bot: "default", name: "Mira" });
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
-  await page.getByTestId("session-folder").click();
-  await page.getByTestId("session-choose").click();
-  await page.getByTestId("composer").fill(first);
-  await page.keyboard.press("Enter");
+  await draftSession(page, "claude");
+  await sendWithKeyboard(page, first);
   await expect(page.getByTestId("session-title")).toHaveText(NAME);
 }
 
@@ -157,9 +143,7 @@ const parts = (page: Page) =>
 const WIDTHS = [900, 1100, 1280, 1440];
 const CELLS = [false, true].flatMap((open) => WIDTHS.map((width) => ({ width, open })));
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) {
   test(`work that only waits for the person is not called running; a command or a running subagent beside it is (${theme})`, async ({ page }) => {
@@ -231,8 +215,7 @@ for (const theme of ["dark", "light"] as const) {
         before.push((await parts(page)).model.client);
       }
       await at(page, 1280, false);
-      await page.getByTestId("composer").fill("/lateask");
-      await page.keyboard.press("Enter");
+      await sendWithKeyboard(page, "/lateask");
       await asked(page);
       for (const [i, { width, open }] of CELLS.entries()) {
         await at(page, width, open);

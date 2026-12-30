@@ -11,7 +11,7 @@ Für OMH führst du unter macOS oder Linux `curl -fsSL https://omher.app/install
 
 ## FAQ auf Deutsch
 
-- [Oh My Hermes FAQ | Installation, Updates und Hilfe](https://omher.app/de/faq/): Erfahre, wie du Oh My Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.
+- [Oh-My-Hermes FAQ | Installation, Updates und Hilfe](https://omher.app/de/faq/): Erfahre, wie du Oh-My-Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.
 
 ## Weitere Informationen auf Englisch
 

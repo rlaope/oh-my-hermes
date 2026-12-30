@@ -4,6 +4,7 @@
 // turn to the backup model, its marked status line leaves one lasting row in that chat.
 // Shots (the section with one backup listed, the notice in a chat): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,22 +19,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 /** One request to the mock bridge, answered or refused. */
-async function request(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "x1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "x1", op, ...params }));
-  });
-  ws.close();
-  return reply;
-}
+const request = mockReply(MOCK, "x1", "envelope");
 
 type Call = { op: string; params: Record<string, unknown> };
 const sets = async (): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === "fallback.set");
@@ -62,9 +48,7 @@ async function pickTerra(page: Page) {
   await option.click();
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("empty, then a backup added from the bot's own models, listed, and removed", async ({ page }) => {
   await botPage(page, "kami");
@@ -262,8 +246,7 @@ test("a chain written in Hermes' config is shown read-only", async ({ page }) =>
   await expect(section.getByTestId("backup-readonly")).toHaveText(
     "This list was written in Hermes' config, and omher will not rewrite it.",
   );
-  await expect(section.getByTestId("backup-add")).toHaveCount(0);
-  await expect(section.getByTestId("backup-remove")).toHaveCount(0);
+  for (const id of ["backup-add", "backup-remove"]) await expect(section.getByTestId(id)).toHaveCount(0);
   expect(await sets()).toEqual([]);
 });
 
@@ -283,9 +266,7 @@ test("a switch to the backup model during a turn leaves a compact expandable pil
   // collapsed by default: quiet one-line model switch pill, verbose HTTP 429 detail stays hidden
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toHaveAttribute("aria-label", /Sonnet 5\.5 → x-ai\/grok-4\.7/);
-  await expect(toggle).toContainText("Sonnet 5.5");
-  await expect(toggle).toContainText("x-ai/grok-4.7");
-  await expect(toggle).toContainText("rate limit");
+  for (const text of ["Sonnet 5.5", "x-ai/grok-4.7", "rate limit"]) await expect(toggle).toContainText(text);
   await expect(notice.getByTestId("system-detail")).toHaveCount(0);
   // compact single row without dead pseudo-element spacer height, and painted with a real surface token
   const box = await notice.boundingBox();

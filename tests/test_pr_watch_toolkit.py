@@ -70,9 +70,7 @@ class GuardProcessTest(unittest.TestCase):
     """The guard as Hermes runs it: a child process, payload JSON on stdin."""
 
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(self.enterContext(TemporaryDirectory()))
         (self.home / "pr_event_guard").mkdir()
         self.config = self.home / "pr_event_guard" / "widgets-events.json"
         self.write_config()
@@ -255,9 +253,7 @@ class GuardInProcessTest(unittest.TestCase):
 
     def setUp(self):
         self.mod = load(GUARD, "pr_event_guard_under_test")
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.config = Path(tmp.name) / "widgets-events.json"
+        self.config = Path(self.enterContext(TemporaryDirectory())) / "widgets-events.json"
         self.config.write_text(json.dumps(guard_config(max_events=2, window_minutes=15)), encoding="utf-8")
         self.state = self.config.with_name("widgets-events.state.json")
 
@@ -340,9 +336,7 @@ RUNNING = [check_run("SUCCESS"), check_run(None, status="IN_PROGRESS")]
 class WatchTest(unittest.TestCase):
     def setUp(self):
         self.mod = load(WATCH, "pr_watch_under_test")
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
+        self.dir = Path(self.enterContext(TemporaryDirectory()))
         self.config = self.dir / "widgets-pr-42.json"
         self.write_config()
         self.now = dt.datetime(2026, 11, 23, 12, 0, tzinfo=dt.timezone.utc)
@@ -660,9 +654,7 @@ class WatchConcurrencyTest(unittest.TestCase):
     """Several watches on one PR tick at once, as Hermes' parallel cron pool runs them."""
 
     def test_the_shared_state_stays_valid_and_counts_never_go_down(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(self.enterContext(TemporaryDirectory()))
         views = root / "views.json"
         views.write_text(json.dumps([gh_view(A, [A], FAIL), gh_view(B, [A, B], FAIL), gh_view(C, [A, C], FAIL),
                                      gh_view(D, [A, D], RUNNING), gh_view(D, [A, D], FAIL)]), encoding="utf-8")
@@ -701,9 +693,7 @@ class WatchWindowsDenialTest(unittest.TestCase):
 
     def setUp(self):
         self.mod = load(WATCH, "pr_watch_windows_denial")
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
 
     def denied(self, real, times):
         calls = []
@@ -763,9 +753,7 @@ class WatchAgainstFakeGhTest(unittest.TestCase):
     """The monitor's real spawn, against a `gh` on PATH that records its argv."""
 
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
+        self.dir = Path(self.enterContext(TemporaryDirectory()))
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         gh = self.bin / "gh"

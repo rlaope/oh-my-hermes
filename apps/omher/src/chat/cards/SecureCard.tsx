@@ -6,11 +6,11 @@ import "./secure.css";
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { SecureKind } from "../../lib/protocol";
 import { phonePage, serverLabel, useServerMode } from "../../app/remote";
-import { askOpen, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem } from "../../state/store";
+import { askOpen, botShown, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem } from "../../state/store";
 import { composing } from "../../lib/ime";
 import { t, type Key } from "../../i18n";
 import { useAskGate } from "./askGate";
-import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
+import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 
 const TEXT: Record<SecureKind, { fields: Key[]; go: Key; about: Key }> = {
@@ -23,18 +23,18 @@ const TEXT: Record<SecureKind, { fields: Key[]; go: Key; about: Key }> = {
 const FAIL: Record<SecureFail, Key> = {
   notSent: "secure.errNotSent", refused: "secure.errRefused", late: "secure.errLate", lost: "secure.errLost",
 };
-const DONE: Record<NonNullable<SecureItem["outcome"]>, { icon: string; text: Key }> = {
+export const DONE: Record<NonNullable<SecureItem["outcome"]>, { icon: string; text: Key }> = {
   taken: { icon: "✓", text: "secure.taken" },
   declined: { icon: "✕", text: "secure.declined" },
   unconfirmed: { icon: "–", text: "secure.unconfirmed" },
 };
 
 /** Why a card closed without an answer from here. One that ran out says what to do next. */
-const closed = (why: SecureItem["expired"]): Key => (why === "timeout" ? "secure.timedOut" : EXPIRED_LABEL[why ?? "cancelled"]);
+export const closed = (why: SecureItem["expired"]): Key => (why === "timeout" ? "secure.timedOut" : EXPIRED_LABEL[why ?? "cancelled"]);
 
 // A password manager would file a site's login under omher's own address. `one-time-code` is the one autocomplete value
 // browsers never offer to save; the rest is what 1Password, LastPass, Bitwarden and Dashlane read to stay away.
-const KEEP_OUT = {
+export const KEEP_OUT = {
   autoCapitalize: "off", autoCorrect: "off", spellCheck: false,
   "data-1p-ignore": "true", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other",
 } as const;
@@ -45,20 +45,6 @@ export const loopback = (host: string) => /^(?:localhost|127(?:\.\d{1,3}){3}|\[:
 /** Open cards that went off the screen with something typed (another chat, a scroll away): they say so when they are back. */
 const cleared = new Set<string>();
 
-/** Whole seconds Hermes still waits, for the eye only: the card closes when the bridge says so, since this page's clock can
- *  jump (sleep, a corrected time). Undefined when the bridge does not know. */
-function useLeft(until: number | undefined, open: boolean): number | undefined {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (until === undefined || !open) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [until, open]);
-  return until === undefined ? undefined : Math.max(0, Math.ceil((until - now) / 1000));
-}
-
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const s = useStore();
@@ -68,7 +54,9 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const open = askOpen([], item);
   const busy = !!item.sending;
   const left = useLeft(item.until, open);
-  const elsewhere = ask.computer_only && phonePage() ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
+  const phoneOnly = item.waiting || (ask.computer_only && phonePage());
+  const phoneKind = ask.kind === "vault.save_login" || ask.kind === "vault.code";
+  const elsewhere = item.waiting && phoneKind ? (s.secureWay ? "secure.phoneSoon" : "secure.notNow") : phoneOnly ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const [filled, setFilled] = useState(false);
   const [err, setErr] = useState<Key | null>(() => (cleared.has(item.id) ? "secure.cleared" : null));
   const [shown, setShown] = useState(false);
@@ -121,7 +109,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
     if (folded && inside) line.current?.focus({ preventScroll: true });
   }, [folded, inside]);
 
-  const title = secureTitle(ask);
+  const title = secureTitle(ask, item.waiting);
   if (folded) {
     const done = item.outcome ? DONE[item.outcome] : { icon: "–", text: closed(item.expired) };
     return (
@@ -156,7 +144,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
     // the whole window losing the focus is not the person leaving the card
     if (!e.currentTarget.contains(e.relatedTarget) && document.hasFocus()) setInside(false);
   };
-  const who = s.bots.find((b) => b.name === bot.split(":")[0])?.display_name ?? bot;
+  const who = botShown(s, bot);
   const id = `secure-${item.request_id}`;
   const plainHttp = ask.origin?.startsWith("http://") && !loopback(ask.host ?? "");
 
@@ -169,7 +157,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
       data-kind={ask.kind}
       role="group"
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-about`}
+      aria-describedby={item.waiting ? `${id}-where` : `${id}-about`}
       onFocus={() => setInside(true)}
       onBlur={leave}
     >
@@ -203,7 +191,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
       )}
       {gate.notes}
       {elsewhere ? (
-        <div className="secure-note strong" data-testid="secure-elsewhere">{t(elsewhere)}</div>
+        <div className="secure-note strong" id={`${id}-where`} data-testid="secure-elsewhere">{t(elsewhere)}</div>
       ) : (
         <div className="secure-fields">
           {text.fields.map((label, i) => {
@@ -259,10 +247,12 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
           })}
         </div>
       )}
-      <div className="secure-note" id={`${id}-about`}>
-        {t(text.about, { bot: who, name: ask.name ?? ask.env_var ?? "" })}
-        {ask.kind === "vault.save_login" && <> {t("secure.aboutSite")}</>}
-      </div>
+      {!item.waiting && (
+        <div className="secure-note" id={`${id}-about`}>
+          {t(text.about, { bot: who, name: ask.name ?? ask.env_var ?? "" })}
+          {ask.kind === "vault.save_login" && <> {t("secure.aboutSite")}</>}
+        </div>
+      )}
       <div className="card-acts ask-row" ref={gate.row} data-missed={gate.off}>
         {gate.moved}
         {!elsewhere && (
@@ -277,7 +267,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
             {busy ? t("secure.sending") : t(text.go)}
           </button>
         )}
-        {elsewhere !== "secure.phone" && (
+        {!phoneOnly && (
           <button
             type="button"
             className="card-btn soft"

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Obsidian</title>
+  <defs>
+    <linearGradient id="stone" x1=".24" y1="0" x2=".75" y2="1">
+      <stop stop-color="#35373c"/>
+      <stop offset=".43" stop-color="#101114"/>
+      <stop offset="1" stop-color="#020204"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".65" y2="1">
+      <stop stop-color="#78797f"/>
+      <stop offset=".62" stop-color="#151618"/>
+      <stop offset="1" stop-color="#59595e"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="250" y1="120" x2="746" y2="836">
+      <stop stop-color="#f6f8fb"/>
+      <stop offset=".31" stop-color="#a1a6ae"/>
+      <stop offset=".48" stop-color="#f8faff"/>
+      <stop offset=".77" stop-color="#babdc3"/>
+      <stop offset="1" stop-color="#888c97"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="1012" height="1012" rx="186" fill="url(#stone)" stroke="url(#rim)" stroke-width="12"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

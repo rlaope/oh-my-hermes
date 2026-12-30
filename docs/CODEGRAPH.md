@@ -128,7 +128,11 @@ execution, review, CI, merge-readiness, or merge evidence.
 
 ## OMH's own `omh codegraph` commands
 
-The repo's own `omh codegraph` index is stdlib-`ast` and Python-only; for multi-language structural queries the managed `omh-routing/references/structural-code-search.md` reference is the complement. Every subcommand accepts `--repo` (default `.`) and `--json`.
+Hermes and maintainers can use the local `omh codegraph` commands below.
+The scanner uses Python's built-in AST and standard-library lexical readers
+for TypeScript/TSX, JavaScript/JSX, Rust and Go. These commands need neither
+the Node tool above nor a compiler, language server or network access.
+Every subcommand accepts `--repo` (default `.`) and `--json`.
 
 | Command | Output |
 | --- | --- |
@@ -142,14 +146,110 @@ The repo's own `omh codegraph` index is stdlib-`ast` and Python-only; for multi-
 
 Every `omh codegraph` subcommand reads the same per-file parse cache at
 `<omh_home>/codegraph/<repo-hash>/entries.json`, keyed by repository-relative
-path and validated by `(size, mtime_ns)`, so unchanged Python files are not
+path and validated by `(size, mtime_ns, ctime_ns)`, so unchanged files are not
 re-parsed and the repository itself stays clean. The cache is a speed-up only:
 a missing, corrupt or stale entry costs one parse, the graph's schema and
 content do not depend on it, and a changed `pyproject.toml` `package-dir`
-layout invalidates it. When a scan finds fewer than 20% of the files the
-previous cache indexed, the previous cache is kept and a `cache_guard` warning
-is recorded on the graph; pass `--force` to `omh codegraph build` to re-parse
-every file and accept the new tree.
+layout invalidates it. A refresh walks the tree and relinks imports, even on a
+parse hit. Wall time also includes ranking, index publication and, for the CLI,
+startup and output. This is not a constant-time update. The internal cache
+format changed; rebuild once. Existing `omh_codegraph/v1` project artifacts
+remain readable. Use `omh --omh-home PATH codegraph build` to target a
+specific local store; use the same home in the consuming profile.
+
+The scanner skips symlinks, special files, NUL-containing sources, files over
+512 KiB, `.env*`, common credential/key filenames and dependency/build trees
+(including `node_modules`, `target`, `vendor` and `.venv`). Nested `.gitignore`
+files support anchored paths, directory rules, filename globs, `**` components
+and `!` exceptions inside visited directories. This is not a Git invocation:
+there is no global excludes file, tracked-file exception or full Git escape
+syntax. Do not rely on filename filters alone to identify sensitive content.
+
+If fewer than 20% of either the successfully parsed files or the symbols
+remain, a `cache_guard` warning explains why `entries.json` was kept. The
+command still reports the current scan. Only use `--force` after confirming
+the deletion was intentional: it re-parses every file and accepts the new
+tree. Cache files are replaced atomically (owner-only on POSIX). An incomplete
+scan suppresses the prepared hints until a successful refresh.
+
+### Optional project overview for local chat
+
+An operator can set this in the active Hermes profile's `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        codegraph_context: true
+```
+
+Off by default. Run `omh codegraph build` in the project root; `--write` is
+not needed. On an attended local person turn (including `main_session: free`),
+the plugin can use `summary.json` for the same working directory and profile.
+It reads only this bounded projection, checks the parse-cache generation by
+metadata, and never walks the repository, starts a process or refreshes the
+graph. Missing, malformed, mismatched or older-than-24-hour summaries add
+nothing. Edits are **not** detected at prompt time: rebuild after changes.
+Children, background turns, messaging platforms and awareness opt-outs do
+not receive this overview.
+
+The `static_analysis_hint` lists production paths by uniform PageRank with
+alphabetical ties. It excludes test paths, including `e2e/`, `.test.` and
+`.spec.` names. The entire hint is at most 900 characters, not a budget
+increase: it is dropped as a unit if the final fenced context including
+separators and other instructions would exceed 4,137 characters, even on
+fallback turns. It is a navigation aid, never execution, review or test
+evidence. This option does not control the separate pre-edit hint below.
+
+### Language coverage
+
+- The web reader also indexes `.js`, `.jsx`, `.mjs` and `.cjs`, including
+  static relative imports, re-exports and top-level literal `require()` in
+  JavaScript. The TypeScript substitution rules below still apply.
+- Rust (`.rs`): top-level definitions, external `mod` declarations and
+  common `use crate::`, `self::` and `super::` paths, using `.rs` and
+  `mod.rs` conventions. Macros, grouped use trees, build features and custom
+  module locations are not resolved in full.
+- Go (`.go`): functions, methods, types, variables, constants and literal
+  imports, including grouped imports. A local `go.mod` module prefix maps
+  to scanned package files. No dependency download, build-tag evaluation,
+  replacement resolution or inference of implicit same-package calls.
+
+These are static candidates, not compiler results. Unusual syntax, grouped
+bindings and shadowing can hide definitions or produce false positives.
+
+### Before a local edit
+
+An attended local chat request such as “Refactor `src/core.ts`” can give
+Hermes a short, partial impact hint. A previous successful graph build in
+the same profile and repository prepares `impact.jsonl` beside the parse
+cache. The hook reads the header and one hashed bucket of at most 64 KiB.
+It checks metadata for the cached generation and every file supporting
+the hint. It never scans the workspace, reads source, or rebuilds the
+index during the turn.
+
+The hint names up to two possible uses and one nearby test, within four
+import steps. For TypeScript, line numbers are candidate call or JSX sites,
+falling back to the import line. A missing or stale dependency, a failed
+scan, unsupported or ambiguous target, or oversized record suppresses the
+hint. New importers elsewhere can remain undiscovered until the next build.
+Use `omh codegraph build --force` to replace a damaged index. Treat these
+paths as leads and keep the full verification suite.
+
+The TypeScript reader resolves static relative imports and re-exports,
+including renamed bindings, directory indexes and `.js` or `.jsx`
+specifiers backed by TypeScript source. It excludes `.d.ts`,
+`.generated.ts` and `.generated.tsx`, and files under `generated`,
+`__generated__`, `.next`, `coverage`, build and dependency directories.
+It does no type checking or binding resolution. Name shadowing, unusual
+syntax and generated files with other names can mislead it. Dynamic
+imports, `require()`, and package or tsconfig aliases have no internal edge.
+
+The offline benchmark in `tools/benchmarks/codegraph_impact.py` measures
+explicit builds, lookup latency and static coverage on the same generated
+Python and mixed-language projects in each checkout. It does not measure
+model calls or verified task completion.
 
 ### How focus files are ranked, and where they go
 
@@ -187,14 +287,16 @@ git diff --name-only origin/main | xargs omh codegraph tests --changed
 
 The command walks the graph's `imports_internal` edges backwards from each
 changed path and lists every test module those recorded edges reach, with its
-import distance (1 means the test imports the changed file directly). A test
-module is a scanned file under a `tests/` (or `test/`) directory whose basename
-matches unittest's default `test*.py` pattern; a source module that merely
-starts with `test` is reached, never selected. Run a selected path by file:
-the rule does not check whether the suite's discovery enters that directory.
+import distance (1 means the test imports the changed file directly). Python
+tests must match `test*.py` beneath a `tests/` or `test/` directory.
+TypeScript tests must end in `.test.ts`, `.test.tsx`, `.spec.ts` or
+`.spec.tsx`, or live under `__tests__/`. The same naming rule applies to
+JavaScript with its own extensions. Go `_test.go` files and Rust files
+under `tests/` are candidates too. Run a selected path by file
+because the rule does not check the suite's discovery settings.
 
-Importing a submodule runs its package's `__init__.py`. The selector credits
-each package initializer with the importers of the scanned files under its
+Importing a Python submodule runs its package's `__init__.py`. The selector credits
+each package initializer with the importers of the scanned Python files under its
 directory at every step of the walk. For example, if `shop/__init__.py`
 imports `shop.rates`, a test that imports `shop.api` is at distance 2 from
 `shop/rates.py` and distance 1 from `shop/__init__.py`. A changed initializer
@@ -204,7 +306,7 @@ Each `changed_paths` entry keeps the caller's spelling in `path` and puts the
 repo-relative `resolved_path` beside it; a symlink or a case-variant spelling
 is named in the entry's `reason`. Relative paths resolve against `--repo`. A
 changed module nothing imports is reported as such, not expanded into the
-whole suite. A path that is not a Python module, a directory, a deleted file,
+whole suite. An unsupported source type, a directory, a deleted file,
 or a file the scanner excludes is classified (`not_python`, `directory`,
 `missing`, `not_scanned`) rather than dropped. `reached_source_files` lists
 the non-test files in the closure, so a hub such as `src/commands/main.py`
@@ -223,7 +325,7 @@ fixtures loaded by path, generated artifacts whose gate is a byte comparison
 rather than an import, modules importable only through an extra `PYTHONPATH`
 root (this repo's `tests/` helpers imported by bare name under
 `PYTHONPATH=tests`), package roots that extend `__path__` to other directories,
-spawned commands, and non-Python changes. Its `claim_boundary` says a selected
+spawned commands, unsupported files and unresolved TypeScript imports. Its `claim_boundary` says a selected
 subset is a starting point and never a substitute for the full suite before
 claiming done. The command is pure traversal: nothing is imported, executed,
 or spawned.

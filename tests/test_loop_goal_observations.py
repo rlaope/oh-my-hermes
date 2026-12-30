@@ -7,9 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows import loop_observation_input
 from omh.workflows.loop_observation_input import read_loop_observation_json
 from omh.workflows.loop_phase_transitions import (

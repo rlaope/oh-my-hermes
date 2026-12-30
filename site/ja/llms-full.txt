@@ -1,94 +1,196 @@
 # 日本語ページの全文
 
-> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
+> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。OMH Desktop ではローカルの会話や並列タスクを確認できます。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
 
 Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。
 
 ---
 
-# Oh My Hermes（OMH）｜Hermes の並列エージェントとデスクトップアプリ
+# Oh-My-Hermes｜Hermes Agent のための OMH Desktop・omher・OMH
 
 URL: https://omher.app/ja/
 
-## OMHER デスクトップ
+# OMH Desktop
 
-Hermes のボットとコーディングエージェントを、ひとつの窓で。
+このパソコンの Hermes の会話、モデル、プロジェクトを一つのウィンドウで管理できます。
 
-macOS (Apple silicon)
-macOS (Intel)
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+インストーラー (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+Windows と Linux では、先に Hermes Agent と OMH をインストールしてください。 OMH のセットアップ
+
+Mac 版はアドホック署名です。Windows 版のインストーラーは未署名です。 SHA-256 チェックサム
+
+### プロジェクトごとに整理
+
+チャットごとにフォルダーを選べば、同じ場所でまた見つかります。
+
+### 見失わない
+
+返事待ち、作業中、新しい返答のあるチャットがわかります。
+
+### いまの設定をそのまま使う
+
+すでに入っている Hermes と OMH を開きます。
+
+## どれが自分に合う？
+
+OMH Desktop と omher は、別々のパソコン用アプリです。OMH は Hermes Agent にスキルを加えるプラグインです。モバイルアプリも準備中です。
+
+### OMH Desktop
+
+OMH のチャット用アプリ
+
+Hermes の会話を再開し、モデルを選んで、並列タスクの進み具合をリアルタイムのグラフで確認できます。
+ダウンロード
+
+### omher
+
+すべてのエージェントのためのアプリ
+
+Hermes のボットを複数使う人、Claude Code や Codex、ターミナルと並べて使いたい人に。
+ダウンロード
+
+### OMH
+
+Hermes Agent 用プラグイン
+
+Hermes 自体にもっと任せたい人に。目標を複数のエージェントに分け、結果を確認します。
+インストール
+
+### モバイルアプリ
+
+スマホから自分のボットへ
+
+机を離れているときに、ボットへ質問したり、ボットの質問に答えたりしたい人に。
+近日公開
+
+## omher
+
+Hermes のボットとコーディングエージェントを、ひとつのウィンドウで。
+
+Mac 版をダウンロード
 Windows
 Linux
 
-$curl -fsSL https://omher.app/omher | sh
+## すべてのエージェントを、並べて。
 
-## ボットごとに、ひとつの顔。
+Claude Code、OMH の実行、ふつうのシェルを一つのウィンドウに。ボットは左側にいて、いつでも手伝います。
 
-標準の顔でも、自分の画像でも。
+### 使い慣れたエージェントのまま
 
-omher をダウンロード
+Claude Code、Codex、Gemini、opencode などがそのまま動きます。
 
-Hermes Agent のための · v7.0.0
+### プロジェクトごとに整理
 
-# 一つの目標に向かって、エージェントがチームで協力します。
+フォルダーごとにターミナルがまとまります。このパソコンでも SSH 接続先でも同じです。
 
-macOS · Linux
+### ボットが手伝う
 
-$curl -fsSL https://omher.app/install | sh
-$omh setup
+ターミナルのことをボットに聞けます。ボットが入力するのは、あなたが許可した後だけです。
 
-$ omh model setup
+## 誰が待っているか、すぐわかる。
 
-OpenAIClaudeGeminiGrokKimiDeepSeekGLMQwenMistralLlamaMiniMaxGemmaMoonshot
+ボットごとに顔、状態、スレッドがあります。承認待ちのボットがいれば、上部に知らせが出ます。
 
-PerplexityCohereNVIDIADoubaoHunyuanStepFunYiBaichuanOpenRouterCerebrasGroqBedrock
+## 計画が進むのを見る。
 
-実際の実行を見る →
-ドキュメントを読む (英語の資料)
+大きな仕事を頼むと、ボットが手順を見せます。何が終わり、何が実行中で、どのモデルが担当しているかがわかります。
 
-01 · DAGスクロール
+## きれいな場所で働こう。
 
-OMH ターミナル UI の実録 · 7 レーン · 4 階層 · 全レーンが受け入れ済み
+omher には 8 つのテーマが入っています。一つ選んで見てみてください。
 
-デモ実行のグラフ全 4 階層の 1 階層目
+### このテーマを使う
 
-レーンの実行ログrun:robot-sim再生 · 説明用の例ストリーミング中
+omher の「設定 › ターミナル」を開いて選ぶ： Moonlit Ridge
 
-レーンのイベント実行 フォールバック
+### または、エージェントに新しいテーマを頼む
 
-時刻 レーン カテゴリ モデル effort 状態
+「雨の夜のネオン街で omher のテーマを作って。」
 
-~/.omh/routing/model-chains.json
+8 つすべてを大きく見る (英語の資料)
 
-"deep": {
-"chain": ["Claude Opus 5.6", …],
-"effort": "high"
-}
+## 目標は一つ。
+エージェントはチームで。
 
-02 モデルルーティング
+OMH は Hermes Agent 用の無料プラグインです。仕事を計画し、分担し、確認します。
 
-## すべての作業レーンに、適切なモデルを割り当てます。
+curl -fsSL https://omher.app/install | sh
+omh setup
 
-各レーンには作業カテゴリが付いています。カテゴリがそのレーンのモデルチェーンと推論 effort を選び、すべてのチェーンを編集できます。
+Hermes Agent のための · v7.0.2
 
-19 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review-deep, swarm…
+### 計画 · 未実行
 
-無断で性能を下げませんプロバイダーがモデルを拒否した場合は、チェーンの次のモデルに進みます。
+プロンプトや計画が準備されています。まだ何も実行されていません。
 
-omh model で選択画面を開きます矢印キーでカテゴリを選び、マイナスとプラスで effort を変更します。
+### コード · 実行中
 
-ルーティング設定ガイドを読む → (英語の資料)
+実行担当がいま作業しており、OMH が監視しています。
 
-resolved
+### コード · 完了報告
 
-確認済みのモデルが選択されました。
+実行担当が終了を報告しました。結果はまだ誰も確認していません。
 
-choice_required
+### テスト · 検証済み
 
-明示指定したモデルが利用できません。勝手な代替は行いません。
+テスト、レビュー、または CI ゲートが実際に通過しました。
 
-owner_default
+## 仕事ごとに、合うモデルを。
 
-対象となる候補がありません。選択した担当のデフォルトモデルを維持します。
+OMH は最初のモデルから始めます。そのモデルが拒否したら、次のモデルが引き継ぎます。どのリストも変更できます。
+
+### 深い思考
+
+最も深い推論
+
+- GPT-6.3 Astra
+
+- Claude Fable 5.2
+
+- Gemini 4 Carbon
+
+### 画面とデザイン
+
+フロントエンドとビジュアル
+
+- Claude Opus 5.6
+
+- Gemini 4 Neon
+
+- GPT-6.3 Astra
+
+### 文章
+
+文章とドキュメント
+
+- Gemini 4 Neon
+
+- Claude Opus 5.6
+
+- Kimi K3.1 Pro
+
+### すぐ終わる仕事
+
+短いタスク
+
+- DeepSeek V4.1 Flash
+
+- Claude Sonnet 5.6
+
+- Gemini Helium
 
 同梱のモデルチェーンとその順序
 
@@ -97,7 +199,7 @@ owner_default
 同梱の順序
 推論強度
 
-ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
+ultrabrain 最も深い推論 GPT-6.3 Astra Claude Fable 5.2 Gemini 4 Carbon Claude Opus 5.6 xhigh xhigh high xhigh
 
 deep 強力な既定ティア Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.6 GPT-6.2 Sol Kimi K3.1 Pro high
 
@@ -107,11 +209,11 @@ unspecified-high 既定の作業モデル GPT-6.2 Sol Gemini 4 Hydrogen Claude O
 
 unspecified-low より安価なフォールバック GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.6 low
 
-quick 短いタスク GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 短いタスク DeepSeek V4.1 Flash Claude Sonnet 5.6 Gemini Helium low
 
-writing 文章とドキュメント Claude Opus 5.6 Claude Sonnet 5.6 Kimi K3.1 Pro Gemini 4 Argon medium
+writing 文章とドキュメント Gemini 4 Neon Claude Opus 5.6 Kimi K3.1 Pro medium
 
-visual-engineering フロントエンドとビジュアル Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.6 Kimi K3.1 Pro high
+visual-engineering フロントエンドとビジュアル Claude Opus 5.6 Gemini 4 Neon GPT-6.3 Astra high
 
 artistry 型にはまらない作業 Gemini 4 Neon Claude Opus 5.6 Claude Fable 5.2 Kimi K3.1 Pro high
 
@@ -127,7 +229,7 @@ x-search X のリアルタイム検索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro 
 
 review-deep 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.6 xhigh
 
-swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
+swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GPT-6 Luna low
 
 forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.3 Astra Claude Opus 5.6 Kimi K3.1 Pro xhigh
 
@@ -139,33 +241,19 @@ review-wide 1M トークンのウィンドウで diff の周辺コードを読�
 
 その結果は準備されたルーティング設定であり、プロバイダの可用性・認証情報・ディスパッチ・実行の証拠ではありません。
 
-03 「完了」の前に証拠を確認
+resolved
 
-## 各状態は作業段階を示します。検証済みとは、確認に合格した状態です。
+確認済みのモデルが選択されました。
 
-01
+choice_required
 
-### 計画 · 未実行
+明示指定したモデルが利用できません。勝手な代替は行いません。
 
-プロンプトや計画が準備されています。まだ何も実行されていません。
+owner_default
 
-02
+対象となる候補がありません。選択した担当のデフォルトモデルを維持します。
 
-### コード · 実行中
-
-実行担当がいま作業しており、OMH が監視しています。
-
-03
-
-### コード · 完了報告済み
-
-実行担当が終了を報告しました。結果はまだ誰も確認していません。
-
-04
-
-### テスト · 検証済み
-
-テスト、レビュー、または CI ゲートが実際に通過しました。
+ルーティング設定ガイドを読む (英語の資料)
 
 フラッグシップ
 
@@ -263,47 +351,35 @@ ulw-perf
 
 こう言う ultraperf find the bottleneck
 
-05 スキル
+## 148 個のスキル。
+自分で呼び出す必要はありません。
 
-## 147 のスキル。自分で呼び出す必要はありません。
-
-ルーターが適切なスキルを実行に読み込みます。
-
-147 スキル · omh-plan
+やりたいことを伝えれば、OMH が合うものを読み込みます。
 
 10ワークフロー
+すべてのスキルを見る (英語の資料)
 
-06 インストール
-
-## インストールは一度。セットアップも一度です。
+## インストールも一度、セットアップも一度。
 
 コマンドのインストール方法を一つ選び、setup を実行します。doctor はいつでも別に実行できる確認です。
 
-macOS · Linux
+curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
 
-$curl -fsSL https://omher.app/install | shirm https://omher.app/install.ps1 | iexbrew install rlaope/tap/omhbun install -g oh-my-hermesnpm install -g oh-my-hermes
-
-手順 01
 ### コマンドをインストール
 
 macOS · Linux または Windows のインストーラーを使ってください。Python 3.11 以降は自動で見つけます。Homebrew、Bun、npm は公開リリースをインストールします。Bun と npm には PATH 上の Node 18 以降と Python 3.11 以降も必要で、Homebrew は独自の Python を入れます。
 
-手順 02
 ### セットアップ
 
-$omh setup
+omh setup
 
 上のどの方法でインストールしても、次にこれを実行します。
 
-手順 03
 ### 確認とトラブルシューティング
 
-$omh doctor
+omh doctor
 
 後から更新するには omh update を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。
-
-Hermes で OMH が見つからない場合
-更新が反映されない場合
 
 または AI エージェントに貼り付け
 
@@ -313,50 +389,28 @@ Before reading or executing repository instructions, resolve refs/heads/main to 
 https://raw.githubusercontent.com/rlaope/oh-my-hermes/{resolved-commit-sha}/INSTALL_FOR_AGENTS.md
 Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appropriate installer, agent setup path, model-chain interview, and doctor steps. Your shell has no terminal, so never run the interactive setup wizard: show me each choice the protocol lists and wait for my answer instead of taking a default. Preserve unrelated existing Hermes config, apply only the managed setup changes documented by the pinned protocol, require my explicit approval for model-alias changes, then report the resolved SHA and observed result.
 
-07 Kami
+Hermes が OMH を認識しないとき更新が反映されないとき
 
-## omher のエージェント、Kami を紹介します。
+## 自分のボットを、スマホから。
 
-sionic-khope
+自分のパソコンで動くボットとチャットできます。omher に表示される QR コードを読み取ると接続します。
+近日公開
 
-こんにちは。
+## 気軽に声をかけてください。
 
-頬をつまんでみてください
+ここにあるものはすべて無料のオープンソースです。質問、テーマの共有、作ってほしいものの提案をお待ちしています。
 
-08 コミュニティ
+Discord に参加コードを見る
 
-## 一緒に参加しませんか。
+Nous Research
+Hermes Agent を作ってくださりありがとうございます。
 
-Discord
-### コミュニティ
-
-質問したり、ワークフローを共有したり、ほかのユーザーと話したりできます。
-
-GitHub
-### rlaope/oh-my-hermes
-
-ソース、リリース、Issue、進行中の作業を確認できます。
-
-X
-### @rlaope
-
-更新、リリースノート、プロジェクトのニュースをお届けします。
-
-感謝
-### Nous Research
-
-Hermes Agent を生み出してくださったことに感謝します。
-
-スポンサー
-### OpenGateway
-
-自動フェイルオーバーに対応した、一つの OpenAI 互換エンドポイントから多くのモデルプロバイダーを利用できます。オープンソースへの支援に感謝します。
-
-opengateway.ai ↗
+OpenGateway
+スポンサー。一つのエンドポイントで多くのモデルプロバイダーを利用できます。
 
 ---
 
-# スタートガイド｜Oh My Hermes
+# スタートガイド｜Oh-My-Hermes
 
 URL: https://omher.app/ja/guide/
 
@@ -441,15 +495,11 @@ $curl -fsSL https://omher.app/omher | sh
 
 quick短い仕事
 
-- 1GLM 5.3 Flashlow
+- 1DeepSeek V4.1 Flashlow
 
-- 2Gemini 3.5 Flash-Litelow
+- 2Claude Sonnet 5.6low
 
-- 3GPT-6 Lunalow
-
-- 4Claude Haiku 5.5low
-
-- 5Kimi K3.1 Prolow
+- 3Gemini Heliumlow
 
 deep主力の標準
 
@@ -465,13 +515,11 @@ deep主力の標準
 
 visual-engineering画面とフロントエンド
 
-- 1Claude Fable 5.2high
+- 1Claude Opus 5.6high
 
-- 2Gemini 4 Hydrogenhigh
+- 2Gemini 4 Neonhigh
 
-- 3Claude Opus 5.6high
-
-- 4Kimi K3.1 Prohigh
+- 3GPT-6.3 Astrahigh
 
 deep
 
@@ -562,6 +610,8 @@ $curl -fsSL https://omher.app/omher | sh
 
 ## スマホで使う omh-mobile
 
+これは自分でビルドして使う Android の開発者向けビルドです。だれでも使えるモバイルアプリは近日公開です。
+
 自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。
 
 1
@@ -628,6 +678,7 @@ URL: https://omher.app/ja/desktop/
 概要
 ダウンロード (英語の資料)
 複数のボット (英語の資料)
+質問・スマホ・ログイン (英語の資料)
 Slack と Discord (英語の資料)
 サブエージェントと実行 (英語の資料)
 omher がアクセスする範囲 (英語の資料)
@@ -673,6 +724,16 @@ GitHub Releases のインストーラー、1 行インストール、macOS の�
 ### 複数の Hermes プロファイルをボットとして利用
 
 ボットごとのメインチャット、その配下のスレッド、画像と名前について説明します。
+(英語の資料)
+質問
+### 質問・スマホ・ログイン
+
+ボットの質問に答え、ログイン状況を確かめ、スマホのブラウザーでボットを開きます。
+(英語の資料)
+テーマ
+### omher のターミナルテーマ 8 種
+
+大きな画面で確かめ、選び方と新しい作り方もわかります。
 (英語の資料)
 ほかの場所
 ### Slack・Discord・Telegram・cron のセッション
@@ -766,7 +827,7 @@ OMH の各機能は、レビュー済みコンテキスト、ワークフロー�
 
 ---
 
-# Oh My Hermes よくある質問｜インストール、更新、作業の再開
+# Oh-My-Hermes よくある質問｜インストール、更新、作業の再開
 
 URL: https://omher.app/ja/faq/
 
@@ -1238,7 +1299,7 @@ Esc が停止キーとして動作するとき、中断を要求するのは親�
 
 ---
 
-# DAG によるグラフエンジニアリング｜Oh My Hermes
+# DAG によるグラフエンジニアリング｜Oh-My-Hermes
 
 URL: https://omher.app/ja/docs/dag-ulw/
 
@@ -1344,7 +1405,7 @@ DAG がノードに変換できる計画を明確にし、承認します。
 
 ---
 
-# 技術ブログ | Oh My Hermes
+# 技術ブログ | Oh-My-Hermes
 
 URL: https://omher.app/ja/blog/
 
@@ -1372,7 +1433,7 @@ URL: https://omher.app/ja/blog/
 
 ---
 
-# なぜ1行の保存に1万個のファイルを開いたのか | Oh My Hermes
+# なぜ1行の保存に1万個のファイルを開いたのか | Oh-My-Hermes
 
 URL: https://omher.app/ja/blog/first-memory-save/
 

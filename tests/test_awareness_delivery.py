@@ -10,9 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _fixture_files import write_json_fixture
+from _assertions import assert_excludes, assert_fields
+from _test_temp_root import temporary_omh_paths
+import _load_local_omh  # noqa: F401
 from omh.maintenance.doctor import _awareness_delivery_check
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh import awareness_delivery
@@ -24,6 +25,18 @@ from omh.plugin_bundle.omh.awareness_delivery import (
     read_awareness_delivery,
     record_awareness_delivery,
 )
+
+
+def _record_delivered_hint(chars, observed_at, home, **options):
+    return record_awareness_delivery(
+        delivered=True, route_hint=True, context_chars=chars, observed_at=observed_at, omh_home=home, **options,
+    )
+
+
+def _record_empty_delivery(observed_at, home):
+    return record_awareness_delivery(
+        delivered=False, route_hint=False, context_chars=0, observed_at=observed_at, omh_home=home,
+    )
 
 
 class AwarenessDeliveryLedgerTests(unittest.TestCase):
@@ -39,9 +52,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
     def test_an_empty_ledger_reads_as_zero(self) -> None:
         with TemporaryDirectory() as tmp:
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 0)
-            self.assertEqual(record["route_hint_count"], 0)
-            self.assertEqual(record["last_delivered_at"], "")
+            assert_fields(self, record, delivery_count=0, route_hint_count=0, last_delivered_at="")
             self.assertFalse(record["unreadable"])
 
     def test_busy_lock_drops_best_effort_counter_without_waiting(self) -> None:
@@ -55,13 +66,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.awareness_delivery._write_delivery_record",
                 ) as write_record,
             ):
-                result = record_awareness_delivery(
-                    delivered=False,
-                    route_hint=False,
-                    context_chars=0,
-                    observed_at="2026-08-12T00:00:00Z",
-                    omh_home=tmp,
-                )
+                result = _record_empty_delivery("2026-08-12T00:00:00Z", tmp)
 
             self.assertIsNone(result)
             acquire_lock.assert_called_once()
@@ -69,28 +74,18 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
 
     def test_a_delivery_is_counted_with_its_size(self) -> None:
         with TemporaryDirectory() as tmp:
-            record_awareness_delivery(
-                delivered=True, route_hint=True, context_chars=2768,
-                observed_at="2026-07-26T04:28:50Z", omh_home=tmp,
-            )
+            _record_delivered_hint(2768, "2026-07-26T04:28:50Z", tmp)
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 1)
-            self.assertEqual(record["route_hint_count"], 1)
-            self.assertEqual(record["last_context_chars"], 2768)
+            assert_fields(self, record, delivery_count=1, route_hint_count=1, last_context_chars=2768)
             self.assertEqual(record["first_delivered_at"], "2026-07-26T04:28:50Z")
             self.assertEqual(record["schema_version"], AWARENESS_DELIVERY_SCHEMA_VERSION)
 
     def test_a_turn_with_nothing_to_inject_is_counted_separately(self) -> None:
         """"Ran and had nothing to say" must not look like "never ran"."""
         with TemporaryDirectory() as tmp:
-            record_awareness_delivery(
-                delivered=False, route_hint=False, context_chars=0,
-                observed_at="2026-07-26T04:27:20Z", omh_home=tmp,
-            )
+            _record_empty_delivery("2026-07-26T04:27:20Z", tmp)
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["suppressed_count"], 1)
-            self.assertEqual(record["delivery_count"], 0)
-            self.assertEqual(record["last_delivered_at"], "")
+            assert_fields(self, record, suppressed_count=1, delivery_count=0, last_delivered_at="")
             self.assertEqual(record["first_attempted_at"], "2026-07-26T04:27:20Z")
 
     def test_route_hints_are_counted_only_when_present(self) -> None:
@@ -101,8 +96,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                     observed_at="2026-07-26T04:30:00Z", omh_home=tmp,
                 )
             record = read_awareness_delivery(tmp)
-            self.assertEqual(record["delivery_count"], 3)
-            self.assertEqual(record["route_hint_count"], 1)
+            assert_fields(self, record, delivery_count=3, route_hint_count=1)
 
     def test_first_delivered_at_is_kept_and_last_moves(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -127,26 +121,17 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
         """
         with TemporaryDirectory() as tmp:
             for index in range(50):
-                record_awareness_delivery(
-                    delivered=True, route_hint=True, context_chars=index,
-                    observed_at="2026-07-26T04:30:00Z", omh_home=tmp,
-                )
+                _record_delivered_hint(index, "2026-07-26T04:30:00Z", tmp)
             size_after_50 = awareness_delivery_path(tmp).stat().st_size
             for index in range(200):
-                record_awareness_delivery(
-                    delivered=True, route_hint=True, context_chars=index,
-                    observed_at="2026-07-26T04:31:00Z", omh_home=tmp,
-                )
+                _record_delivered_hint(index, "2026-07-26T04:31:00Z", tmp)
             size_after_250 = awareness_delivery_path(tmp).stat().st_size
             self.assertEqual(read_awareness_delivery(tmp)["delivery_count"], 250)
             self.assertLess(abs(size_after_250 - size_after_50), 40)
 
     def test_no_prompt_text_is_ever_stored(self) -> None:
         with TemporaryDirectory() as tmp:
-            record_awareness_delivery(
-                delivered=True, route_hint=True, context_chars=2768,
-                observed_at="2026-07-26T04:28:50Z", omh_home=tmp,
-            )
+            _record_delivered_hint(2768, "2026-07-26T04:28:50Z", tmp)
             written = awareness_delivery_path(tmp).read_text(encoding="utf-8")
             stored = json.loads(written)
             self.assertEqual(
@@ -162,15 +147,8 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                 self.assertNotIn(key, stored, f"{key} would put model-facing text in a ledger")
 
     def test_zero_delivery_warns_only_after_seven_days(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            record_awareness_delivery(
-                delivered=False,
-                route_hint=False,
-                context_chars=0,
-                observed_at="2026-07-01T00:00:00Z",
-                omh_home=str(paths.omh_home),
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            _record_empty_delivery("2026-07-01T00:00:00Z", str(paths.omh_home))
 
             fresh = _awareness_delivery_check(
                 paths,
@@ -192,15 +170,8 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
             self.assertNotIn("reached a model", aged.message)
 
     def test_a_delivery_or_legacy_record_never_false_ages(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            record_awareness_delivery(
-                delivered=True,
-                route_hint=True,
-                context_chars=12,
-                observed_at="2026-07-01T00:00:00Z",
-                omh_home=str(paths.omh_home),
-            )
+        with temporary_omh_paths(resolve_paths) as paths:
+            _record_delivered_hint(12, "2026-07-01T00:00:00Z", str(paths.omh_home))
             delivered = _awareness_delivery_check(
                 paths,
                 now=datetime(2026, 8, 1, tzinfo=UTC),
@@ -230,13 +201,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "POSIX mode bits do not exist off POSIX")
     def test_ledger_file_and_directory_are_private(self) -> None:
         with TemporaryDirectory() as tmp:
-            record_awareness_delivery(
-                delivered=False,
-                route_hint=False,
-                context_chars=0,
-                observed_at="2026-07-01T00:00:00Z",
-                omh_home=tmp,
-            )
+            _record_empty_delivery("2026-07-01T00:00:00Z", tmp)
             path = awareness_delivery_path(tmp)
             self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -252,23 +217,17 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
             self.assertEqual(record["delivery_count"], 0)
 
     def test_semantically_corrupt_ledger_is_unreadable_and_repaired(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             path = awareness_delivery_path(str(paths.omh_home))
             path.parent.mkdir(parents=True)
-            path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": AWARENESS_DELIVERY_SCHEMA_VERSION,
-                        "delivery_count": "many",
-                        "route_hint_count": 0,
-                        "suppressed_count": 0,
-                        "first_attempted_at": [],
-                        "last_context_chars": -1,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            write_json_fixture(path, {
+                "schema_version": AWARENESS_DELIVERY_SCHEMA_VERSION,
+                "delivery_count": "many",
+                "route_hint_count": 0,
+                "suppressed_count": 0,
+                "first_attempted_at": [],
+                "last_context_chars": -1,
+            })
 
             self.assertTrue(read_awareness_delivery(str(paths.omh_home))["unreadable"])
             self.assertEqual(_awareness_delivery_check(paths).severity, "warning")
@@ -315,21 +274,15 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
                     omh_home=tmp,
                 )
             )
-            record_awareness_delivery(
-                delivered=True,
-                route_hint=True,
-                context_chars=10,
-                observed_at="2026-08-12T00:00:00Z",
-                omh_home=tmp,
-                session_id="recorded-session-secret",
+            _record_delivered_hint(
+                10, "2026-08-12T00:00:00Z", tmp, session_id="recorded-session-secret",
                 route_fingerprint="route-c",
             )
 
             written = awareness_delivery_path(tmp).read_text(encoding="utf-8")
             fingerprints = read_awareness_delivery(tmp)["session_route_fingerprints"]
             self.assertNotIn(session_id, written)
-            self.assertNotIn("other-session-secret", written)
-            self.assertNotIn("recorded-session-secret", written)
+            assert_excludes(self, written, "other-session-secret", "recorded-session-secret")
             self.assertEqual(len(fingerprints), 3)
             self.assertTrue(all(key.startswith("sha256:") and len(key) == 71 for key in fingerprints))
 
@@ -398,10 +351,7 @@ class AwarenessDeliveryLedgerTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             with patch.object(Path, "mkdir", side_effect=OSError("read-only")):
                 self.assertIsNone(
-                    record_awareness_delivery(
-                        delivered=True, route_hint=True, context_chars=10,
-                        observed_at="2026-07-26T04:30:00Z", omh_home=tmp,
-                    )
+                    _record_delivered_hint(10, "2026-07-26T04:30:00Z", tmp)
                 )
 
 

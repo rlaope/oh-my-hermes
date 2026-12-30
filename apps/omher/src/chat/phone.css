@@ -131,10 +131,16 @@
 }
 /* the model stands in the header as on the desktop, one press from the chat: its name on one line, and the panel
    button 10px after it (the model's words are wider than a finger, so its ring reaches no further than its own edge) */
-.window.narrow :is(.head, .cm-bar) .mp-l {
+.window.narrow :is(.head, .cm-bar, .composer-bar) .mp-l {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* under the message box the name needs the room; the level is in the menu */
+@media (max-width: 479px) {
+  .window.narrow .composer-bar .mp > :is(.sep, .eff) {
+    display: none;
+  }
 }
 .window.narrow .head .head-right > .mp-wrap {
   flex: 0 1 auto;

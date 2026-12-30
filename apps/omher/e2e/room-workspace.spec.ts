@@ -3,6 +3,7 @@
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
+import { mockReply, mockResetHook } from "./bridge-client";
 import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -12,27 +13,9 @@ const ASKS: Record<string, { omher: Record<string, any> }> = JSON.parse(
   readFileSync(new URL("../bridge/tests/fixtures/room_pending_actions.json", import.meta.url), "utf8"),
 ).rows;
 
-async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
-  await new Promise<void>((res, rej) => {
-    ws.onopen = () => res();
-    ws.onerror = () => rej(new Error("mock websocket error"));
-  });
-  const reply = await new Promise<any>((res) => {
-    ws.onmessage = (m) => {
-      const msg = JSON.parse(String(m.data));
-      if (msg.id === "rw1") res(msg);
-    };
-    ws.send(JSON.stringify({ id: "rw1", op, ...params }));
-  });
-  ws.close();
-  expect(reply.ok, JSON.stringify(reply)).toBe(true);
-  return reply.result;
-}
+const mock = mockReply(MOCK, "rw1", "checked-result");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-});
+test.beforeEach(mockResetHook(mock));
 
 test("room factory workspace renders memory rules, 5-column board, inline approval, lineage, and workbenches", async ({ page }) => {
   await mock("mock.memorySeed", {
@@ -212,8 +195,7 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
 
   await page.goto("/");
   await page.getByTestId("side-room-room-eng").click();
-  await expect(page.getByTestId("room-memory-card")).toBeVisible();
-  await expect(page.getByTestId("room-board")).toBeVisible();
+  for (const id of ["room-memory-card", "room-board"]) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId("room-workbenches")).toBeVisible();
 
   // Memory card shows pending candidate + inline Approve -> updates approved count
@@ -223,8 +205,7 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
   await expect(page.getByTestId("room-memory-card")).toContainText("Exports handle empty rows without crashing");
 
   // Expand memory and inspect provenance lineage on the release rule
-  await page.getByTestId("room-memory-toggle").click();
-  await page.getByTestId("room-mem-rec-rec_release_gate").click();
+  for (const id of ["room-memory-toggle", "room-mem-rec-rec_release_gate"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("room-memory-lineage")).toContainText("Unapproved preview tag shipped before changelog check");
 
   // Board columns show all 5 lanes with cross-model Checking & Deny-first risky approval

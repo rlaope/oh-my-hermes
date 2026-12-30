@@ -4,6 +4,7 @@
 // `window.__OMHER_BRIDGE_URL__` stands in for the shell's `bridge_url` command and `mock.move` for the bridge coming
 // back elsewhere; `window.__OMHER_GATE__` stands in for `bridge_status` / `bridge_retry`.
 import { expect, test, type Page } from "@playwright/test";
+import { openKami, openBotList } from "./chat-actions";
 import { openApp } from "./term-find-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string; ptyOf(id: string): number | null };
@@ -59,8 +60,7 @@ test("an open chat works again after the bridge comes back on a new port", async
     w.__omherBridgeUrl = first;
     w.__OMHER_BRIDGE_URL__ = async () => w.__omherBridgeUrl;
   }, url(MOCK));
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await openKami(page);
   const composer = page.getByTestId("composer");
   await expect(composer).toBeEnabled();
   await composer.click();
@@ -74,26 +74,26 @@ test("an open chat works again after the bridge comes back on a new port", async
   // the bridge dies: the old port takes no connection, the chat says it is reconnecting
   const { port } = await mock("mock.move", { on: true });
   live = port;
-  await expect(composer).toBeDisabled();
+  await expect(page.getByTestId("send")).toBeDisabled();
   await expect(composer).toHaveAttribute("placeholder", "Connecting to Hermes…");
   await expect(composer).toBeFocused();
-  await page.keyboard.type("lost");
+  await page.keyboard.type(", and kept");
   await page.keyboard.press("Enter");
   await page.keyboard.press("ArrowUp"); // brings no earlier prompt in the draft's place, only the caret to the start
-  await expect(composer).toHaveValue("still there"); // takes nothing and sends nothing meanwhile
+  await expect(composer).toHaveValue("still there, and kept"); // takes the words and sends nothing meanwhile
 
   // the shell started it again elsewhere: the next dial asks for the URL and finds it
   await page.evaluate((next) => {
     (window as unknown as Record<string, unknown>).__omherBridgeUrl = next;
   }, url(port));
-  await expect(composer).toBeEnabled({ timeout: 10_000 });
+  await expect(page.getByTestId("send")).toBeEnabled({ timeout: 10_000 });
   await expect(composer).toBeFocused();
   await page.keyboard.type("after the bridge came back, ");
   await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await mock("mock.submits")).submits.map((s: { text: string }) => s.text))
-    .toContain("after the bridge came back, still there");
-  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("after the bridge came back, still there");
+    .toContain("after the bridge came back, still there, and kept");
+  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("after the bridge came back, still there, and kept");
 });
 
 test("a crash loop shows a bar with Retry; the app, a TERMINALS session included, stays visible and takes typing", async ({ page }) => {
@@ -128,8 +128,7 @@ test("a crash loop shows a bar with Retry; the app, a TERMINALS session included
   // the shell is starting a bridge that died: nothing shows over the app
   await setState({ state: "starting" });
   await page.waitForTimeout(2500);
-  await expect(page.getByTestId("bridge-gate")).toHaveCount(0);
-  await expect(page.getByTestId("bridge-bar")).toHaveCount(0);
+  for (const id of ["bridge-gate", "bridge-bar"]) await expect(page.getByTestId(id)).toHaveCount(0);
 
   // it gave up: a bar says so, with Retry; no screen covers the app
   const error = "the bridge stopped unexpectedly (exit status: 1); it stopped 6 times in a row, so omher stopped starting it";
@@ -180,8 +179,7 @@ test("once the app is up, one refused status ask (a webview reload, say) shows n
       install: async () => 0,
     };
   });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await openBotList(page);
   const asks = await page.evaluate(() => (window as unknown as { __asks: number }).__asks);
   await page.evaluate(() => {
     const w = window as unknown as { __refuse: number; __shown: string[] };

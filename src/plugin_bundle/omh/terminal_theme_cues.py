@@ -21,17 +21,20 @@ _WORK_WORDS = frozenset(
         "debug", "debugging", "docs", "documentation", "emulator", "failed", "failing", "fails", "implement", "implementing",
         "issue", "job", "jobs", "json", "persist", "persistent", "persists", "plugin", "restart", "restarts", "startup", "stored",
         "patch", "picker", "pr", "process", "prop", "props", "react", "readme", "refactor", "repo", "repository",
-        "review", "switcher", "tests", "toggle", "translate", "translation", "website",
+        "review", "script", "scripts", "switcher", "tests", "toggle", "translate", "translation", "website",
     }
 )
-_WORK_PHRASES = ("a setting", "design system", "make sure", "pull request")
+_WORK_PHRASES = (
+    "a setting", "by default", "change the default", "design system", "every new", "make sure", "new tab", "new tabs", "preview pane",
+    "pull request", "set the default", "settings page", "when idle",
+)
 _SOURCE_FILE = re.compile(r"\w\.(?:css|js|jsx|md|py|rs|toml|ts|tsx|yaml|yml)$")
 _LATIN_START = re.compile("([a-z]+)[가-힣]")
 # Korean words are matched as stems, as particles and endings follow them.
 _KOREAN_WORK_STEMS = (
     "구현", "기능", "디버그", "디버깅", "라이브러리", "렌더링", "로그", "로깅", "로직", "리뷰", "리팩", "문서", "버그", "번역",
-    "변수", "보고서", "사용자", "상수", "스크립트", "실행", "에러", "오류", "옵션", "이슈", "자료", "지원", "출력", "컴포넌트", "테스트", "토글",
-    "파싱", "프로세스", "플러그인", "함수",
+    "변수", "보고서", "사용자", "상수", "스크린샷", "스크립트", "실행", "아이콘", "에러", "오류", "옵션", "이슈", "자료", "지원", "출력", "컴포넌트", "테스트", "토글",
+    "파싱", "프로세스", "플러그인", "하드코딩", "함수",
 )
 
 # Other programs with a look of their own. `kitty` and `warp` are words of a mood too, so they need a neighbour.
@@ -59,7 +62,7 @@ _KOREAN_DEVICES = ("맥용", "아이패드", "아이폰", "안드로이드", "�
 # are listed instead: more of the look, and the closed class of words that begin a new part of the sentence.
 _LOOKS = (
     ("omher", "theme"), ("terminal", "theme"), ("terminal", "background"), ("terminal", "wallpaper"),
-    ("terminal", "colour", "scheme"), ("terminal", "color", "scheme"),
+    ("terminal", "colour", "scheme"), ("terminal", "color", "scheme"), ("theme", "my", "terminal"), ("theme", "for", "my", "terminal"),
 )
 _MORE_LOOK = frozenset(
     {"color", "colors", "colour", "colours", "gradient", "image", "photo", "picture", "theme", "wallpaper"}
@@ -68,7 +71,8 @@ _NEW_PART = frozenset(
     {
         "a", "again", "all", "also", "an", "and", "any", "as", "at", "back", "based", "be", "because", "but", "by", "called", "can",
         "for", "from", "i", "if", "in", "inspired", "instead", "into", "is", "it", "just", "like", "looking", "more", "my",
-        "named", "now", "of", "on", "or", "out", "please", "so", "than", "that", "the", "then", "this", "to", "too", "using", "very",
+        "named", "now", "of", "on", "or", "out", "please", "pls", "plz", "so", "than", "thanks", "that", "the", "then", "this", "to",
+        "too", "using", "very",
         "when", "where", "which", "while", "with", "without", "you",
     }
 )
@@ -126,6 +130,7 @@ _KOREAN_BACK_STEMS = ("기본", "되돌", "방금", "아까", "예전", "원래"
 # "터미널 색상을 파일로 바꿔줘" makes a file: a word with -로 that is no look.
 _KOREAN_CODE_STEMS = ("값", "작업", "코드", "파일")
 _KOREAN_TERMINAL = re.compile("터미널(?:[을에의도은이]|배경.*|색.*|테마.*)?$")
+_KOREAN_VENUES = ("맛집", "빵집", "숙소", "술집", "식당", "카페", "호텔")  # to go to, near a bus terminal
 _OTHER_PLACES = ("공항", "버스", "여객", "웹", "화물")  # also as the end of a word: "고속버스 터미널"
 
 
@@ -153,6 +158,9 @@ def _look_is_asked_for(text: str) -> bool:
                 end += 1
             ends_here = end == len(bare) or raw[end - 1] != bare[end - 1]
             if ends_here or not bare[end].isascii() or bare[end] in _NEW_PART | _THEME_NAMES:
+                return True
+            # "theme my terminal purple", but not "theme my terminal ui"
+            if look[0] == "theme" and bare[end] in _HOW_IT_LOOKS:
                 return True
             if start > 1 and bare[start - 2] in _BECOMES:
                 # `omher theme` is a command too, with words of its own: "make my omher theme command faster"
@@ -185,7 +193,8 @@ def _is_for_another_product(words: list[str]) -> bool:
     if _says(words, _IN_OUR_PRODUCT):
         return True
     terminal = next((at for at, word in enumerate(words) if word.startswith("터미널")), 0)
-    if any(word.startswith(_KOREAN_OWN_PRODUCTS) for word in words[:terminal]):
+    # "프로젝트 할 때": while the person works
+    if any(word.startswith(_KOREAN_OWN_PRODUCTS) and not after.startswith("할") for word, after in zip(words[:terminal], words[1:])):
         return True
     for word in words:
         if word in _APPS or word in {"맥", "맥의"}:
@@ -206,6 +215,9 @@ def terminal_theme_other_sense(text: str) -> bool:
         return True
     # "버스 터미널 분위기 어때": a building
     if any(word.endswith(_OTHER_PLACES) and after.startswith("터미널") for word, after in zip(words, words[1:])):
+        return True
+    # "터미널 분위기 카페 추천해줘": a place to find; "카페 분위기로" is a mood
+    if any(word.startswith(_KOREAN_VENUES) and after.startswith(("추천", "찾", "알려")) for word, after in zip(words, words[1:])):
         return True
     if not _WORK_WORDS.isdisjoint(words) or _says(words, _WORK_PHRASES):
         return True

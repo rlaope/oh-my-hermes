@@ -18,7 +18,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _cli_harness import run_cli
+from _fixture_files import tree_bytes
+from _assertions import assert_contains, assert_fields
+from _installed_home import InstalledHomeTests
+from _cli_harness import cli_homes, run_cli
 from omh.commands import setup as _setup_module
 from omh.config_adapter import external_dirs, memory_provider_selection, plugin_is_enabled
 from omh.install.skill_registration import hermes_profile_dirs, named_hermes_profile
@@ -26,19 +29,13 @@ from omh.install.skill_registration import hermes_profile_dirs, named_hermes_pro
 
 def _tree(root: Path) -> dict[str, bytes]:
     """Every file under `root` by its relative POSIX path, for byte-identity checks."""
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
+    return tree_bytes(root, ordered=True, skip_links=True)
 
 
-class ApplyProfileTests(unittest.TestCase):
+class _ProfileHome(InstalledHomeTests):
     def setUp(self) -> None:
-        self._tmp = TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
         # A space in every path: the command and Hermes both read these homes through `Path`.
-        self.root = Path(self._tmp.name) / "my homes"
+        self.root = self.enterContext(self.fresh_root())
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / "Hermes Home"
         patcher = mock.patch.object(
@@ -50,9 +47,15 @@ class ApplyProfileTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def _base(self) -> list[str]:
-        return ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
+        return cli_homes(self.omh_home, self.hermes_home)
 
     def _setup(self) -> None:
+        if self.root.exists():  # A test supplied its own profiles or config before setup.
+            self._install()
+        else:
+            self.restore_install(self._install)
+
+    def _install(self) -> None:
         status, _stdout, stderr = run_cli(self._base() + ["setup", "--json"], output_json=False)
         self.assertEqual((status, stderr), (0, ""))
 
@@ -64,6 +67,10 @@ class ApplyProfileTests(unittest.TestCase):
         (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
         return profile
 
+    def _setup_bot(self) -> Path:
+        self._setup()
+        return self._profile("demo-bot")
+
     def _apply(self, *argv: str) -> tuple[int, dict[str, object], str]:
         status, stdout, stderr = run_cli(self._base() + ["apply", *argv, "--json"], output_json=False)
         return status, json.loads(stdout), stderr
@@ -71,9 +78,15 @@ class ApplyProfileTests(unittest.TestCase):
     def _skills_dir(self) -> str:
         return (self.omh_home / "skills").resolve().as_posix()
 
+    def _update(self) -> dict[str, object]:
+        status, stdout, _stderr = run_cli(self._base() + ["update", "--json", "--no-restart-gateway"], output_json=False)
+        payload = json.loads(stdout)
+        return {"exit": status, **{row["profile"]: row for row in payload["hermes_profiles"]}}
+
+
+class ApplyProfileTests(_ProfileHome):
     def test_registers_one_profile_and_leaves_every_other_home_byte_identical(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         other = self._profile("other-bot")
         before_other = _tree(other)
         before_primary = (self.hermes_home / "config.yaml").read_bytes()
@@ -81,9 +94,7 @@ class ApplyProfileTests(unittest.TestCase):
         status, payload, stderr = self._apply("--profile", "demo-bot")
 
         self.assertEqual((status, stderr), (0, ""))
-        self.assertEqual(payload["profile"], "demo-bot")
-        self.assertEqual(payload["status"], "bootstrapped")
-        self.assertEqual(payload["registration"], "added")
+        assert_fields(self, payload, profile="demo-bot", status="bootstrapped", registration="added")
         self.assertFalse(payload["dry_run"])
         self.assertEqual(Path(str(payload["hermes_home"])).resolve(), bot.resolve())
         self.assertTrue((bot / "plugins" / "omh").is_dir())
@@ -94,8 +105,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual((self.hermes_home / "config.yaml").read_bytes(), before_primary)
 
     def test_a_second_run_changes_nothing(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         first, _payload, _stderr = self._apply("--profile", "demo-bot")
         self.assertEqual(first, 0)
         after_first = _tree(bot)
@@ -107,8 +117,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual(_tree(bot), after_first)
 
     def test_the_same_pass_omh_update_runs_for_each_profile(self) -> None:
-        self._setup()
-        self._profile("demo-bot")
+        self._setup_bot()
         calls: list[str] = []
         real = _setup_module._sync_hermes_profile
 
@@ -121,8 +130,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual((status, calls), (0, ["demo-bot"]))
 
     def test_dry_run_writes_nothing(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         before = _tree(bot)
 
         status, payload, stderr = self._apply("--profile", "demo-bot", "--dry-run")
@@ -185,14 +193,8 @@ class ApplyProfileTests(unittest.TestCase):
     def _repair_config(self, bot: Path) -> None:
         (bot / "config.yaml").write_text("model:\n  default: demo-model\n", encoding="utf-8")
 
-    def _update(self) -> dict[str, object]:
-        status, stdout, _stderr = run_cli(self._base() + ["update", "--json", "--no-restart-gateway"], output_json=False)
-        payload = json.loads(stdout)
-        return {"exit": status, **{row["profile"]: row for row in payload["hermes_profiles"]}}
-
     def test_a_config_omh_cannot_edit_fails_before_anything_is_written_and_a_repair_registers(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         self._break_config(bot)
         before = _tree(bot)
 
@@ -210,8 +212,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertIn(self._skills_dir(), (bot / "config.yaml").read_text(encoding="utf-8"))
 
     def test_omh_update_fails_a_profile_with_omh_it_cannot_read_and_refreshes_it_after_the_repair(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         self._apply("--profile", "demo-bot")
         good = (bot / "config.yaml").read_bytes()
         (bot / "config.yaml").write_bytes(good + b"note: \xff\n")
@@ -223,8 +224,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual(self._update()["demo-bot"]["status"], "refreshed")
 
     def test_a_write_that_fails_after_the_bundle_went_in_takes_the_bundle_back(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         real = _setup_module._apply_result
 
         def fail_for_real(args, **kwargs):
@@ -240,8 +240,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual((status, payload["status"]), (0, "bootstrapped"))
 
     def test_an_unregistered_profile_stays_so_through_update_until_it_is_named(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         self._apply("--profile", "demo-bot")
         run_cli(["--omh-home", str(self.omh_home), "--hermes-home", str(bot), "uninstall", "--registration-only"])
         before = _tree(bot)
@@ -252,8 +251,7 @@ class ApplyProfileTests(unittest.TestCase):
 
     def test_json_shapes(self) -> None:
         """The keys each outcome prints with --json, as docs/INSTALLATION.md lists them."""
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         row = {"profile", "status", "hermes_home", "dry_run", "gateway_restart_hint"}
         registered = row | {"registration", "registered_dir", "retired_external_dirs", "display_release"}
         _s, dry, _e = self._apply("--profile", "demo-bot", "--dry-run")
@@ -271,8 +269,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertTrue(bot.is_dir())
 
     def test_a_profile_gone_before_the_write_is_not_recreated(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         real = _setup_module._profile_clone
 
         def vanish(args, primary, profile_dir):
@@ -287,8 +284,7 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual(list(bot.rglob("*")), [])
 
     def test_a_profile_swapped_for_a_link_before_the_write_is_refused(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         real = _setup_module._profile_clone
         moved = self.hermes_home / "profiles" / "real-bot"
 
@@ -328,24 +324,15 @@ class ApplyProfileTests(unittest.TestCase):
         self.assertEqual((_tree(target), _tree(outside)), before)
 
     def test_human_output_says_what_hermes_reads_without_a_restart(self) -> None:
-        self._setup()
-        self._profile("demo-bot")
+        self._setup_bot()
         status, stdout, stderr = run_cli(self._base() + ["apply", "--profile", "demo-bot"], output_json=False)
         self.assertEqual((status, stderr), (0, ""))
         self.assertIn("Bot profile demo-bot: set up", stdout)
         self.assertIn("Hermes reads the new skills on its next skill lookup, without a restart", stdout)
 
 
-class ProfilesThatDidNotAskTests(unittest.TestCase):
+class ProfilesThatDidNotAskTests(_ProfileHome):
     """Setup and update refresh OMH where it is on, and leave every other home as the person has it."""
-
-    setUp = ApplyProfileTests.setUp
-    _base = ApplyProfileTests._base
-    _setup = ApplyProfileTests._setup
-    _profile = ApplyProfileTests._profile
-    _apply = ApplyProfileTests._apply
-    _update = ApplyProfileTests._update
-    _skills_dir = ApplyProfileTests._skills_dir
 
     def _homes(self) -> dict[str, bytes]:
         """Every file of the main home and its profiles, but for OMH's own TUI profile, which update builds."""
@@ -391,8 +378,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
 
     def _turned_on(self) -> tuple[Path, Path]:
         """The main home and one bot profile, both with OMH on and an older release's plugin files."""
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         self._apply("--profile", "demo-bot")
         return self.hermes_home, bot
 
@@ -406,7 +392,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                 self._config(home, text)
             for command in (["update", "--no-restart-gateway"], ["setup"]):
                 with self.subTest(how=how, command=command[0]):
-                    old = [_age_plugin(home) for home in homes]
+                    old = [_tree(_age_plugin(home)) for home in homes]
                     _status, stdout, _stderr = run_cli(self._base() + [*command, "--json"], output_json=False)
                     payload = json.loads(stdout)
                     (row,) = payload.get("hermes_profiles") or payload["steps"]["hermes_profiles"]
@@ -460,8 +446,9 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
             (self._profile(name) / "config.yaml").write_bytes(config)
         before = self._homes()
         self._setup()
-        self.assertEqual({path: self._homes().get(path) for path in before}, before)
-        before = self._homes()
+        installed = self._homes()
+        self.assertEqual({path: installed.get(path) for path in before}, before)
+        before = installed
         self.assertEqual({path for path in before if "omh" in path and path.startswith("profiles/")}, set())
         for run, rows in self._runs():
             self.assertEqual(rows, dict.fromkeys(configs, "off"), run)
@@ -491,8 +478,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                 self.assertEqual(self._update()[bot.name]["status"], "refreshed")
 
     def test_apply_says_so_when_it_cannot_take_omh_out_of_the_disabled_list(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         for files_there in (False, True):
             if files_there:
                 self.assertEqual(self._apply("--profile", "demo-bot")[0], 0)
@@ -506,8 +492,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
             (bot / "config.yaml").write_text("model: x\n", encoding="utf-8")
 
     def test_a_comment_as_deep_as_the_key_does_not_hide_the_entry_below_it(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         (bot / "config.yaml").write_text("plugins:\n  disabled:\n  # turned off earlier\n    - omh\n", encoding="utf-8")
         status, payload, stderr = self._apply("--profile", "demo-bot")
         self.assertEqual((status, payload["status"]), (0, "bootstrapped"), stderr)
@@ -546,6 +531,31 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                     self.assertEqual(self._homes(), before)
                 self.assertIn("OMH is off in the main Hermes profile", stdout)
 
+    def test_omh_only_in_a_worker_stays_only_there(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+        worker, off = self._profile("worker"), self._profile("switched-off")
+        self._profile("never")
+        self.hermes_home.joinpath("config.yaml").write_text("model:\n  default: demo-model\n", encoding="utf-8")
+        aimed = ["--omh-home", str(self.omh_home), "--hermes-home", str(worker)]
+
+        def others() -> dict[str, bytes]:  # not the profile of OMH's own terminal
+            return {path: data for path, data in _tree(self.hermes_home).items() if not path.startswith(("profiles/worker/", "profiles/omh-tui/"))}
+
+        before = others()
+        for run in ([*aimed, "setup"], [*aimed, "setup"]):
+            self.assertEqual(run_cli(run)[0], 0)
+            self.assertEqual(others(), before)
+        self.assertTrue((worker / "plugins" / "omh").is_dir())
+        self.assertEqual(self._apply("--profile", "switched-off")[0], 0)
+        (off / "config.yaml").write_text((off / "config.yaml").read_text(encoding="utf-8").replace("  enabled:", "  disabled:"), encoding="utf-8")
+        before, installed = others(), _tree(worker)
+        for run in ([*aimed, "update", "--no-restart-gateway"], [*self._base(), "update", "--no-restart-gateway"]) * 2:
+            status, stdout, _stderr = run_cli(run, output_json=False)
+            self.assertEqual(status, 0)
+            self.assertEqual(others(), before)
+            self.assertEqual(_tree(worker), installed)
+        self.assertIn("OMH is off in the main Hermes profile", stdout)
+
     def test_a_main_home_whose_config_disables_omh_gets_no_plugin_and_no_memory(self) -> None:
         config = "memory:\n  provider: ''\nplugins:\n  enabled: []\n  disabled:\n    - omh\n"
         for how in ("nothing of OMH", "files deleted, no record", "files there"):
@@ -578,8 +588,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         self.assertIn("OMH is off in the main Hermes profile", stdout)
 
     def test_a_memory_provider_chosen_or_emptied_is_never_changed_again(self) -> None:
-        self._setup()
-        bot = self._profile("demo-bot")
+        bot = self._setup_bot()
         self._apply("--profile", "demo-bot")
         for choice in ("  provider: ''\n", "  provider: honcho\n", "  nudge_interval: 3\n"):
             with self.subTest(choice=choice):
@@ -599,8 +608,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         for command in (["setup"], ["update", "--no-restart-gateway"]):
             _status, stdout, _stderr = run_cli(self._base() + command, output_json=False)
             (line,) = [line for line in stdout.splitlines() if "mail-bot" in line]
-            self.assertIn("OMH is off in mail-bot, pr-bot", line)
-            self.assertIn("`omh apply --profile <name>`", line)
+            assert_contains(self, line, "OMH is off in mail-bot, pr-bot", "`omh apply --profile <name>`")
             self.assertNotIn("Bot profiles:", stdout)
         for name in ("mail-bot", "pr-bot"):
             self._apply("--profile", name)
@@ -609,8 +617,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         self.assertNotIn("OMH is off in", stdout)
 
     def test_doctor_does_not_send_a_profile_without_omh_to_update(self) -> None:
-        self._setup()
-        self._profile("demo-bot")
+        self._setup_bot()
         _status, stdout, _stderr = run_cli(self._base() + ["doctor", "--json"], output_json=False)
         self.assertNotIn("plugin_omh_home_binding:demo-bot", [check["name"] for check in json.loads(stdout)["checks"]])
 
@@ -661,7 +668,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         self.assertTrue(json.loads(stdout)["checks"])
 
 
-def _age_plugin(home: Path) -> dict[str, bytes]:
+def _age_plugin(home: Path) -> Path:
     """Make the installed plugin an older release's: one file, and its recorded hash, differ from this version's."""
     plugin = home / "plugins" / "omh"
     module, manifest = plugin / "awareness.py", plugin / ".omh-plugin-manifest.json"
@@ -670,7 +677,7 @@ def _age_plugin(home: Path) -> dict[str, bytes]:
     module.write_text("# an older release\n", encoding="utf-8", newline="\n")
     assert new in record
     manifest.write_text(record.replace(new, hashlib.sha256(module.read_bytes()).hexdigest()), encoding="utf-8")
-    return _tree(plugin)
+    return plugin
 
 
 def _forget_config_writes(omh_home: Path) -> None:

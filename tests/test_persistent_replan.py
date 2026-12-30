@@ -8,9 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import (  # noqa: E402
@@ -194,6 +192,15 @@ class PersistentReplan(unittest.TestCase):
         self.refused("invalid_run_id", self.create, run="../feat")
         self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "next").exists())
 
+    def test_same_folder_is_not_a_replacement_worker(self):
+        source = self.original
+        source["workspace_root"] = str(self.home.omh.resolve())
+        dag_run.write_run(dag_run.record_path(self.home.omh, PARENT, "feat"), source)
+        with patch.dict(os.environ, TERMINAL_CWD=str(self.home.omh)):
+            self.refused("workspace_changed", self.create, prior_session=PARENT, session="later")
+            self.refused("workspace_changed", self.create, prior_session=PARENT, session="later", kanban_dispatch="2" * 64)
+        self.assertFalse(dag_run.record_path(self.home.omh, "later", "next").exists())
+
     def test_recorded_workspace_required_for_moving_writes_to_a_replacement_worker(self):
         source = self.original
         source.update(workspace_root=str(self.home.omh.resolve()), kanban_dispatch="1" * 64)
@@ -215,6 +222,21 @@ class PersistentReplan(unittest.TestCase):
         second = self.create(prior_session=PARENT, session="later")
         self.assertEqual(first, second)
         self.assertFalse(dag_run.record_path(self.home.omh, "later", "next").exists())
+
+    def test_replan_and_define_share_the_last_slot_without_pruning_the_predecessor(self):
+        def compete(task):
+            with patch.object(dag_tool, "_workspace_root", return_value=os.getcwd()), patch.object(
+                    dag_run, "LOCK_SECONDS", 0):
+                self.refused("dag_store_unavailable", self.create)
+            return os.getcwd()
+
+        with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 2):
+            with patch.object(dag_tool, "_workspace_root", compete):
+                first = call(action="define", run="other", nodes=[node("api")])
+            self.assertEqual(first["status"], "ok", first)
+            self.refused("too_many_runs", self.create)
+            self.assertEqual(record_of(self.home), self.original)
+            self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "next").exists())
 
     def test_concurrent_recoveries_join_one_successor_and_cannot_replace_a_foreign_run(self):
         with ThreadPoolExecutor(max_workers=2) as pool:

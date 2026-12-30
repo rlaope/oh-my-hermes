@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Oh-My-Hermes",
+  "version": "0.1.25",
+  "identifier": "dev.ohmyhermes.desktop",
+  "build": {"frontendDist": "../ui"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main", "title": "Oh-My-Hermes",
+      "width": 1440, "height": 900, "minWidth": 820, "minHeight": 560,
+      "titleBarStyle": "Overlay", "hiddenTitle": true, "dragDropEnabled": true,
+      "backgroundColor": "#0d0e11"
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true, "targets": "all", "category": "Productivity",
+    "shortDescription": "Continue local OMH sessions with Hermes Agent",
+    "icon": ["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico","icons/icon.png"],
+    "resources": {"../adapter/*.py": "adapter/"},
+    "macOS": {"signingIdentity": "-", "hardenedRuntime": true, "entitlements": "Entitlements.plist", "minimumSystemVersion": "12.0"}
+  }
+}

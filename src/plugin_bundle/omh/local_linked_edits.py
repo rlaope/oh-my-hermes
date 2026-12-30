@@ -18,6 +18,11 @@ from .local_class_rename import class_rename_hint
 from .local_deliverable import safe_hint_path
 from .local_nested_call import nested_call_hint
 
+_PRESERVE = re.compile(
+    r"(?:^|[.!] |\band )(?:preserve|(?:do not|don['’]t|never) (?:mutate|modify|change)) "
+    r"(?:(the|both|all|either) )?(input(?:s| (?:lists?|arrays?|sequences?|dictionar(?:y|ies)|mappings?|sets?))?)"
+    r"(?=[.!](?: |$)|$)", re.I,
+)
 _ID = r"[a-zA-Z_]\w{0,37}"
 _BIND = re.compile(
     rf"\b(?:add|append|include) +`?({_ID})`? +(?:to|in) +(?:the +)?(?:existing +)?`?({_ID})`? +import\b",
@@ -335,6 +340,251 @@ def _outer_key(instruction: str, reads: list[tuple[object, dict]]) -> str:
     return (f"In {keys[0]} change only the quoted outer key '{old}': to '{new}': in the return dict. "
             f"In {client} replace {receiver}['{old}'] with {receiver}['{new}']. "
             "Keep parameters, variables, values and nested keys unchanged.")
+
+
+def single_repair_target(instruction: str, reads: list[tuple[object, dict]], target: re.Match[str]) -> bool:
+    """Match one complete, small function to the requested path, name and parameters."""
+    if len(reads) != 1 or instruction.count(".py") != 1:
+        return False
+    args, result = reads[0]
+    if (type(lines := result.get("total_lines")) is not int or lines > 24
+            or type(size := result.get("file_size")) is not int or size > 1024 or "#" in result["content"]):
+        return False
+    try:
+        source = _source(args, result, instruction)
+    except (ValueError, SyntaxError, RecursionError, OverflowError):
+        return False
+    if not source:
+        return False
+    path, tree = source
+    if (path != target["path"].removeprefix("./") or len(tree.body) != 1
+            or not isinstance(fn := tree.body[0], ast.FunctionDef) or fn.name != target["name"]
+            or fn.decorator_list or ast.get_docstring(fn) is not None or not _identifier(fn.name)
+            or _protected(instruction, path) or _protected(instruction, fn.name)
+            or fn.args.posonlyargs or fn.args.kwonlyargs or fn.args.vararg or fn.args.kwarg
+            or [a.arg for a in fn.args.args] != target["params"].replace(" ", "").split(",")):
+        return False
+    return not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))
+                   and n is not fn for n in ast.walk(fn))
+
+
+def _variable_step(loop: ast.While) -> bool:
+    """A guard variable advances by a computed step, possibly with a protective bound."""
+    if not isinstance(loop.test, ast.Compare):
+        return False
+    guards = {n.id for n in (loop.test.left, *loop.test.comparators) if isinstance(n, ast.Name)}
+    for stmt in loop.body:
+        if isinstance(stmt, ast.AugAssign):
+            target, op, step = stmt.target, stmt.op, stmt.value
+        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.value, ast.BinOp):
+            target, op, step = stmt.targets[0], stmt.value.op, stmt.value.right
+        else:
+            continue
+        if (isinstance(target, ast.Name) and target.id in guards and isinstance(op, (ast.Add, ast.Sub))
+                and (not isinstance(step, ast.Constant) or step.value == 0)):
+            return True
+    return False
+
+
+def _matrix_indices(outer: ast.ListComp) -> bool:
+    """Match two range indices used to access separate axes of the same input."""
+    inner = outer.elt
+    if not isinstance(inner, ast.ListComp):
+        return False
+    cell = inner.elt
+    if (not isinstance(cell, ast.Subscript) or not isinstance(cell.value, ast.Subscript)
+            or not isinstance(cell.value.slice, ast.Name) or not isinstance(cell.slice, ast.Name)):
+        return False
+    indices = set()
+    for comp in (outer, inner):
+        if len(comp.generators) != 1:
+            return False
+        gen = comp.generators[0]
+        if (not isinstance(gen.target, ast.Name) or not isinstance(gen.iter, ast.Call)
+                or not isinstance(gen.iter.func, ast.Name) or gen.iter.func.id != "range"):
+            return False
+        indices.add(gen.target.id)
+    return len(indices) == 2 and indices == {cell.value.slice.id, cell.slice.id}
+
+
+def _scaled_quotient(nodes: list[ast.AST], bindings: dict[str, int]) -> bool:
+    """Check adjacent operations or one unambiguously bound intermediate."""
+    fn = nodes[0]
+    if (not isinstance(fn, ast.FunctionDef)
+            or any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)) for n in nodes[1:])):
+        return False
+    locals_by_name = {
+        stmt.targets[0].id: stmt.value for stmt in fn.body
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+        and bindings.get(stmt.targets[0].id) == 1 and isinstance(stmt.value, ast.BinOp)
+    }
+
+    def uses(value: ast.expr, operator: type[ast.operator]) -> bool:
+        if isinstance(value, ast.Name) and (bound := locals_by_name.get(value.id)) and bound.lineno < value.lineno:
+            value = bound
+        return isinstance(value, ast.BinOp) and isinstance(value.op, operator)
+
+    for n in nodes:
+        if not isinstance(n, ast.BinOp):
+            continue
+        if isinstance(n.op, ast.Mult) and (uses(n.left, ast.FloorDiv) or uses(n.right, ast.FloorDiv)):
+            return True
+        if isinstance(n.op, ast.FloorDiv):
+            # Rounding up can add a bias to the numerator before division.
+            top = n.left
+            if uses(top, ast.Mult) or (isinstance(top, ast.BinOp) and isinstance(top.op, (ast.Add, ast.Sub))
+                                      and (uses(top.left, ast.Mult) or uses(top.right, ast.Mult))):
+                return True
+    return False
+
+
+def _get_fallback(instruction: str, nodes: list[ast.AST]) -> bool:
+    """Only non-final operands of 'or' are tested for truth by that operation."""
+    if not re.search(r"\b(?:none|null|(?:missing|absent) (?:keys?|values?|entr(?:y|ies))"
+                     r"|(?:keys?|values?|entr(?:y|ies))(?: is| are)? (?:missing|absent))\b", instruction, re.I):
+        return False
+    for n in nodes:
+        if isinstance(n, ast.BoolOp) and isinstance(n.op, ast.Or):
+            for value in n.values[:-1]:
+                if (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and value.func.attr == "get"
+                        and 1 <= len(value.args) <= 2 and not value.keywords
+                        and not any(isinstance(arg, ast.Starred) for arg in value.args)):
+                    return True
+    return False
+
+
+def _focused_risks(instruction: str, nodes: list[ast.AST], calls: set[str], methods: set[str],
+                   bindings: dict[str, int]) -> list[str]:
+    """Prioritize short counterexample prompts over general advice on a focused turn."""
+    notes = []
+    if _PRESERVE.search(instruction):
+        notes.append("Preserve the inputs. Use indices or iterate over a copy, never pop from the inputs.")
+    if "get" in methods and _get_fallback(instruction, nodes):
+        notes.append("Trace missing keys and None separately. Python 'or' also skips 0, False and empty strings.")
+    if any(isinstance(n, ast.FloorDiv) for n in nodes) and _scaled_quotient(nodes, bindings):
+        notes.append("Trace a nonzero remainder. Check whether rounding applies to each unit or to the scaled total.")
+    if "zip" in calls:
+        notes.append("zip stops at the shortest input. Trace unequal lengths and empty inputs.")
+    if ({"divmod", "sorted"} <= calls
+            and re.search(r"\b(?:minimum|maximum|fewest|least|optimal|optimi[sz]e|minimi[sz]e|maximi[sz]e)\b",
+                          instruction, re.I)
+            and not re.search(r"\b(?:keep|preserve|leave) [^.!]{0,40}\b(?:algorithm|strategy|approach)\b",
+                              instruction, re.I)):
+        notes.append("A greedy choice can miss the global optimum. Consider dynamic programming over reachable "
+                     "states. Check the base case and unreachable states.")
+    # Avoid advising about an empty iterable when clamping scalar values.
+    reductions = calls & {"min", "max"}
+    if reductions and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+           and n.func.id in reductions and len(n.args) == 1
+           and not isinstance(n.args[0], ast.Starred) for n in nodes):
+        notes.append("Check empty input and ties. With a key, Python takes the first equal score. "
+                     "Use a tuple key when a secondary criterion matters.")
+    if methods & {"strip", "lstrip", "rstrip"} and any(isinstance(n, ast.comprehension) and n.ifs for n in nodes):
+        notes.append("Process the original sequence in order. Filtering first destroys run boundaries. "
+                     "If a separator belongs only between values, defer emitting it until the next value. "
+                     "Keep the original value separate from the normalized test.")
+    if (any(isinstance(n, ast.Mod) for n in nodes)
+            and not any(isinstance(n, ast.While) for n in nodes)):
+        notes.append("Trace exact multiples separately. Check the final result stays in the required "
+                     "range even when the remainder is zero.")
+    if "get" in methods and any(
+        isinstance(n, ast.Compare) and any(isinstance(side, ast.Call) and isinstance(side.func, ast.Attribute)
+                                           and side.func.attr == "get" for side in (n.left, *n.comparators))
+        for n in nodes
+    ):
+        notes.append("Distinguish a missing key from a changed value. Use membership for presence. "
+                     "Trace added, removed, unchanged and changed keys for each function.")
+    if any(isinstance(n, ast.Compare) and len(n.ops) > 1 and any(isinstance(v, ast.BinOp)
+           for v in n.comparators) for n in nodes):
+        notes.append("Trace the smallest nonempty interval. For integer positions a <= x <= a + n "
+                     "includes n + 1 values. Check each dimension and empty intervals.")
+    # Sequence and numeric contracts often depend on when state changes.
+    # Require both the user constraint and the corresponding source operation.
+    if ("sum" in calls and re.search(r"\b(?:negative|negatives|signed|below zero)\b", instruction, re.I)):
+        notes.append("Trace all-negative inputs. Check every required intermediate total. "
+                     "Do not assume zero is a valid starting candidate for an extremum.")
+    if (any(isinstance(n, ast.Slice) for n in nodes)
+            and re.search(r"\b(?:unique|distinct|duplicates?)\b", instruction, re.I)):
+        notes.append("Check whether the limit counts raw items or distinct results. "
+                     "Trace a repeated item at the boundary and a zero limit.")
+    if ("set" in calls and re.search(r"\b(?:duplicates?|counts?|frequency|frequencies)\b", instruction, re.I)):
+        notes.append("Sets discard multiplicity. Trace a repeated key through every update. "
+                     "Keep ordering and counts separate.")
+    if ("range" in calls and any(isinstance(n, ast.Subscript) for n in nodes)
+            and re.search(r"\b(?:consecutive|contiguous|runs?|streaks?|window)\b", instruction, re.I)):
+        notes.append("Trace a run that starts at the first item, one ending at the last item, "
+                     "and the case where nothing qualifies.")
+    return notes
+
+
+def repair_hint(instruction: str, reads: list[tuple[object, dict]], *, focused: bool = False) -> str:
+    """Point out semantic risks in a fully read Python function, never run its code."""
+    if len(reads) > 4 or not re.search(r"\b(?:fix|repair|correct|debug)\b", instruction, re.I):
+        return ""
+    groups: list[list[str]] = []
+    try:
+        for args, result in reads:
+            source = _source(args, result, instruction)
+            if not source or _protected(instruction, source[0]):
+                return ""
+            tree = source[1]
+            if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+                return ""
+            notes: list[str] = []
+            groups.append(notes)
+            nodes = list(ast.walk(tree.body[0]))
+            if any(isinstance(n, (ast.If, ast.IfExp, ast.While)) and isinstance(n.test, ast.Name) for n in nodes):
+                notes.append("Truth tests conflate false values with absence. Check the predicate and traversal order.")
+            calls = {n.func.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            methods = {n.func.attr for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+            if focused:
+                bindings = _binding_counts(tree)
+                risks = _focused_risks(instruction, nodes, calls - bindings.keys(), methods, bindings)
+                if risks:
+                    notes.extend(risks)
+                    continue
+            if (calls & {"set", "sorted", "frozenset"}) - _binding_counts(tree).keys():
+                notes.append("Sets lose order and sorting changes order. Prefer a clear loop. "
+                             "Check when filtering happens and keep comparison keys separate from output values.")
+            if methods & {"split", "rsplit", "partition", "rpartition", "find", "rfind", "index", "rindex"}:
+                notes.append("Check which occurrence is selected when a delimiter or value repeats. "
+                             "Trace missing and empty parts separately.")
+                if methods & {"rsplit", "rpartition", "rindex", "rfind"}:
+                    notes.append("Right-biased methods select from the end. Check the requested direction "
+                                 "even when the missing-value branch also needs fixing.")
+            if "count" in methods and any(isinstance(n, ast.Compare) for n in nodes):
+                notes.append("Equal counts alone cannot establish sequence order. If order matters, "
+                             "trace the state after each item, including invalid prefixes.")
+                if re.search(r"\b(?:nest(?:ed|ing)?|paired|pairs|matching)\b", instruction, re.I):
+                    notes.append("If nesting matters, track the most recent unmatched item. "
+                                 "A single depth counter cannot distinguish different kinds of pairs.")
+            if any(isinstance(n, (ast.Lt, ast.Gt, ast.LtE, ast.GtE)) for n in nodes):
+                notes.append("Check whether equality belongs on each side of each bound.")
+            if any(isinstance(n, ast.While) and _variable_step(n) for n in nodes):
+                notes.append("After the edit, verify strict progress or exit on every loop path, "
+                             "including empty inputs and zero steps.")
+            if ("range" in calls and any(isinstance(n, ast.ListComp) and _matrix_indices(n) for n in nodes)
+                    and "range" not in _binding_counts(tree)):
+                notes.append("Trace each index against its own dimension on a non-square input. Check empty rows.")
+            if any(isinstance(n, ast.For) for n in nodes) and any(isinstance(n, ast.Subscript) for n in nodes):
+                notes.append("Check input validity and required order before updating loop state. "
+                             "Trace ties and nested values. If the loop needs changing, avoid duplicating surrounding lines.")
+            if any(isinstance(n, ast.Slice) for n in nodes):
+                notes.append("Trace slice direction, excluded endpoints and out-of-range indices.")
+            if any(isinstance(n, (ast.FloorDiv, ast.Div, ast.Mult, ast.Mod)) for n in nodes):
+                notes.append("Check units, formatting and inverse operations.")
+    except (ValueError, SyntaxError, RecursionError, OverflowError):
+        return ""
+    # Reserve one distinct check per file before using a second from one file.
+    chosen: list[str] = []
+    if focused:
+        for group in groups:
+            if first := next((note for note in group if note not in chosen), None):
+                chosen.append(first)
+                if len(chosen) == 2:
+                    return " ".join(chosen)
+    combined = dict.fromkeys(note for group in groups for note in group)
+    return " ".join(list(combined)[:2] if focused else combined)
 
 
 def scope_hint(instruction: str, reads: list[tuple[object, dict]]) -> str:

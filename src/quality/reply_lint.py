@@ -152,6 +152,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_approval_bypass/v1",
     "omh_awareness/v1",
     "omh_awareness_delivery/v1",
+    "omh_behavior_evidence/v1",
     "omh_buzz_probe/v1",
     "omh_cache_break/v1",
     "omh_capability_family_off/v1",
@@ -163,6 +164,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_catalog_question_hint/v1",
     "omh_catch_log/v1",
     "omh_code_mode_guidance/v1",
+    "omh_codegraph_impact/v1",
     "omh_context_brief/v1",
     "omh_context_response_contract/v1",
     "omh_cost_receipt/v1",
@@ -179,6 +181,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_engagement_nudges/v1",
     "omh_evidence_probe/v1",
     "omh_executor_progress_binding/v1",
+    "omh_fast/v2",
     "omh_generic_tool_checkpoint/v1",
     "omh_group_activity_checkpoint/v1",
     "omh_group_activity_event/v1",
@@ -257,11 +260,13 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_pr_delivery_opened_pr/v1",
     "omh_progress_event/v1",
     "omh_progress_report/v1",
+    "omh_project_routes/v1",
     "omh_remote_wait/v1",
     "omh_role_catalog/v1",
     "omh_role_context/v1",
     "omh_route_hint/v1",
     "omh_run_context_budget/v1",
+    "omh_run_reliability/v1",
     "omh_run_summary/v1",
     "omh_running_work_board/v1",
     "omh_skill_picker/v1",
@@ -276,6 +281,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_toolcall_rules/v1",
     "omh_truncated_read/v1",
     "omh_tui_theme/v1",
+    "omh_work_budget/v1",
     "omh_work_resume/v1",
 )
 
@@ -345,6 +351,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH syntax check]",
     "[OMH truncated read]",
     "[OMH unarmed wait]",
+    "[OMH Visuals]",
 )
 
 # Heads built at runtime around a value (`[OMH Role: reviewer]`): the fixed
@@ -456,10 +463,11 @@ def _korean_term_pattern(term: str) -> re.Pattern[str]:
     )
 
 
-def _schema_id_pattern(schema_id: str) -> re.Pattern[str]:
-    # Exact: `omh_todo/v1` never matches inside `omh_todo_result/v1` or
-    # `omh_todo/v12`, and a path segment (`x/omh_todo/v1`) is still the id.
-    return re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(schema_id) + r"(?![A-Za-z0-9_])")
+# Schema IDs are literal, case-sensitive terms. Scan once for all versions.
+# A path segment (`x/omh_todo/v1`) is still an ID, but `omh_todo/v12` is distinct.
+_SCHEMA_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:" + "|".join(map(re.escape, _SCHEMA_ID_TERMS)) + r")(?![A-Za-z0-9_])"
+)
 
 
 def _record_id_pattern(record_id: str) -> re.Pattern[str]:
@@ -469,14 +477,13 @@ def _record_id_pattern(record_id: str) -> re.Pattern[str]:
 _RECORD_TERM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     [(term, _english_term_pattern(term)) for term in _ENGLISH_RECORD_TERMS]
     + [(term, _record_id_pattern(term)) for term in _RECORD_ID_TERMS]
-    + [(term, _schema_id_pattern(term)) for term in _SCHEMA_ID_TERMS]
     + [(term, _korean_term_pattern(term)) for term in _KOREAN_RECORD_TERMS]
 )
 
 
 def record_term_vocabulary() -> tuple[str, ...]:
     """The terms this lint reports, in match order, for docs and tests."""
-    return tuple(term for term, _ in _RECORD_TERM_PATTERNS)
+    return _ENGLISH_RECORD_TERMS + _RECORD_ID_TERMS + _SCHEMA_ID_TERMS + _KOREAN_RECORD_TERMS
 
 
 def build_reply_lint(reply: str, *, user_text: str = "") -> dict[str, Any]:
@@ -593,7 +600,7 @@ def closing_has_question(closing: str) -> bool:
 
 
 def _record_term_matches(text: str) -> list[tuple[str, re.Match[str]]]:
-    candidates: list[tuple[str, re.Match[str]]] = []
+    candidates = [(match.group(), match) for match in _SCHEMA_ID_RE.finditer(text)]
     for term, pattern in _RECORD_TERM_PATTERNS:
         candidates.extend((term, match) for match in pattern.finditer(text))
     # Longest span first, then earliest; a span inside an accepted one is dropped.

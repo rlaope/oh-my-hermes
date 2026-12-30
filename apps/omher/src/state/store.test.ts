@@ -1,8 +1,10 @@
+import { mapStorage } from "../lib/__fixtures__/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { threadKey } from "../threads/types";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
-import { setDraft } from "../app/drafts";
+import { getDraft, setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
@@ -558,6 +560,22 @@ describe("unread", () => {
     expect(s.unread.friren).toBe(0);
   });
 
+  it("counts the chat the person left for home or a room, until it is on the screen again", () => {
+    const say = (st: AppState, id: string) => run(st, [{ event: "message", bot: "kami", id, text: "done" }]);
+    const inChat = reduce(initialState(), { type: "select", bot: "kami" });
+    const home = say(reduce(inChat, { type: "ui.home" }), "h1");
+    expect(home.unread.kami).toBe(1);
+    expect(reduce(home, { type: "select", bot: "kami" }).unread.kami).toBe(0);
+    expect(reduce(home, { type: "ui.workspace" }).unread.kami).toBe(0); // home's own way back to the chat
+    const room = say(reduce(inChat, { type: "ui.rooms", roomId: "r1" }), "h2");
+    expect(room.unread.kami).toBe(1);
+    expect(reduce(room, { type: "ui.closeSettings" }).unread.kami).toBe(0);
+    const thread = reduce(reduce(inChat, { type: "ui.thread", bot: "kami", thread: "t1" }), { type: "ui.home" });
+    const told = run(thread, [{ event: "message", bot: threadKey("kami", "t1"), id: "h3", text: "done" }]);
+    expect(told.unread[threadKey("kami", "t1")]).toBe(1);
+    expect(reduce(told, { type: "ui.workspace" }).unread[threadKey("kami", "t1")]).toBe(0);
+  });
+
   it("a routine run that went fine draws no line and no unread; a failed one does", () => {
     let s = reduce(initialState(), { type: "select", bot: "kami" });
     for (const status of ["ok", "success", "done", "completed", "", "silent"])
@@ -595,6 +613,104 @@ describe("unread", () => {
     s = run(s, [ev, ev]);
     expect(s.unread.friren).toBe(1);
     expect(s.chats.friren.messages).toHaveLength(1);
+  });
+
+  it("counts answers for the selected bot while another view or the Kanban board covers its chat", () => {
+    const covering: Action[] = [
+      { type: "ui.settings" },
+      { type: "ui.tasks" },
+      { type: "ui.home" },
+      { type: "ui.session", id: "term-1" },
+      { type: "ui.automations" },
+      { type: "ui.plugins" },
+      { type: "ui.apps" },
+      { type: "ui.threads" },
+      { type: "ui.space", id: "sp-1" },
+      { type: "ui.rooms", roomId: "r-1" },
+      { type: "ui.kanbanBoard", show: true },
+    ];
+    for (let i = 0; i < covering.length; i++) {
+      let s = reduce(initialState(), { type: "select", bot: "kami" });
+      s = reduce(s, covering[i]);
+      s = run(s, [{ event: "message", bot: "kami", id: `m-${i}`, text: "answered while covered" }]);
+      expect(s.unread.kami, `view action ${covering[i].type}`).toBe(1);
+    }
+
+    // With chat on screen and Kanban closed, answers for the selected bot still stay at 0.
+    let shown = reduce(initialState(), { type: "select", bot: "kami" });
+    shown = run(shown, [{ event: "message", bot: "kami", id: "m-shown", text: "visible" }]);
+    expect(shown.unread.kami ?? 0).toBe(0);
+  });
+
+  it("clears covered unread when returning to the chat and preserves it while still covered", () => {
+    const answer = (s: AppState, id: string) => run(s, [{ event: "message", bot: "kami", id, text: id }]);
+
+    // ui.closeSettings back to chat clears it
+    let s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.closeSettings back to home keeps it unread until chat is shown
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-home-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("home");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.session(id: null) back to chat clears it
+    s = reduce(s, { type: "ui.session", id: "term-1" });
+    s = answer(s, "k-term");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.session", id: null });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.kanbanBoard(show: false) clears it
+    s = reduce(s, { type: "ui.kanbanBoard", show: true });
+    s = answer(s, "k-kanban");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.kanbanBoard", show: false });
+    expect(s.unread.kami).toBe(0);
+
+    // select without keepView clears it; select with keepView while covered preserves it
+    s = reduce(s, { type: "ui.tasks" });
+    s = answer(s, "k-tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami", keepView: true });
+    expect(s.ui.view).toBe("tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+  });
+
+  it("counts and clears open thread answers and watch.missed when another view covers chat", () => {
+    const tKey = threadKey("kami", "th-1");
+    let s = reduce(initialState(), { type: "ui.thread", bot: "kami", thread: "th-1" });
+    s = reduce(s, { type: "ui.settings" });
+    s = run(s, [{ event: "message", bot: "kami", session: "th-1", id: "th-m1", text: "thread reply" }]);
+    expect(s.unread[tKey]).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.unread[tKey]).toBe(0);
+
+    // watch.missed counts when chat is covered or when a thread covers the main chat, and stays 0 when main chat is shown
+    s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami ?? 0).toBe(0);
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami).toBe(2);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.unread.kami).toBe(0);
   });
 });
 
@@ -739,6 +855,13 @@ function fakeBridge() {
   };
 }
 
+async function initializedStore() {
+  const f = fakeBridge();
+  const store = createStore(f.bridge, { now: () => T0 });
+  await store.actions.init();
+  return { f, store };
+}
+
 describe("store", () => {
   it.each(["uncommitted", "last commit"])("rejects an older bridge's %s diff only when Branch was requested", async (scope) => {
     const diff = { path: "/work", branch: "topic", repo: "repo", scope, files: [], patch: "+old", truncated: false };
@@ -758,9 +881,7 @@ describe("store", () => {
   });
 
   it("delivers targeted room pushes without broadcasting an app snapshot, and refreshes the list on broad changes", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     try {
       const seen: BridgeEvent[] = [];
       const off = store.actions.onBridgeEvent((ev) => seen.push(ev));
@@ -810,9 +931,7 @@ describe("store", () => {
   });
 
   it("init loads bots, lists one (the first, no default here), selects it and loads only its chat", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const s = store.getState();
     expect(s.bots.map((b) => b.name)).toEqual(["kami", "friren"]);
     expect(s.ui.roster).toEqual(["kami"]);
@@ -861,15 +980,13 @@ describe("store", () => {
     expect(s.selectedBot).toBe("friren");
   });
 
-  it("reloadBots: the open bot is gone (its computer removed): the first listed bot opens; a chat moves, Settings stays", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+  it("reloadBots: the open bot is gone (its computer removed): its chat closes to Home, Settings stays", async () => {
+    const { f, store } = await initializedStore();
     await store.actions.selectBot("friren");
     f.setBotNames(["kami"]);
     await store.actions.reloadBots();
     expect(store.getState().selectedBot).toBe("kami");
-    expect(store.getState().ui.view).toBe("chat");
+    expect(store.getState().ui.view).toBe("home"); // not Kami's chat: the person may be typing to Friren
     expect(store.getState().chats.kami.loaded).toBe(true);
 
     f.setBotNames(["kami", "friren"]);
@@ -884,6 +1001,93 @@ describe("store", () => {
     expect(store.getState().ui.view).toBe(view);
   });
 
+  it("reloadBots: an open bot on a computer the bridge does not know yet stays, offline; a removed computer's closes", async () => {
+    const f = fakeBridge();
+    const host = { kind: "ssh" as const, peer: "mac", label: "Mac mini", host: "demo@mini.local" };
+    let attached = true;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => {
+      const r = (await request(op as never, p)) as { bots: { name: string; host?: typeof host }[] };
+      return op !== "bots.list" ? r : { bots: r.bots.filter((b) => attached || b.name !== "friren").map((b) => (b.name === "friren" ? { ...b, host } : b)) };
+    }) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    attached = false;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", computerGone: null, ui: { view: "chat" } });
+    expect(store.getState().bots.find((b) => b.name === "friren")).toMatchObject({ status: "offline", host });
+    await store.actions.reloadBots("another");
+    expect(store.getState().selectedBot).toBe("friren");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
+    await store.actions.reloadBots("mac");
+    expect(store.getState()).toMatchObject({ selectedBot: "kami", computerGone: "Mac mini", ui: { view: "home" } });
+    expect(store.getState().unread.kami).toBe(unread); // nobody saw that chat
+    await store.actions.selectBot("kami");
+    expect(store.getState().computerGone).toBe(null);
+  });
+
+  it("reloadBots: an open bot deleted on its own computer, which is still attached, closes and blames no computer", async () => {
+    const f = fakeBridge();
+    const host = { kind: "ssh" as const, peer: "mac", label: "Mac mini", host: "demo@mini.local" };
+    let deleted = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => {
+      const r = (await request(op as never, p)) as { bots: { name: string }[] };
+      return op !== "bots.list" ? r : { bots: r.bots.filter((b) => !deleted || b.name !== "friren").map((b) => ({ ...b, host })) };
+    }) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    deleted = true;
+    await store.actions.reloadBots();
+    expect(store.getState().bots.some((b) => b.name === "friren")).toBe(false);
+    expect(store.getState()).toMatchObject({ computerGone: null, ui: { view: "home" } });
+    // under an open Kanban board there is no box to type in: the board stays
+    deleted = false;
+    await store.actions.reloadBots();
+    await store.actions.selectBot("friren");
+    store.dispatch({ type: "ui.kanbanBoard", show: true });
+    deleted = true;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", kanbanBoard: true } });
+  });
+
+  it("thread.removed elsewhere under an open board: the board stays, the typed words move, the unread mark stays", async () => {
+    const { f, store } = await initializedStore();
+    await store.actions.selectBot("kami");
+    store.dispatch({ type: "ui.thread", bot: "kami", thread: "t1" });
+    store.dispatch({ type: "ui.kanbanBoard", show: true });
+    setDraft("kami", "");
+    setDraft("fold:kami:t1", "private words");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
+    f.emit({ event: "thread.removed", bot: "kami", thread: "t1" } as never);
+    expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, kanbanBoard: true });
+    expect(store.getState().unread.kami).toBe(unread);
+    expect(getDraft("kami")).toBe("private words");
+    setDraft("kami", "");
+  });
+
+  it("reloadBots: an empty list for a moment leaves the open chat where it is", async () => {
+    const f = fakeBridge();
+    let empty = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => (op === "bots.list" && empty ? { bots: [] } : request(op as never, p))) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    empty = true;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+    empty = false;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+  });
+
   it("roster: bots hidden before the roster never enter it", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0, hiddenBots: () => ["kami"] });
@@ -893,9 +1097,7 @@ describe("store", () => {
   });
 
   it("sends a bot edit only to its original recipient across a selection change", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const pending = store.actions.sendTo("friren", "Please update your role");
     await store.actions.selectBot("kami");
     await pending;
@@ -975,9 +1177,7 @@ describe("store", () => {
   });
 
   it("send adds the user row and calls chat.send with bot + text only", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.send("  hello  ");
     const send = f.calls.find((c) => c.op === "chat.send")!;
     expect(send.params).toEqual({ bot: "kami", text: "hello" });
@@ -985,9 +1185,7 @@ describe("store", () => {
   });
 
   it("send hoists skill tokens to the front on the wire; the row keeps the typed text, also after a re-read", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     await store.actions.send("before the list $plan"); // names not read yet: sent as typed
     expect(await store.actions.skills("kami")).toHaveLength(2);
     await store.actions.skills("kami");
@@ -1021,9 +1219,7 @@ describe("store", () => {
   });
 
   it("slashCommands reads the bot's `/` menu once, keeps what came, and survives a bridge without the op", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const rows = await store.actions.slashCommands("kami");
     expect(rows.map((r) => r.name)).toEqual(["model", "help"]);
     expect(rows[0]).toMatchObject({ hint: "[model|reset]", kind: "command", prefix: "/" });
@@ -1037,9 +1233,7 @@ describe("store", () => {
   });
 
   it("sendWithFiles attaches each file in order, then sends once; a failed attach sends nothing", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const file = (name: string, attach: "image" | "pdf" | "file", read = async () => "QUJD") =>
       ({ name, size: 3, kind: "file" as const, url: null, attach, read });
     await store.actions.sendWithFiles(" look ", [file("a.png", "image"), file("r.pdf", "pdf")]);
@@ -1172,9 +1366,7 @@ describe("store", () => {
   });
 
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "message", bot: "kami", id: "m-1", text: "answer" });
     await store.actions.selectBot("friren");
     f.emit({ event: "message", bot: "kami", id: "m-2", text: "while away" });
@@ -1199,9 +1391,7 @@ describe("store", () => {
   });
 
   it("approval response calls the bridge and resolves the card", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "approval.request", bot: "kami", request_id: "ap1", title: "t", command: "c", choices: ["once", "deny"] });
     await store.actions.respondApproval("ap1", "deny");
     expect(f.calls.find((c) => c.op === "approval.respond")!.params).toEqual({ bot: "kami", request_id: "ap1", choice: "deny" });
@@ -1288,11 +1478,7 @@ describe("store", () => {
       const saved = new Map<string, string>();
       beforeEach(() => {
         saved.clear();
-        vi.stubGlobal("sessionStorage", {
-          getItem: (k: string) => saved.get(k) ?? null,
-          setItem: (k: string, v: string) => void saved.set(k, v),
-          removeItem: (k: string) => void saved.delete(k),
-        });
+        vi.stubGlobal("sessionStorage", mapStorage(saved));
       });
       afterEach(() => vi.unstubAllGlobals());
       const card = (store: ReturnType<typeof createStore>) => store.getState().chats.kami.items.find((i) => i.kind === "approval");
@@ -1327,9 +1513,7 @@ describe("store", () => {
   });
 
   it("losing the bridge mid-turn ends the turn as interrupted, not done after reconnect", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     f.emit({ event: "turn.start", bot: "kami" });
     f.emit({ event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "sleep 30" });
     expect(store.getState().chats.kami.turn).not.toBeNull();
@@ -1419,9 +1603,7 @@ describe("store", () => {
   });
 
   it("Reply there: the chip goes along as reply_to once, then clears; a turn end re-reads the places", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const a = away("e1", T0 / 1000 - 5, { place: "#og-dev", reply_target: "slack:C1:1794.5" });
     const chip = replyChipFor(a)!;
     expect(chip).toEqual({ session_id: "e1", source: "slack", place: "#og-dev", kind: "thread" });
@@ -1462,9 +1644,7 @@ describe("SESSIONS chats in the same reducer", () => {
   });
 
   it("answers on a session chat go to its route, not to the bridge's main chat", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     const got: string[] = [];
     setChatRoute("agent:s9", {
       label: "Claude Code · app",
@@ -1489,9 +1669,7 @@ describe("SESSIONS chats in the same reducer", () => {
   });
 
   it("losing the bridge ends Hermes chats' turns but not a shell agent chat's", async () => {
-    const f = fakeBridge();
-    const store = createStore(f.bridge, { now: () => T0 });
-    await store.actions.init();
+    const { f, store } = await initializedStore();
     store.dispatch({ type: "event", ev: { event: "turn.start", bot: "agent:s1" }, now: T0 });
     f.emit({ event: "turn.start", bot: "kami", session: "f1" });
     f.status("closed");

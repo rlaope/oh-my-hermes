@@ -28,7 +28,7 @@ import { attachMarks } from "./engine-marks";
 import { attachOsc52 } from "./engine-osc52";
 import { FIND_EVENT, makeFinder, type FindRequest } from "./engine-find";
 import { attachImages, detachImages, loadImages, virtualImages } from "./engine-image";
-import { GPU_OPTIONS, seeThroughCells, snapBlockGlyphs, trueOpacity } from "./look";
+import { emptyCanvas, GPU_OPTIONS, seeThroughCells, snapBlockGlyphs, trueOpacity } from "./look";
 
 /** The add-on's chunk loads the first time a terminal wants it, never with the app and never while `gpu` is off. */
 let webglLoad: Promise<typeof WebglAddon> | null = null;
@@ -269,6 +269,7 @@ function attach(s: State): void {
         snapBlockGlyphs(addon);
         seeThroughCells(addon);
         trueOpacity(addon);
+        emptyCanvas(addon);
         s.addon = addon;
         s.gpuLast = true;
         // xterm waits 3 s for a lost context to come back before it says so, and draws nothing meanwhile: the

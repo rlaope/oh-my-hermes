@@ -20,7 +20,20 @@ import unittest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SITE = PROJECT_ROOT / "site"
 ORIGIN = "https://omher.app"
-SHARE_IMAGE = f"{ORIGIN}/assets/og/omh-share.png"
+SITE_NAME = "Oh-My-Hermes"
+# Preview services keep a picture by its address, so a new picture needs a new ?v=.
+SHARE_IMAGE = f"{ORIGIN}/assets/og/omh-share.png?v=3"
+SHARE_ALT = {
+    "en": "Oh-My-Hermes: apps and skills for Hermes Agent.",
+    "ko": "Oh-My-Hermes: Hermes Agent를 위한 앱과 스킬",
+    "ja": "Oh-My-Hermes：Hermes Agent のためのアプリとスキル",
+    "zh": "Oh-My-Hermes：Hermes Agent 的应用与技能",
+}
+# What a link preview or a search result shows of a page, besides its title.
+PREVIEW_TEXT = (
+    "description", "og:site_name", "og:title", "og:description", "og:image:alt",
+    "twitter:title", "twitter:description", "twitter:image:alt",
+)
 
 
 class _HeadCollector(HTMLParser):
@@ -29,6 +42,7 @@ class _HeadCollector(HTMLParser):
         self.meta: dict[str, str] = {}
         self.links: list[dict[str, str]] = []
         self.title = ""
+        self.lang = ""
         self.jsonld: list[str] = []
         self.h1 = 0
         self._in_title = False
@@ -36,7 +50,9 @@ class _HeadCollector(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key: value or "" for key, value in attrs}
-        if tag == "meta":
+        if tag == "html":
+            self.lang = values.get("lang", "")
+        elif tag == "meta":
             key = values.get("property") or values.get("name")
             if key:
                 self.meta[key] = values.get("content", "")
@@ -98,7 +114,7 @@ def _is_noindex(page: _HeadCollector) -> bool:
 
 
 def _local(url: str) -> Path:
-    path = url[len(ORIGIN):].lstrip("/")
+    path = url[len(ORIGIN):].split("?")[0].lstrip("/")
     target = SITE / path
     return target / "index.html" if path == "" or path.endswith("/") else target
 
@@ -132,6 +148,28 @@ class SiteSeoTests(unittest.TestCase):
                     self.assertTrue(page.meta.get(key, "").strip(), key)
                 self.assertEqual(page.h1, 1 + (path.parent.name == "hermes-agent-architecture"))
 
+    def test_link_previews_spell_the_name_with_hyphens(self) -> None:
+        for path in _pages():
+            page = _parse(path)
+            relative = path.relative_to(SITE)
+            with self.subTest(page=relative.as_posix()):
+                shown = {"title": page.title, **{key: page.meta.get(key, "") for key in PREVIEW_TEXT}}
+                for key, text in shown.items():
+                    self.assertNotRegex(text, r"(?i)oh my hermes", key)
+                if _is_noindex(page):
+                    continue
+                self.assertEqual(page.meta["og:site_name"], SITE_NAME)
+                self.assertTrue(page.meta["og:image:alt"].startswith(SITE_NAME))
+                language = page.lang.split("-")[0]
+                if language in SHARE_ALT:
+                    self.assertEqual(page.meta["og:image:alt"], SHARE_ALT[language])
+        for home in ("index.html", "ko/index.html", "ja/index.html", "zh/index.html"):
+            page = _parse(SITE / home)
+            with self.subTest(home=home):
+                self.assertTrue(page.title.startswith(SITE_NAME))
+                self.assertEqual(page.meta["og:title"], page.title)
+                self.assertEqual(page.meta["twitter:title"], page.title)
+
     def test_titles_and_descriptions_fit_search_snippets(self) -> None:
         for path in _pages():
             page = _parse(path)
@@ -160,7 +198,7 @@ class SiteSeoTests(unittest.TestCase):
         self.assertIn(f"Sitemap: {ORIGIN}/sitemap.xml", robots)
 
     def test_share_image_is_a_1200_by_630_png(self) -> None:
-        data = (SITE / "assets" / "og" / "omh-share.png").read_bytes()
+        data = _local(SHARE_IMAGE).read_bytes()
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         width, height = struct.unpack(">II", data[16:24])
         self.assertEqual((width, height), (1200, 630))

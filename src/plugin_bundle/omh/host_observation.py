@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from . import runtime_paths
 
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -77,8 +79,7 @@ OBSERVATION_SCHEMA: dict[str, object] = {
 
 
 def observe_plugin_tool_call(tool_name: str, args: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    metadata = _native_hermes_observation_metadata(args, kwargs)
-    return _record_observation(metadata, event="tool_call", tool=tool_name, hook="")
+    return _observe_callback(args, kwargs, event="tool_call", tool=tool_name, hook="")
 
 
 def host_session_id(kwargs: dict[str, Any]) -> str:
@@ -94,9 +95,10 @@ def host_session_id(kwargs: dict[str, Any]) -> str:
     return str(kwargs.get("session_id", "") or "").strip()
 
 
-def observe_plugin_hook_call(hook_name: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    metadata = _native_hermes_observation_metadata({}, kwargs)
-    return _record_observation(metadata, event="hook_call", tool="", hook=hook_name)
+def observe_plugin_hook_call(
+    hook_name: str, kwargs: dict[str, Any], *, bound_homes: tuple[Path, Path] | None = None,
+) -> dict[str, Any] | None:
+    return _observe_callback({}, kwargs, event="hook_call", tool="", hook=hook_name, bound_homes=bound_homes)
 
 
 def public_observation(record: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -116,6 +118,9 @@ def public_observation(record: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def attach_public_observation(payload: dict[str, Any], record: dict[str, Any] | None) -> dict[str, Any]:
+    # Native observations are for doctor, not an extra receipt in model context.
+    if not record or runtime_paths._host() is not None:
+        return payload
     public = public_observation(record)
     if public:
         payload["plugin_host_observation"] = public
@@ -154,30 +159,63 @@ def _observation_metadata(args: dict[str, Any], kwargs: dict[str, Any]) -> dict[
 NATIVE_HERMES_HOST = "hermes-agent"
 
 
-def _native_hermes_observation_metadata(args: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any]:
-    metadata = _observation_metadata(args, kwargs)
-    # Only top-level callback kwargs are trusted. Nested observation data can
-    # contain model-supplied identity fields and must not outrank them.
-    trusted_kwargs = {
-        key: kwargs[key] for key in ("host", "session_id") if kwargs.get(key) is not None
-    }
-    trusted = _observation_metadata({}, trusted_kwargs)
-    if "host" not in trusted and "session_id" not in trusted:
-        return metadata
-
-    session_id = str(trusted.get("session_id", "") or "").strip()
-    host = str(trusted.get("host", "") or "").strip()
-    if not session_id:
-        metadata.pop("session_id", None)
-        metadata["host"] = host or NATIVE_HERMES_HOST
-        return metadata
-
-    metadata["session_id"] = session_id
-    metadata["host"] = host or NATIVE_HERMES_HOST
-    return metadata
+# Readiness evidence, not a trace. Reserve before I/O so concurrent callbacks
+# do not queue on the writer. Never reuse a binding or a previous payload.
+_NATIVE_WINDOW_SECONDS = 60
+_NATIVE_MAX_KEYS = 512
+_NATIVE_LOCK = threading.Lock()
+_NATIVE_RECENT: OrderedDict[tuple[object, ...], float] = OrderedDict()
 
 
-def _record_observation(metadata: dict[str, Any], *, event: str, tool: str, hook: str) -> dict[str, Any] | None:
+def _observe_callback(
+    args: dict[str, Any], kwargs: dict[str, Any], *, event: str, tool: str, hook: str,
+    bound_homes: tuple[Path, Path] | None = None,
+) -> dict[str, Any] | None:
+    try:
+        if runtime_paths._host() is None:
+            # Only standalone operators can supply a wrapper envelope. An
+            # omitted pre_verify session arrives here as an empty string.
+            metadata = _observation_metadata(args, kwargs)
+            for field in ("host", "session_id"):
+                if str(kwargs.get(field) or "").strip():
+                    metadata[field] = kwargs[field]
+            return _record_observation(metadata, event=event, tool=tool, hook=hook)
+
+        # Hermes passes model arguments separately. Never merge them: messages,
+        # references and home overrides are as untrusted as identity.
+        fields = ("child_session_id", "parent_session_id") if hook == "subagent_start" else ("session_id", "task_id")
+        session = next((v.strip() for field in fields if isinstance(v := kwargs.get(field), str) and v.strip()), "")
+        if not session:
+            return None
+        host = kwargs.get("host")
+        if host is not None and not isinstance(host, str):
+            return None
+        host = (host or "").strip() or NATIVE_HERMES_HOST
+        homes = bound_homes or runtime_paths.plugin_homes()
+    except (ImportError, OSError, RuntimeError, runtime_paths.RuntimeBindingError):
+        # A broken native binding must not downgrade to a standalone writer.
+        return None
+
+    key = (*homes, host, session, event, tool, hook)
+    with _NATIVE_LOCK:
+        now = time.monotonic()
+        if key in _NATIVE_RECENT and now - _NATIVE_RECENT[key] < _NATIVE_WINDOW_SECONDS:
+            return None
+        _NATIVE_RECENT[key] = now
+        _NATIVE_RECENT.move_to_end(key)
+        if len(_NATIVE_RECENT) > _NATIVE_MAX_KEYS:
+            _NATIVE_RECENT.popitem(last=False)
+    record = _record_observation({"host": host, "session_id": session}, event=event, tool=tool, hook=hook, homes=homes)
+    if not record or not record.get("observed"):
+        with _NATIVE_LOCK:
+            if _NATIVE_RECENT.get(key) == now:
+                del _NATIVE_RECENT[key]
+    return record
+
+
+def _record_observation(
+    metadata: dict[str, Any], *, event: str, tool: str, hook: str, homes: tuple[Path, Path] | None = None,
+) -> dict[str, Any] | None:
     raw_host = str(metadata.get("host", "") or "").strip()
     raw_session_id = str(metadata.get("session_id", "") or "").strip()
     if not raw_host or not raw_session_id:
@@ -210,14 +248,12 @@ def _record_observation(metadata: dict[str, Any], *, event: str, tool: str, hook
         )
 
     try:
+        omh_home, hermes_home = homes or runtime_paths.plugin_homes(metadata.get("omh_home"), metadata.get("hermes_home"))
         try:
             from omh.paths import resolve_paths
             from omh.plugin_observations import record_plugin_host_observation
 
-            paths = resolve_paths(
-                omh_home=runtime_paths.plugin_home(metadata.get("omh_home")),
-                hermes_home=runtime_paths.plugin_home(metadata.get("hermes_home"), hermes=True),
-            )
+            paths = resolve_paths(omh_home=omh_home, hermes_home=hermes_home)
             return record_plugin_host_observation(
                 paths,
                 host=host,
@@ -232,7 +268,7 @@ def _record_observation(metadata: dict[str, Any], *, event: str, tool: str, hook
             )
         except (ImportError, ModuleNotFoundError):
             return _record_standalone_observation(
-                metadata,
+                omh_home,
                 host=host,
                 session_id=session_id,
                 event=event,
@@ -276,7 +312,12 @@ def _evidence_refs(
     if refs:
         return refs
     target = tool or hook or "unknown"
-    return [f"plugin:{event}:{target}:host={host}:session={session_id}"]
+    ref = f"plugin:{event}:{target}:host={host}:session={session_id}"
+    if len(ref) > PLUGIN_HOST_TEXT_LIMITS["evidence_ref"]:
+        # Individually valid identifiers can exceed a single reference's budget.
+        digest = hashlib.sha256(json.dumps([target, host, session_id]).encode()).hexdigest()
+        ref = f"plugin:{event}:sha256:{digest}"
+    return [ref]
 
 
 def _default_message(*, event: str, tool: str, hook: str) -> str:
@@ -288,7 +329,7 @@ def _default_message(*, event: str, tool: str, hook: str) -> str:
 
 
 def _record_standalone_observation(
-    metadata: dict[str, Any],
+    omh_home: Path,
     *,
     host: str,
     session_id: str,
@@ -299,8 +340,6 @@ def _record_standalone_observation(
     evidence_refs: list[str],
     message: str,
 ) -> dict[str, Any]:
-    omh_home = runtime_paths.plugin_home(metadata.get("omh_home"))
-    runtime_paths.plugin_home(metadata.get("hermes_home"), hermes=True)
     runtime_dir = omh_home / "runtime"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     try:

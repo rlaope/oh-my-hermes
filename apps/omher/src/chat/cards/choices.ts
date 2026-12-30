@@ -26,6 +26,9 @@ export function parseChoice(raw: string): ParsedChoice {
   return { title: text.slice(0, at).trim(), desc: text.slice(at + 3).trim(), recommended };
 }
 
+/** A choice as Hermes reads it back: without the "(Recommended)" that is only for the eye. */
+export const plainChoice = (raw: string) => raw.trim().replace(BADGE, "") || raw.trim();
+
 interface DigitKey {
   key: string;
   metaKey?: boolean;

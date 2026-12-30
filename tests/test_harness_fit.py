@@ -18,9 +18,7 @@ from unittest import mock
 from dataclasses import fields as dataclass_fields
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.skills.harness_fit import SCHEMA, check_catalog, check_skill, hermes_listing  # noqa: E402
 from omh.skills.harness_fit_hosts import FACT_FIELDS, HOSTS, SOURCES, HostFacts  # noqa: E402

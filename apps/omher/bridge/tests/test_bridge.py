@@ -10,6 +10,9 @@ import tempfile
 import time
 import types
 import unittest
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import TypeVar
 from unittest import mock
 from pathlib import Path
 
@@ -191,9 +194,45 @@ class FakeClient:
             return {"ok": True, "name": params.get("name") or params.get("key")}
         return {}
 
+    def hold_rpc(self, operation: str) -> asyncio.Event:
+        """Block this operation on this client until the test releases the gate."""
+        gate = asyncio.Event()
+        real = self.rpc
+
+        async def held(method, **params):
+            if method == operation:
+                await gate.wait()
+            return await real(method, **params)
+
+        self.rpc = held
+        return gate
+
     def push(self, typ: str, payload: dict | None = None, sid: str = MAIN_RUNTIME, **extra) -> None:
         self.events.put_nowait({"jsonrpc": "2.0", "method": "event",
                                 "params": {"type": typ, "session_id": sid, "payload": payload or {}, **extra}})
+
+
+def rewind_answers(runtime: str, stored: str, messages: list[dict], *, rewound_count: int) -> dict:
+    """A main chat snapshot and its successful rewind to the next revision."""
+    return {
+        "session.resume": {
+            "session_id": runtime,
+            "stored_session_id": stored,
+            "running": False,
+            "messages": messages,
+            "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
+            "revision": 7,
+            "execution_generation": 3,
+            "prompts": [],
+        },
+        "session.mutate": {
+            "session_id": runtime,
+            "operation": "rewind",
+            "revision": 8,
+            "execution_generation": 4,
+            "rewound_count": rewound_count,
+        },
+    }
 
 
 class Env:
@@ -294,7 +333,23 @@ class Session:
         return [e["event"] for e in self.events if e["event"] not in skip]
 
 
+_Env = TypeVar("_Env", bound=Env)
+
+
 class BridgeCase(unittest.IsolatedAsyncioTestCase):
+    @asynccontextmanager
+    async def connected(self, env: _Env) -> AsyncIterator[tuple[_Env, Session]]:
+        """Start this test's isolated bridge and open its usual client before yielding either."""
+        async with env as active:
+            yield active, await self.open(active)
+
+    @asynccontextmanager
+    async def kami_chat(self, env: _Env) -> AsyncIterator[tuple[_Env, Session]]:
+        """A connected client that has sent chat.open. Tests checking its reply use connected directly."""
+        async with self.connected(env) as (active, session):
+            await session.req("chat.open", bot="kami")
+            yield active, session
+
     async def open(self, env: Env) -> Session:
         ws = await connect(env.url(), proxy=None)
         self.addAsyncCleanup(ws.close)
@@ -305,8 +360,7 @@ class BridgeCase(unittest.IsolatedAsyncioTestCase):
 
 class ProtocolBasics(BridgeCase):
     async def test_hello(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("hello")
             self.assertTrue(r["ok"])
             self.assertEqual(r["result"]["bridge"], "real")
@@ -329,8 +383,7 @@ class ProtocolBasics(BridgeCase):
             self.assertEqual(host, "127.0.0.1")
 
     async def test_bad_frames_reply_bad_request_and_connection_survives(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             for raw in ("not json", "[1,2]", json.dumps({"op": "hello"}), json.dumps({"id": 5, "op": "hello"}),
                         json.dumps({"id": "x"})):
                 await s.ws.send(raw)
@@ -353,8 +406,7 @@ class ProtocolBasics(BridgeCase):
             self.assertEqual(r["error"]["code"], "unknown_bot")
 
     async def test_offline_bot_replies_bot_offline(self):
-        async with Env(fail=("kami",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(fail=("kami",))) as (env, s):
             r = await s.req("chat.open", bot="kami")
             self.assertFalse(r["ok"])
             self.assertEqual(r["error"]["code"], "bot_offline")
@@ -367,8 +419,7 @@ class ProtocolBasics(BridgeCase):
 
 class BotsAndChat(BridgeCase):
     async def test_bots_list_does_not_start_gateways(self):
-        async with Env(("kami", "deepseek")) as env:
-            s = await self.open(env)
+        async with self.connected(Env(("kami", "deepseek"))) as (env, s):
             bots = (await s.req("bots.list"))["result"]["bots"]
             self.assertEqual(env.connects, [])
             by = {b["name"]: b for b in bots}
@@ -381,8 +432,7 @@ class BotsAndChat(BridgeCase):
             self.assertTrue(all(b["status"] == "offline" and b["running"] is False for b in bots))
 
     async def test_chat_open_existing_bot_chat(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("chat.open", bot="kami")
             self.assertTrue(r["ok"], r)
             res = r["result"]
@@ -402,8 +452,7 @@ class BotsAndChat(BridgeCase):
 
     async def test_chat_open_existing_only_never_creates_a_bot_chat(self):
         # a bot outside the sidebar list is asked for its waiting prompts; asking must not make its Bot Chat
-        async with Env(bot_chat=False) as env:
-            s = await self.open(env)
+        async with self.connected(Env(bot_chat=False)) as (env, s):
             r = await s.req("chat.open", bot="kami", existing_only=True)
             self.assertFalse(r["ok"], r)
             self.assertEqual(r["error"]["code"], "not_found")
@@ -412,8 +461,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(c.find("session.title"), [])
 
     async def test_chat_open_existing_only_resumes_an_existing_bot_chat(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("chat.open", bot="kami", existing_only=True)
             self.assertTrue(r["ok"], r)
             c = env.clients["kami"]
@@ -421,8 +469,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(c.find("session.create"), [])
 
     async def test_chat_open_creates_missing_bot_chat(self):
-        async with Env(bot_chat=False) as env:
-            s = await self.open(env)
+        async with self.connected(Env(bot_chat=False)) as (env, s):
             r = await s.req("chat.open", bot="kami")
             self.assertTrue(r["ok"], r)
             c = env.clients["kami"]
@@ -439,8 +486,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(r["result"]["messages"], [])
 
     async def test_chat_send_passes_input_id_and_only_the_main_id(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("chat.send", bot="kami", text="hello there")  # no chat.open first: the bridge attaches itself
             self.assertTrue(r["ok"], r)
             c = env.clients["kami"]
@@ -457,9 +503,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual((await s.req("chat.send", bot="kami", text="  "))["error"]["code"], "bad_request")
 
     async def test_interrupt_and_responses_target_the_main_chat(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("approval.request", {"prompt_id": "ap1", "kind": "approval", "execution_generation": 5,
                                         "command": "rm -rf /tmp/x", "description": "Delete files",
@@ -486,9 +530,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(bad["error"]["code"], "bad_request")
 
     async def test_approval_masks_a_supplied_folder_and_omits_missing_or_invalid_folders(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             cases = {"valid": {"cwd": "/tmp/my  project/token=sample"}, "missing": {}, "empty": {"cwd": ""},
                      "blank": {"cwd": " \t\n"}, "invalid": {"cwd": {"path": "/tmp/hidden"}}}
@@ -503,8 +545,7 @@ class BotsAndChat(BridgeCase):
                 self.assertNotIn("cwd", asks[pid], pid)
 
     async def test_set_model_uses_session_mutate_on_the_main_chat(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5", provider="claude-proxy", reasoning="low")
             self.assertTrue(r["ok"], r)
             muts = env.clients["kami"].find("session.mutate")
@@ -524,8 +565,7 @@ class BotsAndChat(BridgeCase):
 
     async def test_a_guarded_pick_is_resent_once_with_the_token_on_the_same_fence(self):
         """The pick in the picker is the confirmation: Hermes' token rides a second mutate on the first one's fence."""
-        async with Env(model_replies=[self.GUARD], resume_bumps=True) as env:
-            s = await self.open(env)
+        async with self.connected(Env(model_replies=[self.GUARD], resume_bumps=True)) as (env, s):
             r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5", provider="claude-proxy")
             self.assertTrue(r["ok"], r)
             muts = self.model_mutates(env)
@@ -537,15 +577,13 @@ class BotsAndChat(BridgeCase):
             self.assertNotEqual(muts[0]["request_id"], muts[1]["request_id"])
 
     async def test_a_guard_without_a_token_is_refused_after_one_mutate(self):
-        async with Env(model_replies=[{"status": "confirmation_required", "confirm_message": "needs a yes"}]) as env:
-            s = await self.open(env)
+        async with self.connected(Env(model_replies=[{"status": "confirmation_required", "confirm_message": "needs a yes"}])) as (env, s):
             r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5")
             self.assertEqual(r["error"]["code"], "confirmation_required", r)
             self.assertEqual(len(self.model_mutates(env)), 1)
 
     async def test_a_guard_that_refuses_the_token_too_is_refused_not_retried(self):
-        async with Env(model_replies=[self.GUARD, dict(self.GUARD, confirm="tok-2")]) as env:
-            s = await self.open(env)
+        async with self.connected(Env(model_replies=[self.GUARD, dict(self.GUARD, confirm="tok-2")])) as (env, s):
             r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5")
             self.assertEqual(r["error"]["code"], "confirmation_required", r)
             self.assertEqual([m["payload"].get("confirm") for m in self.model_mutates(env)], [None, "tok-1"])
@@ -553,8 +591,7 @@ class BotsAndChat(BridgeCase):
     async def test_set_model_omits_messages_and_reuses_cached_fence_with_conflict_retry(self):
         """After chat.open caches the fence, chat.set_model skips the pre-mutate session.resume, passes
         omit_messages=True on its post-mutate read, and retries once on revision_conflict using error data."""
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             c = env.clients["kami"]
             before_resumes = len(c.find("session.resume"))
@@ -589,8 +626,7 @@ class BotsAndChat(BridgeCase):
 
     async def test_models_options_omits_messages_and_coalesces_concurrent_calls(self):
         """Concurrent models.options calls share one gateway round-trip and never fetch the chat transcript."""
-        async with Env(slow=("model.options",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(slow=("model.options",))) as (env, s):
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             c = env.clients["kami"]
             before_resumes = len(c.find("session.resume"))
@@ -603,8 +639,7 @@ class BotsAndChat(BridgeCase):
 
     async def test_models_options_current_is_the_main_sessions_live_model(self):
         """`model.options` names the profile default; a session-level switch shows only in session.resume's info."""
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             c = env.clients["kami"]
             c.model_info = {"model": "claude-sonnet-5-5", "provider": "other-proxy", "reasoning_effort": "low"}
@@ -642,8 +677,7 @@ class BotsAndChat(BridgeCase):
         # pinned: the levels are the ones Hermes says the bot's route sends, in the installed Hermes' order
         calls: list = []
         with self.hermes_route(calls):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 r = (await s.req("models.options", bot="kami"))["result"]
                 # `id`: the provider as a backup chain compares it (rule 71)
                 self.assertEqual(r["providers"], [{"slug": "claude-proxy", "name": "Claude", "models": ["claude-opus-5-5", "x"],
@@ -662,8 +696,7 @@ class BotsAndChat(BridgeCase):
             asked.append(slug)
             return "proxy\x1b[31m-" + "x" * 300, True
         with self.hermes_route(), mock.patch.object(ob, "provider_lookup", provider_id):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 for _ in range(3):
                     r = (await s.req("models.options", bot="kami"))["result"]
                     self.assertEqual(r["providers"][0]["id"], ob._platform_text("proxy\x1b[31m-" + "x" * 300, 128))
@@ -677,8 +710,7 @@ class BotsAndChat(BridgeCase):
         normalize = mock.Mock(side_effect=answers)
         providers = types.SimpleNamespace(normalize_provider=normalize)
         with self.hermes_route(), mock.patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.providers": providers}):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 ids = []
                 for _ in range(3):
                     ids.append((await s.req("models.options", bot="kami"))["result"]["providers"][0]["id"])
@@ -722,8 +754,7 @@ class BotsAndChat(BridgeCase):
     async def test_set_model_answers_the_new_routes_levels(self):
         """Switching the model in the picker answers the levels of the route it switched to, at once."""
         with self.hermes_route():
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
                 c = env.clients["kami"]
                 r = (await s.req("chat.set_model", bot="kami", reasoning="max"))["result"]
@@ -737,8 +768,7 @@ class BotsAndChat(BridgeCase):
         chat.set_model carry it as `reasoning_wire` so the picker selects the level actually sent. A saved level the
         route clamps stays settable (Hermes clamps it), though the picker no longer offers it."""
         with self.hermes_route():
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 opened = (await s.req("chat.open", bot="kami"))["result"]
                 self.assertEqual(opened["reasoning_wire"], "")  # an info without the field: Hermes did not say
                 c = env.clients["kami"]
@@ -756,8 +786,7 @@ class BotsAndChat(BridgeCase):
         route clamps is not (Hermes clamps it)."""
         older = types.SimpleNamespace(VALID_REASONING_EFFORTS=("minimal", "low", "medium", "high", "xhigh"))
         with mock.patch.dict(sys.modules, {"hermes_constants": older, "agent.reasoning_effort": None}):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 r = (await s.req("models.options", bot="kami"))["result"]
                 # a Hermes without the per-route clamp: its whole ladder
                 self.assertEqual(r["reasoning_levels"], ["none", "minimal", "low", "medium", "high", "xhigh"])
@@ -767,8 +796,7 @@ class BotsAndChat(BridgeCase):
                 self.assertEqual(env.clients["kami"].find("session.mutate"), [])
                 self.assertTrue((await s.req("chat.set_model", bot="kami", reasoning="minimal"))["ok"])
         with self.hermes_route(routes=lambda *a: ("none", "low", "medium", "high")):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 self.assertEqual((await s.req("models.options", bot="kami"))["result"]["reasoning_levels"],
                                  ["none", "low", "medium", "high"])
                 self.assertTrue((await s.req("chat.set_model", bot="kami", reasoning="xhigh"))["ok"])
@@ -805,8 +833,7 @@ class BotsAndChat(BridgeCase):
         default effort and sends no wire level), and the route's levels do not offer it."""
         astra = ("low", "medium", "high", "xhigh", "max")
         with self.hermes_route(routes=lambda *a: astra):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
                 c = env.clients["kami"]
                 c.model_info = {"model": "gpt-6-astra", "provider": "openai-codex", "reasoning_effort": "none",
@@ -829,8 +856,7 @@ class BotsAndChat(BridgeCase):
 
     async def test_a_gateway_that_refuses_the_level_answers_its_error(self):
         """An older gateway refusing `ultra` is an error the picker shows, never a silent success."""
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             c = env.clients["kami"]
             real = c.rpc
@@ -853,8 +879,7 @@ class BotsReady(BridgeCase):
     NOT_READY = {"ok": False, "error": "Hermes is not connected to any AI provider yet. Run `hermes model` to pick one."}
 
     async def test_ready_bot(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = (await s.req("bots.ready", bot="kami"))["result"]
             self.assertEqual(r, {"ok": True, "provider": "claude-proxy", "model": "claude-opus-5-5", "error": ""})
             c = env.clients["kami"]
@@ -864,14 +889,12 @@ class BotsReady(BridgeCase):
                 self.assertEqual(c.find(m), [], m)
 
     async def test_not_ready_bot_carries_hermes_error(self):
-        async with Env(ready=[self.NOT_READY]) as env:
-            s = await self.open(env)
+        async with self.connected(Env(ready=[self.NOT_READY])) as (env, s):
             r = (await s.req("bots.ready", bot="kami"))["result"]
             self.assertEqual(r, {"ok": False, "provider": "", "model": "", "error": self.NOT_READY["error"]})
 
     async def test_a_sign_in_provider_asks_the_strict_check(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             for pid in ("openai-codex", "anthropic", "nous"):
                 self.assertTrue((await s.req("bots.ready", bot="kami", provider=pid))["ok"])
             self.assertEqual(env.clients["kami"].find("setup.runtime_check"),
@@ -884,26 +907,22 @@ class BotsReady(BridgeCase):
     async def test_still_checking_is_asked_again_then_reported_unknown(self):
         busy = GatewayRPCError("readiness_in_progress")
         with mock.patch.object(ob, "READY_RETRY", (0.0, 0.0, None)):
-            async with Env(ready=[busy, self.NOT_READY]) as env:
-                s = await self.open(env)
+            async with self.connected(Env(ready=[busy, self.NOT_READY])) as (env, s):
                 r = (await s.req("bots.ready", bot="kami"))["result"]
                 self.assertFalse(r["ok"])
                 self.assertEqual(len(env.clients["kami"].find("setup.runtime_check")), 2)
-            async with Env(ready=[busy]) as env:
-                s = await self.open(env)
+            async with self.connected(Env(ready=[busy])) as (env, s):
                 r = (await s.req("bots.ready", bot="kami"))["result"]
                 self.assertEqual((r["ok"], r.get("unknown")), (True, True))
                 self.assertEqual(len(env.clients["kami"].find("setup.runtime_check")), 3)
 
     async def test_an_older_gateway_without_the_probe_shows_no_block(self):
-        async with Env(lacks={"setup.runtime_check"}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(lacks={"setup.runtime_check"})) as (env, s):
             r = (await s.req("bots.ready", bot="kami"))["result"]
             self.assertEqual((r["ok"], r.get("unknown")), (True, True))
 
     async def test_an_offline_bot_is_an_error_not_a_verdict(self):
-        async with Env(fail={"kami"}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(fail={"kami"})) as (env, s):
             self.assertEqual((await s.req("bots.ready", bot="kami"))["error"]["code"], "bot_offline")
 
 
@@ -977,9 +996,7 @@ class EventMapping(BridgeCase):
         return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
     async def test_real_turn_maps_to_protocol_events(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             for ev in self.fixture_frames():
                 c.push(ev["type"], ev["payload"], execution_generation=1)
@@ -1015,9 +1032,7 @@ class EventMapping(BridgeCase):
         recorded; the two `subagent.complete` frames came after the parent's turn ended and are rebuilt from the
         children's own task logs, `rebuilt_from_task_log`)."""
         frames = json.loads((HERE / "fixtures" / "real-subagent-turn.json").read_text(encoding="utf-8"))
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             for f in frames:
                 c.push(f["type"], f["payload"], execution_generation=1)
@@ -1081,9 +1096,7 @@ class EventMapping(BridgeCase):
                          "cancelled")
 
     async def test_subagent_events_of_another_session_are_not_forwarded(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("subagent.start", {"subagent_id": "sa-x", "goal": "elsewhere"}, sid="someone-else")
             c.push("subagent.start", {"subagent_id": "sa-y", "goal": "mine"})
@@ -1092,9 +1105,7 @@ class EventMapping(BridgeCase):
             self.assertEqual([e["id"] for e in s.events if e["event"] == "subagent"], ["sa-y"])
 
     async def test_skill_view_also_emits_skill(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("tool.start", {"tool_id": "t1", "name": "skill_view", "context": "omh-plan", "args": {"name": "omh-plan"}})
             c.push("tool.start", {"tool_id": "t2", "name": "terminal", "context": "x" * 400})
@@ -1106,9 +1117,7 @@ class EventMapping(BridgeCase):
 
     async def test_terminal_comment_command_and_fallback_are_masked_in_the_step(self):
         key = "password=hunter2"
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "x",
                                   "args": {"command": f"# Checking the environment with {key}\nuname -a && node -v"}})
@@ -1133,8 +1142,7 @@ class EventMapping(BridgeCase):
                 self.assertNotIn("label", e)
 
     async def test_older_peer_terminal_previews_are_masked_and_bounded_again(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             await s.req("hello")
             link = ob.PeerLink("mac", "Mac", "remote", "")
             link.threads["kami"] = {"thread-1"}
@@ -1158,9 +1166,7 @@ class EventMapping(BridgeCase):
             self.assertEqual(child["step"], ("env token=•••• " + "z" * 200)[:119] + "…")
 
     async def test_interrupted_and_error_outcomes(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("message.start")
             c.push("message.complete", {"text": "", "status": "interrupted"})
@@ -1173,9 +1179,7 @@ class EventMapping(BridgeCase):
             self.assertNotIn("message", s.kinds())  # empty text -> no message event
 
     async def test_events_of_other_sessions_are_dropped(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             for sid in ("20261108_235229_aaaf70c4", "some-slack-runtime"):
                 c.push("message.start", sid=sid)
@@ -1192,9 +1196,7 @@ class EventMapping(BridgeCase):
             self.assertIn("elsewhere.update", s.kinds())  # another session moving only refreshes the elsewhere list
 
     async def test_gateway_loss_turns_the_bot_offline_and_ends_the_turn(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             c.push("message.start")
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
@@ -1219,9 +1221,7 @@ class ExternalRestart(BridgeCase):
 
     async def test_an_update_paused_gateway_reattaches_every_bot_once_it_is_ready_again(self):
         with mock.patch.object(ob, "RECOVER_POLL", (0.01, 0.02)):
-            async with Env(("kami",)) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami",))) as (env, s):
                 await s.req("chat.open", bot="default")  # the other row: never selected again after the update
                 for name in ("kami", "default"):
                     env.clients[name].events.put_nowait(GatewayClientError("Gateway disconnected"))
@@ -1259,8 +1259,7 @@ class ExternalRestart(BridgeCase):
 
     async def test_a_bot_that_stays_away_is_only_looked_for(self):
         with mock.patch.object(ob, "RECOVER_POLL", (0.01, 0.02)):
-            async with Env(("kami",), fail=("kami",)) as env:
-                s = await self.open(env)
+            async with self.connected(Env(("kami",), fail=("kami",))) as (env, s):
                 self.assertEqual((await s.req("chat.open", bot="kami"))["error"]["code"], "bot_offline")
                 await s.until(lambda ev: env.probes.count("kami") >= 5)
                 self.assertEqual(env.connects.count("kami"), 1)  # only the person's own open dialled it
@@ -1320,9 +1319,7 @@ class ExternalRestartReview(BridgeCase):
 
     async def test_recovery_dials_only_the_owner_discovery_found(self):
         with mock.patch.object(ob, "RECOVER_POLL", (0.01, 0.02)):
-            async with Env(("kami",)) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami",))) as (env, s):
                 env.clients["kami"].events.put_nowait(GatewayClientError("Gateway disconnected"))
                 await s.until(lambda ev: env.probes.count("kami") >= 2)
                 env.ready = {"kami"}
@@ -1398,9 +1395,7 @@ class ExternalRestartReview(BridgeCase):
 
     async def test_a_request_during_omhers_own_restart_does_not_say_restarted(self):
         with mock.patch.object(ob, "RECOVER_POLL", (0.01, 0.02)), mock.patch.object(ob, "RESTART_POLL", 0.05):
-            async with Env(("kami",)) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami",))) as (env, s):
                 env.bridge._reattaching.add("kami")  # as `bots.restart` does before it runs Hermes' restart
                 env.clients["kami"].events.put_nowait(GatewayClientError("Gateway disconnected"))
                 await s.until(lambda ev: any(e["event"] == "bot.status" and e["status"] == "offline" for e in ev))
@@ -1416,9 +1411,7 @@ class ExternalRestartReview(BridgeCase):
 
     async def test_a_second_loss_is_looked_for_from_the_short_wait_again(self):
         with mock.patch.object(ob, "RECOVER_POLL", (0.004, 60.0)):
-            async with Env(("kami",)) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami",))) as (env, s):
                 env.clients["kami"].events.put_nowait(GatewayClientError("Gateway disconnected"))
                 # a long outage: after 9 looks the next wait is 0.004 * 2**9 s, about 2 s, and the one after that,
                 # which a look that went on after the bot came back would sleep first, is about 4 s
@@ -1435,9 +1428,7 @@ class ExternalRestartReview(BridgeCase):
         """`_recover` looks at `_reattaching` again once discovery has answered: a Restart pressed meanwhile attaches
         the bot itself."""
         with mock.patch.object(ob, "RECOVER_POLL", (0.01, 0.02)):
-            async with Env(("kami",)) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami",))) as (env, s):
                 env.ready = {"kami"}
                 env.on_probe = lambda name: env.bridge._reattaching.add(name)
                 env.clients["kami"].events.put_nowait(GatewayClientError("Gateway disconnected"))
@@ -1452,8 +1443,7 @@ class ExternalRestartReview(BridgeCase):
         no `_reattach` runs. The bot is attached, so the chat must still hear it and re-read."""
         for how in ("failed", "refused", "raises"):
             with self.subTest(how=how):
-                async with Env(("kami",), fail=("kami",)) as env:
-                    s = await self.open(env)
+                async with self.connected(Env(("kami",), fail=("kami",))) as (env, s):
                     self.assertEqual((await s.req("chat.open", bot="kami"))["error"]["code"], "bot_offline")
                     env.fail.clear()
                     env.bridge.conns["kami"].failed_at = 0.0
@@ -1497,9 +1487,7 @@ class NeedsYou(BridgeCase):
                              "params": {"session_id": sid, "questions": questions or self.QUESTIONS, **extra}})
 
     async def test_batch_clarify_is_one_interview_answered_by_locking_each_question(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             self.ask(c, rid="srq-foreign", sid="20261108_235229_aaaf70c4")  # another session's ask: not ours
             self.ask(c)
@@ -1522,10 +1510,297 @@ class NeedsYou(BridgeCase):
             bad = await s.req("clarify.respond", bot="kami", request_id="x", answers={"q1": 3})
             self.assertEqual(bad["error"]["code"], "bad_request")
 
-    async def test_a_single_question_batch_keeps_its_choices(self):
+    async def test_an_answer_hermes_no_longer_waits_for_is_refused_and_closes_the_card(self):
+        # Hermes 1.0.6 answers a lock after the wait's end with {"status": "expired"}, as a result
+        for cancel_first in (False, True):
+            async with self.kami_chat(Env(answers={"clarify.lock": {"status": "expired"}})) as (env, s):
+                c = env.clients["kami"]
+                self.ask(c)
+                await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+                if cancel_first:
+                    def lock(_params, conn=env.bridge.conns["kami"]):
+                        conn.batches.pop("srq-abc123")  # its request.cancel was read while the lock was out
+                        return {"status": "expired"}
+                    c.answers["clarify.lock"] = lock
+                r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123", answers={"q1": "Users"})
+                self.assertEqual(r["error"]["code"], "already_resolved")
+                self.assertEqual(len(c.find("clarify.lock")), 1)  # nothing is sent after the first refusal
+                self.assertEqual([e["reason"] for e in s.events if e["event"] == "prompt.expired"],
+                                 [] if cancel_first else ["cancelled"])
+
+    async def interview(self, env, config=None, **ask):
+        if config is not None:
+            (env.home / "profiles" / "kami" / "config.yaml").write_text(config)
+        s = await self.open(env)
+        await s.req("chat.open", bot="kami")
+        self.ask(env.clients["kami"], **ask)
+        await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+        return s, env.clients["kami"]
+
+    async def save(self, s, *, question_id, rev=None, **p):
+        """clarify.save as a page sends it: with the newest revision it was told of, unless the test names one."""
+        if rev is None:
+            rev = max([e["rev"] for e in s.events if e["event"] == "clarify.saved" and e["question_id"] == question_id]
+                      + [e.get("revs", {}).get(question_id, 0) for e in s.events if e["event"] == "clarify.request"] + [0])
+        return await s.req("clarify.save", bot="kami", question_id=question_id, rev=rev, **p)
+
+    @staticmethod
+    def locks(c):
+        return [(p["question_id"], p["answer"]) for p in c.find("clarify.lock")]
+
+    async def test_picks_are_saved_one_by_one_and_never_submit_the_set(self):
         async with Env() as env:
-            s = await self.open(env)
+            t = [1000.0]
+            env.bridge.clock = lambda: t[0]
+            s, c = await self.interview(env, "agent:\n  clarify_timeout: 300\n")
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card["left_s"], card["saves"], card.get("answers")), (300.0, "timeout", None))
+
+            async def save(qid, answer, rid="srq-abc123"):
+                return await self.save(s, request_id=rid, question_id=qid, answer=answer)
+            for qid, answer in (("q1", "Users"), ("q1", "Devs"), ("q3", None), ("q2", '["Fixes"]'), ("q3", "the beta")):
+                self.assertTrue((await save(qid, answer))["ok"])
+            # a changed pick is locked again; the last open question stays here, as its lock would submit
+            self.assertEqual(self.locks(c), [("q1", "Users"), ("q1", "Devs"), ("q2", '["Fixes"]')])
+            for bad, code in ((("q9", "x"), "bad_request"), (("q1", 3), "bad_request"), (("q1", "x", "srq-other"), "already_resolved")):
+                self.assertEqual((await save(*bad))["error"]["code"], code)
+            # the chat is read again (a reload): every pick is back, with the time that is really left
+            c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
+                {"id": "srq-abc123", "method": "clarify", "params": {"session_id": MAIN_RUNTIME, "questions": self.QUESTIONS,
+                                                                     "answers": {"q1": "Devs", "q2": '["Fixes"]'}}}]}
+            t[0] += 60
+            s.events.clear()
             await s.req("chat.open", bot="kami")
+            await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual(card["answers"], {"q1": "Devs", "q2": '["Fixes"]', "q3": "the beta"})
+            self.assertEqual((card["left_s"], card["saves"]), (240.0, "timeout"))
+            # Submit locks what is new or changed, the open question last
+            r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123",
+                            answers={"q1": "Devs", "q2": None, "q3": "the beta"})
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(self.locks(c)[3:], [("q2", None), ("q3", "the beta")])
+            self.assertEqual(env.bridge._interviews, {})
+
+    async def test_submit_sends_the_open_question_last_wherever_it_stands(self):
+        async with Env() as env:
+            s, c = await self.interview(env)
+            for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta")):
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+            r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123",
+                            answers={"q1": "Users", "q2": '["Fixes"]', "q3": "changed"})
+            self.assertTrue(r["ok"], r)
+            # q1 first would have ended the ask before the change to q3 arrived
+            self.assertEqual(self.locks(c)[2:], [("q3", "changed"), ("q1", "Users")])
+
+    async def test_the_last_pick_goes_to_the_bot_just_before_time_runs_out(self):
+        for picked, want in (({"q1": "Users", "q2": '["Fixes"]', "q3": "the beta"},
+                              [("q1", "Users"), ("q2", '["Fixes"]'), ("q3", "the beta")]),
+                             ({"q1": "Users"}, [("q1", "Users")]), ({}, [])):
+            async with Env() as env:
+                with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                    s, c = await self.interview(env, "clarify:\n  timeout: 1\nagent:\n  clarify_timeout: 300\n")
+                    for qid, answer in picked.items():
+                        self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+                    await asyncio.sleep(0.7)
+                    self.assertEqual(self.locks(c), want)
+                    # that lock was a Submit: the card is answered, with what went, and nothing is left to send again
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("resolved", picked)] if len(want) == 3 else [])
+
+    async def test_a_set_the_bridge_hands_over_says_what_went_a_skipped_question_too(self):
+        for cancel_first in (False, True):
+            with self.subTest(cancel_first=cancel_first):
+                async with Env() as env:
+                    with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                        s, c = await self.interview(env, "clarify:\n  timeout: 1\n")
+                        for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None), ("q3", "the beta")):
+                            await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+                        if cancel_first:  # Hermes' request.cancel is read before the reply to the lock
+                            call = env.bridge._call
+
+                            async def slow(conn, method, **params):
+                                got = await call(conn, method, **params)
+                                if method == "clarify.lock":
+                                    c.events.put_nowait({"jsonrpc": "2.0", "method": "event", "params": {
+                                        "type": "request.cancel", "session_id": MAIN_RUNTIME, "payload": {"id": "srq-abc123", "reason": "resolved"}}})
+                                    await asyncio.sleep(0.05)
+                                return got
+                            env.bridge._call = slow
+                        await asyncio.sleep(0.8)
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("resolved", {"q1": "Users", "q2": None, "q3": "the beta"})])
+                    self.assertEqual(env.bridge._interviews, {})
+
+    async def test_an_older_pick_never_replaces_a_newer_one_of_another_page(self):
+        async with Env() as env:
+            a, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            b = await self.open(env)
+            await b.req("chat.open", bot="kami")
+            to = {"bot": "kami", "request_id": "srq-abc123"}
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]')):
+                self.assertEqual((await a.req("clarify.save", **to, question_id=qid, answer=answer, rev=0))["result"], {"saved": True, "rev": 1})
+            await b.until(lambda ev: sum(e["event"] == "clarify.saved" for e in ev) == 2)  # the other page is told
+            for qid, answer in (("q1", "Devs"), ("q2", None)):
+                self.assertEqual((await b.req("clarify.save", **to, question_id=qid, answer=answer, rev=1))["result"], {"saved": True, "rev": 2})
+            n = len(self.locks(c))
+            # the first page slept through that and sends what it still shows: refused, and told what is newer
+            for qid, old, new in (("q1", "Users", "Devs"), ("q2", '["Fixes"]', None)):
+                r = await a.req("clarify.save", **to, question_id=qid, answer=old, rev=1)
+                self.assertEqual(r["result"], {"saved": False, "rev": 2, "answer": new})
+            self.assertEqual(len(self.locks(c)), n)
+            self.assertEqual((await a.req("clarify.save", **to, question_id="q1", answer="x"))["error"]["code"], "bad_request")
+            b.events.clear()
+            self.replay(c, {"q1": "Devs"})
+            await b.req("chat.open", bot="kami")
+            await b.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in b.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card["answers"], card["revs"]), ({"q1": "Devs"}, {"q1": 2, "q2": 2}))
+
+    async def test_a_timeout_says_what_the_bot_got(self):
+        async with Env() as env:
+            s, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None)):
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+            c.push("request.cancel", {"id": "srq-abc123", "reason": "timeout"})
+            await s.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+            end = [e for e in s.events if e["event"] == "prompt.expired"][0]
+            self.assertEqual((end["reason"], end["got"], end.get("answers")), ("timeout", {"q1": "Users"}, None))
+
+    async def test_a_last_pick_hermes_no_longer_takes_is_a_timeout(self):
+        async with Env() as env:
+            with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
+                await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                c.answers["clarify.lock"] = {"status": "expired"}
+                await asyncio.sleep(0.7)
+            self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"], [("timeout", None)])
+
+    async def test_a_timer_that_wakes_before_its_time_still_ends_the_wait(self):
+        """asyncio may wake a timer up to one clock step early (16 ms on Windows). Here the clock stands still, so it
+        never says that the time is up."""
+        for expired in (True, False):
+            with self.subTest(expired=expired):
+                async with Env() as env:
+                    env.bridge.clock = lambda: 1000.0
+                    with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                        s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
+                        if expired:  # the pick was there, and Hermes takes it no longer
+                            c.answers["clarify.lock"] = {"status": "expired"}
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                            self.assertEqual(self.locks(c), [])
+                        await asyncio.sleep(0.7)
+                        if not expired:  # a pick made after the hand-over: no timer is left to take it along
+                            self.assertEqual(self.locks(c), [])
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                    self.assertEqual(self.locks(c), [("q3", "the beta")])
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("timeout", None)] if expired else [("resolved", {"q3": "the beta"})])
+
+    def replay(self, c, answers, questions=None):
+        """The next read of the main chat hands the ask over again, as Hermes does."""
+        c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
+            {"id": "srq-abc123", "method": "clarify", "params": {"session_id": MAIN_RUNTIME, "questions": questions or self.QUESTIONS, "answers": answers}}]}
+
+    async def test_an_ask_from_before_this_bridge_promises_nothing_and_holds_the_picks(self):
+        async with self.kami_chat(Env()) as (env, s):
+            c = env.clients["kami"]
+            self.replay(c, {"q1": "Devs"})
+            await s.req("chat.open", bot="kami")
+            await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card.get("left_s"), card["saves"], card["answers"]), (None, "submit", {"q1": "Devs"}))
+            for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta"), ("q1", "Users")):
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+            # only the one Hermes has already is brought up to date: it would hand over the old pick
+            self.assertEqual(self.locks(c), [("q1", "Users")])
+
+    async def test_a_question_that_asks_for_a_secret_is_not_kept(self):
+        async with Env() as env:
+            asks = [self.QUESTIONS[0], {"qid": "q2", "question": "What is the API key?", "choices": None}]
+            s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=asks)
+            r = await self.save(s, request_id="srq-abc123", question_id="q2", answer="made-up")
+            self.assertEqual(r["error"]["code"], "bad_request")
+            self.assertNotIn("made-up", json.dumps(r))
+            iv = env.bridge._interviews[("kami", "srq-abc123")]
+            self.assertEqual((iv.held, iv.locked, self.locks(c)), ({}, {}, []))
+
+    def test_the_bridge_and_the_page_know_a_secret_by_the_same_words(self):
+        cards = Path(ob.__file__).parents[1] / "src" / "chat" / "cards"
+        words = json.loads((cards / "secretWords.json").read_text(encoding="utf-8"))
+        self.assertEqual(words, {"any_case": list(ob.SECRET_WORDS), "exact_case": list(ob.SECRET_NAMES)})
+        for q, want in json.loads((cards / "secretWords.cases.json").read_text(encoding="utf-8")).items():
+            self.assertEqual(ob.asks_secret(q), want, q)
+
+    async def test_picks_go_with_their_ask(self):
+        for how in ("drop", "turn", "cancel"):
+            with self.subTest(how=how):
+                async with Env() as env:
+                    s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=self.QUESTIONS[2:])
+                    await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                    iv, conn = env.bridge._interviews[("kami", "srq-abc123")], env.bridge.conns["kami"]
+                    self.assertEqual(iv.held, {"q3": "the beta"})
+                    if how == "drop":
+                        await env.bridge._drop(conn)
+                    elif how == "turn":
+                        await env.bridge._end_turn(conn, "done")
+                    else:
+                        c.push("request.cancel", {"id": "srq-abc123", "reason": "cancelled"})
+                        await s.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+                    self.assertEqual((env.bridge._interviews, iv.held, iv.locked), ({}, {}, {}))
+
+    async def test_picks_of_a_folder_chat_go_when_it_is_closed_or_the_link_drops(self):
+        for how in ("close", "drop"):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as folder:
+                async with self.kami_chat(Env()) as (env, s):
+                    fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
+                    conn = env.bridge.conns["kami"]
+                    self.ask(env.clients["kami"], sid=conn.folders[fid].runtime_id, questions=self.QUESTIONS[2:])
+                    await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+                    self.assertTrue((await self.save(s, session=fid, request_id="srq-abc123", question_id="q3", answer="x"))["ok"])
+                    iv = env.bridge._interviews[("kami", "srq-abc123")]
+                    if how == "close":
+                        await s.req("folder.close", bot="kami", session=fid)
+                    else:
+                        await env.bridge._drop(conn)
+                    self.assertEqual((env.bridge._interviews, iv.held), ({}, {}))
+
+    async def test_a_full_store_never_drops_the_picks_of_an_open_ask(self):
+        async with Env() as env:
+            with mock.patch.object(ob, "INTERVIEWS_MAX", 2):
+                old = env.bridge._interviews[("kami", "gone")] = ob.Interview(["q1"], None)
+                s, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+                for rid in ("srq-2", "srq-3"):
+                    self.ask(c, rid=rid)
+                    await s.until(lambda ev, rid=rid: any(e.get("request_id") == rid for e in ev))
+                self.assertEqual(sorted(r for _, r in env.bridge._interviews), ["srq-2", "srq-abc123"])
+                self.assertIsNot(env.bridge._interviews.get(("kami", "gone")), old)
+                # the one there is no room for says nothing about keeping picks; it is answered with Submit as before
+                card = [e for e in s.events if e.get("request_id") == "srq-3"][0]
+                self.assertEqual((card.get("saves"), card.get("left_s")), (None, 300.0))
+                self.assertTrue((await s.req("clarify.respond", bot="kami", request_id="srq-3", answers={"q1": "Users"}))["ok"])
+
+    async def test_without_a_known_end_nothing_goes_to_the_bot_before_submit(self):
+        async with Env() as env:
+            s, c = await self.interview(env, "agent:\n  clarify_timeout: 0\n")
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card.get("left_s"), card["saves"]), (None, "submit"))
+            for qid, answer in (("q1", "Users"), ("q3", "the beta")):
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+            self.assertEqual(self.locks(c), [])
+
+    def test_the_waiting_time_is_read_as_hermes_reads_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text, want in ((None, 90.0), ("agent:\n  clarify_timeout: 300\n", 300.0), ("agent:\n  clarify_timeout: x\n", 90.0),
+                               ("clarify:\n  timeout: 20\nagent:\n  clarify_timeout: 300\n", 20.0),
+                               ("agent:\n  clarify_timeout: -1\n", None), ("a: [", None),
+                               ("agent:\n  clarify_timeout: .inf\n", 90.0), ("clarify:\n  timeout: .nan\n", 90.0)):
+                if text is not None:
+                    (Path(d) / "config.yaml").write_text(text)
+                self.assertEqual(ob.clarify_limit(Path(d)), want, text)
+
+    async def test_a_single_question_batch_keeps_its_choices(self):
+        async with self.kami_chat(Env()) as (env, s):
             c = env.clients["kami"]
             self.ask(c, questions=self.QUESTIONS[1:2])
             await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
@@ -1569,8 +1844,7 @@ class NeedsYou(BridgeCase):
     async def test_submit_declares_clarify_batch_only_when_the_gateway_offers_it(self):
         for caps, want in (({"canonical_clarify_batch": True}, True), ({}, False),
                            (GatewayRPCError("unknown_method"), False)):
-            async with Env(caps=caps) as env:
-                s = await self.open(env)
+            async with self.connected(Env(caps=caps)) as (env, s):
                 for text in ("one", "two"):
                     self.assertTrue((await s.req("chat.send", bot="kami", text=text))["ok"])
                 c = env.clients["kami"]
@@ -1611,9 +1885,7 @@ class Elsewhere(BridgeCase):
 
     async def test_active_list_adds_live_sessions_and_caps_at_twenty(self):
         many = [{"id": f"s{i}", "title": f"t{i}", "source": "slack", "started_at": float(i)} for i in range(30)]
-        async with Env(sessions=many) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(sessions=many)) as (env, s):
             env.clients["kami"].active = [{"id": "live-only", "title": "live", "source": "discord", "started_at": 99.0,
                                            "last_active": 500.0, "message_count": 4, "status": "streaming"}]
             rows = (await s.req("elsewhere.list", bot="kami"))["result"]["sessions"]
@@ -1837,8 +2109,7 @@ class Plugins(BridgeCase):
         (d / "plugin-catalog.json").write_text(json.dumps(self.CATALOG))
 
     async def test_catalog_reads_the_cache_drops_removed_and_ranks_official_first(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = (await s.req("plugins.catalog", bot="kami"))["result"]
             self.assertEqual((r["total"], r["entries"]), (0, []))  # no cache: empty, the page asks the bot
             self.write_catalog(env, "root")
@@ -1924,9 +2195,7 @@ class GoalCommand(BridgeCase):
     turn)."""
 
     async def test_goal_set_answers_then_submits_the_turn_hermes_hands_back(self):
-        async with Env(answers={"slash.exec": GOAL_SET}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"slash.exec": GOAL_SET})) as (env, s):
             r = await s.req("chat.send", bot="kami", text="/goal search spacex")
             self.assertTrue(r["ok"], r)
             c = env.clients["kami"]
@@ -1941,9 +2210,7 @@ class GoalCommand(BridgeCase):
             self.assertLess([m for m, _ in c.calls].index("slash.exec"), [m for m, _ in c.calls].index("prompt.submit"))
 
     async def test_goal_notice_is_not_the_admitted_turn(self):
-        async with Env(answers={"slash.exec": GOAL_SET}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"slash.exec": GOAL_SET})) as (env, s):
             r = await s.req("chat.send", bot="kami", text="/goal search spacex")
             env.clients["kami"].push("message.start", {}, admission_id="adm1")
             await s.until(lambda ev: sum(e["event"] == "turn.start" for e in ev) == 2)
@@ -1954,8 +2221,7 @@ class GoalCommand(BridgeCase):
             self.assertEqual(work.get("admission_key"), r["result"]["admission_key"])
 
     async def test_goal_status_answers_and_starts_no_turn(self):
-        async with Env(answers={"slash.exec": GOAL_STATUS}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(answers={"slash.exec": GOAL_STATUS})) as (env, s):
             r = await s.req("chat.send", bot="kami", text="  /GOAL status")
             self.assertTrue(r["ok"], r)
             c = env.clients["kami"]
@@ -1966,14 +2232,12 @@ class GoalCommand(BridgeCase):
             self.assertIs(next(e for e in s.events if e["event"] == "turn.start").get("goal_pending"), False)
 
     async def test_a_gateway_without_slash_exec_gets_the_text_as_typed(self):
-        async with Env(lacks=("slash.exec",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(lacks=("slash.exec",))) as (env, s):
             self.assertTrue((await s.req("chat.send", bot="kami", text="/goal search spacex"))["ok"])
             self.assertEqual([p["text"] for p in env.clients["kami"].find("prompt.submit")], ["/goal search spacex"])
 
     async def test_other_commands_still_go_as_typed(self):
-        async with Env(answers={"slash.exec": GOAL_SET}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(answers={"slash.exec": GOAL_SET})) as (env, s):
             for text in ("/goals", "/usage", "/subgoal add x", "goal search spacex"):
                 self.assertTrue((await s.req("chat.send", bot="kami", text=text))["ok"])
             c = env.clients["kami"]
@@ -1984,9 +2248,7 @@ class GoalCommand(BridgeCase):
         # Claude Code runs /cost and /status mid-turn: `chat.command` runs them through the same `slash.exec`, at once,
         # and their answer is `command.output`, never the running turn's `message` (rule 48)
         usage = {"type": "exec", "output": "Session tokens: 1,234 in \u00b7 567 out"}
-        async with Env(answers={"slash.exec": usage}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"slash.exec": usage})) as (env, s):
             c = env.clients["kami"]
             c.push("message.start")
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
@@ -2003,9 +2265,7 @@ class GoalCommand(BridgeCase):
             self.assertNotIn("message", s.kinds())
 
     async def test_chat_command_takes_only_usage_and_status(self):
-        async with Env(answers={"slash.exec": GOAL_STATUS}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"slash.exec": GOAL_STATUS})) as (env, s):
             for text in ("/goal x", "/model gpt-5.4", "/compress", "/context", "usage", "/usages", 7, ""):
                 with self.subTest(text=text):
                     r = await s.req("chat.command", bot="kami", text=text)
@@ -2016,24 +2276,20 @@ class GoalCommand(BridgeCase):
             self.assertEqual(env.clients["kami"].find("slash.exec"), [{"session_id": MAIN_RUNTIME, "command": "STATUS"}])
 
     async def test_chat_command_on_a_gateway_without_slash_exec_says_so_and_sends_nothing(self):
-        async with Env(lacks=("slash.exec",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(lacks=("slash.exec",))) as (env, s):
             r = await s.req("chat.command", bot="kami", text="/usage")
             self.assertFalse(r["ok"], r)
             self.assertEqual(r["error"]["code"], "unsupported")
             self.assertEqual(env.clients["kami"].find("prompt.submit"), [])
 
     async def test_a_refused_goal_command_fails_the_send_and_submits_nothing(self):
-        async with Env(answers={"slash.exec": GatewayRPCError("unsupported_command")}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(answers={"slash.exec": GatewayRPCError("unsupported_command")})) as (env, s):
             r = await s.req("chat.send", bot="kami", text="/goal search spacex")
             self.assertFalse(r["ok"], r)
             self.assertEqual(env.clients["kami"].find("prompt.submit"), [])
 
     async def test_stop_does_not_follow_a_new_turn_while_reading_the_goal(self):
-        async with Env(answers={"session.control.read": goal_control("active")}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"session.control.read": goal_control("active")})) as (env, s):
             c = env.clients["kami"]
             c.push("message.start", {}, execution_generation=4)
             await s.until(lambda ev: "turn.start" in s.kinds())
@@ -2052,9 +2308,7 @@ class GoalCommand(BridgeCase):
             self.assertEqual(c.find("session.control"), [])
 
     async def test_stop_pauses_an_active_goal_before_the_interrupt(self):
-        async with Env(answers={"session.control.read": goal_control("active"), "session.control": GOAL_PAUSED}) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers={"session.control.read": goal_control("active"), "session.control": GOAL_PAUSED})) as (env, s):
             c = env.clients["kami"]
             c.push("message.start", {}, execution_generation=9)
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
@@ -2072,8 +2326,7 @@ class GoalCommand(BridgeCase):
         for read in (goal_control("paused"), goal_control("done"), goal_control(None), {},
                      GatewayRPCError("unknown_method", {"reason": "unknown_method"})):
             with self.subTest(read=read):
-                async with Env(answers={"session.control.read": read, "session.control": GOAL_PAUSED}) as env:
-                    s = await self.open(env)
+                async with self.connected(Env(answers={"session.control.read": read, "session.control": GOAL_PAUSED})) as (env, s):
                     self.assertTrue((await s.req("chat.interrupt", bot="kami"))["ok"])
                     c = env.clients["kami"]
                     self.assertEqual(c.find("session.control"), [])
@@ -2101,8 +2354,7 @@ class ReadOnlyRule(BridgeCase):
         foreign = "20261108_235229_aaaf70c4"
         hist = {foreign: [{"role": "user", "text": "[A | Slack user <@U1>] hi", "timestamp": 1.0}]}
         sessions = [{"id": foreign, "title": "slack thing", "source": "slack", "started_at": 1.0, "running": True}]
-        async with Env(sessions=sessions, history=hist) as env:
-            s = await self.open(env)
+        async with self.connected(Env(sessions=sessions, history=hist)) as (env, s):
             for op, kw in [("chat.open", {}), ("chat.send", {"text": "hi", "session_id": foreign}),
                            ("elsewhere.list", {}),
                            ("chat.interrupt", {"session_id": foreign}),
@@ -2125,11 +2377,14 @@ class ReadOnlyRule(BridgeCase):
             self.assertGreaterEqual(seen, 7)
             self.assertEqual(len(c.find("prompt.submit")), 1)
 
-    def test_source_has_exactly_one_submit_call_site(self):
+    def test_one_gateway_submit_for_chat_or_bound_thread_ticket(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
         self.assertEqual(len(re.findall(r"prompt\.submit", src)), 1)
         sites = re.findall(r"self\._submit\(([^)]*)\)", src)
-        self.assertEqual(sites, ["conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts"])
+        self.assertEqual(sites, [
+            "conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts",
+            "conn, main, relay.PREFIX + ticket, ticket, queued=True",
+        ])
 
     def test_bridge_makes_no_model_or_http_call(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
@@ -2138,7 +2393,12 @@ class ReadOnlyRule(BridgeCase):
             self.assertIsNone(re.search(rf"\b{re.escape(needle)}\b", src), needle)
         # `openai` (voice notice, rule 54) and `anthropic` (Hermes `session_model_usage.billing_provider` slug)
         # appear as provider ids only: neither client library is ever imported or called.
-        self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
+        # One exception, the quoted host name `.openai.azure.com`: rule 126 compares an address from the settings with it, as
+        # Hermes gives such a host the OpenAI key. It is text only, nothing connects to it from here.
+        client = r"\b(?:import openai|from openai|openai\.(?!azure\.com\"))"
+        self.assertIsNone(re.search(client, src))
+        for use in ("import openai", "from openai import OpenAI", "openai.chat.completions", "openai.AzureOpenAI(", "openai.azure.chat"):
+            self.assertIsNotNone(re.search(client, use), use)
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
         # HTTP stays in the audited voice, emoji, cloud, ACP and rule 102 component metadata readers.
         # tests/test_omher_boundary.py pins each function and connection type.
@@ -2190,8 +2450,7 @@ class FolderChats(BridgeCase):
 
     async def test_open_send_events_answer_and_close(self):
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 r = await s.req("folder.open", bot="kami", cwd=folder)
                 self.assertTrue(r["ok"], r)
                 fid = r["result"]["session"]
@@ -2240,8 +2499,7 @@ class FolderChats(BridgeCase):
         subscription `session.create` gave, as a close (`end_reason`), so Hermes ends the conversation, and the
         close reports no error. A gateway that has no `session.detach` gets `session.close`, as before."""
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:  # the canonical gateway: no session.close at all
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):  # the canonical gateway: no session.close at all
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 c = env.clients["kami"]
                 r = await s.req("folder.close", bot="kami", session=fid)
@@ -2249,8 +2507,7 @@ class FolderChats(BridgeCase):
                 self.assertEqual([m for m, _ in c.calls if m in ("session.detach", "session.close")], ["session.detach"])
                 self.assertEqual(c.find("session.detach")[0], {"session_id": "rt-folder-0", "subscription_id": "sub-folder-0",
                                                                "end_reason": "omher_close"})
-            async with Env(lacks={"session.detach"}, legacy=True) as env:
-                s = await self.open(env)
+            async with self.connected(Env(lacks={"session.detach"}, legacy=True)) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 c = env.clients["kami"]
                 r = await s.req("folder.close", bot="kami", session=fid)
@@ -2258,8 +2515,7 @@ class FolderChats(BridgeCase):
                 self.assertEqual([m for m, _ in c.calls if m in ("session.detach", "session.close")], ["session.detach", "session.close"])
                 self.assertEqual(c.find("session.close"), [{"session_id": "rt-folder-0"}])
             # any other refusal of the detach is the close's error, and nothing else is tried
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 c = env.clients["kami"]
                 real_rpc = c.rpc
@@ -2277,8 +2533,7 @@ class FolderChats(BridgeCase):
 
     async def test_hermes_titles_reach_the_folder_chat_and_the_create_name_does_not(self):
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 c = env.clients["kami"]
                 c.push("session.title", {"session_id": "rt-folder-0", "title": "omher · " + Path(folder).name}, sid="rt-folder-0")
@@ -2289,8 +2544,7 @@ class FolderChats(BridgeCase):
                 self.assertEqual([(e["bot"], e["session"], e["title"]) for e in titles], [("kami", fid, "Fix the login redirect")])
 
     async def test_refuses_bad_folders_and_foreign_ids(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             for cwd in (None, "", "relative/dir", "/no/such/folder/x9", 5):
                 r = await s.req("folder.open", bot="kami", cwd=cwd)
                 self.assertEqual(r["error"]["code"], "bad_request", cwd)
@@ -2348,8 +2602,7 @@ class FolderChats(BridgeCase):
 
     async def test_gateway_loss_closes_folder_chats(self):
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
                 c = env.clients["kami"]
                 c.push("message.start", {}, sid="rt-folder-0")
@@ -2364,8 +2617,7 @@ class Attach(BridgeCase):
     """chat.attach: Hermes' own attach calls, in the main chat only, with the bytes the app sent."""
 
     async def test_each_kind_takes_its_hermes_call_with_the_main_id(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             img = await s.req("chat.attach", bot="kami", kind="image", name="a.png", data_base64="iVBO")
             pdf = await s.req("chat.attach", bot="kami", kind="pdf", name="r.pdf", data_base64="JVBERi0=")
             fil = await s.req("chat.attach", bot="kami", kind="file", name="clip.mp4", data_base64="AAAA",
@@ -2383,8 +2635,7 @@ class Attach(BridgeCase):
             self.assertEqual(c.find("prompt.submit"), [])  # attaching never sends
 
     async def test_refusals(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             bad = await s.req("chat.attach", bot="kami", kind="image", name="a.png", data_base64="bad")
             self.assertEqual(bad["error"]["code"], "attach_failed")
             self.assertIn("unsupported image", bad["error"]["message"])
@@ -2406,8 +2657,7 @@ class Attach(BridgeCase):
         webp_b64 = base64.b64encode(b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 8).decode()
         data_url_png = f"  data:image/png;base64,{png_b64}"
         with tempfile.TemporaryDirectory() as folder:
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 # warm the connection so env.clients["kami"] exists before installing the canonical RPC hook
                 self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
                 c = env.clients["kami"]
@@ -2691,6 +2941,39 @@ class HermesPath(unittest.TestCase):
             finally:
                 sys.executable = real
 
+    def test_default_root_comes_from_the_hermes_app_whose_python_runs_the_bridge(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            payload = Path(d) / "Hermes Agent.app" / "Contents" / "Resources" / "agent-payload"
+            root = payload / "hermes-agent"
+            (root / "hermes_cli").mkdir(parents=True)
+            exe = payload / "tools" / "python-3.14.9" / "bin" / "python3"
+            manifest = payload / "manifest.json"
+            home = Path(d) / "home"
+            with mock.patch.object(sys, "executable", str(exe)), \
+                    mock.patch.dict(os.environ, {"HERMES_HOME": str(home)}):
+                manifest.write_text(json.dumps({"repo": "hermes-agent"}), encoding="utf-8")
+                self.assertEqual(omher_bridge._default_hermes_root(), root)
+                # a manifest that is damaged or names a folder outside the app is not followed
+                for bad in ("{", "[]", "{}", '{"repo": 3}', '{"repo": ".."}', '{"repo": "/tmp"}', '{"repo": "a/b"}',
+                            '{"repo": "gone"}'):
+                    manifest.write_text(bad, encoding="utf-8")
+                    self.assertEqual(omher_bridge._default_hermes_root(), home / "hermes-agent", bad)
+
+    @unittest.skipIf(os.name == "nt", "the app's launcher is a POSIX script")
+    def test_the_hermes_command_of_the_app_is_found_without_a_path(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            for parent, found in (("agent-payload", True), ("elsewhere", False)):
+                root = Path(d) / parent / "hermes-agent"
+                root.mkdir(parents=True)
+                launcher = root.parent / "bin" / "hermes"
+                launcher.parent.mkdir()
+                launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+                launcher.chmod(0o755)
+                got = omher_bridge.hermes_path(which=lambda _: None, root=root)
+                self.assertEqual(got, str(launcher) if found else None)
+
     def test_default_root_comes_from_the_interpreter_venv(self):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:
@@ -2894,8 +3177,7 @@ class BotIdentity(BridgeCase):
     """Rename and picture: the only profile writes, both presentation-only; facts are read-only."""
 
     async def test_rename_sets_only_the_display_name_and_keeps_the_rest(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             meta = env.home / "profiles" / "kami" / "profile.yaml"
             r = await s.req("bots.rename", bot="kami", name="  Kami   the Helper ")
             self.assertTrue(r["ok"], r)
@@ -2913,8 +3195,7 @@ class BotIdentity(BridgeCase):
             self.assertNotIn("display_name", meta.read_text(encoding="utf-8"))
 
     async def test_rename_refuses_bad_input(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             for name, code in [("x" * 65, "bad_request"), (12, "bad_request")]:
                 r = await s.req("bots.rename", bot="kami", name=name)
                 self.assertEqual(r["error"]["code"], code)
@@ -2923,8 +3204,7 @@ class BotIdentity(BridgeCase):
             self.assertFalse((env.home / "profiles" / "kami" / "profile.yaml").read_text(encoding="utf-8").count("display_name"))
 
     async def test_picture_goes_through_hermes_set_asset_when_the_gateway_runs(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             r = await s.req("bots.set_avatar", bot="kami", data=PNG_1PX)
             self.assertTrue(r["ok"], r)
             calls = env.clients["kami"].find("profiles.set_asset")
@@ -2933,8 +3213,7 @@ class BotIdentity(BridgeCase):
             self.assertEqual(env.clients["kami"].find("profiles.set_asset")[-1], {"name": "kami", "asset": "avatar", "clear": True})
 
     async def test_picture_is_written_the_same_way_when_the_gateway_is_down(self):
-        async with Env(fail=("kami",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(fail=("kami",))) as (env, s):
             r = await s.req("bots.set_avatar", bot="kami", data=PNG_1PX)
             self.assertTrue(r["ok"], r)
             pic = env.home / "profiles" / "kami" / "assets" / "avatar.png"
@@ -3123,8 +3402,7 @@ class Skills(BridgeCase):
             self.assertEqual(again, {"omh-model-setup", "plan"})
 
     async def test_no_skills_folder_and_unknown_bot(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertEqual((await s.req("skills.list", bot="kami"))["result"], {"skills": []})
             self.assertEqual((await s.req("skills.list", bot="ghost"))["error"]["code"], "unknown_bot")
             self.assertEqual(env.connects, [])  # a file read: no gateway started for it
@@ -3159,8 +3437,7 @@ class Commands(BridgeCase):
 
     async def test_lists_commands_sorted_with_hints_and_no_cli_only(self):
         with _fake_registry():
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 r = await s.req("commands.list", bot="kami")
                 self.assertTrue(r["ok"], r)
                 rows = r["result"]["commands"]
@@ -3189,14 +3466,12 @@ class Commands(BridgeCase):
 
     async def test_no_hermes_registry_gives_no_rows(self):
         with mock.patch.dict(sys.modules, {"hermes_cli": None, "hermes_cli.commands": None}):
-            async with Env() as env:
-                s = await self.open(env)
+            async with self.connected(Env()) as (env, s):
                 r = await s.req("commands.list", bot="kami")
                 self.assertEqual(r["result"]["commands"], [])
 
     async def test_unknown_bot(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             self.assertEqual((await s.req("commands.list", bot="ghost"))["error"]["code"], "unknown_bot")
 
 
@@ -3467,7 +3742,8 @@ class SidePanel(unittest.TestCase):
         repo.mkdir()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "first"]):
+        # no maintenance in the background: it writes into .git while a test checks that nothing did
+        for args in (["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["config", "gc.auto", "0"], ["commit", "-q", "--allow-empty", "-m", "first"]):
             subprocess.run(["git", *args], cwd=repo, check=True, env=env)
         (repo / "a.txt").write_text("one\n", encoding="utf-8")
         subprocess.run(["git", "add", "a.txt"], cwd=repo, check=True, env=env)
@@ -6308,6 +6584,40 @@ class Accounts(unittest.TestCase):
         self.assertEqual((two["email"], two["state"], two["label"]), ("two@example.com", "limited", "Two"))
         self.assertIsNotNone(two["resets_at"])
 
+    def test_two_pages_that_auto_switch_at_once_switch_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}):
+            root = ob.omher_accounts_root()
+            for one in ("a", "b", "c"):
+                (root / "claude" / one).mkdir(parents=True)
+            clock, sent = [100.0], []
+            bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tmp) / "hermes")
+            bridge.clock = lambda: clock[0]
+
+            async def emit(event, bot, **fields):
+                sent.append((event, fields))
+            bridge.emit = emit
+
+            async def switch(account, **p):
+                try:
+                    reply = await bridge.op_accounts_set_active({"cli": "claude", "account": account, **p})
+                except ob.BridgeError as e:
+                    return e.code
+                await reply.after()
+                return ob._read_active(root)["claude"]
+
+            async def go():
+                self.assertEqual(await switch("a"), "a")
+                self.assertEqual(await asyncio.gather(switch("b", auto=True), switch("c", auto=True)), ["b", "switched"])
+                clock[0] += ob.AUTO_SWITCH_GAP - 1
+                self.assertEqual(await switch("c", auto=True), "switched")
+                self.assertEqual(await switch("a"), "a")  # the person is never held
+                clock[0] += 1
+                self.assertEqual(await switch("a", auto=True), "switched")  # a page that read before it was changed
+                self.assertEqual(await switch("nope", auto=True), "not_found")
+                self.assertEqual(await switch("c", auto=True), "c")  # a refused one holds nothing
+            asyncio.run(go())
+            self.assertEqual(sent, [("accounts.update", f) for f in ({}, {"auto": True}, {}, {"auto": True})])
+
     def test_ops_are_registered_and_accounts_code_runs_no_program_or_http(self):
         bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tempfile.gettempdir()))
         for op in ("accounts.list", "accounts.add", "accounts.remove", "accounts.set_active", "accounts.label",
@@ -6448,9 +6758,7 @@ class RestartThroughStubHermes(BridgeCase):
 
     async def test_ok_restarts_the_host_gateway_and_reattaches_every_bot_on_it(self):
         with mock.patch.object(ob, "RESTART_POLL", 0.01):
-            async with Env(("kami", "friren")) as env:
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
+            async with self.kami_chat(Env(("kami", "friren"))) as (env, s):
                 r = await self.restart(s, "ok", bot="kami")
                 self.assertEqual(r["result"], {"outcome": "ok", "bots": ["default", "friren", "kami"]})
                 argv = self.argv()
@@ -6512,8 +6820,7 @@ class RestartThroughStubHermes(BridgeCase):
             self.assertEqual(r["error"]["code"], "bad_request")  # one refusal, one "anyway"
 
     async def test_failed_shows_hermes_last_line(self):
-        async with Env(("kami",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(("kami",))) as (env, s):
             r = await self.restart(s, "broken", bot="kami")
             self.assertEqual(r["result"], {"outcome": "failed", "line": "Gateway service restart failed."})
             r = await self.restart(s, "unconfirmed", bot="kami")
@@ -6521,8 +6828,7 @@ class RestartThroughStubHermes(BridgeCase):
             self.assertEqual(env.connects, [])  # a failed restart attaches nothing
 
     async def test_only_known_bots_and_the_default_names_who_goes_down(self):
-        async with Env(("kami", "friren")) as env:
-            s = await self.open(env)
+        async with self.connected(Env(("kami", "friren"))) as (env, s):
             self.assertEqual((await self.restart(s, "ok", bot="ghost"))["error"]["code"], "unknown_bot")
             self.assertFalse(self.log.exists())
             r = await s.req("bots.restart_scope", bot="default")
@@ -6537,8 +6843,7 @@ class PluginReload(BridgeCase):
         answers = {"live": {"reloaded": True, "activations": [{"name": "omh", "key": "omh"}]},
                    "deps": {"reloaded": True, "activations": [{"name": "omh", "key": "omh", "missing_dependencies": ["numpy"]}]},
                    "none": None, "refused": {"reloaded": False, "error": "home is not served by this gateway"}}
-        async with Env(("kami",)) as env:
-            s = await self.open(env)
+        async with self.connected(Env(("kami",))) as (env, s):
             for case, want in (("live", "live"), ("deps", "restart"), ("none", "failed"), ("refused", "failed")):
                 with mock.patch.object(ob, "reload_plugins", return_value=answers[case]) as rp:
                     r = (await s.req("plugins.reload", bot="kami", name="omh"))["result"]
@@ -6717,14 +7022,35 @@ class Peers(BridgeCase):
                 r = await s.req("peers.attach", **bad)
                 self.assertEqual(r["error"]["code"], "bad_request", bad)
             await self._attach(s, url)
+            self.assertFalse([e for e in s.events if e["event"] == "bots.update" and "removed" in e])
             r = await s.req("peers.detach", peer="mac")
             self.assertTrue(r["ok"])
+            # pages keep the open chat of a computer that is only not attached, and close a removed one's
+            await s.until(lambda ev: any(e["event"] == "bots.update" and e.get("removed") == "mac" for e in ev))
             names = [b["name"] for b in (await s.req("bots.list"))["result"]["bots"]]
             self.assertEqual([n for n in names if ":" in n], [])
             self.assertIn("kami", names)
             dead = "ws://127.0.0.1:1/?token=" + "c" * 32
             r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini", url=dead)
             self.assertEqual(r["error"]["code"], "peer_unreachable")
+
+    async def test_a_failed_attach_leaves_the_working_link(self):
+        from contextlib import AsyncExitStack
+        async with AsyncExitStack() as stack:
+            local, remote, url = await self._two(stack)
+            s = await self.open(local)
+            await self._attach(s, url)
+            link = local.bridge.peers["mac"]
+            for port in (1, local.port):  # a closed port, and one that answers but refuses the token
+                r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini",
+                                url=f"ws://127.0.0.1:{port}/?token=" + "c" * 32)
+                self.assertFalse(r["ok"], r)
+            self.assertIs(local.bridge.peers["mac"], link)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
+            await self._attach(s, url)  # a good one replaces it
+            self.assertIsNot(local.bridge.peers["mac"], link)
+            self.assertFalse(link.connected)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
 
     async def test_automations_of_a_peer_are_listed_under_its_namespace(self):
         from contextlib import AsyncExitStack
@@ -6756,9 +7082,7 @@ class PeerHint(BridgeCase):
             self.assertFalse(ob.peer_hint_wanted(t), t)
 
     async def test_the_note_rides_the_turn_and_is_stripped_on_read(self):
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             await s.req("chat.send", bot="kami", text="맥미니 헤르메스 붙여줘")
             await s.req("chat.send", bot="kami", text="hello")
             sent = [x["text"] for x in env.clients["kami"].find("prompt.submit")]

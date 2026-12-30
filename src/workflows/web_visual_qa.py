@@ -5,6 +5,7 @@ from pathlib import Path
 
 from omh.system.local_store import atomic_write_json, ensure_dir, read_json_object_result
 from omh.system.paths import OmhPaths
+from . import _artifact_records as _artifacts
 
 from .browser_workflow_learning import BrowserTraceError, BrowserWorkflowTraceReference
 from .web_visual_qa_contracts import (
@@ -189,15 +190,10 @@ def list_web_visual_qa_packages(paths: OmhPaths) -> list[JsonObject]:
 def _write_packages_index(paths: OmhPaths) -> None:
     records = list_web_visual_qa_packages(paths)
     ensure_dir(paths.web_visual_qa_packages_dir, private=True)
-    atomic_write_json(
-        paths.web_visual_qa_packages_index_path,
-        {
-            "schema_version": WEB_VISUAL_QA_PACKAGES_INDEX_SCHEMA_VERSION,
-            "updated_at": now(),
-            "authority": "cache_only",
-            "packages": [_summary(record) for record in records],
-        },
-        private=True,
+    _artifacts.write_index(
+        atomic_write_json, paths.web_visual_qa_packages_index_path,
+        WEB_VISUAL_QA_PACKAGES_INDEX_SCHEMA_VERSION, now(),
+        packages=[_summary(record) for record in records],
     )
 
 
@@ -216,8 +212,6 @@ def _package_path(paths: OmhPaths, package_id: str) -> Path:
     if not valid_id(package_id):
         raise ValueError("web visual QA package id must contain only letters, digits, and hyphens")
     path = paths.web_visual_qa_packages_dir / f"{package_id}.json"
-    root = paths.web_visual_qa_packages_dir.resolve()
-    resolved = path.resolve()
-    if resolved.parent != root:
-        raise ValueError("package_id escapes web visual QA package storage")
-    return path
+    return _artifacts.checked_path(
+        path, paths.web_visual_qa_packages_dir, "package_id escapes web visual QA package storage",
+    )

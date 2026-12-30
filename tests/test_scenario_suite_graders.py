@@ -13,9 +13,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality import automation_intent_grading as automation  # noqa: E402
 from omh.quality import orchestration_grading as orchestration  # noqa: E402

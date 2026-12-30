@@ -3,6 +3,10 @@
   "events": {
     "accounts.update": {
       "fields": {
+        "auto": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -247,6 +251,10 @@
           "optional": true,
           "type": "string"
         },
+        "removed": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -373,8 +381,28 @@
         }
       }
     },
+    "chat.resync": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "clarify.request": {
       "fields": {
+        "answers": {
+          "optional": true,
+          "type": "ClarifyAnswers"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -383,11 +411,19 @@
           "optional": true,
           "type": "string[]"
         },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
         "multi_select": {
           "optional": true,
           "type": "boolean"
         },
         "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "qid": {
           "optional": true,
           "type": "string"
         },
@@ -403,6 +439,14 @@
           "optional": false,
           "type": "string"
         },
+        "revs": {
+          "optional": true,
+          "type": "Record<string, number>"
+        },
+        "saves": {
+          "optional": true,
+          "type": "\"timeout\" | \"submit\""
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -414,6 +458,38 @@
         "timeout_s": {
           "optional": true,
           "type": "number"
+        }
+      }
+    },
+    "clarify.saved": {
+      "fields": {
+        "answer": {
+          "optional": false,
+          "type": "string | null"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "question_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
         }
       }
     },
@@ -700,6 +776,10 @@
           "type": "string"
         },
         "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "reply_stamp": {
           "optional": true,
           "type": "string"
         },
@@ -999,9 +1079,17 @@
     },
     "prompt.expired": {
       "fields": {
+        "answers": {
+          "optional": true,
+          "type": "ClarifyAnswers"
+        },
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "got": {
+          "optional": true,
+          "type": "Record<string, string>"
         },
         "peer_host": {
           "optional": true,
@@ -1264,6 +1352,34 @@
           "type": "string"
         },
         "words": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "secure.waiting": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
           "optional": true,
           "type": "string"
         }
@@ -1951,6 +2067,10 @@
           "optional": false,
           "type": "string"
         },
+        "auto": {
+          "optional": true,
+          "type": "boolean"
+        },
         "cli": {
           "optional": false,
           "type": "AccountCli"
@@ -2010,6 +2130,27 @@
       },
       "result": "Record<string, never>"
     },
+    "apps.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "apps.install": {
       "params": {
         "bot": {
@@ -2022,6 +2163,36 @@
         }
       },
       "result": "AppRun"
+    },
+    "apps.key_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "apps.keys": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: AppKey[] }"
     },
     "apps.list": {
       "params": {
@@ -2511,6 +2682,10 @@
           "optional": true,
           "type": "boolean"
         },
+        "message_reply": {
+          "optional": true,
+          "type": "MessageReply"
+        },
         "queued": {
           "optional": true,
           "type": "boolean"
@@ -2571,6 +2746,39 @@
       },
       "result": "ModelCurrent & { reasoning_levels?: string[]; restore?: \"inherited\" | \"busy\" | \"pending\" | \"partial\" | \"refused\" | \"unconfirmed\" } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
+    "chat.speed": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "expected": {
+          "optional": false,
+          "type": "string"
+        },
+        "model": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "ticket": {
+          "optional": true,
+          "type": "string"
+        },
+        "value": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ value: string; options: string[]; ticket: string }"
+    },
     "chat.steer": {
       "params": {
         "auto_thread": {
@@ -2591,6 +2799,28 @@
         }
       },
       "result": "{ status: \"queued\" | \"rejected\" | \"uncertain\" }"
+    },
+    "clarify.limit": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ClarifyLimit"
+    },
+    "clarify.limit_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "seconds": {
+          "optional": false,
+          "type": "90 | 300 | 900 | 0"
+        }
+      },
+      "result": "ClarifyLimitSet"
     },
     "clarify.respond": {
       "params": {
@@ -2616,6 +2846,35 @@
         }
       },
       "result": "Record<string, never>"
+    },
+    "clarify.save": {
+      "params": {
+        "answer": {
+          "optional": false,
+          "type": "string | null"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "question_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ saved: boolean; rev: number; answer?: string | null }"
     },
     "cli.title": {
       "params": {
@@ -2956,6 +3215,19 @@
       },
       "result": "FolderResumeResult"
     },
+    "genui.component": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ card: GenuiTaskCard | null }"
+    },
     "hello": {
       "params": {},
       "result": "HelloResult"
@@ -2999,6 +3271,49 @@
       },
       "result": "{ ok: boolean }"
     },
+    "keys.model_remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.model_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string[]"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.models": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: KeyProvider[] }"
+    },
     "links.places": {
       "params": {
         "bot": {
@@ -3007,6 +3322,111 @@
         }
       },
       "result": "{ places: LinkPlaces }"
+    },
+    "logins.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "identifier": {
+          "optional": false,
+          "type": "string"
+        },
+        "label": {
+          "optional": true,
+          "type": "string"
+        },
+        "otp": {
+          "optional": true,
+          "type": "string"
+        },
+        "password": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "logins.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "browser_ok": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "LoginsAnswer"
+    },
+    "logins.remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ removed: boolean }"
+    },
+    "logins.update": {
+      "params": {
+        "address": {
+          "optional": true,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "identifier": {
+          "optional": true,
+          "type": "string"
+        },
+        "label": {
+          "optional": true,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "string"
+        },
+        "otp": {
+          "optional": true,
+          "type": "string"
+        },
+        "password": {
+          "optional": true,
+          "type": "string"
+        },
+        "revision": {
+          "optional": false,
+          "type": "number"
+        },
+        "site": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "logins.used": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ rows: LoginUse[] }"
     },
     "machines.list": {
       "params": {},
@@ -3036,6 +3456,53 @@
         }
       },
       "result": "HermesMachineSet"
+    },
+    "managers.lock": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "managers.set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "enabled": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "managers.unlock": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "password": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
     },
     "mcp.reload": {
       "params": {
@@ -3101,6 +3568,31 @@
         }
       },
       "result": "ModelOptions"
+    },
+    "omh.delegated_fast": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "choice": {
+          "optional": true,
+          "type": "\"inherit\" | \"on\" | \"off\""
+        },
+        "expected": {
+          "optional": true,
+          "type": "string"
+        },
+        "scope": {
+          "optional": false,
+          "type": "\"global\" | \"bot\" | \"session\""
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ choice: \"inherit\" | \"on\" | \"off\"; enabled: boolean; source: \"global\" | \"bot\" | \"session\" | \"default\" }"
     },
     "panel.commit": {
       "params": {
@@ -4093,6 +4585,31 @@
         }
       },
       "result": "{ runs: AgentRunSummary[] }"
+    },
+    "secure.hold": {
+      "params": {
+        "accepted": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ held: boolean }"
     },
     "secure.ready": {
       "params": {},

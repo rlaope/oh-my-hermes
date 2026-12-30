@@ -23,7 +23,7 @@ from typing import Iterator
 from unittest.mock import patch
 
 PARENT = "20261020_140200_parent"
-SCHEMA = """
+_COMMON_SCHEMA = """
 CREATE TABLE sessions (
     id TEXT PRIMARY KEY, source TEXT, model TEXT, model_config TEXT, started_at REAL,
     ended_at REAL, end_reason TEXT, parent_session_id TEXT, output_tokens INTEGER DEFAULT 0
@@ -33,20 +33,25 @@ CREATE TABLE session_model_usage (
     api_call_count INTEGER NOT NULL DEFAULT 0, first_seen REAL, last_seen REAL
 );
 CREATE TABLE messages (session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT);
-CREATE TABLE async_delegations (
+"""
+SCHEMA = _COMMON_SCHEMA + """CREATE TABLE async_delegations (
     delegation_id TEXT PRIMARY KEY, parent_session_id TEXT, state TEXT, dispatched_at REAL, task_json TEXT
 );
 """
+SLOTS_TABLE = (
+    "CREATE TABLE async_delegations (delegation_id TEXT PRIMARY KEY, parent_session_id TEXT, "
+    "state TEXT, dispatched_at REAL, task_json TEXT, owner_pid INTEGER)"
+)
 
 
 class Homes:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, with_slots: bool = False) -> None:
         self.omh = root / "omh"
         self.hermes = root / "hermes"
         self.omh.mkdir()
         self.hermes.mkdir()
         connection = sqlite3.connect(self.hermes / "state.db")
-        connection.executescript(SCHEMA)
+        connection.executescript(_COMMON_SCHEMA + SLOTS_TABLE if with_slots else SCHEMA)
         connection.commit()
         connection.close()
 
@@ -105,13 +110,27 @@ class Homes:
             (delegation_id, PARENT, json.dumps({"goals": goals, "model": model})),
         )
 
+    def close_delegation(self, delegation_id: str, state: str, *, at: float, result: dict | None = None) -> None:
+        """Hermes closing a background unit (`DELEGATION_COMPLETION_STATUSES`), in the columns it keeps for that."""
+        connection = sqlite3.connect(self.hermes / "state.db")
+        held = {row[1] for row in connection.execute('PRAGMA table_info("async_delegations")')}
+        for column, kind in (("completed_at", "REAL"), ("result_json", "TEXT")):
+            if column not in held:
+                connection.execute(f"ALTER TABLE async_delegations ADD COLUMN {column} {kind}")
+        connection.execute(
+            "UPDATE async_delegations SET state = ?, completed_at = ?, result_json = ? WHERE delegation_id = ?",
+            (state, at, json.dumps(result if result is not None else {"status": state, "summary": None}), delegation_id),
+        )
+        connection.commit()
+        connection.close()
+
     def hooks(self) -> dict:
         return {"omh_home": str(self.omh), "hermes_home": str(self.hermes)}
 
 
 @contextmanager
-def homes() -> Iterator[Homes]:
-    """Fresh homes, named to the bundle the way Hermes names them: through the environment."""
+def homes(*, with_slots: bool = False) -> Iterator[Homes]:
+    """Fresh homes named through the environment, optionally with the pool owner's PID column."""
     from omh.plugin_bundle.omh import delegation_ledger
     from omh.plugin_bundle.omh.named_owner_choice import reset_turn_owners
 
@@ -123,7 +142,7 @@ def homes() -> Iterator[Homes]:
         delegation_ledger._spawned.clear()
         delegation_ledger._spawned_ids.clear()
         reset_turn_owners()  # a coding owner one test's request named is no other test's choice
-        yield Homes(Path(tmp))
+        yield Homes(Path(tmp), with_slots=with_slots)
         delegation_ledger._roots.clear()
         delegation_ledger._titles.clear()
         delegation_ledger._spawned.clear()

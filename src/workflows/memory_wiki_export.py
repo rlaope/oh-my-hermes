@@ -258,9 +258,7 @@ def _record_is_exportable(
     admission = record.get("admission")
     if not isinstance(admission, dict) or admission.get("state") not in _APPROVED_ADMISSION_STATES:
         return False
-    if record.get("superseded_by"):
-        return False
-    if classify_record_expiry(record, now=now) == "expired":
+    if record.get("superseded_by") or classify_record_expiry(record, now=now) == "expired":
         return False
     evaluation = _evaluate_memory_artifact(
         record,

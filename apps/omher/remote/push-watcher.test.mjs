@@ -42,7 +42,7 @@ async function watch({ enabled = true, bots = ["bot"], listed, hold } = {}) {
     close() { this.readyState = 3; this.onclose(); }
   }
   vi.stubGlobal("WebSocket", Socket);
-  const watcher = startPushWatcher({ push, findBridge: async () => "ws://127.0.0.1:32100", pollMs: 0 });
+  const watcher = startPushWatcher({ push, findBridge: async () => "ws://127.0.0.1:32100", pollMs: 0, way: "tailscale" });
   cleanup.push(watcher.close);
   const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
   await tick();
@@ -58,7 +58,7 @@ it("restores only active threads, including when there is no main chat, with no 
     { thread: "idle" }, { thread: "stream", running: true }, { thread: "waiting", needs: true },
     { thread: "waiting", running: true }, { thread: "", needs: true }, { thread: "bad", needs: "false" },
   ] });
-  expect(w.sockets[0].headers["X-Omher-Client"]).toBe("phone");
+  expect(w.sockets[0].headers).toEqual({ "X-Omher-Client": "phone", "X-Omher-Push": "1", "X-Omher-Way": "tailscale" });
   expect(w.calls.find(q => q.op === "chat.open")?.existing_only).toBe(true);
   expect(w.calls.find(q => q.op === "thread.list")?.watch_only).toBe(true);
   expect(w.opened()).toEqual(["waiting", "stream"]);

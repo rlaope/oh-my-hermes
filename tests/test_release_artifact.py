@@ -12,6 +12,7 @@ heavy one still says so out loud.
 
 from __future__ import annotations
 
+from _assertions import assert_attributes, assert_contains
 import re
 import unittest
 from pathlib import Path
@@ -38,8 +39,7 @@ class StableChannelArtifactTests(unittest.TestCase):
         selection = package_url_for("stable", "1.0.6")
 
         self.assertEqual(selection.package_url, WHEEL_URL)
-        self.assertEqual(selection.artifact_kind, "release-wheel")
-        self.assertEqual(selection.source_label, "v1.0.6")
+        assert_attributes(self, selection, artifact_kind="release-wheel", source_label="v1.0.6")
 
     def test_a_v_prefixed_version_resolves_to_the_same_asset(self) -> None:
         # `--version v1.0.6` and `--version 1.0.6` were interchangeable before
@@ -72,15 +72,12 @@ class PreviewAndLocalChannelTests(unittest.TestCase):
         selection = package_url_for("preview")
 
         self.assertEqual(selection.package_url, PREVIEW_URL)
-        self.assertEqual(selection.artifact_kind, "repository-archive")
-        self.assertEqual(selection.source_label, "main")
+        assert_attributes(self, selection, artifact_kind="repository-archive", source_label="main")
 
     def test_local_channel_is_unchanged(self) -> None:
         selection = package_url_for("local")
 
-        self.assertEqual(selection.package_url, "local")
-        self.assertEqual(selection.source_label, "local")
-        self.assertEqual(selection.artifact_kind, "local")
+        assert_attributes(self, selection, package_url="local", source_label="local", artifact_kind="local")
 
     def test_an_explicit_package_url_still_wins_on_every_channel(self) -> None:
         for channel in ("stable", "preview", "local"):
@@ -118,8 +115,7 @@ class MissingAssetFallbackTests(unittest.TestCase):
         # URL nobody typed.
         hint = missing_release_asset_hint(package_url_for("stable", "1.0.6"))
 
-        self.assertIn("v1.0.6", hint)
-        self.assertIn("--package-url", hint)
+        assert_contains(self, hint, "v1.0.6", "--package-url")
         self.assertIn(ARCHIVE_URL, hint)
 
     def test_paths_that_are_already_archives_offer_no_fallback(self) -> None:
@@ -137,8 +133,7 @@ class InstallerParityTests(unittest.TestCase):
     def test_both_installers_build_the_stable_wheel_asset_name(self) -> None:
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("releases/download", source)
-                self.assertIn("-py3-none-any.whl", source)
+                assert_contains(self, source, "releases/download", "-py3-none-any.whl")
                 self.assertRegex(
                     source,
                     re.compile(r"\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$"),
@@ -163,15 +158,13 @@ class InstallerParityTests(unittest.TestCase):
         # tests/test_handoff_safety_contract_enforcement.py enforces.
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("releases/latest", source)
-                self.assertIn("/releases/tag/v", source)
+                assert_contains(self, source, "releases/latest", "/releases/tag/v")
 
     def test_a_failed_latest_lookup_names_both_ways_out(self) -> None:
         # An unresolvable redirect must not become a guessed URL.
         for name, source in (("install.sh", self.shell), ("install.ps1", self.powershell)):
             with self.subTest(installer=name):
-                self.assertIn("could not resolve the latest release", source)
-                self.assertIn("OMH_CHANNEL=preview", source)
+                assert_contains(self, source, "could not resolve the latest release", "OMH_CHANNEL=preview")
 
     def test_the_installers_never_hand_omh_a_version_less_stable_channel(self) -> None:
         # `src/` refuses a version-less stable selection rather than reaching

@@ -1,0 +1,15 @@
+.shortcutSheet { display: grid; grid-template-columns: 1fr 1fr; gap: 21px 32px; }
+.shortcutSheet h3 { color: var(--faint); font-size: 12px; margin-bottom: 5px; }
+.shortcutSheet .row { min-height: 32px; font-size: 13px; }
+.shortcutSheet kbd {
+  white-space: nowrap;
+  font: 12px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color: var(--body);
+  background: var(--raise);
+  padding: 1px 7px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+@media (max-width: 700px) {
+  .shortcutSheet { grid-template-columns: 1fr; }
+}

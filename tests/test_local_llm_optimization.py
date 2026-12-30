@@ -17,10 +17,8 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from _cli_harness import run_cli  # noqa: E402
-from _local_package import load_local_package  # noqa: E402
-
-load_local_package()
+from _assertions import assert_contains, assert_fields
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
@@ -48,9 +46,7 @@ from omh.plugin_bundle.omh.tools import lsp_nav_tool  # noqa: E402
 
 class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "hermes"
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "hermes"
         self.home.mkdir()
         for key in (
             local_runtime.LOCAL_PROFILE_ENV,
@@ -129,8 +125,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 posture = local_runtime.read_local_runtime_posture(self.home)
                 self.assertFalse(posture["active"])
                 self.assertFalse(posture["detected_local"])
-                self.assertEqual(posture["reasons"], [])
-                self.assertEqual(posture["toolset_mode"], "full")
+                assert_fields(self, posture, reasons=[], toolset_mode="full")
                 self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                 self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
         for provider in (f"custom:custom:{provider_id}", f"{provider_id}-extra", "claude-subscription"):
@@ -160,8 +155,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                     posture = local_runtime.read_local_runtime_posture(self.home)
                     self.assertFalse(posture["active"])
                     self.assertFalse(posture["detected_local"])
-                    self.assertEqual(posture["reasons"], [])
-                    self.assertEqual(posture["toolset_mode"], "full")
+                    assert_fields(self, posture, reasons=[], toolset_mode="full")
                     self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                     self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
         for non_proxy in ("custom:custom:antigravity-acp", "antigravity-acp-extra", "antigravity"):
@@ -190,9 +184,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 posture = local_runtime.read_local_runtime_posture(self.home)
                 self.assertFalse(posture["active"])
                 self.assertFalse(posture["detected_local"])
-                self.assertEqual(posture["reasons"], [])
-                self.assertEqual(posture["toolset_mode"], "full")
-                self.assertEqual(posture["concurrent_slots"], 4)
+                assert_fields(self, posture, reasons=[], toolset_mode="full", concurrent_slots=4)
                 self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
                 self.assertFalse(local_runtime.local_flush_deferred(self.home))
 
@@ -254,8 +246,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         forced_on = local_runtime.read_local_runtime_posture(self.home)
         self.assertTrue(forced_on["active"])
         self.assertFalse(forced_on["detected_local"])
-        self.assertEqual(forced_on["toolset_mode"], "lean")
-        self.assertEqual(forced_on["concurrent_slots"], 1)
+        assert_fields(self, forced_on, toolset_mode="lean", concurrent_slots=1)
         self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
 
         # Env beats YAML.
@@ -328,9 +319,10 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             # Hermes validates these declarations against the kinds actually registered.
             manifest = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "plugin.yaml"
             self.assertCountEqual(_manifest_list(manifest, "provides_middleware"), manager._middleware.keys())
-            # Middleware registered exactly once per kind across dual load.
+            # Each callback registers exactly once across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
-            self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)
+            self.assertEqual([cb.__name__ for cb in manager._middleware["llm_execution"]],
+                             ["execute", "local_llm_execution_middleware"])
             self.assertEqual(len(manager._middleware.get("tool_request", [])), 1)
             # ContextEngine slot is NOT squatted when context.engine != omh_local.
             self.assertIsNone(manager._context_engine)
@@ -436,11 +428,16 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         self.assertTrue(fork_called)
 
 
+def _annotate_successful_edit(case, tool_name, args):
+    return syntax_check.annotate_edit_syntax_error(
+        tool_name=tool_name, args=args, result=json.dumps({"status": "ok"}),
+        workspace_root=str(case.workspace), hermes_home=str(case.home),
+    )
+
+
 class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "hermes"
         self.home.mkdir()
         self.omh_home = self.root / "omh"
@@ -540,12 +537,9 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN", data[syntax_check.SYNTAX_CHECK_KEY])
 
         # Mode-less V4A patch (Hermes' advertised V4A shape) is syntax-checked too.
-        v4a_out = syntax_check.annotate_edit_syntax_error(
-            tool_name="patch",
-            args={"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
-            result=json.dumps({"status": "ok"}),
-            workspace_root=str(self.workspace),
-            hermes_home=str(self.home),
+        v4a_out = _annotate_successful_edit(
+            self, "patch",
+            {"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
         )
         self.assertIsNotNone(v4a_out)
         self.assertIn("Python SyntaxError", json.loads(v4a_out or "{}")[syntax_check.SYNTAX_CHECK_KEY])
@@ -554,13 +548,7 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         outside = self.root / "outside.py"
         outside.write_text("def bad(:\n", encoding="utf-8")
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "../outside.py"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "../outside.py"})
         )
 
         # Symlinked ancestor directory is rejected.
@@ -570,26 +558,14 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         (outside_dir / "bad.py").write_text("def bad(:\n", encoding="utf-8")
         link_dir.symlink_to(outside_dir, target_is_directory=True)
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "linked_dir/bad.py"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "linked_dir/bad.py"})
         )
 
         # JSONC files (`tsconfig.json`, `.vscode/settings.json`) are skipped.
         tsconfig = self.workspace / "tsconfig.json"
         tsconfig.write_text("// comment\n{\"compilerOptions\": {}}\n", encoding="utf-8")
         self.assertIsNone(
-            syntax_check.annotate_edit_syntax_error(
-                tool_name="write_file",
-                args={"path": "tsconfig.json"},
-                result=json.dumps({"status": "ok"}),
-                workspace_root=str(self.workspace),
-                hermes_home=str(self.home),
-            )
+            _annotate_successful_edit(self, "write_file", {"path": "tsconfig.json"})
         )
 
     def test_auto_lsp_and_impact_check_activate_on_local_when_pyright_present(self) -> None:
@@ -943,59 +919,49 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # --dry-run validates without writing.
-            dry_code, dry_out, dry_err = run_cli(
+            dry_out = assert_cli_ok(self, run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
                     "--local-model", "qwen4:35b-a3b",
                     "--cloud-model", "claude-opus-5-5",
                     "--dry-run", "--json",
                 ]
-            )
-            self.assertEqual(dry_code, 0, dry_err)
+            ))
             self.assertEqual(json.loads(dry_out)["status"], "dry_run")
             self.assertFalse((root / "omh" / "routing" / "model-chains.json").exists())
 
-            code, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
                     "--local-model", "qwen4:35b-a3b",
                     "--cloud-model", "claude-opus-5-5",
                     "--json",
                 ]
-            )
-            self.assertEqual(code, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["status"], "applied")
             saved = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["categories"]["quick"][0]["model"], "qwen4:35b-a3b")
 
             # Text mode prints the applied line and then the current chain table.
-            text_code, text_out, text_err = run_cli(
+            text_out = assert_cli_ok(self, run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "qwen4:35b-a3b",
                 ]
-            )
-            self.assertEqual(text_code, 0, text_err)
-            self.assertIn("Applied 'local-only' preset", text_out)
-            self.assertIn("Current model chains", text_out)
+            ))
+            assert_contains(self, text_out, "Applied 'local-only' preset", "Current model chains")
 
             # Non-generative model refused.
-            bad_code, _bad_out, _bad_err = run_cli(
+            assert_cli_error(self, run_cli(
                 [
-                    "--omh-home", str(root / "omh"),
-                    "--hermes-home", str(root / "hermes"),
+                    *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "jev",
                 ]
-            )
-            self.assertEqual(bad_code, 2)
+            ), expected_status=2)
 
     def test_stage_c_local_profiles_and_middleware_repairs(self) -> None:
         # Qwen4 uses qwen4 vLLM parsers while Qwen3 hybrid keeps qwen3_coder/qwen3.
@@ -1101,9 +1067,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
     CLOUD = {"model": "claude-opus-5-5", "provider": "anthropic", "base_url": "https://api.anthropic.com/v1"}
 
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         old = os.environ.pop(local_runtime.LOCAL_MIDDLEWARE_ENV, None)
         if old is not None:
             self.addCleanup(os.environ.__setitem__, local_runtime.LOCAL_MIDDLEWARE_ENV, old)
@@ -1146,8 +1110,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         first = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIsInstance(first, str)
         self.assertTrue(first.startswith(miss))
-        self.assertIn("[OMH local patch recovery]", first)
-        self.assertIn("2|    total = a + b", first)
+        assert_contains(self, first, "[OMH local patch recovery]", "2|    total = a + b")
         self.assertNotIn("read_file(", first)
         second = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIn("read_file(", second)
@@ -1250,7 +1213,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
 
         omh_home, hermes_home = self.root / "omh", self.root / "hermes"
         hermes_home.mkdir()
-        argv = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "local-setup", "--dry-run", "--json"]
+        argv = [*cli_homes(omh_home, hermes_home), "local-setup", "--dry-run", "--json"]
         with mock.patch.object(local_setup, "_default_http_get", fake_http):
             code, stdout, stderr = run_cli(argv)
         self.assertEqual(code, 0, stderr)

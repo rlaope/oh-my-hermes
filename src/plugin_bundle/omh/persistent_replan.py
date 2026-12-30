@@ -7,7 +7,6 @@ the parent still has to request ready and dispatch through the usual DAG tool.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -183,7 +182,8 @@ def _workspace(record: Mapping[str, Any], hermes: Path, moved: bool) -> None:
     original = record.get("workspace_root")
     current = os.path.realpath(dag_tool._workspace_root("default") or os.getcwd())
     if ((original and (os.path.normcase(current) != os.path.normcase(original) or not Path(original).is_dir()))
-            or (moved and not original and any(dag_run.is_producer(node) for node in record["nodes"]))):
+            or (moved and (not original or not record.get("kanban_dispatch"))
+                and any(dag_run.is_producer(node) for node in record["nodes"]))):
         raise _refuse("workspace_changed")
 
 
@@ -207,7 +207,7 @@ def create(hermes: Path, home: Path, session: str, prior: str, *, run: str, atte
         new = dag_run.record_path(home, destination, run)
         if destination not in segments or (found and found[1] != new):
             raise _refuse("dag_store_unreadable")
-        with ExitStack() as locks:
+        with dag_run.admission_lock(new.parent) as locks:
             for path in sorted((old, new)):
                 if path.parent.is_symlink() or locks.enter_context(dag_run.locked(path)) == LOCK_MECHANISM_NONE:
                     raise _refuse("dag_store_unavailable")

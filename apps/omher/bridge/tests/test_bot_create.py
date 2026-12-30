@@ -208,10 +208,10 @@ class Create(unittest.TestCase):
         self.assertEqual((got["outcome"], got["incomplete"]), ("ok", False))
         self.assertEqual(got["notes"], ["\u26a0 subscription logins not carried over (nous): the profile uses the default profile's"])
         # skills not seeded, keys not copied, model not set: shown, and the page holds the template
-        for line in ("Skills could not be seeded. Run `x update` to retry.", "launch credentials: permission denied",
-                     "bundled skills: timed out", "model inherit: no model"):
+        for n, line in enumerate(("Skills could not be seeded. Run `x update` to retry.", "launch credentials: permission denied",
+                                  "bundled skills: timed out", "model inherit: no model")):
             with self.subTest(line=line):
-                name = "w" + str(abs(hash(line)) % 10000)
+                name = f"warned-{n}"
                 self.effect = lambda n, line=line: warned(n, [line])
                 got = self.op(name=name)
                 self.assertEqual((got["outcome"], got["incomplete"]), ("ok", True))

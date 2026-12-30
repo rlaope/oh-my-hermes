@@ -1,0 +1,66 @@
+// Only the desktop process can start the adapter. No network or browser fallback.
+const pending = new Map()
+let nextId = 0
+
+export function disconnect() {
+  for (const { reject } of pending.values())
+    reject(new Error("Hermes disconnected. Check the session before resending."))
+  pending.clear()
+}
+
+export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
+  const tauri = window.__TAURI__
+  if (!tauri) throw new Error("Open Oh-My-Hermes in the desktop app to connect to your local profile.")
+  await tauri.event.listen("omh-message", ({ payload }) => {
+    if (payload.event) return onEvent(payload.event, payload.params || {})
+    const entry = pending.get(payload.id)
+    if (!entry) return
+    pending.delete(payload.id)
+    if (payload.error) {
+      const info = payload.error
+      const message = typeof info === "object" && "message" in info ? info.message : info
+      entry.reject(Object.assign(new Error(String(message)), {
+        code: typeof info === "object" && "code" in info ? info.code : undefined,
+      }))
+    } else entry.resolve(payload.result ?? {})
+  })
+  await tauri.event.listen("omh-disconnected", () => {
+    disconnect()
+    onDisconnect()
+  })
+  await tauri.event.listen("tauri://drag-enter", () => onDrag(true))
+  await tauri.event.listen("tauri://drag-leave", () => onDrag(false))
+  await tauri.event.listen("tauri://drag-drop", ({ payload }) => {
+    onDrag(false)
+    onFiles(payload.paths)
+  })
+}
+
+export function rpc(method, params = {}) {
+  const id = ++nextId
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      reject(new Error("No reply from Hermes. Check the session before retrying."))
+    }, 180000)
+    pending.set(id, {
+      resolve: (result) => {
+        clearTimeout(timer)
+        resolve(result)
+      },
+      reject: (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    })
+    window.__TAURI__.core.invoke("send", { request: { id, method, params } }).catch((error) => {
+      pending.delete(id)
+      clearTimeout(timer)
+      reject(error instanceof Error ? error : new Error(String(error)))
+    })
+  })
+}
+
+export function pick(folder) {
+  return window.__TAURI__.core.invoke("select_paths", { folder })
+}

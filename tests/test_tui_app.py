@@ -33,6 +33,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import (
     EXIT,
@@ -68,7 +69,7 @@ from omh.tui.launch import (
     BOTS_HOME_ENV, CLOSED_EXIT, FALLBACK_EXIT, FALLBACK_SENTINEL_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE, SESSION_FILE_ENV,
 )
 from omh.tui.live_sessions import LIVE_SESSIONS_FILE, PENDING_MARKER
-from omh.tui.modes import ACCEPT_LABEL, PLAN_LABEL, info_line
+from omh.tui.modes import ACCEPT_LABEL, PLAN_LABEL, info_line, model_forms
 from omh.tui.screen import CLEAR_SCREEN_AND_SCROLLBACK, ERASE_SCROLLBACK
 from omh.tui.style import Span
 from omh.tui.theme import DEFAULT_THEME, theme_named
@@ -411,6 +412,10 @@ class AppTestCase(unittest.TestCase):
         )
         return run
 
+    def run_and_assert_clean(self, run: Run) -> None:
+        self.run_main(run)
+        self.assert_clean_run(run)
+
     def assert_clean_run(self, run: Run, code: int = 0) -> None:
         self.assertEqual(run.terminal.stalled, "", f"the script stalled; screen:\n{run.terminal.history()}")
         self.assertEqual(run.code, code, run.stderr.getvalue())
@@ -494,8 +499,7 @@ class StartupRefusalTests(AppTestCase):
             Step(b"\x04", when=lambda: "did not send its settings" in run.terminal.history() and run.terminal.idle(),
                  label="the settings notice")
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertNotIn("this Hermes refused config.get", run.stderr.getvalue())
 
     def test_a_render_bug_in_a_session_main_runs_here_raises(self) -> None:
@@ -520,8 +524,7 @@ class StartupRefusalTests(AppTestCase):
         self.assert_fell_back(run)
         printed = run.stderr.getvalue()
         self.assertIn("  boom: no provider\n", printed)
-        self.assertNotIn("\x1b", printed)
-        self.assertNotIn("\x07", printed)
+        assert_excludes(self, printed, "\x1b", "\x07")
 
     def test_the_fallback_marker_carries_every_line_said_about_a_failed_start(self) -> None:
         # Hermes' own TUI, which `omh` opens next, clears these lines from the screen; `omh` says them again after.
@@ -690,8 +693,7 @@ class SessionTests(AppTestCase):
             self.submit(run, prompt),
             Step(b"\x04", when=lambda: "later." in run.terminal.history() and run.terminal.idle(), label="reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (submitted,) = run.calls("prompt.submit")
         self.assertEqual(submitted["params"], {"session_id": LIVE_ID, "text": prompt})
         history = run.terminal.history()
@@ -712,8 +714,7 @@ class SessionTests(AppTestCase):
             Step(TYPED_AHEAD + b"first prompt\rsecond prompt\r", when=run.terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: "cleanly)." in run.terminal.history() and run.terminal.idle(), label="turn 2"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         first, second = run.calls("prompt.submit")
         self.assertEqual(first["params"], {"session_id": LIVE_ID, "text": "first prompt"})
         self.assertEqual(second["params"], {"session_id": LIVE_ID, "text": "second prompt", "queued": True})
@@ -730,8 +731,7 @@ class SessionTests(AppTestCase):
             Step(b"\x03", when=run.terminal.running, label="running"),
             Step(b"\x04", when=lambda: "Interrupted." in run.terminal.history() and run.terminal.idle(), label="end"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (interrupt,) = run.calls("session.interrupt")
         self.assertEqual(interrupt["params"], {"session_id": LIVE_ID})
 
@@ -744,8 +744,7 @@ class SessionTests(AppTestCase):
             Step(b"\x03", when=run.terminal.running, label="running"),
             Step(b"\x03", when=run.terminal.shows(EXIT_HINT), label="the exit hint"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["params"] for frame in run.calls("session.interrupt")], [{"session_id": LIVE_ID}])
 
     def test_a_session_closed_under_omh_exits_closed_exit_and_elsewhere_0(self) -> None:
@@ -781,8 +780,7 @@ class SessionTests(AppTestCase):
             Step(b"\x03", when=run.terminal.idle, label="idle"),
             Step(b"\x03", when=run.terminal.shows(EXIT_HINT), label="the exit hint"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["method"] for frame in run.frames], STARTUP_METHODS)
 
     def test_ctrl_c_as_kitty_and_modify_other_keys_reports_exits_like_the_byte(self) -> None:
@@ -791,8 +789,7 @@ class SessionTests(AppTestCase):
             Step(b"\x1b[99;5u", when=run.terminal.idle, label="idle"),
             Step(b"\x1b[27;5;99~", when=run.terminal.shows(EXIT_HINT), label="the exit hint"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["method"] for frame in run.frames], STARTUP_METHODS)
 
     def test_mouse_reports_the_tui_did_not_ask_for_type_nothing(self) -> None:
@@ -803,8 +800,7 @@ class SessionTests(AppTestCase):
             Step(reports, when=run.terminal.idle, capture="before", label="idle"),
             Step(b"\x04", when=run.terminal.idle, capture="after", label="the reports"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(composer_row(run.terminal.captures["after"]), composer_row(run.terminal.captures["before"]))
         self.assertEqual([frame["method"] for frame in run.frames], STARTUP_METHODS)
 
@@ -856,8 +852,7 @@ class SessionTests(AppTestCase):
             )
         )
         run.terminal.script(Step(b"\x04", when=lambda: run.poller.sessions[-1:] == [ROTATED_ID], label="rotation"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         # The event for another session id was dropped; only the live session's rotation counted.
         self.assertEqual(run.poller.sessions, [STORED_ID, ROTATED_ID])
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": ROTATED_ID})
@@ -884,8 +879,7 @@ class SessionTests(AppTestCase):
             Step(b"\x03", when=lambda: TURN_CANCELLED in terminal.history() and terminal.idle(), label="idle again"),
             Step(b"\x03", when=terminal.shows(EXIT_HINT), label="the exit hint"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(run.calls("session.interrupt"), [])
 
     def test_a_turn_ended_by_an_error_event_sends_the_next_queued_prompt(self) -> None:
@@ -896,8 +890,7 @@ class SessionTests(AppTestCase):
             Step(TYPED_AHEAD + b"first prompt\rsecond prompt\r", when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: len(run.calls("prompt.submit")) == 2, label="the queued prompt sent"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         first, second = run.calls("prompt.submit")
         self.assertEqual(first["params"], {"session_id": LIVE_ID, "text": "first prompt"})
         self.assertEqual(second["params"], {"session_id": LIVE_ID, "text": "second prompt", "queued": True})
@@ -916,8 +909,7 @@ class SessionTests(AppTestCase):
             Step(TYPED_AHEAD + b"first prompt\rsecond prompt\r", when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: len(run.calls("prompt.submit")) == 2, label="the queued prompt sent"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         first, second = run.calls("prompt.submit")
         self.assertEqual(second["params"], {"session_id": LIVE_ID, "text": "second prompt", "queued": True})
         self.assertIn("another process owns this session", terminal.history())
@@ -926,16 +918,14 @@ class SessionTests(AppTestCase):
         answers = (*startup_answers(), ("session.close", {"result": {"closed": True}}))
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=answers))
         run.terminal.script(self.submit(run, "/quit"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["params"] for frame in run.calls("session.close")], [{"session_id": LIVE_ID}])
 
     def test_exit_is_quit(self) -> None:
         answers = (*startup_answers(), ("session.close", {"result": {"closed": True}}))
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=answers))
         run.terminal.script(self.submit(run, "/exit"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["params"] for frame in run.calls("session.close")], [{"session_id": LIVE_ID}])
 
     def test_a_connection_request_is_named_once_per_operation(self) -> None:
@@ -952,8 +942,7 @@ class SessionTests(AppTestCase):
             (end, event("error", {"message": "marker after both requests"})),
         )))
         run.terminal.script(Step(b"\x04", when=run.terminal.shows("marker after both requests"), label="the marker"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         history = run.terminal.history()
         self.assertEqual(history.count("waiting for an app connection"), 1, history)
         self.assertIn("hermes --tui", history)
@@ -986,8 +975,7 @@ class SessionTests(AppTestCase):
             Step(resize=(30, 100), when=settled(16, 60, 1), capture="narrow", label="the 16x60 frame"),
             Step(b"\x04", when=settled(30, 100, 2), capture="wide", label="the 30x100 frame"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         for name, rows, cols in (("narrow", 16, 60), ("wide", 30, 100)):
             with self.subTest(size=name):
                 screen = run.terminal.captures[name]
@@ -1032,8 +1020,7 @@ class SessionTests(AppTestCase):
             Step(resize=(20, 60), when=settled(20, 70, 1), label="the 20x70 frame"),
             Step(b"\x04", when=settled(20, 60, 2), capture="final", label="the 20x60 frame"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         screen = run.terminal.captures["final"]
         everything = run.terminal.screen.scrollback + screen
         self.assertEqual(sum(line.startswith(BOX_MARK) for line in everything), 2, everything)  # one frame: its rules
@@ -1048,8 +1035,7 @@ class SessionTests(AppTestCase):
         # (`test_tui_main_mouse`).
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=startup_answers()))
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, label="the first frame"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         written = "".join(run.terminal.writes)
         for mode in ("?1000h", "?1002h", "?1003h", "?1006h", "?1015h"):
             with self.subTest(mode=mode):
@@ -1088,8 +1074,7 @@ class PromptSlotTests(AppTestCase):
         self.run_main(run)
         self.assert_denied(run)
         slot = "\n".join(run.terminal.captures["slot"])
-        self.assertIn("rm -rf ./omh-m0-probe-dir", slot)
-        self.assertIn("waiting for your approval", slot)
+        assert_contains(self, slot, "rm -rf ./omh-m0-probe-dir", "waiting for your approval")
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": APPROVAL_STORED_ID})
 
     def test_esc_on_an_approval_sends_the_explicit_deny(self) -> None:
@@ -1190,8 +1175,7 @@ class PromptSlotTests(AppTestCase):
             self.submit(run, "Run rm -rf ./omh-m0-probe-dir"),
             Step(b"\x04", when=run.terminal.shows("· rm -rf ./omh-m0-probe-dir"), label="the withdrawal row"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame for frame in run.frames if frame.get("id") == "srq-52e9720342b6"], [])
         self.assertNotIn("Hermes asks to run", "\n".join(run.terminal.screen.lines()))
 
@@ -1229,8 +1213,7 @@ class PromptSlotTests(AppTestCase):
             Step(b"2", when=self.armed(run, "the clarify slot"), label="armed"),
             Step(b"\x04", when=run.terminal.idle, label="the end of the turn"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         answers = [frame for frame in run.frames if frame.get("id") == "srq-c7e7e10e23ab"]
         self.assertEqual(answers, [{"jsonrpc": "2.0", "id": "srq-c7e7e10e23ab", "result": {"answers": {"q0": "blue"}}}])
 
@@ -1285,8 +1268,7 @@ class PromptSlotTests(AppTestCase):
             Step(b"\x03\x04", when=lambda: composer_row(terminal.screen.lines()) == "❯ Ask me red or blue.",
                  label="the recalled prompt"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         answers = [frame for frame in run.frames if frame.get("id") == "srq-c7e7e10e23ab"]
         self.assertEqual(answers, [{"jsonrpc": "2.0", "id": "srq-c7e7e10e23ab", "result": {"answers": {"q0": "blue"}}}])
 
@@ -1299,8 +1281,7 @@ class SlashCommandTests(AppTestCase):
             self.submit(run, "/voice"),
             Step(b"\x04", when=run.terminal.shows("hermes --tui"), label="the hermes notice"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertIn("/voice runs in Hermes' own terminal", run.terminal.history())
         self.assertEqual([frame["method"] for frame in run.frames], STARTUP_METHODS)
 
@@ -1315,8 +1296,7 @@ class SlashCommandTests(AppTestCase):
             self.submit(run, "/xyz"),
             Step(b"\x04", when=run.terminal.shows("xyz ran through"), label="the dispatch output"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (slash,) = run.calls("slash.exec")
         self.assertEqual(slash["params"], {"command": "xyz", "session_id": LIVE_ID})
         (dispatch,) = run.calls("command.dispatch")
@@ -1360,12 +1340,10 @@ class SlashCommandTests(AppTestCase):
             Step(b"q", when=lambda: terminal.screen.alternate, capture="pager", label="the pager"),
             Step(b"\x04", when=lambda: not terminal.screen.alternate and terminal.idle(), capture="back", label="back"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertTrue(any("Page through this session's transcript" in line for line in terminal.captures["menu"]))
         pager = "\n".join(terminal.captures["pager"])
-        self.assertIn("I'm Hermes, your agent", pager)
-        self.assertIn("history · ", pager)
+        assert_contains(self, pager, "I'm Hermes, your agent", "history · ")
         back = "\n".join(terminal.captures["back"])
         self.assertIn(BOX_MARK, back)
         self.assertNotIn("history · ", back)
@@ -1544,8 +1522,6 @@ class InfoLineRightTests(unittest.TestCase):
         self.assertEqual((app.context_percent, app.context_used, app.context_max), (75, 150_000, 200_000))
 
     def test_a_model_has_up_to_three_names_longest_first(self) -> None:
-        from omh.tui.modes import model_forms
-
         self.assertEqual(model_forms(self.MODEL), (self.MODEL, "deepseek-v4.1-flash-ultrafast", "v4.1-flash-ultrafast"))
         self.assertEqual(model_forms("claude-opus-5-5"), ("claude-opus-5-5", "opus-5-5"))
         self.assertEqual(model_forms("openrouter/gpt5"), ("openrouter/gpt5", "gpt5"))
@@ -1556,8 +1532,6 @@ class InfoLineRightTests(unittest.TestCase):
 
     def test_no_name_of_a_shipped_model_is_a_bare_version(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
-        from omh.tui.modes import model_forms
-
         chains = SHIPPED_MODEL_RECOMMENDATIONS["categories"].values()
         for alias in sorted({entry["model_alias"] for chain in chains for entry in chain}):
             for model in (alias, f"vendor/{alias}"):
@@ -1734,8 +1708,6 @@ class SlotArmingTests(unittest.TestCase):
 
 class ShellLineTests(unittest.TestCase):
     def test_a_line_printed_after_the_terminal_is_restored_carries_no_escape_sequence(self) -> None:
-        import io
-
         from omh.tui.app import _say
 
         stream = io.StringIO()
@@ -1811,7 +1783,7 @@ class ModelChainPickerTests(unittest.TestCase):
         self.assertIn("! deep: xhigh is not on gemini-4-argon's list; −/+ or d", written[-2])
         self.assertTrue(message.startswith("Saved 2 categories"), message)
         categories = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))["categories"]
-        self.assertEqual(categories["ultrabrain"][0], {"model": "claude-fable-5-2", "reasoning_effort": "max"})
+        self.assertEqual(categories["ultrabrain"][0], {"model": "gpt-6.3-astra", "reasoning_effort": "max"})
         self.assertEqual(categories["deep"][0], {"model": "gemini-4-argon", "reasoning_effort": "high"})
 
 
@@ -1871,8 +1843,7 @@ class OpeningTests(AppTestCase):
             env={"HOME": "/fixture"},
         )
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, label="the first frame"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         history = run.terminal.screen.history()
         # At 100 columns the block logo comes first. The banner is one row: the model and the keys are the info
         # line's.
@@ -1888,8 +1859,7 @@ class OpeningTests(AppTestCase):
             env={"HOME": "/fixture"},
         )
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, capture="first", label="the first frame"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         screen = run.terminal.captures["first"]
         self.assertEqual(screen[:LOGO_ROWS], LOGO)
         self.assertTrue(screen[LOGO_ROWS].startswith("⚚ OH-MY-HERMES"), screen[: LOGO_ROWS + 2])
@@ -1911,8 +1881,7 @@ class OpeningTests(AppTestCase):
             Step(b"\x04", when=lambda: "later." in run.terminal.history() and run.terminal.idle(), capture="turn",
                  label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         for name in ("start", "turn"):
             with self.subTest(capture=name):
                 screen = run.terminal.captures[name]
@@ -1978,8 +1947,7 @@ class OpeningTests(AppTestCase):
                     Step(b"\x04", when=lambda run=run, composer_row=composer_row: not run.terminal.shows("/help")()
                          and composer_row("after")(), label="closed"),
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 first = run.terminal.captures["first"]
                 history = run.terminal.screen.history()
                 self.assertFalse([line for line in history if line.startswith(("$ shell", "$ older"))], history)
@@ -2004,8 +1972,7 @@ class OpeningTests(AppTestCase):
         self.assertTrue(run.terminal.screen.scrollback)
         run.terminal.cursor_row = 1
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, capture="first", label="idle"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(run.terminal.screen.scrollback, [])
         first = run.terminal.captures["first"]
         self.assertEqual(first[:len(COMPACT_LOGO)], COMPACT_LOGO)
@@ -2045,8 +2012,7 @@ class OpeningTests(AppTestCase):
                     Step(b"\x04", when=lambda run=run, seen=seen: run.terminal.idle() and not seen.append(
                         run.terminal.box_foreground()), label="the first frame")
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 self.assertEqual(seen[-1], hex_to_rgb(theme_named(name).rule.fg))
 
     def test_a_resumed_session_draws_its_earlier_turns_before_the_first_frame(self) -> None:
@@ -2074,8 +2040,7 @@ class OpeningTests(AppTestCase):
             env={"HERMES_TUI_RESUME": STORED_ID},
         )
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, label="the first frame"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         history = run.terminal.screen.history()
         self.assertEqual(history[:LOGO_ROWS], LOGO)  # a resumed launch is a start too
         self.assertTrue(history[LOGO_ROWS].startswith(f"⚚ OH-MY-HERMES v{__version__} · resumed {STORED_ID}"))
@@ -2100,8 +2065,7 @@ class OpeningTests(AppTestCase):
             ],
         )
         text = "\n".join(history)
-        self.assertNotIn("private chain of thought", text)
-        self.assertNotIn("[System", text)
+        assert_excludes(self, text, "private chain of thought", "[System")
 
     def test_exit_settles_the_screen_at_once_and_reaps_a_slow_gateway_quickly(self) -> None:
         # The fake keeps running past stdin EOF, as the real gateway often does for 10 s and more.
@@ -2156,15 +2120,13 @@ class LocalCommandTests(AppTestCase):
                     Step(b"\x04", when=lambda: shows("7 of 18 points")() and not shows("^O zoom")(),
                          label="frozen snapshot"),
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 dock = "\n".join(run.terminal.captures["dock"])
                 filtered = "\n".join(run.terminal.captures["last-seven"])
                 self.assertIn("[All]", dock)
                 self.assertNotIn("/chart", dock)
                 self.assertNotIn("Day 11", filtered)
-                self.assertIn("Day 12", filtered)
-                self.assertIn("scale 0–18", filtered)
+                assert_contains(self, filtered, "Day 12", "scale 0–18")
                 self.assertTrue(all(frame.get("method") in STARTUP_METHODS for frame in run.frames), run.frames)
 
     def test_new_typed_while_an_approval_waits_never_leaves_the_turn_and_runs_once_it_ends(self) -> None:
@@ -2201,8 +2163,7 @@ class LocalCommandTests(AppTestCase):
                  label="the turn ended"),
             Step(b"\x04", when=terminal.shows(f"New session {FRESH_STORED_ID}."), label="the new session"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         denied = [frame for frame in run.frames if frame.get("id") == "srq-52e9720342b6"]
         self.assertEqual(denied, [{"jsonrpc": "2.0", "id": "srq-52e9720342b6", "result": {"choice": "deny"}}])
         (interrupt,) = run.calls("session.interrupt")
@@ -2231,8 +2192,7 @@ class LocalCommandTests(AppTestCase):
                  label="the notice"),
             Step(b"\x04", when=self.after_reply(run), label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertIn(f"Could not start a new session (5032): no provider is configured. Still in {STORED_ID}.",
                       terminal.history())
         self.assertEqual(run.calls("session.close"), [])
@@ -2246,8 +2206,7 @@ class LocalCommandTests(AppTestCase):
             Step(b"/copy\r", when=self.after_reply(run), label="reply"),
             Step(b"\x04", when=run.terminal.shows("Copied the last reply"), label="the copy notice"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         reply = turn_rows("session", 44)["params"]["payload"]["text"].strip()
         copied = [body for body in run.terminal.screen.osc if body.startswith("52;")]  # the titles are OSC 2
         self.assertEqual(copied, ["52;c;" + base64.b64encode(reply.encode("utf-8")).decode("ascii")])
@@ -2265,9 +2224,7 @@ class LocalCommandTests(AppTestCase):
         self.assertEqual(terminal.stalled, "")
         self.assertEqual(run.code, 0)
         pager = "\n".join(terminal.captures["pager"])
-        self.assertIn("gateway warming up", pager)
-        self.assertIn("model list prefetched", pager)
-        self.assertIn("gateway stderr (memory only)", pager)
+        assert_contains(self, pager, "gateway warming up", "model list prefetched", "gateway stderr (memory only)")
         self.assertEqual(run.calls("slash.exec"), [])
 
     def test_the_theme_is_measured_against_the_background_the_terminal_reports(self) -> None:
@@ -2287,8 +2244,7 @@ class LocalCommandTests(AppTestCase):
                     Step(b"\x04", when=lambda run=run, seen=seen: run.terminal.idle() and not seen.append(
                         run.terminal.prompt_foreground()), label="the first frame")
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 self.assertEqual(run.terminal.background_queries, 1)
                 prompt = theme_named("sky", expected).prompt.fg
                 self.assertEqual(seen[-1], hex_to_rgb(prompt))
@@ -2302,8 +2258,7 @@ class LocalCommandTests(AppTestCase):
             self.submit(run, "/theme auto"),
             Step(b"\x04", when=terminal.shows("COLORFGBG"), label="the background notice"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         # It wraps on the echo's rail: read without the rail's bar, as without the spaces.
         said = " ".join(word for word in terminal.history().split() if word != "┃")
         self.assertIn("follows the terminal's background (a dark one, as COLORFGBG names it)", said)
@@ -2312,8 +2267,7 @@ class LocalCommandTests(AppTestCase):
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=startup_answers()))
         run.terminal.typed_during_query = b"hi"
         run.terminal.script(Step(b"\x15\x04", when=run.terminal.shows("❯ hi"), label="the early keys"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
 
     def test_theme_light_dark_and_auto_choose_the_background_the_roles_are_measured_against(self) -> None:
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=startup_answers()))
@@ -2335,8 +2289,7 @@ class LocalCommandTests(AppTestCase):
             Step(b"/theme auto\r", when=note("dark", "on a dark background"), label="dark"),
             Step(b"\x04", when=note("auto", "follows the terminal"), label="auto"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(seen["light"], hex_to_rgb(theme_named("sky", "#FFFFFF").prompt.fg))
         self.assertEqual(seen["amber"], hex_to_rgb(theme_named("amber", "#FFFFFF").prompt.fg))  # the mode stays
         self.assertEqual(seen["dark"], hex_to_rgb(theme_named("amber").prompt.fg))
@@ -2352,8 +2305,7 @@ class LocalCommandTests(AppTestCase):
                  and not seen.append(terminal.box_foreground()), label="the switch notice"),
             Step(b"\x04", when=terminal.shows("No theme or launch look named nope"), label="the unknown-theme notice"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(seen[-1], hex_to_rgb(theme_named("crimson").rule.fg))
         history = terminal.history()
         self.assertIn("Theme crimson applies to this session", history)
@@ -2374,8 +2326,7 @@ class LocalCommandTests(AppTestCase):
             Step(b"\x04", when=lambda: "opens Hermes' own terminal." in terminal.history() and terminal.idle(),
                  label="the help output"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertFalse(terminal.screen.alternate)  # no pager: the output is the transcript's
         pager = terminal.history()
         self.assertIn("/omh-model     Pick OMH model chains", pager)
@@ -2423,8 +2374,7 @@ class LocalCommandTests(AppTestCase):
             Step(b"\x7f\x7f\x7f\x7f", when=terminal.shows("/omh-codebase-uml"), capture="menu", label="the menu"),
             Step(b"\x04", when=lambda: terminal.idle() and not terminal.shows("/omh-codebase-uml")(), label="cleared"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertTrue(any("Draw UML from the code" in line for line in terminal.captures["menu"]))
         self.assertEqual(
             [frame["method"] for frame in run.frames], [*STARTUP_METHODS, "skills.reload", "commands.catalog"]
@@ -2448,8 +2398,7 @@ class LocalCommandTests(AppTestCase):
             Step(TYPED_AHEAD + b"first prompt\rsecond prompt\r/queue\r", when=terminal.shows("Nothing is queued."), label="empty"),
             Step(b"\x04", when=lambda: "cleanly)." in terminal.history() and terminal.idle(), label="turn 2"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         history = terminal.screen.history()
         listed = history.index("┃   ⎿  Queued (sent one at a time as each turn ends):")
         self.assertEqual(history[listed - 1], "┃ ❯ /queue")
@@ -2479,8 +2428,7 @@ class LocalCommandTests(AppTestCase):
                     Step(b"\x04", when=lambda terminal=terminal: "cleanly)." in terminal.history() and terminal.idle(),
                          label="turn 2"),
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 first, second = run.calls("prompt.submit")
                 self.assertEqual(first["params"], {"session_id": LIVE_ID, "text": "first prompt"})
                 # Held until the first turn ended, and sent as the queue's: Hermes applies no busy mode to it.
@@ -2569,8 +2517,7 @@ class AttachmentTests(AppTestCase):
             Step(b"\x04", when=lambda: "later." in terminal.history() and terminal.idle(), capture="after",
                  label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (attach,) = run.calls("image.attach")
         self.assertEqual(attach["params"], {"session_id": LIVE_ID, "path": "./shot.png"})
         # Hermes let go of it at once, and the prompt staged it again from the TUI's bytes, right before it went.
@@ -2608,8 +2555,7 @@ class AttachmentTests(AppTestCase):
             # Ctrl+C clears the draft, the token with it, and Ctrl+D then exits on the empty composer.
             Step(b"\x03\x04", when=terminal.shows("❯ [Image #1]"), label="the clipboard image's token"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual([frame["params"] for frame in run.calls("clipboard.paste")], [{"session_id": LIVE_ID}] * 2)
         (detach,) = run.calls("image.detach")  # at once, as it was staged; Ctrl+C sends nothing more
         self.assertEqual(detach["params"], {"session_id": LIVE_ID, "path": CLIP["path"]})
@@ -2664,8 +2610,7 @@ class AttachmentTests(AppTestCase):
                  label="the unmatched path"),
             Step(b"\x03\x04", when=terminal.shows("line two"), label="the multi-line paste"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         sent = [frame["params"] for frame in run.calls("input.detect_drop")]
         # A paste no path could start (" and") is typed at once and never asked about; a path Hermes finds no file
         # for (" ~/x") is typed as pasted.
@@ -2677,6 +2622,26 @@ class AttachmentTests(AppTestCase):
         # An image drop is queued by the gateway: a token, never the path typed.
         self.assertEqual(composer_row(terminal.captures["image"]), "❯ [Image #1]")
         self.assertEqual(composer_row(terminal.captures["typed"]), f"❯ [Image #1] {file_ref} and ~/x")
+
+    def test_a_shell_escaped_drop_is_unescaped_and_an_empty_paste_asks_for_the_image(self) -> None:
+        answers = (
+            *startup_answers(),
+            ("input.detect_drop", {"result": {"matched": False}}),
+            ("clipboard.paste", {"result": {"attached": False, "message": "No image found in the clipboard."}}),
+        )
+        run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=answers))
+        terminal = run.terminal
+        dropped = "/fixture/shot\\ \\(1\\)\\&.png"
+        terminal.script(
+            Step(bracketed(dropped), when=terminal.idle, label="idle"),
+            Step(bracketed(""), when=terminal.shows(dropped), capture="typed", label="the unmatched drop"),
+            Step(b"\x03\x04", when=terminal.shows("No image found"), label="the empty paste"),
+        )
+        self.run_main(run)
+        self.assert_clean_run(run)
+        self.assertEqual([frame["params"]["text"] for frame in run.calls("input.detect_drop")], ["/fixture/shot (1)&.png"])
+        self.assertEqual(len(run.calls("clipboard.paste")), 1)
+        self.assertEqual(composer_row(terminal.captures["typed"]), f"❯ {dropped}")  # no file: typed as pasted
 
     def test_ime_syllables_pasted_one_by_one_keep_their_order_with_the_space_after_them(self) -> None:
         # Termius sends each syllable a Korean input method commits as its own bracketed paste, and on a slow link
@@ -2691,8 +2656,7 @@ class AttachmentTests(AppTestCase):
             Step(b"", when=terminal.shows("하세요 반"), capture="typed", label="the third word"),
             Step(b"\x03\x04", when=terminal.shows("하세요 반"), label="the typed line"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(composer_row(terminal.captures["typed"]), "❯ 안녕 하세요 반")
         self.assertEqual(run.calls("input.detect_drop"), [])
 
@@ -2707,8 +2671,7 @@ class AttachmentTests(AppTestCase):
             Step(b"\x04", when=lambda: not terminal.shows("[Image #1]")() and terminal.idle(), capture="gone",
                  label="the token gone"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (detach,) = run.calls("image.detach")  # when it was staged; the token's deletion needs no call
         self.assertEqual(detach["params"], {"session_id": LIVE_ID, "path": "/fixture/project/shot.png"})
         self.assertEqual(run.calls("image.attach_bytes"), [])
@@ -2745,13 +2708,12 @@ class SessionSwitchTests(AppTestCase):
             Step(b"\x04", when=lambda: f"resumed {OTHER_STORED_ID}" in terminal.history() and terminal.idle(),
                  label="the switch"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         startup, listing = run.calls("session.list")  # the fresh session's last-session lookup, then /sessions
         self.assertEqual((startup["params"], listing["params"]), ({"limit": 3}, {"limit": SESSION_LIST_LIMIT}))
         picker = "\n".join(terminal.captures["picker"])
         self.assertIn("Sessions · All local profiles (2)", picker)
-        self.assertRegex(picker, r"Title / preview\s+Source\s+Last active")
+        self.assertRegex(picker, r"Title / preview\s+Project\s+Source\s+Last active")
         self.assertRegex(picker, r"default  2 sessions\n.*● Reply with ok\s+tui")  # the bot's block heading
         self.assertRegex(picker, r"Refactor the router\s+cli")
         methods = [frame.get("method") for frame in run.frames]
@@ -2763,8 +2725,7 @@ class SessionSwitchTests(AppTestCase):
         self.assertLess(methods.index("session.resume"), methods.index("session.close"))
         shown = terminal.history()
         self.assertTrue(shown.startswith(f"⚚ OH-MY-HERMES v{__version__} · resumed {OTHER_STORED_ID}"), shown[:200])
-        self.assertIn("❯ Split the router in two", shown)
-        self.assertIn("Done: chat.py and recommend.py.", shown)
+        assert_contains(self, shown, "❯ Split the router in two", "Done: chat.py and recommend.py.")
         self.assertNotIn("I'm Hermes, your agent", shown)  # the old transcript went with the redraw
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": OTHER_STORED_ID})
         self.assertEqual(run.poller.sessions, [STORED_ID, OTHER_STORED_ID])
@@ -2781,8 +2742,7 @@ class SessionSwitchTests(AppTestCase):
             Step(b"\x04", when=lambda: f"resumed {OTHER_STORED_ID}" in run.terminal.history() and run.terminal.idle(),
                  label="the switch"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         # Only the fresh session's last-session lookup: an id needs no listing.
         self.assertEqual([call["params"] for call in run.calls("session.list")], [{"limit": 3}])
         (resume,) = run.calls("session.resume")
@@ -2801,8 +2761,7 @@ class SessionSwitchTests(AppTestCase):
             Step(b"Reply with exactly the word: ok\r", when=terminal.shows("Could not switch"), label="the notice"),
             Step(b"\x04", when=lambda: "later." in terminal.history() and terminal.idle(), label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertIn(f"Could not switch to {OTHER_STORED_ID} (4090): the session is open in another process. "
                       f"Still in {STORED_ID}.", terminal.history())
         self.assertEqual(run.calls("session.close"), [])
@@ -2832,8 +2791,7 @@ class KeyTests(AppTestCase):
                  capture="stopped", label="the turn stopped"),
             Step(b"\x04", when=terminal.idle, label="end"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (interrupt,) = run.calls("session.interrupt")
         self.assertEqual(interrupt["params"], {"session_id": LIVE_ID})
         self.assertIn("❯ draft", "\n".join(terminal.captures["stopped"]))  # the draft stayed, untouched
@@ -2856,8 +2814,7 @@ class KeyTests(AppTestCase):
                     # The interrupt brings the queued prompt back into the composer: clear it, then leave.
                     Step(b"\x15\x04", when=lambda: "Interrupted." in terminal.history(), label="end"),
                 )
-                self.run_main(run)
-                self.assert_clean_run(run)
+                self.run_and_assert_clean(run)
                 queued = terminal.captures["queued"]
                 row = next(index for index, line in enumerate(queued) if said in line)
                 self.assertEqual(queued[row - 1].rstrip(), "┃ ❯ then stop")  # under the queued prompt, its own row
@@ -2878,8 +2835,7 @@ class KeyTests(AppTestCase):
                  label="two seconds in"),
             Step(b"\x04", when=lambda: "Interrupted." in terminal.history() and terminal.idle(), label="end"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         pressed = terminal.fired["the idle info line"]
         self.assertGreaterEqual(terminal.fired["two seconds in"] - pressed, 2.0)
 
@@ -2899,8 +2855,7 @@ class KeyTests(AppTestCase):
                  and time.monotonic() - terminal.fired["the path menu"] > 0.5, capture="accepted",
                  label="the accepted path"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         # One call for the whole typed word (debounced), none for the accepted file.
         (asked,) = run.calls("complete.path")
         self.assertEqual(asked["params"], {"word": "@sr", "session_id": LIVE_ID})
@@ -2952,12 +2907,10 @@ class KeyTests(AppTestCase):
             Step(b"q", when=lambda: terminal.screen.alternate, capture="details", label="the details view"),
             Step(b"\x04", when=lambda: not terminal.screen.alternate and terminal.idle(), label="back"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         details = "\n".join(terminal.captures["details"])
         self.assertIn("❯ Reply with exactly the word: ok", details)
-        self.assertIn("⚚ Hermes · deepseek-v4.1-flash-ultrafast\n  ok", details)
-        self.assertIn("history · ", details)
+        assert_contains(self, details, "⚚ Hermes · deepseek-v4.1-flash-ultrafast\n  ok", "history · ")
 
     def test_ctrl_l_redraws_the_session_from_memory(self) -> None:
         run = self.prepare(
@@ -2971,8 +2924,7 @@ class KeyTests(AppTestCase):
             Step(b"\x04", when=lambda: cleared in "".join(terminal.writes) and terminal.idle(), capture="redrawn",
                  label="the redraw"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         everything = terminal.screen.scrollback + terminal.captures["redrawn"]
         self.assertEqual(sum(line.startswith("⚚ OH-MY-HERMES") for line in everything), 1, everything)
         self.assertEqual(sum("I'm Hermes, your agent" in line for line in everything), 1, everything)
@@ -2986,8 +2938,7 @@ class KeyTests(AppTestCase):
             Step(TYPED_AHEAD + b"line one\\\rline two\r", when=terminal.idle, label="idle"),
             Step(b"\x04", when=lambda: "later." in terminal.history() and terminal.idle(), label="the reply"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         (submitted,) = run.calls("prompt.submit")
         self.assertEqual(submitted["params"], {"session_id": LIVE_ID, "text": "line one\nline two"})
 
@@ -3154,8 +3105,7 @@ class LiveSessionRecordTests(AppTestCase):
             self.submit(run, "/new"),
             Step(b"\x04", when=terminal.shows(f"New session {FRESH_STORED_ID}."), label="the new session"),
         )
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertEqual(live_record(run), {STORED_ID: "closed", FRESH_STORED_ID: "closed"})
         sessions = json.loads((Path(run.environ["OMH_HOME"]) / "tui" / LIVE_SESSIONS_FILE).read_text())["sessions"]
         self.assertEqual([entry["session_id"] for entry in sessions], [STORED_ID, FRESH_STORED_ID])
@@ -3192,8 +3142,7 @@ class LiveSessionRecordTests(AppTestCase):
         run = self.prepare(Scenario("session", spans("session", "startup", "create"), answers=startup_answers()))
         omh_home = Path(run.environ.pop("OMH_HOME"))
         run.terminal.script(Step(b"\x04", when=run.terminal.idle, label="the first frame"))
-        self.run_main(run)
-        self.assert_clean_run(run)
+        self.run_and_assert_clean(run)
         self.assertFalse((omh_home / "tui" / LIVE_SESSIONS_FILE).exists())
 
 

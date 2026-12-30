@@ -41,14 +41,17 @@
   gap: 2px;
   min-width: 0;
 }
-.ac-crumb {
+.ac-crumb,
+.ac-who {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+}
+.ac-crumb {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   padding: 0;
   border: 0;
   background: none;
@@ -67,12 +70,6 @@ button.ac-crumb:hover {
 }
 .ac-crumb.cur {
   color: var(--ink);
-}
-.ac-who {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
 }
 .ac-full {
   padding: 0 6px;
@@ -146,6 +143,9 @@ button.ac-crumb:hover {
 .ac-none.bad {
   color: var(--danger);
 }
+.ac-none + .ac-tl {
+  margin-top: 8px;
+}
 /* the whole view: one centred chat column, the width of the main chat */
 .ac.full .ac-head,
 .ac.full .ac-body {
@@ -194,7 +194,8 @@ button.ac-crumb:hover {
   margin-left: 38px;
   border-radius: 999px;
 }
-.ac-steps-toggle .act-sum {
+.ac-steps-toggle .act-sum,
+.ac-live-bar .act-tick-t {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
@@ -238,9 +239,6 @@ button.ac-crumb:hover {
   display: block;
   height: auto;
   line-height: 18px;
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
   -webkit-line-clamp: unset;
 }
 .ac-live-detail {

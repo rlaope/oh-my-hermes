@@ -312,9 +312,7 @@ def asks_for_something(rest: str) -> bool:
         words = _words(clause)
         if not words or _KO_STOP.search(words[-1]):
             continue
-        if set(words) <= _KO_AGAIN_ONLY:
-            return True
-        if _KO_REQUEST.search(words[-1]):
+        if set(words) <= _KO_AGAIN_ONLY or _KO_REQUEST.search(words[-1]):
             return True
         # A casual 해 or 돌려 is a request unless a negation or a question word comes right before it ("작동 안 해",
         # "이제 뭐 해", "어떻게 해").

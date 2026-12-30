@@ -7,6 +7,9 @@ v0.23.6+ hosts:
 - ``plugin.omh.work_board``: live Kanban & ecosystem telemetry snapshot
 - ``plugin.omh.hooks_status``: declared vs observed hook summary
 
+The separate stage_thread_handover method holds a bound desktop request in memory only.
+It cannot submit a prompt, create a card or grant permission.
+
 Also provides safe, fail-open helpers for ``ctx.emit_to_session`` and
 ``ctx.post_card``.
 """
@@ -21,6 +24,7 @@ from . import desktop_runs as _desktop_runs
 from . import runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
+from .thread_handover import stage
 
 _LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
@@ -166,6 +170,7 @@ _RPC_HANDLERS = (
     ("dag_state", _rpc_dag_state),
     ("work_board", _rpc_work_board),
     ("hooks_status", _rpc_hooks_status),
+    ("stage_thread_handover", stage),
 )
 
 

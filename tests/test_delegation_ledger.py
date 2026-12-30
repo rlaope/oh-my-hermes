@@ -7,9 +7,7 @@ import os
 import time
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, dispatched, homes, route, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import delegation_ledger  # noqa: E402
@@ -214,7 +212,7 @@ class RecordTests(unittest.TestCase):
         with homes() as home:
             route(home, "deep", "claude-opus-5-5", "high", written_at=NOW - 10, session="another-session")
             route(home, "writing", "claude-opus-5-5", "medium", written_at=NOW - 20)
-            route(home, "quick", "glm-5.3-flash", "low", written_at=NOW + 50)  # written after the start
+            route(home, "quick", "deepseek-flash", "low", written_at=NOW + 50)  # written after the start
             start(home, "child-0", "sa-0-x", "goal", now=NOW)
             snapshot = read_ledger(home.omh, PARENT)["children"][0]["route"]
             self.assertEqual((snapshot["category"], snapshot["wire_model"]), ("writing", "claude-opus-5-5"))

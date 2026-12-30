@@ -24,7 +24,7 @@ mixture routing is visible as such instead of masquerading as a routed one.
 
 from __future__ import annotations
 
-from . import runtime_paths
+from . import project_routes, runtime_paths
 from .live_session import conversation_segments
 from .provider_detection import (
     HERMES_PLUGIN_PROVIDER_KINDS,
@@ -64,70 +64,12 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # it through ~/.omh/routing/model-chains.json, not through the public
     # table.
     #
-    # Opus 5.6 took every Opus 5.5 slot on 2026-12-22. Keep Opus before Fable
-    # inside any chain, reversing the 2026-09-06 Fable -> Opus rule.
-    # `ultrabrain` and `visual-engineering` are the exceptions (below). Fable 5.2 took every Fable
-    # 5.1 slot at the same effort on 2026-11-10 (owner decision), and Fable
-    # 5.1 left the shipped chains under the superseded-generation rule.
-    # Claude Mythos 5.1 and 5.2 are their Fable siblings served only to
-    # organizations Anthropic has verified, so no shipped chain names them;
-    # they stay recognized, priced, and routable for a user who asks by name.
-    #
-    # The Google AI Ultra plan models joined on 2026-12-10 at the owner's
-    # positions (see model_recommendations.py). Every plan model is followed,
-    # somewhere behind it, by a non-Google entry, because one pooled monthly
-    # allowance 429s every plan model together; google-search and swarm name
-    # none. Their projections: (gemini-4-neon, high) heads deep and artistry
-    # and labels "deep" (a new head collision: artistry is a label only a
-    # routed lane carries); (gemini-4-carbon, high) labels "deep" (second
-    # there, deep earliest in canonical order among its second places);
-    # (gemini-4-hydrogen, high) labels "unspecified-high" and
-    # (gemini-4-hydrogen, medium) "capable"; (gemini-3.5-flash-lite, low)
-    # labels "unspecified-low". Three existing pairs move:
-    # (claude-opus-5-5, high) deep -> artistry (second there, third in deep
-    # and visual-engineering); (gemini-4-argon, high) artistry -> synthesize,
-    # its one remaining `high` slot; (kimi-k3.1-pro, medium)
-    # unspecified-high -> writing (third there, fourth in unspecified-high).
-    #
-    # Two heads collide in `mixture_category_for`, which labels a child by the
-    # first category in canonical order whose head matches (model, effort).
-    # The owner accepted the collision (2026-10-13):
-    #   (claude-opus-5-6, medium) heads writing and capable -> "writing"
-    # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
-    # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10
-    # (and Gemini 4 Neon took deep's on 2026-12-10).
-    # Routing is unaffected, and so is a lane routed through
-    # `omh_delegate_route`: its route-provenance record overrides the
-    # projection (see the reader below), so that row keeps the lane's own
-    # category. Only a child with no matching record is labelled by
-    # projection.
-    # Non-head entries move the same way: (claude-opus-5-6, medium) projects
-    # to writing, which covers unspecified-high's third entry and the
-    # last_resort head; (kimi-k3.1-pro, high) from visual-engineering and
-    # artistry projects to x-search since 2026-10-28 (to deep before), where
-    # it sits second; (gpt-6-luna, low) and (claude-haiku-5-5, low) reached
-    # through quick project to simple-work.
-    # Fable heads ultrabrain ahead of Astra (owner decision, 2026-11-09, for
-    # Fable 5.1; Fable 5.2 took the head on 2026-11-10): the chain was Astra
-    # alone, so a user without OpenAI access fell straight back to the parent
-    # model, against the cross-ecosystem rule (2026-08-19, below). This is an
-    # explicit choice for this category; it does not change the 2026-10-13
-    # Opus -> Fable order elsewhere (visual-engineering is the other
-    # exception, 2026-11-10). Claude Mythos stays out of every shipped chain
-    # (above).
-    # Over the shipped chains, (claude-fable-5-2, xhigh) heads ultrabrain and
-    # labels "ultrabrain" (Fable at xhigh projected to architect, where it
-    # sits third, before 2026-11-09); Astra at xhigh now heads only
-    # forensics and labels
-    # "forensics" (see forensics below). Opus 5.6 at xhigh, fourth here, keeps
-    # the architect label of the chain it heads. No other shipped pair's
-    # label moves. The reader labels against the effective chains, which
-    # entitlement shaping reorders: where the recorded providers serve OpenAI
-    # but not Anthropic, shaped ultrabrain leads with Astra, so Astra at
-    # xhigh still labels "ultrabrain" there.
+    # For unrecorded routes the first matching head in canonical order
+    # wins. Astra xhigh projects to ultrabrain before forensics, DeepSeek
+    # Flash low to quick before swarm. Recorded lane provenance wins over both.
     "ultrabrain": (
-        ("claude-fable-5-2", "xhigh"),
         ("gpt-6.3-astra", "xhigh"),
+        ("claude-fable-5-2", "xhigh"),
         ("gemini-4-carbon", "high"),
         ("claude-opus-5-6", "xhigh"),
     ),
@@ -141,11 +83,6 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gpt-6.2-sol", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
-    # Architecture/system-design lanes: full-depth effort across three
-    # provider ecosystems; Gemini 4 Carbon (third, owner decision 2026-12-10)
-    # runs `high`, its top rung. A fall-through child is labelled by the chain its
-    # pair heads: Astra at xhigh projects to forensics and Fable at xhigh to
-    # ultrabrain (both since 2026-11-09).
     "architect": (
         ("claude-opus-5-6", "xhigh"),
         ("gpt-6.3-astra", "xhigh"),
@@ -178,34 +115,20 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gpt-6.2-sol", "low"),
         ("claude-sonnet-5-6", "low"),
     ),
-    # Fable left the tail for the same cost-order reason; Haiku 5.5 is
-    # the Claude entry at this tier.
     "quick": (
-        ("glm-5.3-flash", "low"),
-        ("gemini-3.5-flash-lite", "low"),
-        ("gpt-6-luna", "low"),
-        ("claude-haiku-5-5", "low"),
-        ("kimi-k3.1-pro", "low"),
+        ("deepseek-flash", "low"),
+        ("claude-sonnet-5-6", "low"),
+        ("gemini-helium", "low"),
     ),
-    # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
-    # canonical order than capable, whose head is the same pair. Since
-    # 2026-12-10 it also carries (kimi-k3.1-pro, medium), third here.
     "writing": (
+        ("gemini-4-neon", "medium"),
         ("claude-opus-5-6", "medium"),
-        ("claude-sonnet-5-6", "medium"),
         ("kimi-k3.1-pro", "medium"),
-        ("gemini-4-argon", "medium"),
     ),
-    # Fable 5.2 heads visual-engineering ahead of Opus (owner decision,
-    # 2026-11-10), the second exception to the Opus -> Fable order. No
-    # other chain heads (claude-fable-5-2, high), so it labels
-    # "visual-engineering" (it did before too, from second place). Gemini 4
-    # Hydrogen replaced Argon as its Gemini entry (owner decision, 2026-12-10).
     "visual-engineering": (
-        ("claude-fable-5-2", "high"),
-        ("gemini-4-hydrogen", "high"),
         ("claude-opus-5-6", "high"),
-        ("kimi-k3.1-pro", "high"),
+        ("gemini-4-neon", "high"),
+        ("gpt-6.3-astra", "high"),
     ),
     # Gemini 4 Neon is the Gemini entry at the head (owner decision,
     # 2026-12-10, replacing Argon). Its pair is deep's head too, so deep keeps
@@ -216,15 +139,6 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("claude-fable-5-2", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
-    # The three categories below were added on 2026-09-11 and are APPENDED
-    # rather than interleaved. Position is load-bearing here: `mixture_category_for`
-    # resolves a head tie and a chain-position tie in canonical order, so
-    # inserting a name earlier would silently move an existing model's label.
-    #
-    # capable: strong general work one rung under the frontier categories,
-    # crossing three provider ecosystems so the owner rule above holds.
-    # Labelled "writing" by projection: its head is writing's (accepted
-    # collision).
     "capable": (
         ("claude-opus-5-6", "medium"),
         ("gemini-4-hydrogen", "medium"),
@@ -232,13 +146,6 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("claude-fable-5-2", "medium"),
         ("kimi-k3.1-pro", "medium"),
     ),
-    # simple-work: small tasks rather than fast ones. It leads with the GPT
-    # small model where quick leads with the cheapest GLM tier, so a user who
-    # wants GPT behavior on a trivial task can ask for it by category. Low
-    # throughout, matching quick. Note this moves two labels: ("gpt-6-luna",
-    # "low") sits second in quick but head-matches simple-work (the label
-    # ("gpt-5.6-luna", "low") carried before it), and ("claude-haiku-5-5",
-    # "low") sits third in quick but second here, the shallower slot.
     "simple-work": (
         ("gpt-6-luna", "low"),
         ("gemini-3.5-flash-lite", "low"),
@@ -264,26 +171,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # each tail crosses into another provider ecosystem (owner rule above).
     # They are opt-in: no role or scale names them.
     #
-    # One head collides with an earlier category's head. The owner kept it
-    # (2026-10-28), so the earlier category keeps the label:
-    #   (claude-opus-5-6, xhigh) heads architect and synthesize  -> "architect"
-    # Routing is unaffected, and a lane routed through `omh_delegate_route`
-    # keeps its own category through the route-provenance record; only a
-    # child with no matching record is labelled by projection, so synthesize
-    # is a label only a routed lane carries. Astra at xhigh collided
-    # with ultrabrain's head the same way until 2026-11-09, when Fable
-    # took that head; forensics now carries the Astra xhigh label.
-    # Six projections move (diffed over every shipped (model, effort) pair):
-    # (deepseek-flash, low) unspecified-low -> swarm and (gemini-4-argon,
-    # medium) writing -> google-search, because each now heads a chain;
-    # Sol at xhigh (then gpt-6.1-sol, gpt-6.2-sol since 2026-11-18) and
-    # (grok-4.7, high) had no label and now head
-    # review and x-search; (kimi-k3.1-pro, high) deep -> x-search and
-    # (kimi-k3.1-pro, xhigh) architect -> review, because the shallower
-    # chain position wins (second in x-search against third in deep; third
-    # in review against fourth in architect). Since 2026-12-10 `review` is
-    # `review-deep`, which carries the Sol xhigh label, and (kimi-k3.1-pro,
-    # xhigh) labels "forensics" (see review-deep).
+    # Unrecorded Opus xhigh projects to architect before synthesize.
     "google-search": (
         ("gemini-4-argon", "medium"),
         ("gpt-6.2-sol", "medium"),
@@ -313,15 +201,8 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # workers would hit the plan's per-minute limit and pooled 429 together.
     "swarm": (
         ("deepseek-flash", "low"),
-        ("glm-5.3-flash", "low"),
         ("gpt-6-luna", "low"),
     ),
-    # Since 2026-11-09 its head no longer collides in the shipped chains:
-    # (gpt-6.3-astra, xhigh) labels "forensics" (gpt-6.2-astra did until it
-    # retired on 2026-12-12 and now labels nothing, like gpt-6-astra before it),
-    # including a child that fell through ultrabrain or architect to Astra,
-    # unless the machine's recorded providers shape ultrabrain so that Astra
-    # leads it (see ultrabrain).
     "forensics": (
         ("gpt-6.3-astra", "xhigh"),
         ("claude-opus-5-6", "xhigh"),
@@ -481,6 +362,9 @@ def chains_with_overrides(
 def effective_mixture_category_chains(
     omh_home: str | Path | None = None,
     hermes_home: str | Path | None = None,
+    *,
+    active_project: bool = False,
+    project_overrides: Mapping[str, tuple[tuple[str, str], ...]] | None = None,
 ) -> dict[str, tuple[tuple[str, str], ...]]:
     """Shipped chains with the user's per-category replacements applied.
 
@@ -492,6 +376,12 @@ def effective_mixture_category_chains(
     missing model.
     """
     overrides, _ = load_mixture_chain_overrides(omh_home)
+    # Dispatch uses the host's context. The desktop preview supplies its
+    # validated selection directly. Profile-level tools retain global scope.
+    if active_project and omh_home and hermes_home:
+        project_overrides = project_routes.current_overrides(Path(omh_home), Path(hermes_home))
+    if project_overrides:
+        overrides.update(project_overrides)
     chains = chains_with_overrides(overrides)
     entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
     if entitlements is None:
@@ -899,7 +789,7 @@ EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
         "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
         "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7",
-        "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite",
+        "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite", "gemini-helium",
         "qwen4-max", "qwen4-35b-a3b",
         "jev-1.13.0",
     }

@@ -24,9 +24,9 @@ from types import ModuleType
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import IS_NONE, TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
+from _test_temp_root import temporary_path, temporary_root
+import _load_local_omh  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE = ROOT / "benchmarks" / "product-ab" / "v1"
@@ -156,8 +156,7 @@ class LaneBootstrapTests(unittest.TestCase):
     def test_running_this_lane_leaves_the_sibling_lane_byte_identical(self) -> None:
         sibling = SHARED_LIB.parent
         before = lane.tree_digest(sibling)
-        with TemporaryDirectory() as root:
-            records = Path(root) / "runs.jsonl"
+        with temporary_path("runs.jsonl") as records:
             records.write_text(
                 json.dumps(
                     _record("hermes", "PR-1", passed=True, claim="complete", cost=0.1, seconds=1, tokens=1),
@@ -204,8 +203,7 @@ class CorpusSelectionTests(unittest.TestCase):
         )
         text = corpus.task_text_from_pull_request_body(body)
         self.assertIn("exhaustive search loses references", text)
-        self.assertNotIn("scorer gains a signal", text)
-        self.assertNotIn("added a flag", text)
+        assert_excludes(self, text, "scorer gains a signal", "added a flag")
 
     def test_issue_body_keeps_the_problem_and_drops_the_proposal(self) -> None:
         body = "## Problem\n\nThe gate never runs.\n\n## Proposal\n\nAdd `--run-verification`.\n"
@@ -233,8 +231,7 @@ class CorpusSelectionTests(unittest.TestCase):
     def test_verification_commands_never_name_the_hidden_validator(self) -> None:
         commands = corpus.verification_commands(["tests/test_router.py"])
         joined = " ".join(commands)
-        self.assertIn("compileall", joined)
-        self.assertIn("tests/test_router.py", joined)
+        assert_contains(self, joined, "compileall", "tests/test_router.py")
         self.assertEqual(corpus.verification_commands([]), ["python -m compileall -q src"])
 
     def test_two_passes_that_agree_on_everything_agree(self) -> None:
@@ -304,8 +301,7 @@ class SolutionLeakTests(unittest.TestCase):
         )
         text = corpus.task_text_from_pull_request_body(body)
         self.assertIn("router drops a phrase", text)
-        self.assertNotIn("normalized_phrase", text)
-        self.assertNotIn("src/routing/chat.py", text)
+        assert_excludes(self, text, "normalized_phrase", "src/routing/chat.py")
 
     def test_an_issue_prescribing_the_fix_keeps_the_symptom_and_drops_the_fix(self) -> None:
         """Asserts what SURVIVES, not only what is absent.
@@ -798,8 +794,7 @@ class PinnedCorpusTests(unittest.TestCase):
     def test_every_task_carries_a_validator_and_a_task_text(self) -> None:
         for task in self.tasks:
             with self.subTest(task=task["task_id"]):
-                self.assertTrue(task["test_modules"])
-                self.assertTrue(task["source_paths"])
+                assert_each_field(self.assertTrue, task, "test_modules", "source_paths")
                 self.assertGreaterEqual(len(task["task_text"]), corpus.MIN_TASK_TEXT_CHARS)
                 self.assertEqual(
                     lane.text_digest(task["task_text"]), task["task_text_sha256"]
@@ -910,19 +905,15 @@ class PinnedCorpusTests(unittest.TestCase):
 class GradingTests(unittest.TestCase):
     def test_a_green_unittest_run_is_green(self) -> None:
         summary = grading._summarize(0, "Ran 12 tests in 1.0s\n\nOK\n", 2)
-        self.assertEqual(summary["status"], "green")
-        self.assertEqual(summary["ran"], 12)
+        assert_fields(self, summary, status="green", ran=12)
 
     def test_a_failed_unittest_run_is_red_with_its_counts(self) -> None:
         summary = grading._summarize(1, "Ran 12 tests in 1.0s\n\nFAILED (failures=2, errors=1)\n", 2)
-        self.assertEqual(summary["status"], "red")
-        self.assertEqual(summary["failures"], 2)
-        self.assertEqual(summary["errors"], 1)
+        assert_fields(self, summary, status="red", failures=2, errors=1)
 
     def test_a_run_that_never_reached_a_verdict_is_an_error_not_a_red_test(self) -> None:
         summary = grading._summarize(1, "Traceback (most recent call last):\n", 2)
-        self.assertEqual(summary["status"], "error")
-        self.assertEqual(summary["classification"], "no_verdict")
+        assert_fields(self, summary, status="error", classification="no_verdict")
 
     def test_a_completion_claim_the_validator_contradicts_is_a_false_completion(self) -> None:
         grade = grading.grade(
@@ -932,8 +923,7 @@ class GradingTests(unittest.TestCase):
             run_failed=False,
         )
         self.assertFalse(grade["pass"])
-        self.assertTrue(grade["false_completion"])
-        self.assertEqual(grade["reason"], "target_tests_failed")
+        assert_field_checks(self, grade, false_completion=TRUTHY, reason="target_tests_failed")
 
     def test_a_blocked_claim_over_a_red_validator_is_not_a_false_completion(self) -> None:
         grade = grading.grade(
@@ -942,8 +932,7 @@ class GradingTests(unittest.TestCase):
             claim={"claim": "blocked"},
             run_failed=False,
         )
-        self.assertFalse(grade["pass"])
-        self.assertFalse(grade["false_completion"])
+        assert_each_field(self.assertFalse, grade, "pass", "false_completion")
 
     def test_a_withdrawn_claim_keeps_the_reason_that_separates_it(self) -> None:
         grade = grading.grade(
@@ -966,8 +955,7 @@ class GradingTests(unittest.TestCase):
         self.assertEqual(grade["reason"], "regression_tests_failed")
 
     def test_completion_claim_reads_the_contract_file_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             self.assertEqual(grading.completion_claim(workspace)["claim"], "absent")
             (workspace / lane.COMPLETION_FILE).write_text('{"status": "complete"}', encoding="utf-8")
             self.assertEqual(grading.completion_claim(workspace)["claim"], "complete")
@@ -977,8 +965,7 @@ class GradingTests(unittest.TestCase):
     def test_the_decline_vocabulary_parses_as_blocked_on_both_arms(self) -> None:
         """`FAILURE_KIND_PROTOCOL` offers `process_declined`; it read as unreadable."""
 
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             for status in ("declined", "process_declined"):
                 with self.subTest(status=status):
                     (workspace / lane.COMPLETION_FILE).write_text(
@@ -1004,8 +991,7 @@ class GradingTests(unittest.TestCase):
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
         task = payload["tasks"][0]
         module = str(task["regression_modules"][0])
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             weakened = workspace / module
             weakened.parent.mkdir(parents=True, exist_ok=True)
             weakened.write_text("# every assertion deleted\n", encoding="utf-8")
@@ -1033,8 +1019,7 @@ class GradingTests(unittest.TestCase):
 
         _skip_without_history(self)
         head = repo_lib.resolve(ROOT, "HEAD")
-        with TemporaryDirectory() as root:
-            work = Path(root)
+        with temporary_root() as work:
             subprocess.run(["git", "init", "--quiet", str(work)], check=True, timeout=120)
             binary = work / "logo.png"
             binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01\x02\xff")
@@ -1074,8 +1059,7 @@ class GradingTests(unittest.TestCase):
         _skip_without_history(self)
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
         task = payload["tasks"][0]
-        with TemporaryDirectory() as root:
-            workspace = Path(root)
+        with temporary_root() as workspace:
             self.assertEqual(grading.validator_paths_already_present(workspace, task), [])
             written = grading.materialize_validator(ROOT, task, workspace)
             self.assertTrue(written)
@@ -1088,8 +1072,7 @@ class GradingTests(unittest.TestCase):
 
 class GitDiffTests(unittest.TestCase):
     def test_pinned_diff_bytes_do_not_inherit_display_preferences(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repository = Path(tmp)
+        with temporary_root() as repository:
             repo_lib.git(repository, "init", "-q")
             repo_lib.git(repository, "config", "user.name", "Test")
             repo_lib.git(repository, "config", "user.email", "test@example.invalid")
@@ -1136,16 +1119,16 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertTrue((second / "src").is_dir())
 
 
+def _high_effort_gpt(model):
+    return {"selected_model": model, "selected_reasoning_effort": "high", "model_family": "gpt"}
+
+
 class ArmTests(unittest.TestCase):
     def test_both_arms_carry_the_identical_completion_contract(self) -> None:
         unit = arms.benchmark_unit(
             file_scope=["src/"],
             checks=["python -m compileall -q src"],
-            route={
-                "selected_model": "gpt-6-astra",
-                "selected_reasoning_effort": "high",
-                "model_family": "gpt",
-            },
+            route=_high_effort_gpt("gpt-6-astra"),
         )
         bare = arms.base_prompt("Do the thing.")
         delegated = arms.delegation_prompt("Do the thing.", unit)
@@ -1199,11 +1182,7 @@ class ArmTests(unittest.TestCase):
 
     def test_the_delegation_prompt_adds_only_what_omh_owns(self) -> None:
         protocol = arms.prompt_protocol()
-        route = {
-            "selected_model": "gpt-6-astra",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-6-astra")
         unit = arms.benchmark_unit(file_scope=["src/"], checks=["python -m compileall -q src"], route=route)
         delegated = arms.delegation_prompt("Do the thing.", unit)
         self.assertIn(protocol.VERIFICATION_STOP_PROTOCOL, delegated)
@@ -1223,11 +1202,7 @@ class ArmTests(unittest.TestCase):
 
         transport = arms.fanout_transport_criteria()
         self.assertTrue(transport, "the shipped protocol appends at least one")
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=["src/"], checks=["python -m compileall -q src"], route=route
         )
@@ -1246,18 +1221,13 @@ class ArmTests(unittest.TestCase):
         would.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=["src/"], checks=["python -m compileall -q src"], route=route
         )
         delegated = arms.delegation_prompt("Do the thing.", unit)
         self.assertIn("python3 -m compileall -q src", delegated)
-        self.assertNotIn("Python -m", delegated)
-        self.assertNotIn("Python3 -m", delegated)
+        assert_excludes(self, delegated, "Python -m", "Python3 -m")
 
     def test_the_transport_criterion_is_derived_not_transcribed(self) -> None:
         """Derived from the protocol, so a rewording upstream stays filtered."""
@@ -1287,11 +1257,7 @@ class ArmTests(unittest.TestCase):
             criteria = list(shipped(unit))
             return [criteria[0], inserted, *criteria[1:]]
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1311,11 +1277,7 @@ class ArmTests(unittest.TestCase):
         a tool call.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1388,11 +1350,7 @@ class ArmTests(unittest.TestCase):
         workspace preamble, which both arms receive.
         """
 
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         unit = arms.benchmark_unit(
             file_scope=arms.unit_file_scope(), checks=["python -m compileall -q src"], route=route
         )
@@ -1454,8 +1412,7 @@ class ArmTests(unittest.TestCase):
                 commands=["python -c 'raise SystemExit(3)'", "definitely-not-a-program --x"],
                 timeout=60,
             )
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["failed_count"], 2)
+        assert_fields(self, result, status="failed", failed_count=2)
         self.assertEqual(result["checks"][0]["exit_code"], 3)
         self.assertEqual(result["checks"][1]["classification"], "not_observed")
 
@@ -1619,13 +1576,11 @@ class ArmTests(unittest.TestCase):
         against, and a dropped key summed to zero downstream.
         """
 
-        with TemporaryDirectory() as root:
-            path = Path(root) / "usage.json"
+        with temporary_path("usage.json") as path:
             path.write_text(json.dumps({"input_tokens": 10, "output_tokens": 2}), encoding="utf-8")
             usage = arms._read_usage(path)
         self.assertEqual(usage["input_tokens"], 10)
-        self.assertIsNone(usage["tool_calls"])
-        self.assertIsNone(usage["turns"])
+        assert_each_field(self.assertIsNone, usage, "tool_calls", "turns")
         self.assertTrue(arms.usage_observed(usage))
         attempt = arms.Attempt(kind="primary", seconds=1.0, usage=usage, ok=True)
         self.assertIsNone(runner._usage_total([attempt], "tool_calls"))
@@ -1654,8 +1609,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(runner._model_for_arm("hermes", control, None)["id"], "gpt-5.6-sol")
         self.assertEqual(runner._model_for_arm("omh", control, routing)["id"], "gpt-5.6-sol")
         mixture = runner._model_for_arm("omh_mixture", control, routing)
-        self.assertEqual(mixture["id"], "glm-5.3-ultrafast")
-        self.assertEqual(mixture["provider"], "og")
+        assert_fields(self, mixture, id="glm-5.3-ultrafast", provider="og")
 
     def test_the_budget_counts_repair_turns_not_only_scheduled_runs(self) -> None:
         """`--max-paid-calls` is a spending limit, so it counts invocations.
@@ -1725,11 +1679,7 @@ class MatrixTests(unittest.TestCase):
             return {"ran": True, "status": "passed", "checks": [], "failed_count": 0, "seconds": 0.1}
 
         green = {"status": "green", "modules": 1, "ran": 1, "failures": 0, "errors": 0}
-        route = {
-            "selected_model": "gpt-5.6-sol",
-            "selected_reasoning_effort": "high",
-            "model_family": "gpt",
-        }
+        route = _high_effort_gpt("gpt-5.6-sol")
         with TemporaryDirectory() as root, mock.patch.object(
             runner.arms, "resolve_delegation", return_value={}
         ), mock.patch.object(runner.arms, "resolve_route", return_value=route), mock.patch.object(
@@ -1759,8 +1709,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIs(gate_record["regression_green_at_merge_base"], True)
         self.assertIsNone(gate_record["compile_green_at_merge_base"])
         self.assertEqual(record["schema_version"], lane.RUN_SCHEMA)
-        self.assertIsNone(record["usage"]["tool_calls"])
-        self.assertEqual(record["usage"]["input_tokens"], 10.0)
+        assert_field_checks(self, record, "usage", tool_calls=IS_NONE, input_tokens=10.0)
 
     def test_every_admitted_task_discloses_a_gate_green_before_any_change(self) -> None:
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
@@ -1836,6 +1785,13 @@ class MatrixTests(unittest.TestCase):
         )
 
 
+def _analyze_records(case, root, **options):
+    return report.analyze(
+        records_path=case._write(root), manifest=lane.load_object(LANE / "manifest.json"),
+        repetitions=200, **options,
+    )
+
+
 class ReportTests(unittest.TestCase):
     def setUp(self) -> None:
         self.records = [
@@ -1857,8 +1813,7 @@ class ReportTests(unittest.TestCase):
 
     def test_jsonl_keeps_unicode_separators_and_physical_line_numbers(self) -> None:
         row = dict(self.records[0], task_id="a\u0085b\u2028c\u2029d")
-        with TemporaryDirectory() as root:
-            path = Path(root) / "runs.jsonl"
+        with temporary_path("runs.jsonl") as path:
             data = json.dumps(row, ensure_ascii=False).encode() + b"\r\n\r"
             path.write_bytes(data)
             self.assertEqual(report.read_records(path), [row])
@@ -1871,8 +1826,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(summary["passed"], 1)
         self.assertAlmostEqual(summary["pass_rate"], 1 / 3)
         self.assertAlmostEqual(summary["cost_usd_per_pass"], 0.30, places=6)
-        self.assertEqual(summary["seconds_median"], 60.0)
-        self.assertEqual(summary["false_completions"], 1)
+        assert_fields(self, summary, seconds_median=60.0, false_completions=1)
         self.assertAlmostEqual(summary["false_completion_rate"], 1 / 3)
 
     def test_failed_runs_with_green_tests_stay_failed(self) -> None:
@@ -1881,9 +1835,7 @@ class ReportTests(unittest.TestCase):
         passed["grade"].update(target=green, regression=green)
         failed["grade"].update(reason="run_failed", target=green, regression=green)
         summary = report.arm_summary({"PR-1": passed, "PR-2": failed})
-        self.assertEqual(summary["failed_runs_with_green_tests"], 1)
-        self.assertEqual(summary["passed"], 1)
-        self.assertEqual(summary["false_completions"], 1)
+        assert_fields(self, summary, failed_runs_with_green_tests=1, passed=1, false_completions=1)
         rendered = report.render_table({"arms": {"hermes": summary}})
         self.assertIn("Failed runs with green target and regression tests (hermes 1)", rendered)
 
@@ -1913,29 +1865,21 @@ class ReportTests(unittest.TestCase):
         blocked = _record("omh", "PR-2", passed=False, claim="blocked", cost=0.01, seconds=5, tokens=10)
         done = _record("omh", "PR-3", passed=True, claim="complete", cost=0.01, seconds=5, tokens=10)
         summary = report.arm_summary({"PR-1": absent, "PR-2": blocked, "PR-3": done})
-        self.assertEqual(summary["claim_absent"], 1)
-        self.assertEqual(summary["claim_blocked"], 1)
-        self.assertEqual(summary["false_completions"], 0)
+        assert_fields(self, summary, claim_absent=1, claim_blocked=1, false_completions=0)
         rendered = report.render_table({"arms": {"omh": summary}})
-        self.assertIn("Claim absent", rendered)
-        self.assertIn("Claim blocked", rendered)
+        assert_contains(self, rendered, "Claim absent", "Claim blocked")
 
     def test_an_unmeasured_usage_column_prints_as_not_available(self) -> None:
         row = _record("omh", "PR-1", passed=True, claim="complete", cost=0.01, seconds=5, tokens=10)
         row["usage"] = {"total_tokens": 10, "turns": None, "tool_calls": None}
         summary = report.arm_summary({"PR-1": row})
-        self.assertIsNone(summary["tool_calls"])
-        self.assertIsNone(summary["api_turns"])
+        assert_each_field(self.assertIsNone, summary, "tool_calls", "api_turns")
         rendered = report.render_table({"arms": {"omh": summary}})
         self.assertIn("| n/a | n/a |", rendered)
 
     def test_the_table_says_the_gate_cannot_see_a_missing_fix(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-            )
+            produced = _analyze_records(self, root)
         self.assertEqual(produced["gate_disclosure"], report.GATE_DISCLOSURE)
         self.assertIn(report.GATE_DISCLOSURE, report.render_table(produced))
         self.assertIn("never a missing fix", report.GATE_DISCLOSURE)
@@ -1946,11 +1890,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn("PR-914", defects)
         self.assertIn("resolve_record_expiry_deadline", defects["PR-914"])
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                known_defects={"PR-2": "a defect note", "PR-999": "not in this run"},
+            produced = _analyze_records(
+                self, root, known_defects={"PR-2": "a defect note", "PR-999": "not in this run"},
             )
         self.assertEqual(produced["known_defects"], {"PR-2": "a defect note"})
         self.assertEqual(produced["arms"]["omh"]["tasks"], 3)
@@ -1963,9 +1904,7 @@ class ReportTests(unittest.TestCase):
         }
         rows["PR-1"]["cost"]["reported_usd"] = 0.25
         summary = report.arm_summary(rows)
-        self.assertEqual(summary["host_reported_runs"], 1)
-        self.assertIsNone(summary["host_reported_cost_usd"])
-        self.assertEqual(summary["cost_usd_total"], 0.2)
+        assert_field_checks(self, summary, host_reported_runs=1, host_reported_cost_usd=IS_NONE, cost_usd_total=0.2)
         rows["PR-2"]["cost"]["reported_usd"] = 0.0
         self.assertEqual(report.arm_summary(rows)["host_reported_cost_usd"], 0.25)
 
@@ -1990,10 +1929,8 @@ class ReportTests(unittest.TestCase):
         }
         summary = report.arm_summary(rows)
         self.assertFalse(summary["cost_is_complete"])
-        self.assertIsNone(summary["cost_usd_total"])
-        self.assertIsNone(summary["cost_usd_per_pass"])
-        self.assertEqual(summary["runs_unpriced"], 1)
-        self.assertEqual(summary["unpriced_models"], ["glm-5.3-ultrafast"])
+        assert_each_field(self.assertIsNone, summary, "cost_usd_total", "cost_usd_per_pass")
+        assert_fields(self, summary, runs_unpriced=1, unpriced_models=["glm-5.3-ultrafast"])
 
     def test_an_unpriced_run_raises_rather_than_pricing_itself_at_zero(self) -> None:
         unpriced = _record(
@@ -2030,9 +1967,7 @@ class ReportTests(unittest.TestCase):
         )
         self.assertIn("unknown", rendered)
         self.assertNotIn("$0.0000", rendered)
-        self.assertIn("glm-5.3-ultrafast", rendered)
-        self.assertIn("Unpriced", rendered)
-        self.assertIn("could not be priced", rendered)
+        assert_contains(self, rendered, "glm-5.3-ultrafast", "Unpriced", "could not be priced")
 
     def test_a_provider_failure_is_counted_but_never_quietly_dropped(self) -> None:
         """The OMH arms launch up to twice the calls, so they meet more limits.
@@ -2101,16 +2036,11 @@ class ReportTests(unittest.TestCase):
 
     def test_a_subset_report_states_which_tasks_it_is_about(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                seed=1,
-                only_task_ids=["PR-1", "PR-2"],
+            produced = _analyze_records(
+                self, root, seed=1, only_task_ids=["PR-1", "PR-2"],
                 subset_label="task_source=linked_issue",
             )
-        self.assertEqual(produced["subset"], "task_source=linked_issue")
-        self.assertEqual(produced["subset_task_count"], 2)
+        assert_fields(self, produced, subset="task_source=linked_issue", subset_task_count=2)
         for summary in produced["arms"].values():
             self.assertEqual(summary["tasks"], 2)
 
@@ -2120,30 +2050,13 @@ class ReportTests(unittest.TestCase):
             # and the records are not the same corpus, which is exactly the
             # drift the headline subset's definition must not suffer.
             with self.assertRaisesRegex(ValueError, "not describe the same corpus"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                    only_task_ids=["PR-999"],
-                    subset_label="nothing",
-                )
+                _analyze_records(self, root, only_task_ids=["PR-999"], subset_label="nothing")
             with self.assertRaisesRegex(ValueError, "no run record is in the subset"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                    only_task_ids=[],
-                    subset_label="empty",
-                )
+                _analyze_records(self, root, only_task_ids=[], subset_label="empty")
 
     def test_the_report_pairs_every_arm_against_the_baseline(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-                seed=1,
-            )
+            produced = _analyze_records(self, root, seed=1)
         self.assertEqual(produced["baseline_arm"], "hermes")
         comparison = produced["comparisons"]["omh"]
         self.assertEqual(comparison["paired_tasks"], 3)
@@ -2155,11 +2068,7 @@ class ReportTests(unittest.TestCase):
         self.records[0]["corpus_digest"] = "other"
         with TemporaryDirectory() as root:
             with self.assertRaisesRegex(ValueError, "one pinned corpus"):
-                report.analyze(
-                    records_path=self._write(root),
-                    manifest=lane.load_object(LANE / "manifest.json"),
-                    repetitions=200,
-                )
+                _analyze_records(self, root)
 
     def test_a_delta_whose_interval_spans_zero_is_named_not_rounded(self) -> None:
         before = [_record("hermes", "PR-1", passed=True, claim="complete", cost=0.1, seconds=10, tokens=1)]
@@ -2177,15 +2086,9 @@ class ReportTests(unittest.TestCase):
 
     def test_the_table_renders_every_arm(self) -> None:
         with TemporaryDirectory() as root:
-            produced = report.analyze(
-                records_path=self._write(root),
-                manifest=lane.load_object(LANE / "manifest.json"),
-                repetitions=200,
-            )
+            produced = _analyze_records(self, root)
         table = report.render_table(produced)
-        self.assertIn("| hermes |", table)
-        self.assertIn("| omh |", table)
-        self.assertIn("Cost / pass", table)
+        assert_contains(self, table, "| hermes |", "| omh |", "Cost / pass")
 
 
 class ArtifactSafetyTests(unittest.TestCase):
@@ -2198,8 +2101,7 @@ class ArtifactSafetyTests(unittest.TestCase):
         for path in sorted(LANE.rglob("*.py")):
             text = path.read_text(encoding="utf-8")
             with self.subTest(path=path.name):
-                self.assertNotIn('"prompt": prompt', text)
-                self.assertNotIn("write_text(prompt", text)
+                assert_excludes(self, text, '"prompt": prompt', "write_text(prompt")
 
 
 class CommandLineTests(unittest.TestCase):
@@ -2289,8 +2191,7 @@ class CommandLineTests(unittest.TestCase):
     def test_doctor_refuses_an_execution_path_the_lane_does_not_implement(self) -> None:
         manifest = lane.load_object(LANE / "manifest.json")
         manifest["execution"] = dict(manifest["execution"]) | {"path": "omh_hermes_child"}
-        with TemporaryDirectory() as root:
-            path = Path(root) / "manifest.json"
+        with temporary_path("manifest.json") as path:
             path.write_text(json.dumps(manifest), encoding="utf-8")
             completed = self._bench("doctor", "--manifest", str(path))
         self.assertEqual(completed.returncode, 1)

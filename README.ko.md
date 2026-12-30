@@ -31,6 +31,14 @@ Hermes를 패치하거나 대체하지 않고, 계획만 된 일을 완료로 �
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — 여러 에이전트에게 일을 나누고 결과를 검증하는 Hermes Agent 플러그인"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Hermes와 대화하며 모델을 고르고 작업 진행을 실시간으로 보는 앱"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — 여러 Hermes 봇의 대화와 공동 작업방을 관리하는 앱"></a>
+</p>
+
+<br>
+
 ## 설치
 
 ```sh
@@ -81,30 +89,38 @@ omh setup
 
 <br>
 
-<div align="center">
+## Oh-My-Hermes Desktop
 
-### omher desktop
+OMH Desktop은 Hermes와 대화하면서 에이전트의 작업을 실시간으로 볼 수 있는 앱입니다.<br>
+대화에 쓸 모델을 고른 뒤 DAG를 열면 각 에이전트가 맡은 일과 진행 상황을 확인할 수 있습니다.
 
-<a href="https://omher.app/ko/#omher"><img src="assets/omher-hero.webp" alt="다크 모드의 omher 데스크톱 앱: 왼쪽 사이드바의 Tasks, 봇 Kami(스레드 포함)와 Friren·Juno·Pip, web-app의 Claude Code·Codex 터미널, 가운데 프로스트 입력창 위 Kami 채팅, 오른쪽 6노드 Docs dark mode DAG 계획 그래프" width="1000"></a>
+<a href="https://omher.app/assets/omh-desktop-dag.mp4"><img src="assets/omh-desktop-dag.gif" alt="OMH Desktop 새 대화에 /dag를 입력하고 모델 4개로 노드 8개를 실행해 결과를 검증하는 과정" width="100%"></a>
 
-Hermes 봇과 코딩 에이전트를 한 창에서 — 봇별 스레드 모드 ON/OFF, 메인 채팅 답변 미리보기, 공식 `/new` · `/undo` 세션 제어까지.
-
-[라이브 미리보기 →](https://omher.app/ko/#omher) · [macOS (Apple silicon)](https://omher.app/ko/#omher) · [macOS (Intel)](https://omher.app/ko/#omher) · [Linux](https://omher.app/ko/#omher) · [Windows](https://omher.app/ko/#omher) · [전체 릴리스 →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
-
-</div>
+[macOS·Windows·Linux용 다운로드 →](https://omher.app/ko/#desktop) · [데스크톱 사용 가이드](apps/omh-desktop/DESKTOP.md) · [시연 영상 보기 (MP4, 0:40)](https://omher.app/assets/omh-desktop-dag.mp4)
 
 <br>
 
-## Graph Engineering
+## omher desktop
 
-**작업을 나누고, 순서에 맞게 실행하고, 결과를 검증합니다.**
+omher는 여러 Hermes 봇을 한곳에서 관리하는 앱입니다.<br>
+봇별 대화에 답장하고 진행 중인 작업을 확인하거나, 여러 봇을 한 대화방에 초대할 수 있습니다.
+
+<a href="https://omher.app/ko/#omher"><img src="assets/omher-hero.webp" alt="봇과 나눈 대화와 진행 중인 작업 계획을 나란히 보여 주는 omher" width="100%"></a>
+
+[직접 체험하기 →](https://omher.app/ko/#omher) · [omher 다운로드](https://omher.app/desktop/download/) · [전체 릴리스](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH는 여러 에이전트에게 일을 나누고 결과를 검증하는 Hermes Agent 플러그인입니다.<br>
+`omh`를 열고 `/dag` 뒤에 원하는 결과를 적으세요.
 
 ```text
 /dag 로그인 API를 만들고 화면에 연결한 뒤 둘 다 테스트해 주세요
 ```
 
-목표가 작은 노드의 그래프가 되고, 노드마다 자기 모델로 병렬 실행됩니다.<br>
-별도 노드가 목표를 검증한 뒤에 보고가 옵니다.
+서로 독립적인 단계는 동시에 실행됩니다. Hermes는 별도의 검증 단계를 거친 뒤 결과를 보고합니다.
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw를 실행하는 OMH TUI: 프롬프트를 입력하면 레인 7개의 박스 그래프가 정의되고, 레인이 Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3, Kimi K3.1 Pro로 레이어마다 실행된 뒤 모두 accepted로 끝납니다" width="1000">

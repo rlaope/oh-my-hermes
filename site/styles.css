@@ -1,42 +1,43 @@
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap");
 :root {
   color-scheme: dark;
-  /* Ground follows omher's obsidian/amethyst matte surface ladder (apps/omher/DESIGN.md). */
-  --canvas: #050408;
-  --soft: #100d14;
-  --soft-blue: #13111a;
-  --ink: #f5f2f8;
-  --muted: #a39bb3;
-  --quiet: #8e81a6;
-  --line: #27222e;
-  --line-strong: #3b3350;
-  --accent: #b9a3e9;
-  --accent-strong: #ddd7e9;
-  --accent-soft: rgba(108, 72, 181, 0.16);
-  --observed: #6fd1a0;
-  --observed-soft: rgba(111, 209, 160, 0.14);
-  --warning: #eaaf55;
-  --warning-soft: rgba(234, 175, 85, 0.12);
-  --night: #050408;
-  --night-muted: #8e81a6;
-  --chrome-0: #f5f2f8;
-  --chrome-1: #ddd7e9;
-  --chrome-2: #b9a3e9;
-  --chrome-3: #3b3350;
+  /* The same plum, lilac and pink as the home page (home.css). */
+  --canvas: #170c1c;
+  --soft: #261029;
+  --soft-blue: #1f1024;
+  --ink: #fbf7ff;
+  --muted: #cdc1db;
+  --quiet: #ae9fc2;
+  --line: #3b2445;
+  --line-strong: #5c3d69;
+  --accent: #e6bdf2;
+  --accent-strong: #f2d9f8;
+  --accent-soft: rgba(230, 189, 242, 0.13);
+  --observed: #ff9ccb;
+  --observed-soft: rgba(255, 156, 203, 0.15);
+  --warning: #f4c9ee;
+  --warning-soft: rgba(244, 201, 238, 0.12);
+  --night: #170c1c;
+  --night-muted: #ae9fc2;
+  --chrome-0: #fbf7ff;
+  --chrome-1: #f2d9f8;
+  --chrome-2: #e6bdf2;
+  --chrome-3: #5c3d69;
   --shadow-frame: 0 28px 80px rgba(0, 0, 0, 0.68), 0 2px 10px rgba(0, 0, 0, 0.5);
-  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
+  --font-body: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
     "Helvetica Neue", "Pretendard", "Noto Sans KR", "Noto Sans JP",
     "Noto Sans SC", Arial, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
+  --font-display: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
     "Helvetica Neue", "Pretendard", "Noto Sans KR", "Noto Sans JP",
     "Noto Sans SC", Arial, sans-serif;
-  --font-mono: "SFMono-Regular", "SF Mono", ui-monospace, Consolas,
+  --font-mono: "Geist Mono", "SFMono-Regular", "SF Mono", ui-monospace, Consolas,
     "Liberation Mono", monospace;
   --page: 1304px;
   --measure: 792px;
   --gutter: 56px;
   --section: 72px;
-  --radius-frame: 10px;
-  --radius-control: 6px;
+  --radius-frame: 20px;
+  --radius-control: 12px;
   --transition: 160ms ease;
 }
 
@@ -146,10 +147,13 @@ code {
   justify-content: space-between;
   gap: 24px;
   padding: 12px max(var(--gutter), calc((100vw - var(--page)) / 2));
-  border-bottom: 1px solid var(--line);
-  background: rgba(0, 0, 0, 0.74);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  --ink: #2a0f2c;
+  --muted: #2a0f2c;
+  --soft: transparent;
+  --line-strong: #2a0f2c;
+  --accent-strong: #2a0f2c;
+  background: #ec8fba;
+  color: var(--ink);
 }
 
 .brand {
@@ -166,24 +170,19 @@ code {
 }
 
 .brand-mark {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #d08cf2 0%, #f27bb6 36%, #f4a462 68%, #c9dc6b 100%);
-  color: #1a0f22;
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -1px 2px rgba(0, 0, 0, 0.5),
-    0 4px 14px rgba(242, 123, 182, 0.24);
+  width: 30px;
+  height: 30px;
+  overflow: hidden;
+  background: url("assets/omh-logo-pinklight-64.png") center / contain no-repeat;
+  text-indent: 40px;
+  white-space: nowrap;
 }
 
-.brand::before {
-  content: none;
+.brand:not(:has(img, .brand-mark))::before {
+  content: "";
+  width: 30px;
+  height: 30px;
+  background: url("assets/omh-logo-pinklight-64.png") center / contain no-repeat;
 }
 
 .nav {
@@ -208,8 +207,41 @@ code {
 
 .nav a:hover,
 .nav a[aria-current="page"] {
-  background: var(--soft);
   color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
+}
+
+.nav a.nav__dl {
+  margin-inline: 10px 4px;
+  padding-inline: 20px;
+  border-radius: 22px;
+  background: #2a0f2c;
+  color: #ffd3e8;
+  font-weight: 600;
+}
+
+.nav a.nav__dl:hover {
+  background: #4a2352;
+  text-decoration: none;
+}
+
+.topbar :focus-visible {
+  outline-color: #2a0f2c;
+}
+
+.topbar .locale-picker button {
+  border: 0;
+  font-weight: 500;
+}
+
+.topbar .locale-picker button:not([hidden]) + ul {
+  padding: 8px;
+  border: 0;
+  border-radius: 18px;
+  background: #fff6fd;
+  box-shadow: 0 24px 50px -18px rgba(42, 15, 44, 0.6);
 }
 
 .nav__icon {
@@ -414,7 +446,7 @@ code {
   gap: 4px;
   padding: 16px 12px;
   border-right: 1px solid var(--line);
-  background: rgba(126, 186, 255, 0.05);
+  background: rgba(230, 189, 242, 0.06);
 }
 
 .product-frame__rail span {
@@ -524,7 +556,7 @@ code {
   padding: 12px 14px;
   border-left: 3px solid var(--warning);
   background: var(--warning-soft);
-  color: #f7d5a4;
+  color: #f4c9ee;
   font-size: 13px;
   line-height: 20px;
 }
@@ -2172,8 +2204,14 @@ a.reference-link:hover,
     font-size: 13px;
   }
 
-  .nav a:nth-child(n + 4):not(.nav__icon) {
+  .nav > a:nth-child(n + 3):not(.nav__dl) {
     display: none;
+  }
+
+  .nav a.nav__dl {
+    min-height: 36px;
+    margin-inline: 4px;
+    padding: 6px 12px;
   }
 
   .showcase-shell {
@@ -2732,11 +2770,31 @@ a.reference-link:hover,
   text-transform: uppercase;
 }
 
+.skills-page .docs-hero > p {
+  max-width: var(--measure);
+  color: var(--muted);
+}
+
+.skills-page .skill-updates {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+
+.skill-updates strong {
+  color: var(--ink);
+}
+
+.skill-updates a {
+  color: var(--accent);
+}
+
 .skill-card__source {
   margin-top: 14px !important;
   font-size: 13px !important;
 }
 
+.skill-workflows a,
 .skill-card__source a,
 .skill-ref {
   color: var(--accent);
@@ -2744,6 +2802,41 @@ a.reference-link:hover,
 
 .skill-ref code {
   background: var(--accent-soft);
+}
+
+.skill-reference .docs-content {
+  max-width: 760px;
+  overflow-wrap: anywhere;
+}
+
+.skill-reference .docs-section {
+  scroll-margin-top: 84px;
+  padding: 32px 0;
+}
+
+.skill-reference .docs-section h2 {
+  font-size: clamp(24px, 3vw, 30px);
+}
+
+.skill-reference .docs-section h3 {
+  margin: 16px 0 6px;
+  font-size: 17px;
+}
+
+.skill-reference .docs-section ul {
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.skill-reference .docs-section a,
+.skill-reference .eyebrow a {
+  color: var(--accent);
+}
+
+.skill-reference .skill-updates {
+  margin-top: 16px;
 }
 
 @media (max-width: 760px) {
@@ -2823,6 +2916,61 @@ a.reference-link:hover,
 .use-case-examples {
   display: grid;
   gap: 12px;
+}
+
+.ai-question,
+#ai-workflows {
+  scroll-margin-top: 96px;
+}
+
+.ai-question > p,
+.ai-question h2 {
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .use-case-page .docs-toc--mobile,
+  .skill-reference .docs-toc--mobile {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 12px 0;
+  }
+
+  .use-case-page .docs-toc--mobile a,
+  .skill-reference .docs-toc--mobile a {
+    padding: 6px 10px 6px 0;
+  }
+
+  .ai-question h2 {
+    font-size: 25px;
+  }
+}
+
+.ai-prompt {
+  max-width: var(--measure);
+  margin: 20px 0;
+  padding: 16px 20px;
+  background: var(--soft);
+  border-left: 2px solid var(--observed);
+}
+
+.ai-prompt strong {
+  font-size: 14px;
+}
+
+.ai-prompt p {
+  margin: 4px 0 0;
+  color: var(--ink);
+}
+
+.ai-skills {
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+.ai-skills a {
+  color: var(--accent);
 }
 
 .use-case-examples li {
@@ -3201,4 +3349,65 @@ a.reference-link:hover,
   .features-page table { min-width: 580px; }
   .feature-guide .docs-hero h1 { font-size: clamp(32px, 9vw, 48px); }
   .feature-guide pre { padding: 12px; font-size: 13px; }
+}
+
+/* The themes page: one big picture for each theme. */
+.themes-shell {
+  width: min(calc(100% - (2 * var(--gutter))), 1152px);
+  margin: 0 auto;
+  padding: 64px 0 96px;
+}
+
+.themes-shell .theme-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 8px 32px;
+  margin-bottom: 88px;
+  scroll-margin-top: 90px;
+}
+
+.themes-shell .theme-row figure {
+  grid-column: 1 / -1;
+}
+
+.themes-shell .theme-row h2,
+.themes-shell .theme-row p {
+  margin: 0;
+}
+
+.themes-shell .theme-row p {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.theme-paths dt {
+  margin-top: 16px;
+  color: var(--muted);
+}
+
+.theme-paths dd {
+  margin: 6px 0 0;
+}
+
+.theme-paths code {
+  overflow-wrap: anywhere;
+}
+
+.themes-shell blockquote {
+  margin: 24px 0;
+  color: var(--accent-strong);
+  font-size: clamp(22px, 3vw, 32px);
+  line-height: 1.3;
+}
+
+@media (max-width: 760px) {
+  .themes-shell {
+    padding: 40px 0 64px;
+  }
+
+  .themes-shell .theme-row {
+    grid-template-columns: 1fr;
+    margin-bottom: 56px;
+  }
 }

@@ -18,9 +18,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_records  # noqa: E402
 from omh.plugin_bundle.omh.memory_records import SNAPSHOT_RULE, render_memory_records  # noqa: E402
 from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler, omh_remember_handler, point_in_time_cue  # noqa: E402

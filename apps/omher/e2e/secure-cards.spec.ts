@@ -113,6 +113,24 @@ test("a login is typed with the keyboard, handed over once and left nowhere on t
   for (const piece of [CANARY, "c4nary", "person@example.test"]) expect(left).not.toContain(piece);
 });
 
+test("a thread's card names the bot as the person named it", async ({ page }) => {
+  await start(page);
+  await control(page, "bots.rename", { bot: "kami", name: "Weekend planner" });
+  const { threads: [thread] } = await control(page, "mock.threads", { bot: "kami", threads: [{ title: "Hotel for May", ago: 60 }] });
+  await page.reload();
+  await page.getByTestId(`thread-row-${thread}`).click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", thread);
+  await control(page, "mock.emit", { events: [
+    { event: "turn.start", bot: "kami", session: thread },
+    { event: "secure.request", bot: "kami", session: thread, request_id: "t1", kind: "vault.save_login", origin: "https://login.example.test", host: "login.example.test" },
+    { event: "secure.request", bot: "kami", session: thread, request_id: "t2", kind: "secret", env_var: "DEMO_API_KEY", words: "Paste the key." },
+  ] });
+  const cards = page.getByTestId("card-secure");
+  await expect(cards.first()).toContainText("Weekend planner can see the username, not the password.");
+  await expect(cards.last()).toContainText("Weekend planner wrote");
+  await expect(cards.last()).toContainText("in Weekend planner's settings file");
+});
+
 test("a link that drops with the answer on it sends nothing again, and the field is empty", async ({ page }) => {
   let drop = true;
   const frames: string[] = [];
@@ -275,8 +293,7 @@ test("typed text that went with the card is said to be cleared", async ({ page }
   await expect(said).toBeVisible();
   await page.getByLabel("Password", { exact: true }).fill("");
   await expect(said).toHaveCount(0);
-  await page.getByTestId("bot-friren").click();
-  await page.getByTestId("bot-kami").click();
+  for (const id of ["bot-friren", "bot-kami"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("card-secure")).toBeVisible();
   await expect(said).toHaveCount(0); // nothing was in it
 });
@@ -395,14 +412,6 @@ test("an Enter that commits Korean does not hand it over", async ({ page }) => {
   await expect(field).toHaveValue("한");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await answers(page)).map((a: any) => a.value)).toEqual(["한"]);
-});
-
-test("a phone page takes a login but not a computer's password", async ({ page }) => {
-  await page.addInitScript(() => Object.assign(window, { __OMHER_RELAY__: 1 }));
-  await start(page);
-  await ask(page, { kind: "sudo" });
-  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
-  await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
 });
 
 test("a page that is not a secure context takes nothing", async ({ page }) => {

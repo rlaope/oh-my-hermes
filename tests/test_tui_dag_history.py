@@ -7,10 +7,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
+import _load_local_omh  # noqa: F401
 
-load_local_package()
-
+from _assertions import assert_contains
 from _delegation_graphs import dag_export_run, owner_mock  # noqa: E402
 from omh.tui.dag_history import (  # noqa: E402
     DagHistoryContext,
@@ -18,7 +17,9 @@ from omh.tui.dag_history import (  # noqa: E402
     DagRunPin,
 )
 from omh.tui.dag_pager import DagPager  # noqa: E402
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, UP, Key  # noqa: E402
+from omh.tui.keys import (  # noqa: E402
+    CHAR, DOWN, END, ENTER, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, UP, WHEEL_DOWN, WHEEL_UP, Key, Mouse,
+)
 from omh.tui.style import TRUECOLOR  # noqa: E402
 from test_tui_delegation_block import press, screen, with_hud  # noqa: E402
 from test_tui_modes import make_app  # noqa: E402
@@ -49,6 +50,18 @@ def _saved_graph(
             node["status"] = "accepted"
     graph["nodes"][1]["title"] = title
     return graph
+
+
+def _run_list(session_id: str, runs: list[dict]) -> dict:
+    return {
+        "status": "ok",
+        "error": "",
+        "omh_home": "/tmp/omh",
+        "canonical_root": "/tmp/hermes",
+        "session_id": session_id,
+        "runs": runs,
+        "runs_truncated": False,
+    }
 
 
 def _run_entry(
@@ -94,15 +107,7 @@ class DagHistoryReaderTests(unittest.TestCase):
         calls: list[tuple[str, str]] = []
 
         def fake_list(_omh, _hermes, session_id):
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [_run_entry("r1"), _run_entry("r2"), _run_entry("r3")],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [_run_entry("r1"), _run_entry("r2"), _run_entry("r3")])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             calls.append((owner_session_id, run_id))
@@ -149,15 +154,7 @@ class DagHistoryReaderTests(unittest.TestCase):
         def fake_list(_omh, _hermes, session_id):
             started.set()
             release.wait(timeout=2.0)
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [_run_entry("r1")],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [_run_entry("r1")])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             return _saved_graph(run_id, owner_session_id)
@@ -203,15 +200,7 @@ class DagHistoryAppTests(unittest.TestCase):
 
         def slow_list(_omh, _hermes, session_id):
             gate.wait(timeout=2.0)
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [_run_entry("r1")],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [_run_entry("r1")])
 
         def slow_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             return _saved_graph(run_id, owner_session_id)
@@ -236,18 +225,10 @@ class DagHistoryAppTests(unittest.TestCase):
 
     def test_standalone_saved_view_with_no_live_hud(self) -> None:
         def fake_list(_omh, _hermes, session_id):
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [
-                    _run_entry("r-active", "sess-1", name="Active run", state="running", active=True, updated_at=50.0),
-                    _run_entry("r-old", "sess-0", name="Older settled", state="settled", active=False, updated_at=100.0),
-                ],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [
+                _run_entry("r-active", "sess-1", name="Active run", state="running", active=True, updated_at=50.0),
+                _run_entry("r-old", "sess-0", name="Older settled", state="settled", active=False, updated_at=100.0),
+            ])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             return _saved_graph(run_id, owner_session_id, status="settled", title=f"Task {run_id}")
@@ -259,27 +240,17 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertIsInstance(app.pager, DagPager)
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_graph is not None)[1]))
             rows = "\n".join(screen(app))
-            self.assertIn("Saved run", rows)
-            self.assertIn("Task r-active", rows)
-            self.assertIn("h Runs", rows)
+            assert_contains(self, rows, "Saved run", "Task r-active", "h Runs")
         finally:
             if app.dag_history_reader is not None:
                 app.dag_history_reader.close()
 
     def test_runs_picker_narrow_hint_navigation_and_escapability(self) -> None:
         def fake_list(_omh, _hermes, session_id):
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [
-                    _run_entry("r1", "sess-1", name="First run", state="settled", updated_at=200.0),
-                    _run_entry("r2", "sess-0", name="Second run", state="settled", updated_at=100.0),
-                ],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [
+                _run_entry("r1", "sess-1", name="First run", state="settled", updated_at=200.0),
+                _run_entry("r2", "sess-0", name="Second run", state="settled", updated_at=100.0),
+            ])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             return _saved_graph(run_id, owner_session_id, status="settled", title=f"Title {run_id}")
@@ -293,8 +264,7 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertIn("h Runs", narrow_footer)
             # Open picker
             picker_rows = "\n".join(press(app, Key(CHAR, "h")))
-            self.assertIn("First run", picker_rows)
-            self.assertIn("Second run", picker_rows)
+            assert_contains(self, picker_rows, "First run", "Second run")
             # Esc backs out of picker without closing /dag
             back_rows = "\n".join(press(app, Key(ESCAPE)))
             self.assertIsInstance(app.pager, DagPager)
@@ -358,24 +328,8 @@ class DagHistoryAppTests(unittest.TestCase):
 
         def fake_list(_omh, _hermes, session_id):
             if mode[0] == "empty":
-                return {
-                    "status": "ok",
-                    "error": "",
-                    "omh_home": "/tmp/omh",
-                    "canonical_root": "/tmp/hermes",
-                    "session_id": session_id,
-                    "runs": [],
-                    "runs_truncated": False,
-                }
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [_run_entry("r1", "sess-1", name="One", state="settled", updated_at=90.0)],
-                "runs_truncated": False,
-            }
+                return _run_list(session_id, [])
+            return _run_list(session_id, [_run_entry("r1", "sess-1", name="One", state="settled", updated_at=90.0)])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             if mode[0] == "unavailable":
@@ -400,8 +354,7 @@ class DagHistoryAppTests(unittest.TestCase):
             app.dag_history_reader.refresh()
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._history_status == "unavailable")[1]))
             rows = "\n".join(screen(app))
-            self.assertIn("Last seen", rows)
-            self.assertIn("Kept node", rows)
+            assert_contains(self, rows, "Last seen", "Kept node")
             # Pinned run missing -> Unavailable (no fallback)
             mode[0] = "missing"
             app.dag_history_reader.refresh()
@@ -422,8 +375,7 @@ class DagHistoryAppTests(unittest.TestCase):
 
     def test_empty_history_with_live_graph_keeps_the_pager(self) -> None:
         def fake_list(_omh, _hermes, session_id):
-            return {"status": "ok", "error": "", "omh_home": "/tmp/omh", "canonical_root": "/tmp/hermes",
-                    "session_id": session_id, "runs": [], "runs_truncated": False}
+            return _run_list(session_id, [])
 
         def fake_build(*_a, **_kw):
             raise AssertionError("an empty history builds no graph")
@@ -460,8 +412,7 @@ class DagHistoryAppTests(unittest.TestCase):
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_graph is not None)[1]))
             rows = press(app, Key(CHAR, "h"))
             row = next(line for line in rows if "flex-edit" in line or "열린" in line)
-            self.assertIn("[cancelled] [pruned >24h]", row)
-            self.assertIn("2h 00m ago", row)
+            assert_contains(self, row, "[cancelled] [pruned >24h]", "2h 00m ago")
             self.assertLessEqual(cell_width(row), 60)
         finally:
             if app.dag_history_reader is not None:
@@ -473,18 +424,10 @@ class DagHistoryAppTests(unittest.TestCase):
 
         def fake_list(_omh, _hermes, session_id):
             list_done.set()
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [
-                    _run_entry("r-live", "sess-1", name="Live run", state="running", active=True, updated_at=200.0),
-                    _run_entry("r-saved", "sess-0", name="Saved run", state="settled", active=False, updated_at=100.0),
-                ],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [
+                _run_entry("r-live", "sess-1", name="Live run", state="running", active=True, updated_at=200.0),
+                _run_entry("r-saved", "sess-0", name="Saved run", state="settled", active=False, updated_at=100.0),
+            ])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             if run_id == "r-saved":
@@ -521,15 +464,7 @@ class DagHistoryAppTests(unittest.TestCase):
 
     def test_saved_run_evidence_passes_owner_session_id(self) -> None:
         def fake_list(_omh, _hermes, session_id):
-            return {
-                "status": "ok",
-                "error": "",
-                "omh_home": "/tmp/omh",
-                "canonical_root": "/tmp/hermes",
-                "session_id": session_id,
-                "runs": [_run_entry("r1", "seg-old", name="Rotated", state="settled", updated_at=90.0)],
-                "runs_truncated": False,
-            }
+            return _run_list(session_id, [_run_entry("r1", "seg-old", name="Rotated", state="settled", updated_at=90.0)])
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
             return _saved_graph(run_id, owner_session_id, status="settled", title="Export API")
@@ -555,6 +490,167 @@ class DagHistoryAppTests(unittest.TestCase):
         finally:
             if app.dag_history_reader is not None:
                 app.dag_history_reader.close()
+
+
+class DagRunsPickerNavigationTests(unittest.TestCase):
+    """The Runs picker's highlight through the real app: always on the screen, and always on the run it was put on."""
+
+    def _open(self, runs: list[dict], *, rows: int = 12, cols: int = 100, live: dict | None = None):
+        self.runs = runs
+
+        def fake_list(_omh, _hermes, session_id):
+            return _run_list(session_id, list(self.runs))
+
+        def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
+            return _saved_graph(run_id, owner_session_id, title=f"Task {run_id} of {owner_session_id}")
+
+        app, _client = make_app(rows=rows, cols=cols, environ={"OMH_HOME": "/tmp/omh", "HERMES_HOME": "/tmp/hermes"})
+        app.make_dag_history_reader = lambda *, clock=time.time: DagHistoryReader(
+            clock=clock, list_runs=fake_list, build_graph=fake_build)
+        app.stored_id = "sess-1"
+        with_hud(app, live)
+        send(app, "/dag")
+        self.addCleanup(lambda: app.dag_history_reader.close())
+        self._listed(app)
+        screen(app)
+        press(app, Key(CHAR, "h"))
+        return app
+
+    def _listed(self, app) -> None:
+        self.assertTrue(_wait_until(lambda: (app._take_dag_history(), list(app.pager._runs) == self.runs)[1]))
+
+    def _refresh(self, app, runs: list[dict]) -> list[str]:
+        self.runs = runs
+        press(app, Key(CHAR, "r"))
+        self._listed(app)
+        return screen(app)
+
+    def _highlighted(self, rows: list[str]) -> str:
+        """The one highlighted row on the screen, "" when there is none."""
+        marked = [row for row in rows if row.startswith("> ")]
+        self.assertLessEqual(len(marked), 1, rows)
+        return marked[0] if marked else ""
+
+    def _opened(self, app) -> tuple[str, str]:
+        """What Enter opened: the pinned run's owner and id, once its own graph is the page."""
+        press(app, Key(ENTER))
+        pin = app.pager._pinned
+        self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_pin == pin)[1]))
+        rows = "\n".join(self._resized(app, 40, 100))
+        self.assertIn(f"Task {pin.run_id} of {pin.owner_session_id}", rows)
+        return pin.owner_session_id, pin.run_id
+
+    @staticmethod
+    def _resized(app, rows: int, cols: int) -> list[str]:
+        app.terminal.screen.resize(rows, cols)
+        app._on_resize()
+        app._full_redraw()
+        app.redraw_at = None
+        return screen(app)
+
+    @staticmethod
+    def _many(count: int = 25) -> list[dict]:
+        return [_run_entry(f"run-{at}", name=f"Name {at}") for at in range(count)]
+
+    def test_the_highlight_stays_on_the_screen_and_enter_opens_it(self) -> None:
+        app = self._open(self._many())
+        for at in range(1, 17):
+            rows = press(app, Key(DOWN))
+            self.assertIn(f"(run-{at})", self._highlighted(rows))
+            self.assertIn(f"dag runs · {at + 1}/25", rows[-1])
+        self.assertEqual(self._opened(app), ("sess-1", "run-16"))
+
+    def test_page_and_end_keys_and_the_wheel_move_the_highlight(self) -> None:
+        app = self._open(self._many())
+        for event, at in (
+            (Key(PAGE_DOWN), 10), (Key(PAGE_DOWN), 20), (Key(PAGE_DOWN), 24), (Key(PAGE_UP), 14), (Key(HOME), 0),
+            (Key(PAGE_UP), 0), (Key(END), 24), (Key(DOWN), 24), (Mouse(WHEEL_UP, 5, 5), 21), (Key(HOME), 0),
+            (Mouse(WHEEL_DOWN, 5, 5), 3),
+        ):
+            with self.subTest(event=event, at=at):
+                rows = press(app, event)
+                self.assertIn(f"(run-{at})", self._highlighted(rows))
+                self.assertIn(f"{at + 1}/25", rows[-1])
+        self.assertIn("Runs · 25 saved", press(app, Key(HOME))[0], "the first run brings the header back")
+
+    def test_a_resize_keeps_the_highlight_on_the_screen(self) -> None:
+        app = self._open(self._many(), rows=24)
+        press(app, *[Key(DOWN)] * 16)
+        for rows, cols in ((8, 100), (4, 40), (3, 100), (30, 100), (12, 48)):
+            with self.subTest(size=(rows, cols)):
+                drawn = self._resized(app, rows, cols)
+                self.assertTrue(self._highlighted(drawn))
+                self.assertIn("17/25", drawn[-1])
+        self.assertEqual(self._opened(app), ("sess-1", "run-16"))
+
+    def test_the_highlight_follows_its_owner_and_run_through_a_refresh(self) -> None:
+        # The same run id in two segments of the conversation: only the owner tells them apart.
+        runs = [*self._many(15), _run_entry("run-3", "sess-0", name="Older 3")]
+        app = self._open(runs)
+        press(app, Key(END))
+        rows = self._refresh(app, [_run_entry("run-new", name="Newest"), *runs])
+        self.assertIn("Older 3", self._highlighted(rows))
+        self.assertIn("17/17", rows[-1])
+        rows = self._refresh(app, list(reversed(runs)))
+        self.assertIn("Older 3", self._highlighted(rows))
+        self.assertIn("1/16", rows[-1])
+        self.assertEqual(self._opened(app), ("sess-0", "run-3"))
+
+    def test_a_live_run_appearing_or_leaving_does_not_move_the_highlight_to_another_run(self) -> None:
+        app = self._open(self._many())
+        press(app, *[Key(DOWN)] * 16)
+        with_hud(app, _saved_graph("run-live", status="active", state="running"))
+        rows = screen(app)
+        self.assertIn("(run-16)", self._highlighted(rows))
+        self.assertIn("18/26", rows[-1])
+        with_hud(app, _saved_graph("run-16", status="active", state="running"))
+        self.assertIn("(run-16)", self._highlighted(screen(app)), "its saved row, not the live one")
+        # On the live row: the same run once it is only saved, and never the next live run.
+        self.assertIn("[Live]", self._highlighted(press(app, Key(HOME))))
+        with_hud(app, _saved_graph("run-other", status="active", state="running"))
+        self.assertIn("(run-16)", self._highlighted(screen(app)))
+        press(app, Key(HOME))
+        with_hud(app, _saved_graph("run-next", status="active", state="running"))
+        rows = screen(app)
+        self.assertEqual(self._highlighted(rows), "")
+        self.assertIn("no longer listed: run-other", rows[-1])
+
+    def test_a_highlighted_run_that_left_the_list_is_said_and_never_replaced(self) -> None:
+        runs = self._many()
+        app = self._open(runs)
+        press(app, *[Key(DOWN)] * 16)
+        without = [run for run in runs if run["run"] != "run-16"]
+        rows = self._refresh(app, without)
+        self.assertEqual(self._highlighted(rows), "")
+        self.assertIn("dag runs · 0/24 · no longer listed: run-16", rows[-1])
+        rows = press(app, Key(ENTER))
+        self.assertIn("no longer listed: run-16", rows[-1], "Enter opens nothing")
+        self.assertIsNone(app.dag_history_reader._pin)
+        # Back in the list, it is highlighted again.
+        self.assertIn("(run-16)", self._highlighted(self._refresh(app, runs)))
+        # A failed read lists nothing and forgets nothing.
+        self._refresh(app, [])
+        self.assertIn("(run-16)", self._highlighted(self._refresh(app, runs)))
+        # A key picks again from the gap: down the run now in its place, up the one above.
+        self._refresh(app, without)
+        self.assertIn("(run-17)", self._highlighted(press(app, Key(DOWN))))
+        self.assertIn("(run-15)", self._highlighted(press(app, Key(UP))))
+        # The last run leaving: up is the one above it.
+        press(app, Key(END))
+        self._refresh(app, without[:-1])
+        self.assertIn("(run-23)", self._highlighted(press(app, Key(UP))))
+
+    def test_esc_returns_to_the_graph_where_it_was_scrolled(self) -> None:
+        app = self._open([_run_entry("r1"), *self._many()])  # r1 is the run the graph's node ids name
+        press(app, Key(ENTER), *[Key(DOWN)] * 4)
+        before = screen(app)
+        press(app, Key(CHAR, "h"), Key(END))
+        self.assertEqual(press(app, Key(ESCAPE)), before)
+        # Evidence still opens on the graph and Esc still comes back to it, then closes `/dag`.
+        self.assertIn("node evidence", press(app, Key(CHAR, "e"))[-1])
+        self.assertEqual(press(app, Key(ESCAPE)), before)
+        app._on_input(Key(ESCAPE))
+        self.assertIsNone(app.pager)
 
 
 if __name__ == "__main__":

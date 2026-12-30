@@ -35,6 +35,7 @@ import threading
 import time
 from typing import IO, Any
 
+from ..plugin_bundle.omh.console_choices import GRAPHICS_FILE_ENV
 from . import gateway_contract as contract
 
 # The child, run by path on Hermes' interpreter: it attaches to the profile's shared gateway where this Hermes
@@ -168,6 +169,12 @@ class GatewayExited:
 Inbound = Event | ServerRequest | Response | ProtocolError | GatewayExited
 
 
+def graphics_marker(env: Mapping[str, str]) -> str:
+    """The file this TUI leaves while its terminal draws pictures (`GRAPHICS_FILE_ENV`); "" without an OMH home."""
+    home = env.get("OMH_HOME")
+    return os.path.join(home, "runtime", "tui-graphics", str(os.getpid())) if home else ""
+
+
 def gateway_spawn(env: Mapping[str, str]) -> GatewaySpawn:
     """The gateway's argv, cwd and environment, from the environment the launcher handed the frontend."""
     missing = [name for name in REQUIRED_ENV if not env.get(name)]
@@ -182,6 +189,9 @@ def gateway_spawn(env: Mapping[str, str]) -> GatewaySpawn:
     }
     launcher_path = env.get(GATEWAY_PYTHONPATH_ENV, "")
     child["PYTHONPATH"] = src_root + os.pathsep + launcher_path if launcher_path else src_root
+    marker = graphics_marker(env)
+    if marker:  # the plugin, in the gateway, looks for the file
+        child[GRAPHICS_FILE_ENV] = marker
     return GatewaySpawn(
         argv=(python, str(GATEWAY_SCRIPT)),
         cwd=env.get("HERMES_CWD") or src_root,

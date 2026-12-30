@@ -4,6 +4,7 @@ import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, timelineRevision, turnHasActivity, useStore, type Actions, type Chat, type TimelineItem, type Turn } from "../../state/store";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
+import { phonePage } from "../../app/remote";
 import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
 import { lastItem, quoteFor } from "./answers";
@@ -62,7 +63,9 @@ const bareTurn = (t: Turn) =>
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
+export type TimelineUpdates = (props: { before: string | null }) => ReactNode;
 type TimelineProps = {
+  Updates?: TimelineUpdates;
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
@@ -73,6 +76,10 @@ type TimelineProps = {
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
   speak?: Bot;
+  /** The matching composer sends same-chat message replies (rule 130). */
+  messageReply?: boolean;
+  /** Local desktop bot name for read-only GenUI task cards (BOUNDARY rule 129); unset for peers, servers, phones and SESSIONS. */
+  genuiBot?: string;
 };
 
 export function Timeline(props: TimelineProps) {
@@ -89,6 +96,7 @@ export function Timeline(props: TimelineProps) {
       chat={chat}
       writing={writing}
       retryMessage={s.retryMessage}
+      targetReply={s.targetReply}
       queueSteer={s.queueSteer}
       queueEdit={s.queueEdit}
       queueDrop={s.queueDrop}
@@ -99,6 +107,7 @@ export function Timeline(props: TimelineProps) {
 }
 
 const Transcript = memo(function Transcript({
+  Updates,
   bot,
   face,
   onEditLast,
@@ -106,9 +115,12 @@ const Transcript = memo(function Transcript({
   emptyHint,
   afterAnswer,
   speak,
+  messageReply,
+  genuiBot,
   chat,
   writing,
   retryMessage,
+  targetReply,
   queueSteer,
   queueEdit,
   queueDrop,
@@ -118,6 +130,7 @@ const Transcript = memo(function Transcript({
   chat?: Chat;
   writing: string;
   retryMessage: Actions["retryMessage"];
+  targetReply: Actions["targetReply"];
   queueSteer: Actions["queueSteer"];
   queueEdit: Actions["queueEdit"];
   queueDrop: Actions["queueDrop"];
@@ -328,6 +341,12 @@ const Transcript = memo(function Transcript({
     el.classList.add("lit");
   }, []);
 
+  const handleReplyTarget = useCallback(
+    (id: string, stamp: string) => targetReply(bot.name, { id, stamp, request: crypto.randomUUID() }),
+    [targetReply, bot.name],
+  );
+  const onReplyTarget = !phonePage() && (messageReply || (speak && bot.name === speak.name)) ? handleReplyTarget : undefined;
+
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
       case "user": {
@@ -336,12 +355,13 @@ const Transcript = memo(function Transcript({
           <Bubble
             item={it}
             chatKey={bot.name}
-            onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
+            onRestore={it.target && it.error && !it.unsure ? () => queueEdit(it.id, bot.name) : undefined}
+            onEdit={!it.target && it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
-            onRetry={speak && (it.error || it.steerUnknown) && !(it.unsure && chat?.stale) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
+            onRetry={speak && (it.error || it.steerUnknown) && !(it.unsure && chat?.stale) && !it.filesLost && (!it.files?.length || it.target) ? () => void retryMessage(bot.name, it.id) : undefined}
             onQueueSend={queuedControls ? () => void queueSteer(it.id, bot.name) : undefined}
-            onQueueEdit={queuedControls && !it.reply && !it.files?.length ? () => queueEdit(it.id, bot.name) : undefined}
+            onQueueEdit={queuedControls && !it.reply && (!it.files?.length || it.target) ? () => queueEdit(it.id, bot.name) : undefined}
             onQueueDrop={queuedControls ? () => queueDrop(it.id, bot.name) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
@@ -368,14 +388,14 @@ const Transcript = memo(function Transcript({
               <div className="line sys" data-testid="command-line">
                 <span className="line-t">{it.command}</span>
               </div>
-              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} genuiBot={genuiBot} />
             </>
           );
         if (it.watch)
           return (
             <>
               <WatchLine name={it.watch.name} ts={it.watch.ts} text={it.text} />
-              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} passive={it.previewOnly} />
+              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} genuiBot={genuiBot} onReplyTarget={onReplyTarget} passive={it.previewOnly} />
               {!it.previewOnly && afterAnswer?.(it)}
             </>
           );
@@ -383,7 +403,8 @@ const Transcript = memo(function Transcript({
           <>
             <Bubble item={it} bot={bot.name} face={it.id === midFace || !botSpoke(prev)} faceEl={it.id === midFace && speak
               ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" /> : face}
-              quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} passive={it.previewOnly} />
+              onReplyTarget={onReplyTarget}
+              quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} genuiBot={genuiBot} passive={it.previewOnly} />
             {!it.previewOnly && afterAnswer?.(it)}
           </>
         );
@@ -459,7 +480,7 @@ const Transcript = memo(function Transcript({
   // rows can invalidate them, including the day labels and the actions under an answer.
   const turnId = chat?.turn?.id;
   const rows = useMemo(() => timelineRows(turnId, slotId), [
-    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
+    Updates, turnId, slotId, bot, face, speak, onReplyTarget, afterAnswer, showMessage, watchRow, retryMessage,
     lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, midFace, language, today,
   ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
@@ -618,6 +639,7 @@ const Transcript = memo(function Transcript({
         const rowKind = it.kind === "progress" ? "assistant" : it.kind === "receipt" ? "approval" : it.kind;
         const rowClass = `row row-${rowKind}${liveLine ? " live-line" : ""}${log ? " after-answer" : ""}${awaitingApproval ? " awaiting-approval" : ""}`;
         const out: ReactNode[] = [];
+        if (Updates && it.kind === "user") out.push(<Updates key={`updates-${it.id}`} before={it.id} />);
         if (it.id === slotId && writingRow) out.push(writingRow);
         if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
         if (it.kind === "activity" && chat?.turn?.id !== it.turn.id && bareTurn(it.turn)) return out;
@@ -630,13 +652,14 @@ const Transcript = memo(function Transcript({
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
           <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
-            className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : it.kind === "assistant" ? { "data-answer": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={workingFace} on={!asking} />}
             {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,
         );
         return out;
       }).concat(slotId ? [] : [writingRow, aboveLine ? null : typingRow].filter((r) => !!r))}
+      {Updates && <Updates before={null} />}
       <JumpPill nav={nav} />
     </div>
   );

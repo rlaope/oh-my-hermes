@@ -11,10 +11,8 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import assert_contains
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.routing.localization import normalized_phrase
 from omh.skills.catalog import builtin_definitions
@@ -54,8 +52,7 @@ class TriggerOmissionReportTests(unittest.TestCase):
         self.assertTrue(omissions, "the shipped catalog omits triggers; the report must show them")
         for entry in omissions:
             self.assertIn(entry["reason"], OMISSION_REASONS)
-            self.assertIn("skill", entry)
-            self.assertIn("trigger", entry)
+            assert_contains(self, entry, "skill", "trigger")
 
     def test_budget_overflow_and_unsafe_and_alias_duplicates_are_distinguished(self) -> None:
         definitions = [
@@ -137,8 +134,7 @@ class CollisionOwnershipTests(unittest.TestCase):
         groups = collision_groups(definitions)
         group = next(group for group in groups if group["identity"] == normalized_phrase("shared-id"))
         sources = {(owner["skill"], owner["source"]) for owner in group["owners"]}
-        self.assertIn(("fixture-alias-owner", "alias"), sources)
-        self.assertIn(("fixture-trigger-owner", "trigger"), sources)
+        assert_contains(self, sources, ("fixture-alias-owner", "alias"), ("fixture-trigger-owner", "trigger"))
 
     def test_single_owner_phrases_are_not_collisions(self) -> None:
         definitions = [_definition("fixture-solo", triggers=("only here", "only here"))]
@@ -177,8 +173,7 @@ class CollisionGateTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         message = "\n".join(result["errors"])
         self.assertIn(normalized_phrase("shared phrase"), message)
-        self.assertIn("CollisionDeclaration", message)
-        self.assertIn("rationale_id", message)
+        assert_contains(self, message, "CollisionDeclaration", "rationale_id")
 
     def test_declared_collision_passes(self) -> None:
         result = validate_collision_declarations(

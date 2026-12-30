@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+from contextlib import suppress
 from dataclasses import dataclass, field
 import json
 import os
@@ -46,6 +47,7 @@ _OUTCOME_RANKS: Final = {"passed": 0, "skipped": 1, "failure": 2, "error": 3}
 # inherited the handle) is echoed as log output instead of parsed.
 WORKER_FLAG: Final = "--worker"
 PROTOCOL_MARKER: Final = b"@@omh-test-shard-worker@@ "
+_PROTOCOL_ENCODER: Final = json.JSONEncoder(sort_keys=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,16 +136,37 @@ class RecordingResult(unittest.TextTestResult):
             self._record_outcome(test, "failure" if is_failure else "error")
 
 
-def load_plan_ids(plan_path: Path, shard: int | None) -> tuple[str, list[str]]:
+def load_plan_ids(plan_path: Path, shard: int | None, *, parallel: bool = False) -> tuple[str, list[str]]:
     """Select one fully validated shard list or serial quarantine list."""
 
-    assignments = load_plan(plan_path)
+    # Only the worker queue consumes module priorities. Serial runs and reports stay canonical.
+    assignments = load_plan(plan_path, preserve_order=parallel)
     if shard is None:
         return "quarantine", list(assignments[QUARANTINE_KEY])
     planned = assignments.get(shard)
     if planned is None:
         raise ShardingError(f"plan has no shard {shard}")
     return "shard", list(planned)
+
+
+def _load_named_tests(test_ids: list[str]) -> unittest.TestSuite:
+    """Resolve additional cases relative to an already imported test module.
+
+    Given a dotted name, unittest first tries importing the method and the
+    class as modules. After the first case in a plain module, both attempts
+    would only build failed import tracebacks. Leave package discovery and
+    the initial import to unittest.
+    """
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    for test_id in test_ids:
+        name, _, method = test_id.partition(".")
+        module = sys.modules.get(name)
+        if method and module is not None and not hasattr(module, "__path__"):
+            suite.addTest(loader.loadTestsFromName(method, module))
+        else:
+            suite.addTest(loader.loadTestsFromName(test_id))
+    return suite
 
 
 def load_suite(test_ids: list[str], start_dir: Path) -> unittest.TestSuite:
@@ -153,7 +176,7 @@ def load_suite(test_ids: list[str], start_dir: Path) -> unittest.TestSuite:
     if resolved not in sys.path:
         sys.path.insert(0, resolved)
     try:
-        suite = unittest.TestLoader().loadTestsFromNames(test_ids)
+        suite = _load_named_tests(test_ids)
     except (ImportError, AttributeError, ValueError) as exc:
         raise ShardingError(f"could not load planned tests: {exc}") from exc
     loaded = sorted(test.id() for test in flatten_suite(suite))
@@ -203,7 +226,8 @@ def plan_units(suite: unittest.TestSuite) -> list[tuple[str, ...]]:
 
 
 def send_message(channel: IO[bytes], message: dict[str, JsonValue]) -> None:
-    channel.write(PROTOCOL_MARKER + json.dumps(message, sort_keys=True).encode("utf-8") + b"\n")
+    payload = _PROTOCOL_ENCODER.encode(message)
+    channel.write(PROTOCOL_MARKER + payload.encode("utf-8") + b"\n")
     channel.flush()
 
 
@@ -224,7 +248,7 @@ def run_unit(test_ids: list[str], channel: IO[bytes]) -> dict[str, JsonValue]:
     result = WorkerResult(stream, True, 1)
     result.channel = channel
     try:
-        suite = unittest.TestLoader().loadTestsFromNames(test_ids)
+        suite = _load_named_tests(test_ids)
     except Exception as exc:  # noqa: BLE001 - every test of the unit is reported as an error
         print(f"test sharding worker: could not load {test_ids[0]}: {exc!r}", file=sys.stderr)
         return {"outcomes": {test_id: "error" for test_id in test_ids}, "durations": {}, "failures": 0, "errors": len(test_ids)}
@@ -256,18 +280,16 @@ def worker_main(start_dir: Path) -> int:
     # Keep private, non-inheritable copies of the protocol pipes, then point
     # fds 0 and 1 away from them, so neither a test nor a process it spawns
     # can read a unit assignment or write into the result channel.
-    inbox = os.fdopen(os.dup(0), "rb")
-    channel = os.fdopen(os.dup(1), "wb")
-    sys.stdout.flush()
-    null = os.open(os.devnull, os.O_RDONLY)
-    os.dup2(null, 0)
-    os.close(null)
-    os.dup2(2, 1)
-    resolved = str(start_dir.resolve())
-    if resolved not in sys.path:
-        sys.path.insert(0, resolved)
-    for raw in inbox:
-        send_message(channel, {"unit": run_unit(json.loads(raw), channel)})
+    with os.fdopen(os.dup(0), "rb") as inbox, os.fdopen(os.dup(1), "wb") as channel:
+        sys.stdout.flush()
+        with open(os.devnull, "rb") as null:
+            os.dup2(null.fileno(), 0)
+        os.dup2(2, 1)
+        resolved = str(start_dir.resolve())
+        if resolved not in sys.path:
+            sys.path.insert(0, resolved)
+        for raw in inbox:
+            send_message(channel, {"unit": run_unit(json.loads(raw), channel)})
     return 0
 
 
@@ -350,6 +372,12 @@ class WorkerPool:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+            # A dead worker can leave a buffered write waiting for a closed pipe.
+            if proc.stdin is not None and not proc.stdin.closed:
+                with suppress(OSError):
+                    proc.stdin.close()
+            if proc.stdout is not None:
+                proc.stdout.close()
             shutil.rmtree(temp_root, ignore_errors=True)
 
 
@@ -436,7 +464,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     shard = None if args.quarantine else args.shard
     try:
-        kind, planned = load_plan_ids(args.plan, shard)
+        kind, planned = load_plan_ids(args.plan, shard, parallel=args.workers > 1)
         suite = load_suite(planned, args.start_dir)
     except ShardingError as exc:
         print(f"test sharding: {exc}", file=sys.stderr)

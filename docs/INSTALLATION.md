@@ -11,6 +11,46 @@ AI agents and operators who need a pasteable protocol should use the root
 [Agent Install Protocol](../INSTALL_FOR_AGENTS.md). That protocol defines what
 to run, what to report, and what is still unobserved after install.
 
+## Standalone Desktop installation
+
+Use the [OMH Desktop downloads](https://omher.app/#desktop) for Apple Silicon
+and Intel Macs, Windows x64 or Linux x64 (.deb or AppImage). On Windows and
+Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
+include SHA256 checksums. The Windows installer is unsigned. See the
+[desktop guide](../apps/omh-desktop/DESKTOP.md) for setup and feature availability.
+
+**Mac builds through 0.1.25** use ad hoc signing without Apple notarization.
+macOS may block the app from opening. The release workflow requires Developer ID
+signing and Apple notarization by default for subsequent Mac releases.
+
+To install the standalone Oh-My-Hermes Desktop app on macOS, run
+
+```sh
+omh desktop install
+omh desktop status
+```
+
+The installer downloads the published `omh-desktop-latest` release for Apple
+Silicon or Intel, checks its SHA256 and macOS code signature, and installs it
+to `~/Applications/Oh-My-Hermes.app`. Quit an already running Desktop before
+replacing it. Open the installed app to choose a Hermes profile and continue
+its sessions. This companion is separate from omher. Installing it does not
+change Hermes, OMH, or profile configuration. An unpublished release produces
+a download error and leaves the existing app in place.
+
+Maintainers can install a signed local build with
+
+```sh
+omh desktop install --from /absolute/path/Oh-My-Hermes.app
+omh desktop install --from /absolute/path/Oh-My-Hermes-macos-arm64.zip
+```
+
+A local ZIP requires its adjacent `.zip.sha256` sidecar or an explicit
+`--sha256` digest. Local builds may use an ad hoc signature. A checksum and an
+ad hoc signature do not establish notarization. `omh desktop status --json`
+returns installed metadata without contacting a server. Other operating
+systems remain outside this installer.
+
 ## Runtime state in Hermes profiles (operator reference)
 
 A native Hermes profile must select its own OMH store, or deliberately select
@@ -193,6 +233,67 @@ installation. These tests distinguish actual turn-start behavior from positive
 recall after the native background queue; this change does not alter upstream
 turn-start pack invalidation or claim live model delivery.
 
+### Coding checks for interactive and single-query runs
+
+These Hermes plugin checks work with hosted models and local models, including
+when `OMH_LOCAL_PROFILE=off`. They use native host events. No check starts a
+model request, switches models, runs a test, or changes the host's retry limit.
+
+On a successful source edit, the plugin can point out possible importers and
+tests among files already read this turn. That partial hint works in a fresh
+home without a repository scan. A local `oneshot` request naming one source
+can also use an existing, current Python or TypeScript impact index. Feature
+requests get a prompt to test the public behavior, requested limits, defaults,
+error handling or cleanup, and a control for unchanged behavior. An edit to a
+test and a passing command cannot establish coverage of every requirement.
+
+Before the first stop after an edit, OMH checks observations from this turn.
+A new edit makes earlier runs stale. Recognized runners include pytest,
+unittest, Jest, Vitest, Go and Cargo. A clean result needs a positive summary
+and the runner's own zero exit. A successful pipeline, missing exit, truncated
+summary or zero collected tests cannot establish success. Run the original
+command directly if its status was hidden. For an existing failure, run the
+same command in the same directory before editing and again afterwards.
+Matching failure identifiers are a lead, and the check still counts as failed.
+No terminal output, commands or file bodies are persisted by these checks.
+They cannot see changes outside the host's observed tools. Continuation
+depends on Hermes calling `pre_verify` and its remaining nudge allowance.
+
+For a local coding job with a known deadline, set the environment on the
+Hermes process before starting it. For example, in a POSIX shell:
+
+```sh
+OMH_RUN_BUDGET_SECONDS=900 OMH_SOURCE_POLICY=repo-first omh
+```
+
+- `OMH_RUN_BUDGET_SECONDS` is optional, from 1 to 604800 seconds per turn.
+  Elapsed time is measured with a monotonic clock. The last quarter is
+  reserved in guidance for validation. Expiry prompts a status report.
+  Enforce a hard deadline in the calling process if needed.
+- Repeated unchanged results, empty replies, output limits and API errors
+  trigger bounded recovery advice. After interruption the same session and
+  model can resume with smaller actions and earlier repetition warnings.
+  A hard host stop requires a new user-started turn. By default this state
+  lives in process memory. `OMH_RUN_RECOVERY_PERSIST=1` enables restart
+  recovery on hosts with safe directory-relative operations. Under the
+  OMH home's `runtime/run_reliability/`, a file keyed by a session and model
+  digest contains only a schema, reason and timestamp. The next matching
+  turn consumes it and ignores records older than one day.
+- `OMH_SOURCE_POLICY` defaults to `off`. Both restricted modes allow
+  `read_file`, `search_files`, `patch` and `write_file`. `local-only` allows
+  only those tools. `repo-first` also allows terminal commands for local
+  work and rejects recognizable remote retrieval. Set
+  `OMH_SOURCE_DOC_HOSTS=docs.python.org,doc.rust-lang.org` to permit
+  `web_extract` for initial HTTPS URLs on those exact hosts in `repo-first`.
+  Every URL must qualify. Only trust an extractor whose redirects and
+  downstream requests you accept. Other tools, including general web
+  search and delegation, are blocked. An unknown policy blocks all tools.
+- These restrictions apply to calls reaching the plugin. They do not
+  confine local paths or the model provider. Scripts, dependencies and
+  commands can still access the network in `repo-first`. Use a confined
+  workspace and external network controls for enforced isolation. Choose
+  permitted sources with the operator before starting an evaluation.
+
 ## Hermes compatibility and support boundaries (operator reference)
 
 Loader observation follows the selected Hermes runtime, not a leftover legacy
@@ -200,7 +301,10 @@ venv. An explicit interpreter or `HERMES_PYTHON` override takes precedence; a
 direct Python launcher remains supported. Otherwise the PATH launcher is queried
 with `--print-runtime-command`, and the observer reads the host's PM-committed
 dependency environment before loading PluginManager in a disposable home. It does
-not run the state-changing PM bootstrap. A present launcher that fails its printer
+not run the state-changing PM bootstrap. The Hermes desktop app's launcher has no
+such option: when the PATH launcher (or `~/.local/bin/hermes`, which the app keeps
+linked to itself) belongs to the app, the interpreter and the code tree come from
+the app's own `manifest.json`. A present launcher that fails its printer
 reports `hermes_runtime_command_failed`, without falling back to another runtime;
 a missing explicit override reports `hermes_python_override_missing`. Finding an
 old `venv/bin/python` alone is not proof of the active PM runtime. Successful tool
@@ -1562,7 +1666,14 @@ wake pipe on real Windows pipes.
   cancels) and Ctrl+D deletes it once a second Ctrl+D confirms. If the row
   offers to discard a lost turn, a third Ctrl+D discards it and any queued
   inputs counted on the row, then deletes the session without switching to it.
-  The session you are in is not deleted from there. Hermes' own terminal
+  The session you are in is not deleted from there. Both `/sessions` and
+  `/resume` show the project when the local stores can identify it. On a shared
+  gateway, press Ctrl+E on an editable row, choose a project (or Remove from
+  project) and press Enter. Esc returns to the same list. Tab before Enter also
+  moves the working folder to the project's primary folder between turns. If
+  the old folder is missing, Hermes can repair it even without Tab. A folder
+  move can fail after membership changes; check the row for the result.
+  Hermes' own terminal
   entry renames only a session it has open, so there a stored session's rename may be
   refused, and the row says Hermes' reason. The `/` menu offers `/resume` under its
   own name once what you type starts it: `/res` and `/resu` complete to
@@ -1596,7 +1707,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | `?` | On an empty composer, shows this list; `/keys` does too |
 | ↑ / ↓ | Move between the composer's rows, walk the input history at its first and last row (earlier sessions' too, shared with `hermes --tui`), or move through an open completion menu (Ctrl+J / Ctrl+K and Ctrl+N / Ctrl+P move through the menu too). Sending a recalled line puts the draft you left back |
 | Ctrl+N / Ctrl+P | Move down / up in lists, menus, pickers and prompts; scroll one line in pagers, including /dag. Also work in CLI theme, model-chain and setup pickers |
-| Ctrl+R | Searches the input history; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, Esc leaves the composer as it was |
+| Ctrl+R | Searches the input history, showing the matching line of a prompt with several; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, Esc leaves the composer as it was |
 | Ctrl+X | Opens the all-profile sessions table |
 | Alt+P | Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends |
 | Ctrl+S | Opens Places (Inbox, Signals, Artifacts, Board, Bots; `/places`, `/inbox`, `/signals`, `/artifacts` also open it); lands on the most urgent unread signal or Inbox item, else last Place or Bots |
@@ -1624,6 +1735,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Space | On a clarify question that takes several choices, ticks or unticks the highlighted one; Enter sends the ticked ones, or the highlighted one when none is ticked, and a digit ticks its choice |
 | Esc, Ctrl+C | On a question Hermes asked, decline it (an approval is denied and the running turn stops); Ctrl+C first clears an answer being typed |
 | ↑ / ↓, PageUp / PageDown, Enter, Esc | In the `/sessions`, `/rewind` or `/model` list, move, take the highlighted row (switch to that session, put that prompt in the composer to send again, or switch this session to that model), or close it; typing filters the list |
+| Ctrl+E, Tab | In `/sessions` or `/resume` on a shared gateway, Ctrl+E opens projects for an editable session. Enter assigns or removes a project, Tab toggles moving the working folder too, Esc goes back. |
 | Ctrl+R, Ctrl+D | In `/sessions`, Ctrl+R edits the highlighted title (Enter renames, Esc cancels). Ctrl+D asks on the row and a second Ctrl+D confirms deletion. If the row then offers to discard a lost turn, a third Ctrl+D discards it and any queued inputs counted on the row, then deletes the session without switching to it. Another picker key cancels a confirmation. Hermes' refusals appear on the row. The current session is not deleted. |
 | ↑ / ↓, Enter, Esc, ←, q, Ctrl+C | In the agent list, move, show the highlighted agent's session on the main screen (its log where Hermes cannot show it; on main, back to main's session), or go back; any other key does nothing there |
 | x, s | In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send (Esc cancels) |
@@ -3070,14 +3182,14 @@ The shipped catalog is editorial policy, not benchmark output:
 | Surface | What it is for | Shipped editable order |
 | --- | --- | --- |
 | Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.6, Claude Fable 5.2, GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro |
-| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |
+| `ultrabrain` | Deepest reasoning | GPT-6.3 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |
 | `deep` | Strong default tier | Gemini 4 Neon (`high`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
 | `architect` | Architecture and system design | Claude Opus 5.6 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`medium`), Kimi K3.1 Pro (`medium`) |
 | `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), Gemini 3.5 Flash-Lite (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.6 (`low`) |
-| `quick` | Short tasks | GLM 5.3 Flash (`low`), Gemini 3.5 Flash-Lite (`low`), GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), Kimi K3.1 Pro (`low`) |
-| `writing` | Prose and docs | Claude Opus 5.6 (`medium`), Claude Sonnet 5.6 (`medium`), Kimi K3.1 Pro (`medium`), Gemini 4 Argon (`medium`) |
-| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`high`), Kimi K3.1 Pro (`high`) |
+| `quick` | Short tasks | DeepSeek V4.1 Flash (`low`), Claude Sonnet 5.6 (`low`), Gemini Helium (`low`) |
+| `writing` | Prose and docs | Gemini 4 Neon (`medium`), Claude Opus 5.6 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `visual-engineering` | Frontend and visual | Claude Opus 5.6 (`high`), Gemini 4 Neon (`high`), GPT-6.3 Astra (`high`) |
 | `artistry` | Unconventional work | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
 | `capable` | Strong general work | Claude Opus 5.6 (`medium`), Gemini 4 Hydrogen (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
 | `simple-work` | Small everyday tasks | GPT-6 Luna (`low`), Gemini 3.5 Flash-Lite (`low`), Claude Haiku 5.5 (`low`), DeepSeek V4.1 Flash (`low`) |
@@ -3085,7 +3197,7 @@ The shipped catalog is editorial policy, not benchmark output:
 | `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.6 (`medium`) |
 | `x-search` | Live search on X | Grok 4.7 (`high`), Gemini 4 Hydrogen (`high`), Kimi K3.1 Pro (`high`) |
 | `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.6 (`xhigh`) |
-| `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GLM 5.3 Flash (`low`), GPT-6 Luna (`low`) |
+| `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GPT-6 Luna (`low`) |
 | `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.6 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `synthesize` | Merging many results into one answer | Claude Opus 5.6 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
 | `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`) |
@@ -3158,20 +3270,18 @@ $ cat ~/.omh/routing/model-chains.json
       {"model": "gpt-6.2-sol", "reasoning_effort": "xhigh"}
     ],
     "quick": [
-      {"model": "deepseek-v4.1-flash-ultrafast", "reasoning_effort": "low"},
-      {"model": "glm-5.3-ultrafast", "reasoning_effort": "low"}
+      {"model": "deepseek-flash", "reasoning_effort": "low"},
+      {"model": "claude-sonnet-5-6", "reasoning_effort": "low"},
+      {"model": "gemini-helium", "reasoning_effort": "low"}
     ]
   }
 }
 ```
 
-The Ultrafast models in that example, DeepSeek V4.1 Flash Ultrafast and GLM
-5.3 Ultrafast, are served on [OpenGateway](https://opengateway.ai/). The
-interview's Ultrafast option swaps a chain member for its `-ultrafast` id only
-when OMH knows that id. Among the shipped chains it appears only for
-`unspecified-low`, whose GLM 5.3 entry has one. GLM 5.3 Flash has no
-Ultrafast id, and the chains name DeepSeek's `deepseek-flash` pointer, which
-has none of its own either.
+The interview offers Ultrafast only for a reviewed pairing in the current
+chain. A price entry or a provider listing can outlive a route. Neither
+makes the route a recommendation. The shipped Quick jobs chain uses
+`deepseek-flash`, the served ID for DeepSeek V4.1 Flash.
 
 Next to those two documents, `omh_delegate_route` maintains
 `~/.omh/routing/route-provenance.json` (`delegation_route_provenance/v1`): a
@@ -4648,7 +4758,9 @@ answers three questions for the root Hermes home and every profile under it
   only while the process it names is the one that wrote it), plus every
   `hermes gateway run` the process table shows. Each is compared
   with the installed Hermes build stamp (`hermes-agent/install-stamp.json`,
-  `builtAt`); a record that stamps the commit it runs (`code_sha`) is
+  `builtAt`; for the default home `~/.hermes` that is the Hermes desktop app's
+  when `~/.local/bin/hermes` links to it, not an older checkout left behind);
+  a record that stamps the commit it runs (`code_sha`) is
   believed over its start time. Beside it, Hermes' own pending-fleet-restart
   record (the host obligation file in Hermes' host state directory, or a
   home's `fleet_restart_pending` marker) and its latest update receipt
@@ -5086,6 +5198,17 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
+  When several workers are waiting, use `card ID: answer`. A card ID alone is
+  not an answer. It or an exact, unique title can clarify the immediately preceding
+  message if that message already addressed the same question (`ID: answer` or
+  `title: answer`) or was a short choice offered by only that question. The worker
+  gets the original answer once. A new answer replaces it, never appends to it.
+  If uncertain, send the card ID and answer together rather than a reference in prose.
+  In a local chat, Hermes can also deliver a single-line answer mid-turn via
+  Steer. If Hermes cannot confirm the source, combines messages into one drain,
+  or the target is unclear, send the answer again in a new turn with the card ID.
+  OMH checks the question before commenting. Hermes resumes by card ID, not by
+  question, so a new block between that check and resume can still race it.
 - What one go cannot settle stays open: "keep the docs in step with the code", "get
   the site ready by Friday". It is one task on the board with a line `Stays open:`,
   and workers come back to it, also after a restart or a day without Hermes. A

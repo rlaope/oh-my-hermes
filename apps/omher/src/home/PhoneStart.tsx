@@ -106,7 +106,7 @@ async function promptInstall() {
   }
 }
 
-const useOnline = () =>
+export const useOnline = () =>
   useSyncExternalStore(
     (f) => {
       window.addEventListener("online", f);
@@ -297,7 +297,7 @@ export function InstallHelp({ phone, browser, id, labelId }: { phone: Phone | nu
   );
 }
 
-const LABEL: Record<StartState, Parameters<typeof t>[0]> = {
+export const LABEL: Record<StartState, Parameters<typeof t>[0]> = {
   connected: "home.connected",
   connecting: "home.state.connecting",
   nobots: "home.state.nobots",

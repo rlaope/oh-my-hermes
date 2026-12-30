@@ -1,5 +1,5 @@
 import { isValidElement, memo, useMemo, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MentionLink, useMentions } from "./Mention";
 import { remarkMentions } from "./remarkMentions";
@@ -10,10 +10,35 @@ import { TermLinkChip } from "./TermLinkChip";
 import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
+import { GenuiCard, GENUI_FALLBACK, remarkGenui } from "./GenuiCard";
 
 // One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
 // between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
 const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const GENUI = /^::genui\{id="[a-f0-9]{16}"\}$/;
+
+type GenuiNode = {
+  type: string;
+  value?: string;
+  children?: GenuiNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+
+// A GenUI marker is a pointer, not the card. When omher cannot render a live card here, leave samples in
+// code, quotes and prose alone, and match the source rather than decoded markdown so escaping still works.
+function remarkGenuiFallback() {
+  return (root: GenuiNode, file: { value: unknown }) => {
+    if (typeof file.value !== "string") return;
+    for (const node of root.children ?? []) {
+      if (node.type !== "paragraph") continue;
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined || !GENUI.test(file.value.slice(start, end))) continue;
+      node.children = [{ type: "text", value: GENUI_FALLBACK }];
+    }
+  };
+}
+
 const plain = [gfm, remarkTermLinks, remarkObsidianLinks];
 
 // GFM autolinks and our link and mention plugins need a scheme, www or @. A table
@@ -52,17 +77,27 @@ function simpleParagraph(text: string) {
 }
 
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
-export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
+export const Markdown = memo(function Markdown({ text, allowImages = true, genuiBot }: { text: string; allowImages?: boolean; genuiBot?: string }) {
   const resolve = useMentions()?.resolve;
-  const plugins = useMemo(() => (resolve ? [gfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
-  const simple = simpleParagraph(text);
+  const genui = Boolean(genuiBot && text.includes("::genui{"));
+  const genuiFallback = !genui && text.includes('::genui{id="');
+  const plugins = useMemo(() => {
+    const base = resolve ? [...plain, [remarkMentions, { resolve }] as const] : plain;
+    return genui ? [...base, remarkGenui] : genuiFallback ? [...base, remarkGenuiFallback] : base;
+  }, [resolve, genui, genuiFallback]);
+  const paragraph = useMemo<Components["p"]>(() => genui && genuiBot ? ({ node, ...p }) => {
+    const key = node?.properties["data-genui-key"];
+    return typeof key === "string" ? <GenuiCard key={`${genuiBot}:${key}`} bot={genuiBot} componentKey={key} /> : <p {...p} />;
+  } : undefined, [genui, genuiBot]);
+  const simple = genui || genuiFallback ? null : simpleParagraph(text);
   if (simple) return simple;
   return (
     <ReactMarkdown
-      remarkPlugins={EXTENDED.test(text) ? plugins as typeof plain : undefined}
+      remarkPlugins={genui || genuiFallback || EXTENDED.test(text) ? plugins as typeof plain : undefined}
       disallowedElements={allowImages ? undefined : ["img"]}
       urlTransform={keepTermLinks}
       components={{
+        ...(paragraph ? { p: paragraph } : {}),
         // a bare URL becomes a chip (service mark + short label); a link with its own text keeps it, after the mark
         // an omher terminal link: the omher chip (the session's mark, title and state), its own text kept as the label
         a: ({ node: _n, href, children, ...p }) =>

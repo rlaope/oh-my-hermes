@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+from _assertions import assert_contains
 from _tui_lines import lines_text
 from test_tui_modes import SID, answer, drawn, make_app, notices, type_text
 from test_tui_muscle_memory import send
@@ -179,8 +180,7 @@ class MetadataParsingTests(unittest.TestCase):
         picker = make_explorer(legacy)
         rendered = picker.explorer_lines(110, DEFAULT_THEME, 20)
         text = "\n".join(lines_text(rendered))
-        self.assertIn("openai", text)
-        self.assertIn("gpt-5", text)
+        assert_contains(self, text, "openai", "gpt-5")
         self.assertEqual(len(rendered), 20)
         for line in rendered:
             self.assertLessEqual(cell_width("".join(span.text for span in line)), 110)
@@ -205,10 +205,7 @@ class ExplorerRenderingTests(unittest.TestCase):
         self.assertIn(f"{CURRENT_MARK} anthropic", joined)
         self.assertIn(f"{UNCONFIGURED_MARK} deepseek", joined)
         # Right pane: kind pills, pricing, context, detail bar.
-        self.assertIn("Kind:", joined)
-        self.assertIn("[all]", joined)
-        self.assertIn("$4/20", joined)
-        self.assertIn("1m", joined)
+        assert_contains(self, joined, "Kind:", "[all]", "$4/20", "1m")
         self.assertIn("claude-opus-5-5 · Anthropic · 1m ctx · 128k out · $4/20 per M", text[-2])
         # Caret is placed inside the right-pane search row.
         self.assertIsNotNone(picker.caret)
@@ -234,8 +231,7 @@ class ExplorerRenderingTests(unittest.TestCase):
         self.assertEqual(picker.selected_provider, "anthropic")
         rendered = picker.explorer_lines(116, DEFAULT_THEME, 22)
         joined = "\n".join(lines_text(rendered))
-        self.assertIn("anthropic · 3 models", joined)
-        self.assertIn("5h 42%", joined)
+        assert_contains(self, joined, "anthropic · 3 models", "5h 42%")
         # Opus is current (●) and pinned; Sonnet & Haiku follow under hairline.
         self.assertEqual([r.model for r in picker.visible()], ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5"])
         # Switch to a provider where featured is not current so ★ shows.
@@ -297,8 +293,7 @@ class ExplorerNavigationTests(unittest.TestCase):
         self.assertEqual(picker.selected_provider, "deepseek")
         rendered = lines_text(picker.explorer_lines(116, DEFAULT_THEME, 22))
         joined = "\n".join(rendered)
-        self.assertIn("DeepSeek", joined)
-        self.assertIn("DEEPSEEK_API_KEY", joined)
+        assert_contains(self, joined, "DeepSeek", "DEEPSEEK_API_KEY")
         picker.handle_key(Key(RIGHT))
         self.assertIsNone(picker.handle_key(Key(ENTER)))
         self.assertIn("DEEPSEEK_API_KEY", picker.notice)
@@ -328,8 +323,7 @@ class AppIntegrationTests(unittest.TestCase):
         self.assertTrue(app._model_explorer())
         screen = drawn(app)
         joined = "\n".join(screen)
-        self.assertIn("╭─ Models ", joined)
-        self.assertIn("Kind:", joined)
+        assert_contains(self, joined, "╭─ Models ", "Kind:")
         self.assertIn(f"{UNCONFIGURED_MARK} deepseek", joined)
         self.assertIn("←/→ pane", joined)
         # Pick ollama -> qwen3-coder via sidebar navigation.

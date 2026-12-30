@@ -6,7 +6,7 @@ Esta página reúne as perguntas frequentes em português do Brasil. Os links pa
 
 ---
 
-# Perguntas frequentes sobre o Oh My Hermes e o omher
+# Perguntas frequentes sobre o Oh-My-Hermes e o omher
 
 URL: https://omher.app/pt-br/faq/
 

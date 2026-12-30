@@ -19,9 +19,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+from _assertions import assert_attributes, assert_fields
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
+import _load_local_omh  # noqa: F401
 
 from omh.coding.verification_plan import (  # noqa: E402
     VERIFICATION_PLAN_SCHEMA_VERSION,
@@ -109,9 +109,7 @@ class VerificationPlanCompilationTests(unittest.TestCase):
         self.assertEqual(len(plan.nodes), 2)
         for node in plan.nodes:
             self.assertEqual(node.tier, "unit")
-            self.assertEqual(node.safety, "stateful")
-            self.assertEqual(node.depends_on, ())
-            self.assertEqual(node.claim_scope, "unit_verification")
+            assert_attributes(self, node, safety="stateful", depends_on=(), claim_scope="unit_verification")
             self.assertGreater(node.timeout, 0)
         self.assertTrue(plan.is_serial)
         self.assertIn("not", plan.claim_boundary)
@@ -159,8 +157,7 @@ class VerificationPlanCompilationTests(unittest.TestCase):
         # When compiled, Then its declared serialization resource and closed
         # integrated claim scope survive rather than falling back to unit CPU.
         node = plan.nodes[0]
-        self.assertEqual(node.resource_class, "shared_repo")
-        self.assertEqual(node.claim_scope, "integrated_verification")
+        assert_attributes(self, node, resource_class="shared_repo", claim_scope="integrated_verification")
 
     def test_check_ids_are_stable_for_identical_inputs_and_distinct_otherwise(self) -> None:
         # Given two compilations of the same unit
@@ -208,8 +205,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_identical_inputs_share_a_key_and_every_component_change_invalidates_it(self) -> None:
         # Given a node and its key components
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             node = _compile(_unit([_A])).nodes[0]
             toolchain = toolchain_digest(node, worktree=worktree)
             base = receipt_key(node, repo_identity="repo", revision="rev1", toolchain=toolchain)
@@ -241,8 +237,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_execution_policy_metadata_invalidates_a_receipt_key(self) -> None:
         # Given one check and the receipt key it currently resolves to
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             node = _compile(_unit([_A])).nodes[0]
             toolchain = toolchain_digest(node, worktree=worktree)
             base = receipt_key(node, repo_identity="repo", revision="rev1", toolchain=toolchain)
@@ -264,8 +259,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_the_toolchain_digest_covers_env_overrides_and_lockfiles(self) -> None:
         # Given two nodes differing only in a leading env override
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             plain = _compile(_unit([_A])).nodes[0]
             with_env = _compile(_unit([f"OMH_VERIFY={_SECRET_ENV} {_A}"])).nodes[0]
 
@@ -389,8 +383,7 @@ class ReceiptPathSafetyTests(unittest.TestCase):
 
     def test_receipt_store_refuses_symlinked_directory_and_destination(self) -> None:
         # Given a receipt directory or filename redirected through a symlink
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             key = "b" * 64
             destination = receipts_dir(paths) / f"{key}.json"
@@ -431,8 +424,7 @@ class ReceiptPathSafetyTests(unittest.TestCase):
 class WorktreeRevisionTests(unittest.TestCase):
     def test_an_untracked_worktree_has_no_reusable_revision(self) -> None:
         # Given a real checkout with untracked content
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
+        with temporary_path("repo") as repo:
             repo.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             (repo / "tracked.txt").write_text("tracked\n", encoding="utf-8")
@@ -506,8 +498,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_independent_read_only_checks_overlap_and_the_dependent_waits(self) -> None:
         # Given read-only checks A and B and a dependent full check C
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_A, _B, _C],
@@ -548,8 +539,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_failed_red_check_blocks_the_green_dependent(self) -> None:
         # Given a GREEN check whose required RED evidence fails
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_A, _B],
@@ -580,8 +570,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_green_check_never_starts_before_its_red_evidence_lands(self) -> None:
         # Given a slow RED check and a GREEN check gated on it
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_A, _B],
@@ -622,8 +611,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_post_integration_refuses_missing_producer_evidence(self) -> None:
         # Given a full gate and no producer completion evidence
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_C],
@@ -645,8 +633,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_post_integration_consumers_share_one_full_gate_receipt(self) -> None:
         # Given two consumers of one exact integrated revision
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_C],
@@ -685,8 +672,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_second_consumer_at_the_same_revision_reuses_the_receipt(self) -> None:
         # Given a plan that already ran at one revision
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit([_A], checks=[{"command": _A, "id": "a", "safety": "read_only"}])
             )
@@ -713,8 +699,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_revision_change_invalidates_the_receipt(self) -> None:
         # Given a receipt stored at rev1
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit([_A], checks=[{"command": _A, "id": "a", "safety": "read_only"}])
             )
@@ -737,8 +722,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_scope_insufficient_receipt_is_treated_as_missing_evidence(self) -> None:
         # Given a stored receipt whose claim scope does not cover the node
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit([_A], checks=[{"command": _A, "id": "a", "safety": "read_only"}])
             )
@@ -774,8 +758,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_stateful_checks_never_overlap(self) -> None:
         # Given two stateful checks in one resource class
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(_unit([_A, _B]))  # metadata-free: all stateful
             first_started = threading.Event()
             second_started = threading.Event()
@@ -799,8 +782,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_shared_dispatch_gate_serializes_stateful_checks_across_plans(self) -> None:
         # Given two simultaneously-run plans sharing a stateful resource
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             first = _compile(_unit([_A], checks=[{"command": _A, "safety": "stateful", "resource_class": "shared-repo"}]))
             second = _compile(_unit([_B], checks=[{"command": _B, "safety": "stateful", "resource_class": "shared-repo"}]))
             gate = VerificationExecutionGate(max_workers=2)
@@ -846,8 +828,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_a_shared_dispatch_gate_bounds_read_only_checks_across_plans(self) -> None:
         # Given two simultaneous two-node plans and one dispatch-wide width of two
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             first = _compile(_unit([_A, _B], checks=[{"command": _A, "safety": "read_only"}, {"command": _B, "safety": "read_only"}]))
             second = _compile(_unit([_C, "python3 -m unittest tests.test_d"], checks=[{"command": _C, "safety": "read_only"}, {"command": "python3 -m unittest tests.test_d", "safety": "read_only"}]))
             gate = VerificationExecutionGate(max_workers=2)
@@ -892,8 +873,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_the_wave_width_never_exceeds_the_policy_bound(self) -> None:
         # Given six read-only checks and a policy width of two
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             checks = [
                 {"command": f"python3 -m unittest tests.test_{index}", "id": f"n{index}", "safety": "read_only"}
                 for index in range(6)
@@ -967,8 +947,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_an_integration_check_waits_for_the_fan_in_gate(self) -> None:
         # Given an integration-tier check and a closed producer gate
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             plan = _compile(
                 _unit(
                     [_A, _B],
@@ -1005,8 +984,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_secret_bearing_environment_runs_fresh_without_a_persisted_receipt(self) -> None:
         # Given a structured check with a low-entropy secret environment value
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             command = f"PIN=1234 {_A}"
             plan = _compile(_unit([command], checks=[{"command": command, "id": "pin-check"}]))
             calls: list[str] = []
@@ -1030,8 +1008,7 @@ class VerificationEngineTests(unittest.TestCase):
 
     def test_receipts_retain_metadata_only(self) -> None:
         # Given a failing check whose output and env carry secret-shaped text
-        with TemporaryDirectory() as tmp:
-            paths, worktree = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, worktree):
             command = f"OMH_VERIFY={_SECRET_ENV} {_A}"
             plan = _compile(_unit([command], checks=[{"command": command, "id": "a"}]))
 
@@ -1068,8 +1045,7 @@ class VerificationEngineTests(unittest.TestCase):
                 "claim_boundary",
             ):
                 self.assertIn(field, receipt)
-            self.assertEqual(receipt["status"], "failed")
-            self.assertEqual(receipt["revision"], "rev1")
+            assert_fields(self, receipt, status="failed", revision="rev1")
             self.assertEqual(receipt["receipt_key"], result.outcomes[0].receipt_key)
             self.assertEqual(receipt_path(paths, result.outcomes[0].receipt_key), stored[0])
 

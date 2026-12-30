@@ -28,9 +28,11 @@ import sqlite3
 import subprocess
 import sys
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
+from _assertions import assert_contains, assert_contains_at, assert_excludes
 from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text, lines_text
 from test_tui_modes import make_app, type_text
@@ -57,7 +59,7 @@ from omh.tui.bot_board import (
     process_facts,
 )
 from omh.tui.history import HistorySearch
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key
+from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key
 from omh.skin_pack import default_theme
 from omh.tui.theme import (
     DEFAULT_THEME, EDGE_CONTRAST, LAUNCH_PRESETS, TEXT_CONTRAST, build_theme, contrast_ratio, is_light,
@@ -808,6 +810,22 @@ def bots() -> tuple:
     )
 
 
+class FilterTests(unittest.TestCase):
+    def test_a_filter_finds_equivalent_text_and_backspace_takes_a_whole_glyph(self) -> None:
+        for stored, asked in (("NFC", "NFD"), ("NFD", "NFC")):
+            with self.subTest(stored=stored, asked=asked):
+                name, query = unicodedata.normalize(stored, "한글 봇"), unicodedata.normalize(asked, "봇")
+                bot = bot_board.Profile(name, Path("/h"), bot_board.Gateway("", False))
+                self.assertEqual(bot_board._filtered_profiles([*bots(), bot], query), [bot])
+                jobs = {"groups": {"needs_action": [{"name": name}, {"name": "other"}]}}
+                self.assertEqual(bot_board._ordered_watches(jobs, query), [{"name": name}])
+                board = bot_board.BotBoard("bots")
+                board._filter_active = True
+                board._paste("a" + query)
+                board._handle_filter_key(Key(BACKSPACE))
+                self.assertEqual(board._active_filter(), "a")
+
+
 class LayoutTests(unittest.TestCase):
     """Level 1: the totals in a box, then one full-width card a row, its columns lined up down the page."""
 
@@ -1021,10 +1039,8 @@ class MessageBoxTests(unittest.TestCase):
         message = bot_board.MessageRow("user", "\x1b_Ghidden\x1b\\你好\x00\nMEDIA:/tmp/image.png", NOW)
         lines = message_lines(BoardSnapshot(view, (), messages=(message,)), None, NOW, 80, DEFAULT_THEME)
         text = "\n".join(lines_text(lines))
-        self.assertIn("你好", text)
-        self.assertIn("MEDIA:/tmp/image.png", text)
-        self.assertNotIn("hidden", text)
-        self.assertNotIn("\x00", text)
+        assert_contains(self, text, "你好", "MEDIA:/tmp/image.png")
+        assert_excludes(self, text, "hidden", "\x00")
         self.assertLessEqual(max(map(line_width, lines)), 80)
 
     def test_the_ascii_charset_draws_the_same_boxes(self) -> None:
@@ -1492,9 +1508,7 @@ class DrawingTests(FixtureRoot):
                     self.assertIn(BOARD_TITLE, text)
                     self.assertIn("╭──────────┬─ ● default (this TUI) ─", text)
                     self.assertIn("╰──────────┴─ discord ○ slack ● ─", text, "a platform as last recorded: ○")
-                    self.assertIn("2 agents", text)
-                    self.assertIn("24 h 2 active · 4 stored", text)
-                    self.assertIn("╭──────────┬─ ◌ mbot ─", text)
+                    assert_contains(self, text, "2 agents", "24 h 2 active · 4 stored", "╭──────────┬─ ◌ mbot ─")
                     self.assertIn("╰──────────┴─ gateway not running slack ○ ─", text, "the why gives way to the chips")
                     self.assertNotIn("is gone…", text, "never cut mid-word")
                     self.assertIn("╭──────────┬─ ○ broken ─", text)
@@ -1529,8 +1543,7 @@ class DrawingTests(FixtureRoot):
         tail = "\n".join(lines_text(message_lines(messages, sessions.sessions[0], NOW, 150, DEFAULT_THEME)))
         self.assertIn("default › Release notes", tail)
         self.assertIn("assistant │ red done now", "\n".join(squeeze(row) for row in tail.splitlines()))
-        self.assertNotIn("pwned", tail)
-        self.assertNotIn("\x1b", tail)
+        assert_excludes(self, tail, "pwned", "\x1b")
 
 
 class FakeReader:
@@ -1709,8 +1722,7 @@ class BoardKeysTests(FixtureRoot):
         self.press(board, reader, Key(CHAR, "r"))
         self.assertEqual(reader.refreshes, 1)
         footer = [line_text(line) for line in board.footer("1-9/9", DEFAULT_THEME)]
-        self.assertIn("read just now", footer[1])
-        self.assertIn("read-only", footer[1])
+        assert_contains_at(self, footer, (1,), "read just now", "read-only")
 
     def test_the_highlight_stays_on_screen_on_a_short_terminal(self) -> None:
         board, reader = self.board()
@@ -1784,9 +1796,7 @@ class BoardKeysTests(FixtureRoot):
         self.assertNotIn("watches", without_watches)
         with_watches = replace(base_profile, watch_counts={"total": 3, "needs_action": 1, "healthy_quiet": 2})
         rendered = "\n".join(lines_text(profile_lines([with_watches], 0, NOW, 120, DEFAULT_THEME)[0]))
-        self.assertIn("watches", rendered)
-        self.assertIn("1 action", rendered)
-        self.assertIn("2 quiet", rendered)
+        assert_contains(self, rendered, "watches", "1 action", "2 quiet")
 
         board, reader = self.board()
         self.press(board, reader, Key(CHAR, "l"))
