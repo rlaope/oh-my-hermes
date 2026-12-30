@@ -703,6 +703,45 @@ body.side-resizing * {
 :root[data-term-backdrop] .ss-split :is(.ss-ended, .ss-paused, .ss-termchat-host) {
   background: var(--bg);
 }
+/* A TERMINALS row shown as its chat (SessionView.tsx, TermChat): the chat takes the terminal's whole place, and the
+   terminal lies under it at the same size, out of sight, so its program never hears a new size. */
+.ss-termchat-host {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ss-termchat-hold {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* The conversation scrolls inside its pane, above the message box, on the bot chat's centred column (chat.css .thread) */
+.ss-termchat > .ac {
+  flex: 1;
+  min-height: 0;
+}
+.ss-termchat > .ac > .ac-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 0 20px;
+}
+.ss-termchat > .ac > .ac-head,
+.ss-termchat > .ac > .ac-body > * {
+  width: min(var(--thread-w), calc(100% - 48px));
+  margin-left: auto;
+  margin-right: auto;
+}
+.window.narrow .ss-termchat > .ac > .ac-head,
+.window.narrow .ss-termchat > .ac > .ac-body > * {
+  width: calc(100% - 2 * var(--side-pad));
+}
 .term-box {
   flex: 1;
   min-width: 0;

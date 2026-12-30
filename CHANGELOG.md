@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Read and answer a terminal's chat view in omher.** The chat now fills the
+  window and scrolls, the message box stays on screen, and the terminal behind
+  it is hidden and keeps its size. Before, a long conversation ran off the
+  window and could not be scrolled. (#4372)
+
 - **OMH Desktop skips up-to-date tools.** Settings offers only verified upgrades when checking online. Packaged Hermes can read its release channel, and OMH prints update results in UTF-8 even without a console on Windows.
 
 - **Keep a conversation open while checking other work.** Choose Lead in Appearance to pin a Bot Chat and peek at a thread, Space, board or another bot without losing your draft (#4184).

@@ -1914,8 +1914,18 @@ const NS_SESSIONS = {
     ],
   }),
 };
+/** A TERMINALS row's own conversation (a CLI ref with no bot), long enough to scroll. */
+function ownConversation(ref) {
+  const items = [];
+  for (let i = 1; i <= 40; i++) {
+    items.push({ type: "user", text: `Question ${i}`, ts: now() - 4000 + i * 60 });
+    items.push({ type: "assistant", text: `Answer ${i}\n\nA second paragraph, so that the conversation is taller than the window.`, ts: now() - 3990 + i * 60 });
+  }
+  return { kind: ref.split(":")[0], ref, title: "A long conversation", state: "done", started: now() - 4000, items };
+}
 function nodeSessionOp(p) {
   nsClock = 0;
+  if (p.bot === undefined && /^(claude|omh):[A-Za-z0-9_.:/@-]{1,300}$/.test(p.ref ?? "") && !p.ref.includes("..")) return { session: ownConversation(p.ref) };
   const b = needBot(p);
   const pick = (k) => (NS_SESSIONS[k] ? { session: NS_SESSIONS[k]() } : { session: null });
   if (typeof p.ref === "string") {

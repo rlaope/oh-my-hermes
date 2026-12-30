@@ -74,6 +74,7 @@ function useTerminalUi() {
   return useSyncExternalStore(store.subscribeView, ui, ui);
 }
 
+/** The key row's empty place: while a terminal starts, and under the chat that hides it, so that its size stays. */
 function StartingDock() {
   return <div className="term-dock" aria-hidden="true"><div className="term-keybar" /></div>;
 }
@@ -179,7 +180,7 @@ function TerminalPane({ rec, splits, aside, noKeys }: { rec: SessionRec; splits?
         )}
         {!aside && <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents, narrow)).title} />}
       </div>
-      {dock && rec.status === "starting" && <StartingDock />}
+      {((dock && rec.status === "starting") || (narrow && aside)) && <StartingDock />}
       {keys && <TermKeys id={rec.id} wrap={wrap} lift={lift} />}
     </>
   );
