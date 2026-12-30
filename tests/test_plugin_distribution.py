@@ -412,7 +412,8 @@ class PluginHermesAdmissionTests(unittest.TestCase):
         self.assertTrue(observation["ok"], observation)
         self.assertTrue(observation["enabled"])
         self.assertEqual(observation["registered_tools"], sorted(PROVIDED_TOOLS))
-        self.assertEqual(observation["registered_hooks"], sorted(PROVIDED_HOOKS))
+        self.assertEqual(observation["registered_hooks"], observation["expected_hooks"])
+        self.assertTrue(set(PROVIDED_HOOKS).issubset(observation["registered_hooks"]))
 
 
 def _run_evidence(evidence_handler, root, command, project):

@@ -36,7 +36,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
         self.config_seen = ""
         self.env_seen: dict[str, str] = {}
 
-    def _runner(self, *, tools=None, hooks=None, returncode=0, stderr=""):
+    def _runner(self, *, tools=None, hooks=None, valid_hooks=None, returncode=0, stderr=""):
         def run(command, timeout_seconds, env):
             self.env_seen = dict(env)
             self.config_seen = (Path(env["HERMES_HOME"]) / "config.yaml").read_text(encoding="utf-8")
@@ -46,6 +46,7 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
                 "hermes_version": "0.22.2",
                 "tools": sorted(PROVIDED_TOOLS if tools is None else tools),
                 "hooks": sorted(PROVIDED_HOOKS if hooks is None else hooks),
+                "valid_hooks": valid_hooks,
             }
             stdout = OBSERVATION_PREFIX + json.dumps(payload)
             return CommandResult(list(command), returncode, stdout, stderr)
@@ -176,6 +177,23 @@ class ObserveRealLoaderRegistrationTest(unittest.TestCase):
         result = self.observe(tools=PROVIDED_TOOLS[:-1])
 
         assert_field_checks(self, result, observed=TRUTHY, ok=FALSY, reason="registration_mismatch")
+
+    def test_steer_observer_is_expected_only_on_hosts_that_declare_it(self):
+        baseline = list(PROVIDED_HOOKS)
+        extended = [*baseline, "on_steer_drained"]
+        for declared, registered, ok in (
+            (baseline, baseline, True),
+            (extended, extended, True),
+            (None, extended, False),
+            (baseline, extended, False),
+            (extended, baseline, False),
+            (extended, [*extended, "unknown_hook"], False),
+            (extended, [hook for hook in extended if hook != "pre_tool_call"], False),
+        ):
+            with self.subTest(declared=declared, registered=registered):
+                result = self.observe(valid_hooks=declared, hooks=registered)
+                self.assertEqual(result["ok"], ok, result)
+                self.assertEqual(result["expected_hooks"], sorted(declared or baseline))
 
     def test_windows_baseline_reaches_the_probe(self):
         baseline = {
