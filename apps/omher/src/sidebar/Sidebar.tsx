@@ -17,6 +17,7 @@ import "../sessions/sessions.css";
 import { SessionList, SessionsHeader } from "../sessions/SessionsSection";
 import { SessionBackgroundMenu } from "../sessions/SessionBackgroundMenu";
 import { SESSIONS_ENTRY } from "../sessions/entry";
+import { closeNewSessionMenu } from "../sessions/newMenu";
 import { NeedsStrip } from "./Needs";
 import { WorkSummary } from "./WorkSummary";
 import { useBoardOn, useBoardPoll } from "../items/blocked";
@@ -174,6 +175,13 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       : layout.config.sidebar.mode === "spaces-agents"
         ? saTab
         : "classic";
+  const prevMode = useRef(mode);
+  useEffect(() => {
+    if (prevMode.current !== mode) {
+      prevMode.current = mode;
+      closeNewSessionMenu();
+    }
+  }, [mode]);
   // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
   const mins = useSplitMins(botSec, termSec, botList, s.selectedBot, `${mode} ${column}`);
   const split = useSideSplit(botSec, termSec, mins);
