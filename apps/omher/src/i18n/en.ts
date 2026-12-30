@@ -197,6 +197,12 @@ const messages = {
     "Hermes にはまだボットがありません。左上の + メニューから接続してください。",
     "Hermes 还没有机器人。请从左上角的 + 菜单连接一个。",
   ],
+  "chat.genuiUnavailable": [
+    "Open this conversation in Hermes Desktop to view the GenUI card.",
+    "GenUI 카드를 보려면 Hermes Desktop에서 이 대화를 여세요.",
+    "GenUI カードを表示するには、Hermes Desktop でこの会話を開いてください。",
+    "请在 Hermes Desktop 中打开此对话以查看 GenUI 卡片。",
+  ],
   "chat.pick": ["Pick a bot", "봇을 선택하세요", "ボットを選択してください", "选择一个机器人"],
   "chat.connecting": ["Connecting to Hermes…", "Hermes에 연결하는 중…", "Hermes に接続中…", "正在连接 Hermes…"],
   "chat.stopFailed": ["Could not stop: {error}", "멈추지 못했어요: {error}", "止められませんでした: {error}", "无法停止:{error}"],
