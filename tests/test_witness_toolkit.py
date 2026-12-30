@@ -275,5 +275,7 @@ class WitnessTests(unittest.TestCase):
     def test_only_base_times_out(self):
         self.commit({"value.py": "value = 2\n", "test_value.py":
                      "from value import value\nimport time\nif value == 1: time.sleep(10)\n"})
-        receipt = self.invoke(2, "--timeout", "1")
-        assert_fields(self, receipt, base_reason="timeout", fix_exit=0)
+        # The same bound covers shell and interpreter startup on the passing side.
+        # Give that control room to launch while the base still exceeds the bound.
+        receipt = self.invoke(2, "--timeout", "5")
+        assert_fields(self, receipt, base_reason="timeout", base_exit=124, fix_exit=0)
