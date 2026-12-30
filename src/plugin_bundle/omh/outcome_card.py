@@ -384,8 +384,22 @@ def agree(conn: sqlite3.Connection, task: str, home: Path, proposal: Mapping[str
         now = state(conn, task)
         latest = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ? AND kind = 'blocked'", (task,)).fetchone()[0]
         if (not card or card["status"] != "blocked" or not event or event != latest or now.ended or now.yes
-                or not now.asked or asdict(now.asked) != proposal or not _as_agreed(card, now.asked)):
+                or not now.asked or asdict(now.asked) != proposal):
             return "Not started: the proposal changed or was already answered. Check the card and show current terms before asking again."
+        try:
+            current = terms(card["body"], card["workspace_path"] or "")
+        except ValueError:
+            target = lines(card["body"]).get("target")
+            if now.open and target is not None and not _TARGET.fullmatch(target):
+                # Acknowledge the question, not the broken target. hold() still refuses work without a yes.
+                return ""
+            return "Not started: the proposal changed. Correct the unreadable terms or stop this card and propose a new one."
+        if current != now.asked:
+            if (current.folder, current.command, current.held) != (now.asked.folder, now.asked.command, now.asked.held):
+                return "Not started: the proposal changed. Stop this card and propose a new one to measure the new baseline."
+            now.asked = current
+            _ask(conn, task, now, "The proposal changed. Please confirm the new terms: ")
+            return "Not started: the proposal changed. Wait for a new yes to the updated question on this card."
         _note(conn, task, yes=proposal)
     return ""
 
@@ -469,7 +483,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
     due = due and not now.rests
     noted, run = now.used, max(now.tokens)
     usage(now)
-    changed, uncounted, _ = _doubts(card, now) if now.yes else ("", "", "")
+    changed, uncounted, _ = _doubts(card, now) if now.open else ("", "", "")
     why, fresh, problem, fails, sure = changed + uncounted, run not in now.values, "", "", True
     now.stuck = now.stuck or not now.asked  # Hermes ended between the filing and the question
     # The only cards OMH moves: one that waits for its turn, and one that nothing but the missing number or question holds. Any other waits for

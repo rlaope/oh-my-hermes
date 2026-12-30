@@ -317,6 +317,22 @@ class YesTests(OutcomeCase):
                     self.assertIsNone(kb.claim_task(conn, tid))
                 self.stops(tid)
 
+    def test_a_second_budget_change_needs_a_fresh_question_on_the_same_card(self) -> None:
+        tid = self.agreed()
+        self.on_the_board(tid, "body = replace(body, '1000 tokens', '2000 tokens')")
+        self.look()
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("2,000 tokens", self.person("hm"))
+        self.on_the_board(tid, "body = replace(body, '2000 tokens', '3000 tokens')")
+        self.assertEqual(self.says(tid)["action"], "block")
+        with kbc.connect_closing() as conn:
+            self.assertFalse(outcome_card.state(conn, tid).yes)
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("3,000 tokens", self.person("hm"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn("3,000 tokens", self.begins(tid)["context"])
+
     def test_a_worker_tool_call_is_not_a_yes_to_an_outcome(self) -> None:
         tid, _ = self.files()
         for words in ("no", "not yet", "Yes, but lower the budget", f"{tid}: no"):
