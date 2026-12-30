@@ -40,9 +40,11 @@ Neither choice writes a global MCP entry or installs skills.
 
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
-`session/cancel`. No queued draft is sent on completion. The model and
-thinking selectors use `session/set_config_option` with the agent's options,
-never alter approval mode, and show the confirmed settings. `/omh <task>`
+`session/cancel`. No queued draft is sent on completion. Tab searches local
+and advertised commands and inserts a choice without running it. Ctrl+G
+(model) and Ctrl+T (thinking level) preserve the draft. They filter labels
+and IDs locally and use `session/set_config_option` with the original agent
+value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
 not Hermes DAG execution. `/usage`, `/session` and `/help` are local too.
 

@@ -109,6 +109,35 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.send(b'/exit\r')
             self.see('Resume: omh --antigravity --resume ' + prompt['params']['sessionId'])
 
+    def test_tab_inserts_only_and_model_selection_preserves_an_unsent_edit(self):
+        with self.launch('7-lifecycle'):
+            self.send(b'n')
+            self.see('Ready')
+            self.see('Tab commands')
+            self.send(b'/mo\t')
+            self.see('Filter: mo')
+            self.send(b'\r\r')
+            self.see('❯ /model')
+            self.assertEqual(len(self.requests()), 2)
+            self.send(b'\x03')
+            self.see('Tab commands')
+            self.send(b'unsent edit\x07')
+            self.see('Filter:')
+            self.send(b'4-carb')
+            self.see('Filter: 4-carb')
+            self.assertIn('gemini-4-carbon', self.screen())
+            self.send(b'\r')
+            self.see('Ready')
+            self.see('❯ unsent edit')
+            self.assertIn('Gemini 4 Carbon', self.screen())
+            self.send(b'\x03')
+            self.see('Tab commands')
+            self.send(b'\x04')
+            self.see('nothing to resume')
+            init, opened, changed = self.requests()
+            self.assertEqual(changed['method'], 'session/set_config_option')
+            self.assertEqual(changed['params']['value'], 'gemini-4-carbon')
+
     def test_resume_without_extra_tools_or_replay(self):
         sid = recording('2-resume')[1]['result']['sessionId']
         with self.launch('2-resume', '--resume', sid):

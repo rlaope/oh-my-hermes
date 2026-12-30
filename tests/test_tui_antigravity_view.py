@@ -15,7 +15,7 @@ from unittest.mock import patch
 from omh.paths import OmhPaths
 from omh.tui import antigravity
 from omh.tui.antigravity_session import AgentError, Session
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, RIGHT, Key, KeyDecoder, Paste
+from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, RIGHT, TAB, Key, KeyDecoder, Paste
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.width import line_width
 from test_tui_antigravity import recording, rendered
@@ -36,6 +36,240 @@ class ViewTests(unittest.TestCase):
     def view(self):
         from omh.tui.antigravity_view import View
         return View(self.chat, self.paths, DEFAULT_THEME)
+
+    def screen(self, view, cols=96, rows=20):
+        frame = view.frame(cols, rows)
+        self.assertLessEqual(len(frame.lines), rows)
+        self.assertTrue(all(line_width(line) <= cols for line in frame.lines))
+        if frame.cursor:
+            y, x = frame.cursor
+            self.assertTrue(0 <= y < rows and 0 <= x < cols)
+        return "\n".join("".join(span.text for span in line) for line in frame.lines)
+
+    def test_tab_discovers_only_commands_for_this_visit_and_stages_an_edit(self):
+        view = self.view()
+        self.chat.receive(recording("1-plain")[2])
+        view.key(Key(TAB))
+        screen = self.screen(view, 98, 38)
+        self.assertIn("Commands", screen)
+        self.assertIn("/hermes context", screen)
+        self.assertIn("/compact", screen)
+        self.assertNotIn("/sessions", screen)
+        for char in "compacx":
+            view.key(Key(CHAR, char))
+        self.assertIn("No matches", self.screen(view))
+        view.key(Key(ENTER))
+        view.key(Key(BACKSPACE))
+        self.assertIn("/compact", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertEqual(view.composer.text, "/compact")
+        self.assertEqual(len(self.sent), 2)
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"]["prompt"][0]["text"], "/compact")
+
+    def test_tab_respects_prefix_cancel_and_ordinary_draft(self):
+        view = self.view()
+        view.key(Paste("/mo"))
+        view.key(Key(TAB))
+        self.assertIn("/model", self.screen(view))
+        self.assertNotIn("/usage", self.screen(view))
+        view.key(Key(ESCAPE))
+        self.assertEqual(view.composer.text, "/mo")
+        view.key(Key(TAB))
+        view.key(Key(ENTER))
+        self.assertEqual(view.composer.text, "/model")
+        for draft in ("my request", "/omh plan a release", "/hermes\nnotes"):
+            view.composer.replace(0, len(view.composer.text), draft)
+            view.key(Key(TAB))
+            self.assertIsNone(view.menu)
+            self.assertEqual(view.composer.expanded(), draft)
+        self.assertFalse(view.done)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_model_shortcut_filters_labels_and_ids_without_submitting_the_draft(self):
+        view = self.view()
+        draft = "check these lines\n" * 80
+        view.key(Paste(draft))
+        original = view.composer.text, view.composer.caret, dict(view.composer.pastes)
+        self.assertTrue(original[2])
+        view.key(Key(CHAR, "g", ctrl=True))
+        screen = self.screen(view)
+        self.assertIn("Gemini 4 Neon", screen)
+        self.assertIn("current", screen)
+        self.assertIn("gemini-4-carbon", screen)
+        for char in "4-CARB":
+            view.key(Key(CHAR, char))
+        self.assertNotIn("Neon", self.screen(view))
+        self.assertIn("Gemini 4 Carbon", self.screen(view))
+        view.key(Key(ESCAPE))
+        self.assertEqual((view.composer.text, view.composer.caret, view.composer.pastes), original)
+        view.key(Key(CHAR, "g", ctrl=True))
+        for char in "4 carbon":
+            view.key(Key(CHAR, char))
+        self.assertIn("Gemini 4 Carbon", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["method"], "session/set_config_option")
+        self.assertEqual(self.sent[-1]["params"]["value"], "gemini-4-carbon")
+        view.key(Key(ENTER))
+        view.key(Key(CHAR, "t", ctrl=True))
+        self.assertIsNone(view.menu)
+        self.assertEqual(self.chat.model, "Gemini 4 Neon")
+        self.chat.receive(recording("7-lifecycle")[2])
+        self.assertEqual(self.chat.model, "Gemini 4 Carbon")
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual((view.composer.text, view.composer.caret, view.composer.pastes), original)
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"]["prompt"][0]["text"], draft)
+
+    def test_thinking_shortcut_reselect_is_local_and_a_stale_choice_cannot_apply(self):
+        view = self.view()
+        view.key(Key(CHAR, "t", ctrl=True))
+        self.assertIn("Thinking level", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertIsNone(view.menu)
+        self.assertEqual(len(self.sent), 2)
+        view.key(Key(CHAR, "t", ctrl=True))
+        for char in "Extra":
+            view.key(Key(CHAR, char))
+        self.assertIn("xhigh", self.screen(view))
+        self.chat.choices["thought_level"].pop("xhigh")
+        view.key(Key(ENTER))
+        self.assertIn("changed", rendered(self.chat.transcript))
+        self.assertEqual(len(self.sent), 2)
+        view.key(Key(CHAR, "t", ctrl=True))
+        for char in "low":
+            view.key(Key(CHAR, char))
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"], {"configId": "thought_level", "value": "low",
+                                                    "sessionId": self.chat.session_id})
+
+    def test_search_normalizes_only_for_matching_and_survives_narrow_frames(self):
+        view = self.view()
+        self.chat.choices["model"]["exact-id"] = "Café 東京"
+        view.key(Paste("/model"))
+        view.key(Key(ENTER))
+        for char in "CAFE\u0301 東京z":
+            view.key(Key(CHAR, char))
+        for size in ((8, 3), (1, 1), (20, 6), (80, 24)):
+            self.screen(view, *size)
+        self.assertIn("No matches", self.screen(view))
+        view.key(Key(DOWN))
+        view.key(Key(ENTER))
+        self.assertEqual(len(self.sent), 2)
+        view.key(Key(BACKSPACE))
+        self.assertIn("Café 東京", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"]["value"], "exact-id")
+
+    def test_control_d_dismisses_the_picker_not_the_session(self):
+        view = self.view()
+        view.key(Key(TAB))
+        view.key(Key(CHAR, "d", ctrl=True))
+        self.assertFalse(view.done)
+        self.assertIsNone(view.menu)
+        view.key(Key(CHAR, "d", ctrl=True))
+        self.assertTrue(view.done)
+
+    def test_paste_filters_without_confirming_and_hidden_rows_cannot_change_model(self):
+        view = self.view()
+        view.key(Key(CHAR, "g", ctrl=True))
+        view.key(Paste("ort\n/exit"))
+        self.assertIn("Gemini 4 Neon", self.screen(view))
+        view.key(Paste("claude"))
+        self.assertNotIn("Gemini 4 Neon", self.screen(view))
+        view.key(Key(CHAR, "n", ctrl=True))
+        self.assertIn("› Claude Sonnet", self.screen(view))
+        self.assertIn("Enlarge", self.screen(view, 20, 3))
+        view.key(Key(ENTER))
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("› Claude Sonnet", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"]["value"], "claude-sonnet-5-5")
+
+    def test_tab_can_filter_on_the_task_and_does_not_offer_unbound_agent_commands(self):
+        view = self.view()
+        self.chat.commands = ["compact", "compact", "bad name", "hermes", "bad/part", "exit"]
+        view.key(Key(TAB))
+        page = self.screen(view, 90, 35)
+        self.assertNotIn("bad", page)
+        self.assertEqual(page.count("/compact"), 1)
+        self.assertNotIn("/hermes   agy", page)
+        for char in "workflow":
+            view.key(Key(CHAR, char))
+        self.assertIn("› /omh", self.screen(view))
+        view.key(Key(ENTER))
+        self.assertEqual(view.composer.text, "/omh ")
+        self.assertEqual(len(self.sent), 2)
+
+    def test_edit_a_rejected_command_or_cancelled_workflow_with_its_paste_intact(self):
+        for prefix in ("/typo ", "/omh plan a software release "):
+            with self.subTest(prefix=prefix):
+                self.check_cancelled_draft(self.view(), prefix)
+        self.assertEqual(len(self.sent), 2)
+
+    def check_cancelled_draft(self, view, prefix):
+        view.key(Paste(prefix))
+        view.key(Paste("line\n" * 10))
+        shown = view.composer.text
+        self.assertTrue(view.composer.pastes)
+        view.key(Key(ENTER))
+        if prefix.startswith("/omh"):
+            self.assertIn("workflows", self.screen(view))
+            view.key(Key(ESCAPE))
+        self.assertEqual(view.composer.text, shown)
+        self.assertEqual(view.composer.expanded(), prefix + "line\n" * 10)
+
+    def test_only_advertise_picker_shortcuts_when_they_work(self):
+        view = self.view()
+        self.assertIn("Tab commands", self.screen(view))
+        self.chat.submit("working")
+        self.assertNotIn("Tab commands", self.screen(view))
+        for key in (Key(TAB), Key(CHAR, "g", ctrl=True), Key(CHAR, "t", ctrl=True)):
+            view.key(key)
+            self.assertIsNone(view.menu)
+
+    def test_recalled_command_cannot_replace_mix_in_or_drop_a_waiting_draft(self):
+        view = self.view()
+        view.link.context = "private quote"
+        view.key(Paste("keep this draft"))
+        for command in ("/omh plan a release", "/hermes context", "/typo", "/exit", "/hermes"):
+            view.composer.record(command)
+            view.composer.recall(command)
+            self.assertEqual(view.composer.text, command)
+            view.key(Key(ENTER))
+            self.assertIsNone(view.menu)
+            self.assertEqual(view.composer.text, "keep this draft")
+            self.assertFalse(view.done or view.link.returning)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_split_paste_or_buffered_enter_closing_a_picker_never_sends_the_draft(self):
+        from omh.tui import antigravity_view
+        from omh.tui.agent_switch import Link
+
+        for close, queued in ((b"\x03\r", []), (b"\x03\x1b[200~", [b"\r\x1b[201~"]), (b"\x03", [b"\r"])):
+            with self.subTest(close=close, queued=queued):
+                sent, shown = [], []
+                wire = SimpleNamespace(incoming=Queue(), send=sent.append)
+                for frame in recording("1-plain")[:2]:
+                    wire.incoming.put(frame)
+                keys = iter([b"draft\x07", close, b"!", b"\r", b"\x04"])
+                buffered = []
+
+                def read(timeout):
+                    if buffered:
+                        return buffered.pop(0)
+                    if not timeout:
+                        return b""
+                    data = next(keys)
+                    if data == close:
+                        self.assertIn("Filter:", "".join(shown))
+                        buffered.extend(queued)
+                    return data
+
+                terminal = SimpleNamespace(write=shown.append, size=lambda: (100, 30), resized=lambda: False, read=read)
+                antigravity_view.interact(terminal, wire, Link(self.paths, Path(self.temp.name)), False)
+                prompts = [f["params"]["prompt"][0]["text"] for f in sent if f.get("method") == "session/prompt"]
+                self.assertEqual(prompts, ["draft!"])
 
     def test_workflow_picker_stages_not_sends_and_dag_is_local(self):
         view = self.view()
