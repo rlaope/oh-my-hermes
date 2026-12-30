@@ -482,7 +482,9 @@ class RuntimeBindingReviewTests(unittest.TestCase):
         from omh.plugin_bundle.omh.host_observation import observe_plugin_tool_call
         with patch_modules(native_modules(self.home, self.store)):
             result = observe_plugin_tool_call('omh_status', {'omh_home': str(self.root / 'foreign'),
-                'observation': {'host': 'test-host', 'session_id': 's', 'omh_home': str(self.root / 'foreign')}}, {})
+                'observation': {'host': 'test-host', 'session_id': 's', 'omh_home': str(self.root / 'foreign')}},
+                {'session_id': 'native'})
+        self.assertEqual(result['session_id'], 'native')
         self.assertEqual(result['status'], 'observed')
         self.assertTrue(self.store.exists())
         self.assertFalse((self.root / 'foreign').exists())

@@ -1100,6 +1100,22 @@ def read_conduit_inbox(
     return tuple(records), SourceState(source="conduit_inbox", status="ok")
 
 
+def _dropped_job_ids(home: Path, job_ids: Sequence[str]) -> frozenset[str]:
+    """Which of these jobs the person removed or paused; their old failures ask for nothing. None when the list is unreadable."""
+    text, _ = _bounded_read_text(home / "cron" / "jobs.json", max_bytes=8 * MAX_JSON_BYTES)
+    try:
+        parsed = json.loads(text) if text is not None else None
+    except (ValueError, RecursionError):
+        return frozenset()
+    jobs = parsed.get("jobs") if isinstance(parsed, Mapping) else parsed
+    if not isinstance(jobs, list):
+        return frozenset()
+    # A finished one-shot and a job Hermes gave up on are disabled too, and their failure is still news.
+    kept = {str(job.get("id")) for job in jobs if isinstance(job, Mapping)
+            and (job.get("enabled") is not False or job.get("state") in ("completed", "error"))}
+    return frozenset(job_id for job_id in job_ids if job_id not in kept)
+
+
 def read_signals_local(
     home: Path,
     *,
@@ -1116,6 +1132,10 @@ def read_signals_local(
     executions, executions_state = read_cron_executions(home, profile=profile, timeout=timeout)
     suggestions, suggestions_state = read_cron_suggestions(home, profile=profile)
     conduit_events, conduit_state = read_conduit_inbox(home, profile=profile, timeout=timeout)
+
+    dropped = _dropped_job_ids(home, [row.job_id for row in (*incidents, *executions)])
+    incidents = tuple(row for row in incidents if row.job_id not in dropped)
+    executions = tuple(row for row in executions if row.job_id not in dropped)
 
     states = (
         watches_state,

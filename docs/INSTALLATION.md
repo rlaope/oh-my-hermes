@@ -5308,10 +5308,36 @@ chats, but not Hermes' own terminal chat (`hermes`).
   for you, over the limit of 6 runs in 24 hours, or failed. The lines are kept
   with the schedule's runs (`hermes cron`).
 - A goal that cannot go on without you asks you at once, one question at a time,
-  and waits for your answer. Other news of goals and Outcomes is one message in 24
+  and waits for your answer. If Hermes collects the question for a single chat
+  wake but no delivery is recorded, the schedule gives it at least 30 minutes
+  from when it sees the claim, then lets Hermes try once more. The goal stays
+  paused until you answer. Other news of goals and Outcomes is one message in 24
   hours for all of them together, and none for 7 days after one you did not
   answer. In between, ask the chat how it stands. A worker's other known ways to
   message you are refused; a script it writes itself is not looked into.
+- With `cron_repair: on` beside `main_session: free`, the same schedule also
+  watches your scheduled jobs. A job that fails twice in a row becomes one task
+  in which a worker finds the cause and changes nothing. The report wakes the Bot
+  Chat the job delivers to, else your main Bot Chat, and that bot decides. One
+  run of failures is reported once; a run that works dismisses an open task.
+  Errors that usually clear up, such as a timeout or a locked database, need one
+  more failed run. Paused and removed jobs are left alone. The setting is off unless you turn it on.
+- With `stewardship: on` beside `main_session: free`, the same schedule also
+  reads Hermes' records, without a model, for a subagent that runs over 30
+  minutes and is silent, failing or repeating itself; a local, TUI or desktop
+  conversation idle for 30 minutes with an unfinished `/goal`; and an OMH warning
+  or error logged 3 times in 48 hours. Each problem becomes one diagnosis task
+  per evidence, at most 3 new ones per look. The report wakes the parent session
+  or your Bot Chat, whose `Ack:` and `Decision:` are kept on the task. A report
+  nobody answered in an hour goes to the main Bot Chat, at most twice, then
+  stands on the task as undelivered. A broken record skips only itself and is
+  logged; a temporary error is tried again on the next look. Chats on messaging platforms
+  have no goal check. With `stewardship_quiet: "21:30-09:00"` (local time) no
+  report or cron diagnosis is filed or sent on inside that window, except a
+  stuck subagent's to the live session running it; a diagnosis already under way
+  still wakes its owner. Nothing is stopped, restarted or repaired; the worker's
+  known ways to send or run a job are refused, a script it writes itself is not
+  looked into.
 - An objective with a number, such as "get the start time below a second", is an
   Outcome. The chat proposes a command of your project that prints the number, a
   target and a budget in tokens for all runs together; OMH measures and shows

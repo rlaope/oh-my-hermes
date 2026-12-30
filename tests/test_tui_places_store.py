@@ -576,6 +576,25 @@ class PlacesStoreTest(unittest.TestCase):
         self.assertEqual(p_state.status, 'ok')
         self.assertEqual([p.title for p in pages], ['z-newest', 'b-mid'])
 
+    def test_signals_drop_old_failures_of_removed_and_paused_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'cron').mkdir()
+            jobs = [{'id': 'live', 'enabled': True}, {'id': 'paused', 'enabled': False, 'state': 'paused'},
+                    {'id': 'once', 'enabled': False, 'state': 'completed'}]
+            with closing(sqlite3.connect(home / 'cron' / 'executions.db')) as conn, conn:
+                conn.execute('CREATE TABLE cron_incidents (id TEXT, job_id TEXT, error_sig TEXT, state TEXT)')
+                conn.execute('CREATE TABLE executions (id TEXT, job_id TEXT, status TEXT)')
+                for job in ('live', 'paused', 'once', 'removed'):
+                    conn.execute('INSERT INTO cron_incidents VALUES (?, ?, ?, ?)', (job, job, 'sig', 'detected'))
+                    conn.execute('INSERT INTO executions VALUES (?, ?, ?)', (job, job, 'failed'))
+            everything = {'live', 'paused', 'once', 'removed'}
+            self.assertEqual({row.job_id for row in store.read_signals_local(home).incidents}, everything, 'no job list, nothing hidden')
+            (home / 'cron' / 'jobs.json').write_text(json.dumps({'jobs': jobs}), encoding='utf-8')
+            signals = store.read_signals_local(home)
+            self.assertEqual({row.job_id for row in signals.incidents}, {'live', 'once'})
+            self.assertEqual({row.job_id for row in signals.executions}, {'live', 'once'})
+
 
 if __name__ == '__main__':
     unittest.main()
