@@ -890,7 +890,8 @@ def _change(turn: _Turn, args: Mapping[str, Any], title: str, card: str) -> dict
         row = conn.execute("SELECT user_id, user_id_alt FROM kanban_notify_subs WHERE task_id = ? AND platform = ? "
                            "AND chat_id = ? AND COALESCE(thread_id, '') = ? AND COALESCE(NULLIF(notifier_profile, ''), 'default') = ? "
                            "AND delivery_mode IN ('wake', 'notify+wake')", (task, *turn.chat, turn.profile)).fetchone()
-        return row is not None and _ids(turn.chat[0], *row) == turn.sender
+        # Signal may give just the phone number or just the UUID on the next turn.
+        return row is not None and bool(_ids(turn.chat[0], *row) & turn.sender)
 
     if why := chat_card.change(turn.home, args.get("board"), task, title, card, can_return=can_return):
         return _refuse(why)

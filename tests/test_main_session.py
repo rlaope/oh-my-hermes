@@ -1569,6 +1569,22 @@ class ChangeTests(BoardCase):
         with kbc.connect_closing() as conn:
             self.assertEqual((kb.get_task(conn, tid).title, kb.get_task(conn, tid).body), ("Old", CARD))
 
+    def test_signal_revision_accepts_one_of_the_owners_two_ids(self) -> None:
+        route = dict(platform="signal", chat="room")
+        for user, alt in (("+1555", ""), ("uuid-a", ""), ("", "uuid-a")):
+            tid = self.task("Old", **route, user="+1555", alt="uuid-a")
+            self.work(tid, done="First pass")
+            args = {"task_id": tid, "body": f"Title: New\n{NEW}"}
+            with self.chat(**route, user="+1777", alt="uuid-b"):
+                self.open("Use JSON instead.")
+                self.names()
+                self.assertEqual(self.before("kanban_comment", args)["action"], "block")
+            with self.subTest(user=user, alt=alt), self.chat(**route, user=user, alt=alt):
+                self.open("Use JSON instead.")
+                self.names()
+                result = self.before("kanban_comment", args)
+                self.assertEqual(result["action"], "modify", result)
+
     def test_messenger_revision_requires_a_live_return_route(self) -> None:
         for platform in ("discord", "telegram"):
             route = dict(platform=platform, chat="47", thread="8", user="42")
