@@ -13794,11 +13794,15 @@ class NodeSessions:
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
         root = self._claude_root()
+        if self._transcript_path_is_link(path, root):
+            raise BridgeError("linked", "Claude Code's projects folder or transcript is a link")
         if not self._transcript_path(path, root):
             raise BridgeError("not_found", "no such Claude Code session")
         try:
             items, info = self._claude_items(path, root=root)
-        except OSError:
+        except OSError as exc:
+            if exc.errno == errno.ELOOP or self._transcript_path_is_link(path, root):
+                raise BridgeError("linked", "Claude Code's projects folder or transcript is a link") from None
             raise BridgeError("not_found", "no such Claude Code session") from None
         # its Agent/Task calls open the subagent transcript Claude Code wrote next to it
         sub_dir = path.parent / path.stem / "subagents"
@@ -13872,10 +13876,10 @@ class NodeSessions:
     def claude_find(self, worktree: str, since: float, prompt: str = "") -> Path | None:
         """The Claude Code transcript of exactly that folder whose first user message is the unit's prompt and that
         started near `since` (see `_closest`)."""
-        d = self._claude_root() / claude_slug(worktree)
-        if not d.is_dir() or d.is_symlink():
-            return None
         root = self._claude_root()
+        d = root / claude_slug(worktree)
+        if _is_link(root) or _is_link(d) or not d.is_dir():
+            return None
         found = [(*self._claude_head(f, root=root), f) for f in d.glob("*.jsonl") if self._transcript_path(f, root)]
         return self._closest(found, prompt, since)
 
@@ -14471,15 +14475,30 @@ class NodeSessions:
         return self.homes[kind]
 
     @staticmethod
-    def _transcript_path(path: Path, root: Path) -> bool:
-        if not path.is_relative_to(root) or not _inside(path, root) or _is_link(root):
+    def _transcript_path_is_link(path: Path, root: Path) -> bool:
+        """True when `root` itself or any path component under `root` up to `path` is a symlink/junction.
+        Uses lstat only; never follows a link or inspects its target."""
+        if not path.is_relative_to(root):
             return False
+        parts = path.relative_to(root).parts
+        if ".." in parts:
+            return False
+        if _is_link(root):
+            return True
         current = root
-        for part in path.relative_to(root).parts:
+        for part in parts:
             current /= part
-            if part == ".." or _is_link(current):
-                return False
-        return True
+            if _is_link(current):
+                return True
+        return False
+
+    @staticmethod
+    def _transcript_path(path: Path, root: Path) -> bool:
+        if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
+            return False
+        if NodeSessions._transcript_path_is_link(path, root):
+            return False
+        return _inside(path, root)
 
     def generic_cli_find(self, kind: str, sid: str) -> Path | None:
         """Resolve a complete session id in a transcript tree. Ambiguous names cannot select a project."""
@@ -14780,6 +14799,9 @@ class NodeSessions:
                     if p:
                         return {"session": self.codex_read(p, parent_name)}
                 if wt and cli == "claude":
+                    claude_root = self._claude_root()
+                    if _is_link(claude_root) or _is_link(claude_root / claude_slug(wt)):
+                        return {"session": None, "why": "linked", "executor": cli}
                     p = self.claude_find(wt, since_at, prompt)
                     if p:
                         return {"session": self.claude_read(p, f"claude:{p.parent.name}/{p.stem}", parent_name)}
@@ -28458,9 +28480,9 @@ class Bridge:
             try:
                 initial = await asyncio.to_thread(read)
             except BridgeError as exc:
-                if not own or exc.code != "not_found":
+                if not own or exc.code not in ("not_found", "linked"):
                     raise
-                initial = {"session": None}
+                initial = {"session": None, "why": "linked"} if exc.code == "linked" else {"session": None}
             if self._node_subs.get(sub_key) is not entry or ws not in self.clients:
                 return {"subscribed": False, "sub_id": sub_id}
             entry["task"] = self._spawn(self._run_node_session_sub(

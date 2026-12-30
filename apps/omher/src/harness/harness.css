@@ -143,6 +143,9 @@ button.ac-crumb:hover {
 .ac-none.bad {
   color: var(--danger);
 }
+.ac-none + .ac-tl {
+  margin-top: 8px;
+}
 /* the whole view: one centred chat column, the width of the main chat */
 .ac.full .ac-head,
 .ac.full .ac-body {
