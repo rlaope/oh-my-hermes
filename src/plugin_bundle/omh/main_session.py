@@ -583,7 +583,11 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
 
 
 def _key(turn: _Turn, board: str, task: str) -> str:
-    return "|".join((*turn.chat, board, task))
+    return _chat_key(turn.chat, board, task)
+
+
+def _chat_key(chat: tuple[str, str, str], board: str, task: str) -> str:
+    return "|".join((*chat, board, task))
 
 
 def told_path() -> Path:
