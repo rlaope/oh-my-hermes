@@ -70,7 +70,6 @@ def refresh_impact_index(
     entries: dict[str, dict[str, Any]],
     edges: list[dict[str, str]],
     ts_sites: dict[tuple[str, str], dict[str, Any]],
-    dirty: bool,
     complete: bool,
 ) -> None:
     path = cache_dir / IMPACT_INDEX
@@ -78,8 +77,8 @@ def refresh_impact_index(
         if path.is_file() and path.stat().st_size > 3:
             write_private(path, "{}\n")
         return
-    if not dirty and path.is_file() and path.stat().st_size > 3:
-        return
+    # A full relink also repairs stale hints after an interrupted publication
+    # or a changed module manifest, even if no source needed parsing.
     header = {
         "schema_version": IMPACT_SCHEMA, "repo_root": str(repo_root),
         "cache_stamp": file_stamp(cache_dir / CACHE_FILE_NAME),

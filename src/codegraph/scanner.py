@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+from contextlib import ExitStack
 import json
 import os
 import stat
@@ -10,7 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from ..plugin_bundle.omh.codegraph_context import SUMMARY_FORMAT_VERSION, SUMMARY_NAME, file_stamp
-from .render import summary_slice
+from ..system.local_store import file_lock
+from .render import summary_slice, summarize_codegraph
+from .refresh import remember_overview, try_overview
 from .cache import (
     CACHE_FILE_NAME,
     ParseCache,
@@ -63,10 +66,50 @@ def build_codegraph(
     `force` re-parses every file and lets a scan replace a cache the
     node-drop guard would otherwise keep.
     """
+    return _build(repo, generated_at=generated_at, force=force, use_cache=use_cache,
+                  omh_home=omh_home, overview=False)
+
+
+def build_overview(repo: str | Path, *, omh_home: Path | None = None) -> dict[str, Any]:
+    """Refresh the same cache for commands that consume only a summary."""
+    return _build(repo, generated_at=None, force=False, use_cache=True, omh_home=omh_home, overview=True)
+
+
+def _build(
+    repo: str | Path, *, generated_at: str | None, force: bool,
+    use_cache: bool, omh_home: Path | None, overview: bool,
+) -> dict[str, Any]:
     repo_root = resolve_repo_root(repo)
     warnings: list[str] = []
+    cache_dir = codegraph_cache_dir(repo_root, omh_home=omh_home) if use_cache else None
+    # The parse cache and its projections are replaced atomically one at a time.
+    # Serialize writers so a different build cannot supply one of our stamps.
+    with ExitStack() as stack:
+        if cache_dir is not None:
+            try:
+                if not safe_cache_directory(cache_dir):
+                    raise OSError("unsafe cache directory")
+                lock = cache_dir / f".{CACHE_FILE_NAME}.lock"
+                if lock.is_symlink() or (lock.exists() and (not lock.is_file() or lock.stat().st_nlink != 1)):
+                    raise OSError("unsafe cache lock")
+                state = stack.enter_context(file_lock(cache_dir / CACHE_FILE_NAME, private=True))
+                if not state["enforced"]:
+                    raise OSError("cache lock unavailable")
+            except OSError as exc:
+                warnings.append(f"cache_write_error: {exc}")
+                cache_dir = None
+        return _scan(repo_root, generated_at, force, cache_dir, overview, warnings)
+
+
+def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Path | None,
+          overview: bool, warnings: list[str]) -> dict[str, Any]:
     paths = _source_files(repo_root, warnings)
     scripts, package_dirs = _read_pyproject_scripts(repo_root, warnings)
+    parsed: dict[str, tuple] = {}
+    if overview and cache_dir is not None and not warnings:
+        result = try_overview(cache_dir, repo_root, paths, scripts, package_dirs, _extractors(), parsed)
+        if result is not None:
+            return result
     # Normalize the manifest once, not once per Python file. Preserve package
     # name order: the first matching alias determines the canonical module.
     package_prefixes = [
@@ -79,10 +122,6 @@ def build_codegraph(
     extractors = _extractors()
     module_to_paths = _module_to_paths(python_modules)
     package_script_tags = _package_script_tags_by_path(module_to_paths, scripts, package_dirs)
-    cache_dir = codegraph_cache_dir(repo_root, omh_home=omh_home) if use_cache else None
-    if cache_dir is not None and not safe_cache_directory(cache_dir):
-        warnings.append("cache_write_error: unsafe cache directory")
-        cache_dir = None
     previous = (
         load_codegraph_cache(cache_dir, repo_root=repo_root, package_dirs=package_dirs)
         if cache_dir is not None and not force
@@ -137,9 +176,12 @@ def build_codegraph(
             entry = cached
         else:
             try:
-                imports, file_symbols, error_message = scan(
-                    repo_root / rel_path, rel_path=rel_path, primary_module=primary_module
-                )
+                if rel_path in parsed:
+                    imports, file_symbols, error_message = parsed[rel_path]
+                else:
+                    imports, file_symbols, error_message = scan(
+                        repo_root / rel_path, rel_path=rel_path, primary_module=primary_module
+                    )
             except BinarySource:
                 continue
             except RecursionError as exc:
@@ -215,7 +257,6 @@ def build_codegraph(
                 edges.append(edge)
                 internal_edges.append(edge)
 
-    cache_dirty = False
     if cache_dir is not None:
         old_symbols = previous.symbol_count
         if not force and (
@@ -245,7 +286,7 @@ def build_codegraph(
         try:
             refresh_impact_index(
                 cache_dir, repo_root, entries=fresh_entries, edges=internal_edges, ts_sites=ts_sites,
-                dirty=cache_dirty, complete=not warnings,
+                complete=not warnings,
             )
         except OSError as exc:
             warnings.append(f"impact_index_error: {type(exc).__name__}: {exc}")
@@ -289,6 +330,11 @@ def build_codegraph(
         except (OSError, ValueError) as exc:
             warnings.append(f"summary_cache_error: {type(exc).__name__}: {exc}")
             stats["warning_count"] = len(warnings)
+    if overview:
+        result = summarize_codegraph(graph)
+        if cache_dir is not None and not warnings and fresh_entries and len(paths) == len(fresh_entries):
+            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages)
+        return result
     return graph
 
 
@@ -338,39 +384,42 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
         if parts and os.path.islink(directory):
             continue
         try:
-            rules = ignore_rules(directory, len(parts), inherited)
             with os.scandir(directory) as entries:
-                for entry in entries:
-                    name = entry.name
-                    if sensitive(name):
+                children = list(entries)
+            rules = inherited
+            if any(child.name.lower() == ".gitignore" for child in children):
+                rules = ignore_rules(directory, len(parts), inherited)
+            for entry in children:
+                name = entry.name
+                if sensitive(name):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        child = (*parts, name)
+                        if not _is_excluded_dir(child) and not rules.ignored(child, True):
+                            pending.append((entry.path, child, rules))
                         continue
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            child = (*parts, name)
-                            if not _is_excluded_dir(child) and not rules.ignored(child, True):
-                                pending.append((entry.path, child, rules))
-                            continue
-                    except OSError as exc:
-                        warnings.append(f"walk_error: {entry.path}: {exc}")
-                        continue
-                    if "." not in name or name.rpartition(".")[2] not in extractors:
-                        continue
-                    if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
-                        continue
-                    if rules.ignored((*parts, name), False):
-                        continue
-                    rel_path = "/".join((*parts, name))
-                    try:
-                        info = entry.stat(follow_symlinks=False)
-                    except OSError as exc:
-                        paths[rel_path] = exc
-                        continue
-                    if stat.S_ISLNK(info.st_mode):
-                        warnings.append(f"skipped_symlink: {rel_path}")
-                    elif not stat.S_ISREG(info.st_mode):
-                        warnings.append(f"skipped_special_file: {rel_path}")
-                    elif info.st_size <= MAX_SOURCE_BYTES:
-                        paths[rel_path] = info
+                except OSError as exc:
+                    warnings.append(f"walk_error: {entry.path}: {exc}")
+                    continue
+                if "." not in name or name.rpartition(".")[2] not in extractors:
+                    continue
+                if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
+                    continue
+                if rules.ignored((*parts, name), False):
+                    continue
+                rel_path = "/".join((*parts, name))
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError as exc:
+                    paths[rel_path] = exc
+                    continue
+                if stat.S_ISLNK(info.st_mode):
+                    warnings.append(f"skipped_symlink: {rel_path}")
+                elif not stat.S_ISREG(info.st_mode):
+                    warnings.append(f"skipped_special_file: {rel_path}")
+                elif info.st_size <= MAX_SOURCE_BYTES:
+                    paths[rel_path] = info
         except (OSError, ValueError) as exc:
             warnings.append(f"walk_error: {directory}: {exc}")
     return paths

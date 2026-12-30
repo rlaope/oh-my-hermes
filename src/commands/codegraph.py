@@ -12,9 +12,9 @@ from ..codegraph import (
     render_summary_text,
     render_test_selection_text,
     select_tests_for_changes,
-    summarize_codegraph,
     write_codegraph_artifact,
 )
+from ..codegraph.scanner import build_overview
 from ..codegraph.selection import _resolve_changed_path
 from ..codegraph.uml import (
     DEFAULT_DEPTH,
@@ -33,6 +33,9 @@ from .common import _paths, _print_json, _print_requested_json, _wants_json, add
 
 def cmd_codegraph_build(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
+        if not args.write and not args.force and not _wants_json(args):
+            print(render_summary_text(build_overview(args.repo, omh_home=_paths(args).omh_home)))
+            return 0
         graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home, force=args.force)
         if args.write and not any(w.startswith("cache_guard:") for w in graph["warnings"]):
             artifact_path = codegraph_artifact_path(Path(graph["repo_root"]))
@@ -45,8 +48,7 @@ def cmd_codegraph_build(args: argparse.Namespace) -> int:
 
 def cmd_codegraph_summary(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
-        graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
-    summary = summarize_codegraph(graph)
+        summary = build_overview(args.repo, omh_home=_paths(args).omh_home)
     if not _print_requested_json(args, summary):
         print(render_summary_text(summary))
     return 0
