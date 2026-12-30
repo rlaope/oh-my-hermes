@@ -1823,11 +1823,13 @@ def refusal_reason(error: Mapping[str, Any]) -> str:
 
 
 def refusal_sentence(error: Mapping[str, Any]) -> str:
-    """A refusal whose reason (`refusal_reason`) `REFUSAL_SENTENCES` knows, in those words and then Hermes' hint;
-    "" for any other."""
-    sentence = REFUSAL_SENTENCES.get(refusal_reason(error), "")
+    """Explain known refusals, using Hermes' specific model diagnosis before the generic provider hint."""
+    reason = refusal_reason(error)
+    sentence = REFUSAL_SENTENCES.get(reason, "")
     data = error.get("data")
     detail = as_text(data.get("detail")).strip() if isinstance(data, Mapping) else ""
+    if reason == "model_resolution_failed" and detail:
+        return plain_sentence(detail)
     return f"{sentence} {plain_sentence(detail)}" if sentence and detail else sentence
 
 

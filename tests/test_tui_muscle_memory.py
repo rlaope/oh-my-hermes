@@ -707,6 +707,16 @@ class ModelSwitchFeedbackTests(unittest.TestCase):
 
     SWITCHING = app_module.MODEL_SWITCHING_LINE.format(model="gpt-5.4")
 
+    def test_model_refusal_shows_the_gateway_cause_without_guessing_no_provider(self) -> None:
+        app, client = make_app()
+        original = app.model
+        send(app, "/model gpt-6.3-astra")
+        detail = "Codex provider quota exhausted (429); retry after 60s. Credentials are still valid."
+        answer(app, client, error={"code": 4001, "message": "model_resolution_failed",
+                                   "data": {"reason": "model_resolution_failed", "detail": detail}})
+        self.assertEqual(command_parts(app), [[detail]])
+        self.assertEqual(app.model, original)
+
     def test_a_pending_row_stands_under_the_echo_until_the_answer_takes_its_place(self) -> None:
         app, client = make_app()
         send(app, "/model gpt-5.4")
