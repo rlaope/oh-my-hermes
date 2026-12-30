@@ -481,11 +481,13 @@ _BOT_CHAT_REPLY_MARKER = (
     "\n\n[omher] Reply to one earlier Bot Chat answer. "
     "Only the words above are new user input. "
 )
+_THREAD_REPLY_MARKER = _BOT_CHAT_REPLY_MARKER.replace("Bot Chat answer", "answer in this thread", 1)
 
 
 def _strip_bot_chat_reply_envelope(text: str) -> str:
     """Drop a trailing rule-130 reply envelope whose tail is a JSON quote object."""
-    body, marker, tail = text.rpartition(_BOT_CHAT_REPLY_MARKER)
+    opening = max((_BOT_CHAT_REPLY_MARKER, _THREAD_REPLY_MARKER), key=text.rfind)
+    body, marker, tail = text.rpartition(opening)
     if not marker:
         return text
     _note, nl, raw_json = tail.partition("\n")

@@ -2315,7 +2315,8 @@ const OPS = {
         herHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
       }
       if (f.thread) {
-        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text: shownText, ts: now(), ...(files.length ? { files } : {}) });
+        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text: shownText, ts: now(),
+          ...(p.message_reply ? { message_reply: p.message_reply } : {}), ...(files.length ? { files } : {}) });
         if (!f.title) {
           const one = text.split(/\s+/).filter(Boolean).join(" ");
           f.title = one.length <= 40 ? one : `${one.slice(0, 39).trimEnd()}…`;
@@ -4172,7 +4173,9 @@ const OPS = {
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
         ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
         ...(typeof t.bg_waiting === "number" && t.bg_waiting > 0 ? { bg_waiting: t.bg_waiting } : {}) });
-      threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
+      threadHistory.set(thread, (t.messages ?? []).map(([role, text, stamp], i) => ({
+        id: `seed-${thread}-${i}`, role, text, ts: at(t) + i, ...(stamp ? { reply_stamp: stamp } : {}),
+      })));
       ids.push(thread);
     }
     setTimeout(() => broadcast({ event: "thread.added", bot: b.name, thread: ids[0] ?? "", title: "" }), 0);

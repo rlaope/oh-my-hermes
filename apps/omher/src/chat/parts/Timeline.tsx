@@ -76,6 +76,8 @@ type TimelineProps = {
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
   speak?: Bot;
+  /** The matching composer sends same-chat message replies (rule 130). */
+  messageReply?: boolean;
   /** Local desktop bot name for read-only GenUI task cards (BOUNDARY rule 129); unset for peers, servers, phones and SESSIONS. */
   genuiBot?: string;
 };
@@ -113,6 +115,7 @@ const Transcript = memo(function Transcript({
   emptyHint,
   afterAnswer,
   speak,
+  messageReply,
   genuiBot,
   chat,
   writing,
@@ -342,7 +345,7 @@ const Transcript = memo(function Transcript({
     (id: string, stamp: string) => targetReply(bot.name, { id, stamp, request: crypto.randomUUID() }),
     [targetReply, bot.name],
   );
-  const onReplyTarget = !phonePage() && speak && bot.name === speak.name ? handleReplyTarget : undefined;
+  const onReplyTarget = !phonePage() && (messageReply || (speak && bot.name === speak.name)) ? handleReplyTarget : undefined;
 
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
@@ -477,7 +480,7 @@ const Transcript = memo(function Transcript({
   // rows can invalidate them, including the day labels and the actions under an answer.
   const turnId = chat?.turn?.id;
   const rows = useMemo(() => timelineRows(turnId, slotId), [
-    Updates, turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
+    Updates, turnId, slotId, bot, face, speak, onReplyTarget, afterAnswer, showMessage, watchRow, retryMessage,
     lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, midFace, language, today,
   ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so

@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { t } from "../../i18n";
 import type { MessageReply } from "../../lib/protocol";
-import { useStore } from "../../state/store";
+import { botShown, useStore } from "../../state/store";
 import "./messageReply.css";
 
 export function ReplyAction({ id, stamp, onReply }: { id: string; stamp: string; onReply: (id: string, stamp: string) => void }) {
@@ -26,7 +26,7 @@ export function ReplyTag({ bot, target, clear }: { bot: string; target: MessageR
   const text = row?.kind === "assistant" ? row.text : "";
   // A heading is a display label only. Never infer a task or a destination from it.
   const heading = /^\*\*([^\n]+?)\*\*\s*\n/.exec(text);
-  const label = heading?.[1] || store.bots.find((b) => b.name === bot)?.display_name || bot;
+  const label = heading?.[1] || botShown(store, bot);
   const preview = text.slice(heading?.[0].length ?? 0).trim() || text || t("mr.missing");
   return (
     <div className="mr-tag" data-testid={clear ? "reply-tag" : "sent-reply"}>
