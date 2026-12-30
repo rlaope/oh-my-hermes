@@ -11,6 +11,7 @@ mod runtime;
 mod setup;
 mod updates;
 mod wallpaper;
+mod window_state;
 
 use adapter_pipe::Adapter;
 use serde_json::Value;
@@ -33,6 +34,7 @@ use tauri_plugin_dialog::DialogExt;
 
 const MAX_STDOUT_LINE: usize = 16 * 1024 * 1024;
 const MAX_STDERR_LOG: u64 = 256 * 1024;
+const MAX_DIAGNOSTICS_LOG: u64 = 32 * 1024;
 const MAX_SHEBANG_BYTES: u64 = 4096;
 
 // A single, app-owned stdio client. The adapter owns its Hermes attachment.
@@ -428,10 +430,122 @@ async fn select_paths(app: tauri::AppHandle, folder: bool) -> Vec<String> {
 
 #[tauri::command]
 fn desktop_close_window(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    window_state::flush(&app);
     app.state::<Client>()
         .close_allowed
         .store(true, Ordering::Release);
     window.close().map_err(|err| err.to_string())
+}
+
+fn redact_secret_tokens(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for line in input.split_inclusive('\n') {
+        let mut cursor = 0usize;
+        let bytes = line.as_bytes();
+        while cursor < bytes.len() {
+            let rest = &line[cursor..];
+            let secret_prefix = [
+                "sk-proj-",
+                "sk-ant-",
+                "sk-",
+                "ghp_",
+                "gho_",
+                "ghu_",
+                "ghs_",
+                "ghr_",
+                "github_pat_",
+                "xoxb-",
+                "xoxp-",
+                "xoxa-",
+                "xoxr-",
+                "xoxs-",
+                "AKIA",
+            ]
+            .iter()
+            .find(|prefix| rest.starts_with(**prefix));
+            if let Some(prefix) = secret_prefix {
+                let tail_len = rest[prefix.len()..]
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    .count();
+                if tail_len >= 12 {
+                    out.push_str("[REDACTED]");
+                    cursor += prefix.len() + tail_len;
+                    continue;
+                }
+            }
+            if rest
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("bearer "))
+            {
+                let token_len = rest[7..]
+                    .bytes()
+                    .take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'"' | b'\'' | b',' | b'}'))
+                    .count();
+                if token_len >= 12 {
+                    out.push_str("Bearer [REDACTED]");
+                    cursor += 7 + token_len;
+                    continue;
+                }
+            }
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            cursor += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn read_diagnostics_log(path: &Path) -> (String, u64, bool) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (String::new(), 0, false);
+    };
+    if !meta.file_type().is_file() {
+        return (String::new(), 0, false);
+    }
+    let total = meta.len();
+    let Ok(mut file) = fs::File::open(path) else {
+        return (String::new(), total, false);
+    };
+    let truncated = total > MAX_DIAGNOSTICS_LOG;
+    if truncated {
+        use std::io::Seek;
+        let _ = file.seek(std::io::SeekFrom::End(-(MAX_DIAGNOSTICS_LOG as i64)));
+    }
+    let mut buf = Vec::new();
+    let _ = file.take(MAX_DIAGNOSTICS_LOG).read_to_end(&mut buf);
+    let raw = String::from_utf8_lossy(&buf);
+    let text = if truncated {
+        raw.split_once('\n').map_or(raw.as_ref(), |(_, tail)| tail)
+    } else {
+        raw.as_ref()
+    };
+    (redact_secret_tokens(text), total, truncated)
+}
+
+#[tauri::command]
+fn desktop_diagnostics(app: tauri::AppHandle) -> Value {
+    let adapter_running = app
+        .state::<Client>()
+        .process
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
+    let (log, log_bytes, truncated) = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| read_diagnostics_log(&dir.join("adapter.log")))
+        .unwrap_or_else(|| (String::new(), 0, false));
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": env::consts::OS,
+        "arch": env::consts::ARCH,
+        "adapterRunning": adapter_running,
+        "log": log,
+        "logBytes": log_bytes,
+        "truncated": truncated,
+    })
 }
 
 fn main() {
@@ -442,6 +556,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Client::default())
         .manage(attachments::Selections::default())
+        .manage(window_state::WindowState::default())
+        .setup(|app| {
+            window_state::restore(app);
+            Ok(())
+        })
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("desktop-navigation")
                 .on_navigation(|view, url| view.label() != "main" || links::main_navigation(url))
@@ -456,6 +575,7 @@ fn main() {
             send,
             select_paths,
             desktop_close_window,
+            desktop_diagnostics,
             desktop_reconnect,
             updates::desktop_update,
             updates::maintenance::desktop_check_updates,
@@ -472,6 +592,7 @@ fn main() {
         .expect("Unable to open Oh-My-Hermes")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                window_state::flush(app);
                 app.state::<attachments::Selections>().cleanup();
                 app.state::<Client>().shutdown();
             }
@@ -492,5 +613,17 @@ mod tests {
         assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), Some(true));
         assert_eq!(buf, b"ok\n");
         assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), None);
+    }
+
+    #[test]
+    fn redact_secret_tokens_masks_credentials_and_preserves_normal_logs() {
+        let line = "err auth Bearer eyJhbGciOiJIUzI1NiJ9.secret key=sk-proj-1234567890abcdef123456 ok=ghp_abcdefghijkl1234\n";
+        let redacted = redact_secret_tokens(line);
+        assert!(redacted.contains("Bearer [REDACTED]"));
+        assert!(redacted.contains("key=[REDACTED]"));
+        assert!(redacted.contains("ok=[REDACTED]"));
+        assert!(!redacted.contains("eyJhbGci"));
+        assert!(!redacted.contains("1234567890abcdef"));
+        assert_eq!(redact_secret_tokens("normal log message\n"), "normal log message\n");
     }
 }

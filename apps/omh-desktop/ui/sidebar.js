@@ -253,7 +253,7 @@ function profileFooter(s) {
   const avatar = '<span class="avatar" aria-hidden="true">' + esc(initials(name)) +
     '<i class="status ' + status + '"></i></span>'
   const version = s.env?.version ? "OMH " + esc(s.env.version) : ""
-  const inSettings = ["general", "memory", "appearance", "agentWork", "versions", "providerUsage"].includes(s.page)
+  const inSettings = ["general", "memory", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page)
   return '<div class="profile row">' +
     btn("profiles", avatar + '<span class="clip">' + esc(name) + "</span>" + mini(), "profileSwitch", label) +
     (version ? '<small class="runtimeVersion clip" title="' + version + '">' + version + '</small>' : "") +

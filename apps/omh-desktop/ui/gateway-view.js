@@ -228,16 +228,26 @@ export function waiting(text) {
 }
 // Profile files stay inert. Preserve code blocks, indentation and the raw
 // source without enabling images, outside links or chat actions.
+function readingInline(line) {
+  const tokens = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g
+  let out = "", cursor = 0
+  for (const m of line.matchAll(tokens)) {
+    out += esc(line.slice(cursor, m.index))
+    out += m[1] ? "<code>" + esc(m[1]) + "</code>" : "<b>" + esc(m[2]) + "</b>"
+    cursor = m.index + m[0].length
+  }
+  return out + esc(line.slice(cursor))
+}
+
 function readingText(text) {
   if (text.length > 65536 || text.split("\n", 2001).length > 2000) return `<pre>${esc(text)}</pre>`
   return text.split(/^\x60\x60\x60.*$/gm).map((block, index) => {
     if (index % 2) return '<pre>' + esc(block.trim()) + '</pre>'
     return block.split("\n").map(line => {
       if (line.trim() === "§") return "<hr>"
-      const escaped = esc(line)
-      if (/^#{1,6} /.test(line)) return "<h3>" + escaped.replace(/^#+ /,"") + "</h3>"
-      const inline = escaped.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")
-      if (/^[-*+] /.test(line)) return '<div class="bullet">' + inline.slice(2) + '</div>'
+      if (/^#{1,6} /.test(line)) return "<h3>" + esc(line.replace(/^#+ /, "")) + "</h3>"
+      if (/^[-*+] /.test(line)) return '<div class="bullet">' + readingInline(line.slice(2)) + '</div>'
+      const inline = readingInline(line)
       return inline ? '<div>' + inline + '</div>' : '<div class="breath"></div>'
     }).join("")
   }).join("")

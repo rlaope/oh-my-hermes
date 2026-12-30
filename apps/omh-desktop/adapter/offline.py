@@ -112,10 +112,35 @@ class LocalHistory:
             raise ValueError(result["problem"])
         return {"history": history(result, self.media, handle), "read_only": True, "older": bool(result.get("older"))}
 
+    def _search(self, params):
+        from search import search_sessions
+
+        with self._lock:
+            by_target = {
+                (sid, identity): handle
+                for handle, (_, _, sid, identity) in self.inventory._targets.items()
+            }
+        if not by_target:
+            self._list()
+            with self._lock:
+                by_target = {
+                    (sid, identity): handle
+                    for handle, (_, _, sid, identity) in self.inventory._targets.items()
+                }
+        return search_sessions(
+            self.home,
+            self.env,
+            params.get("query"),
+            limit=params.get("limit", 30),
+            handle_for=lambda sid, identity: by_target.get((sid, identity)),
+        )
+
     def read(self, method, params):
         try:
             if method == "session.list":
                 return self._list()
+            if method == "session.search":
+                return self._search(params)
             if method == "media.read":
                 handle = text(params.get("session_id"), 512)
                 with self._lock:

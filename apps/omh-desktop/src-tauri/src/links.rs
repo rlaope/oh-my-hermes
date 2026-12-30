@@ -37,6 +37,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    crate::window_state::on_window_event(window, event);
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             if crate::should_intercept_close(window.app_handle()) {

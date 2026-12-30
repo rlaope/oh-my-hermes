@@ -83,7 +83,12 @@ export function versionsPage(s) {
       (recovery ? " active" : "") + '"></i>', "wide preferenceAction", "Keep interrupted prompts after quitting",
       !!(s.restoring || s.updating || s.offline), recovery) +
     '<p>Save one pending or interrupted prompt per open session in local plaintext for this profile. ' +
-    'Prompts over 32,768 characters, attachments and terminal output are excluded. You choose what to resend.</p></div>'
+    'Prompts over 32,768 characters, attachments and terminal output are excluded. You choose what to resend.</p>' +
+    '<h3>Diagnostics</h3>' +
+    '<div class="row diagnosticsActions">' +
+    btn("showDiagnostics", icon("term") + "View diagnostics log", "soft") +
+    btn("copyDiagnostics", icon("copy") + "Copy diagnostics", "soft") +
+    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p></div>'
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {

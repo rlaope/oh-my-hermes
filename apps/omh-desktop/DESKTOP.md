@@ -451,10 +451,15 @@ with the pending question in memory when you switch conversations.
 
 ## In a conversation
 
-Type `$` to find a skill or start a message with `/` for commands and skills.
-Arrow keys move through suggestions and Tab completes one. The composer and
-user messages highlight recognized skills in violet and commands in blue.
+Type `$` to find a skill, start a message with `/` for commands and skills, or type `@` to mention workspace files or recent local conversations.
+Arrow keys move through suggestions and Tab completes one. The composer highlights recognized skills in violet, commands in blue and `@` mentions in green.
 Desktop asks Hermes to expand the selected skill in the active session.
+
+While a turn is running, press **Cmd/Ctrl+Enter** (or click **Queue**) to add follow-up prompts to a local FIFO queue above the composer. Queued prompts send automatically one by one when a turn completes cleanly; an error or interruption pauses the queue so you can edit, send or remove items first.
+
+Hover over a persisted user message in an idle local conversation and select **Rewind & edit** to truncate later turns in Hermes after confirmation and resend an edited prompt. Press **Cmd/Ctrl+F** inside a conversation to highlight and step through matching text, or type in **Cmd/Ctrl+K** to search message contents across eligible local sessions in the current profile.
+
+When multiple conversations are open, a tab strip appears above the chat (configurable under **Settings → General → Show open conversation tabs**). Selecting a subagent in **Overview** opens a live stream inspector polling `subagent.tail`, with inline **Steer** and confirmed **Interrupt** controls while the subagent is active. Right-click a conversation in the sidebar to rename it in Hermes (`session.title`, falling back locally if unsupported) or permanently delete an idle conversation after confirmation (`session.delete`). Desktop remembers its window size and monitor-validated position across launches, and **Settings → Updates → Diagnostics** shows the redacted `adapter.log` tail for troubleshooting.
 
 | Action | Behavior |
 | --- | --- |
