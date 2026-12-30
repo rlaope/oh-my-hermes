@@ -28,7 +28,7 @@ from omh.paths import resolve_paths
 from omh.skin_pack import write_runtime_choice
 
 TOP_LEVEL_DESTS = ("omh_home", "hermes_home", "scope", "pretty", "tui_resume", "tui_continue", "tui_profile",
-                   "tui_new")
+                   "tui_new", "tui_antigravity", "tui_agy_account")
 
 BARE = (
     [],
@@ -46,6 +46,9 @@ BARE = (
     ["--omh", "/x"],  # an abbreviation of --omh-home, which the full parser accepts too
     ["--new"],
     ["--new", "-p", "work"],
+    ["--antigravity"],
+    ["--antigravity", "--resume", "agy-session"],
+    ["--antigravity", "--agy-account", "work", "--resume", "regular"],
 )
 NOT_BARE = (
     ["doctor"],
@@ -62,6 +65,7 @@ NOT_BARE = (
     ["--onboard", "model-setup"],  # deleted with the old setup conversation
     ["--onboard"],
     ["--new", "doctor"],
+    ["--antigravity", "doctor"],
 )
 
 

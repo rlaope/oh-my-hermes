@@ -399,6 +399,16 @@ check-then-use window remains under the per-user temp root.
   launched it starts the installed generation's `omh --resume <id>`.
   Read [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md) before touching
   `src/tui/`.
+- **Antigravity agent mode** (`omh --antigravity`, or `/antigravity` in
+  the OMH TUI, foreground terminal only): after the person's choice,
+  `src/tui/antigravity.py` starts the installed `agy acp --process-per-session`
+  over stdio. Google's agent owns the session, model, account, network and tool
+  execution. This is not a Hermes provider, fallback or coding dispatch. The
+  person may offer OMH's existing MCP bridge for the session. A named login
+  adds a disposable storage check and a private `--gemini-dir` on Linux.
+  Only a separately confirmed action asks `agy` to sign in or out. Switching links
+  the two chats' IDs and offers a draft to edit; it sends neither agent
+  anything. See [the terminal boundary](OMH-TUI-BOUNDARY.md#antigravity-agent-mode).
 - **Bounded operator watch actions** (`src/tui/watch_actions.py`, in INVARIANT 1's
   `PROCESS_SPAWN_ALLOWLIST`): invokes Hermes' native cron CLI (`hermes -p
   <profile> cron ...`) with explicit `-p <profile>` (including `default`),

@@ -388,6 +388,7 @@ class AssistantBlock:
     # omher_media, width, theme, rows), while it is inside that redraw's tail (`Transcript._measure_tail`). The next
     # redraw at that width and theme takes them as they are instead of wrapping the reply again.
     kept: tuple[str, str | None, bool, int, Theme, tuple[Line, ...]] | None = field(default=None, compare=False, repr=False)
+    agent_name: str = AGENT_NAME  # fixed when the reply enters its transcript
 
 
 @dataclass
@@ -1445,7 +1446,8 @@ def _command_rows(block: CommandBlock, width: int, theme: Theme, expanded: bool)
     return [_within((*_rail(theme.dim, faint=True), *row), full) for row in rows + output]
 
 
-def _marked(rows: list[Line], opens_block: bool, theme: Theme, width: int, model: str | None = "") -> list[Line]:
+def _marked(rows: list[Line], opens_block: bool, theme: Theme, width: int, model: str | None = "",
+            agent_name: str = AGENT_NAME) -> list[Line]:
     """Assistant rows with no rail (owner, 2026-11-15: a reply reads apart from the prompts and tool calls that hang
     on rails better without one of its own): every row at the reply's indent, a blank row left blank; none wider than
     `width`. A block opens with who wrote it: the header `⚚ Hermes · <model>` at the left edge (bold in the skin's
@@ -1456,7 +1458,7 @@ def _marked(rows: list[Line], opens_block: bool, theme: Theme, width: int, model
     first, head = rest, []
     if opens_block and ASSISTANT_HEADER and rows:
         said = (Span(f" · {model.rsplit('/', 1)[-1]}", theme.muted),) if model else ()
-        head = [_within((Span(f"{AGENT_MARK} {AGENT_NAME}", name), *said), width)]
+        head = [_within((Span(f"{AGENT_MARK} {agent_name}", name), *said), width)]
     elif opens_block:
         first = (Span(f"{AGENT_MARK} ", name),)
     return head + [_within((*(first if opens_block and index == 0 else rest), *row), width) if row else ()
@@ -1494,7 +1496,7 @@ def _assistant_rows(block: AssistantBlock, width: int, theme: Theme, kitty_previ
         if found:
             text, media_paths = cleaned, found
     rows = render_lines(_display_lines(text), MarkdownState(), _reply_width(width), theme)[0] if text or not media_paths else []
-    out = _marked(rows, True, theme, width, block.model) if rows else []
+    out = _marked(rows, True, theme, width, block.model, block.agent_name) if rows else []
     if media_paths:
         out.extend(_omher_media_rows(media_paths, width, theme, has_lead=bool(out)))
     return out
@@ -2039,6 +2041,7 @@ class Transcript:
         self.omher_media = omher_media
         self.cwd = ""  # the session's working directory; paths inside it are shown relative to it
         self.model = ""  # the session's model, named on the header of each reply begun under it
+        self.agent_name = AGENT_NAME
         self.blocks: list[Block] = []
         self.chart_view: ChartView | None = None
         self.activity = ""  # spinner / wait text from thinking.delta; "" when none
@@ -2576,6 +2579,7 @@ class Transcript:
 
     def _append(self, block: Block) -> None:
         if isinstance(block, AssistantBlock):
+            block.agent_name = self.agent_name
             if block.model == "":
                 block.model = self.model
             if self.omher_media:
@@ -3006,7 +3010,7 @@ class Transcript:
         if not fresh:
             self._version += 1  # only the open table's bottom was taken: the live rows drawn with it are stale
         self._cursor_lines = len(sources)
-        marked = _marked(rows, opens_block, theme, width, block.model) if rows else []
+        marked = _marked(rows, opens_block, theme, width, block.model, block.agent_name) if rows else []
         if media_paths:
             marked.extend(_omher_media_rows(media_paths, width, theme, has_lead=bool(marked or not opens_block)))
         return self._spaced(marked, opens_block)
@@ -3232,7 +3236,7 @@ class Transcript:
             reply_rows = self._growing_rows(rest, _reply_width(width), theme)
             if max_rows is not None and len(reply_rows) > max_rows:  # its top rows are above the rows asked for
                 reply_rows, opens_block = reply_rows[-max_rows:], False
-            return opens_block, _marked(reply_rows, opens_block, theme, width, block.model)
+            return opens_block, _marked(reply_rows, opens_block, theme, width, block.model, block.agent_name)
         # Only the last block can be live thinking, the one kind the limit shortens, so it gets all of it.
         return True, block_rows(block, width, theme, self.details_expanded and not block.done, max_rows, now, glint)
 

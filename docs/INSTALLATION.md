@@ -591,6 +591,95 @@ its summary prints, and the card follows it for the session the Hermes state
 database shows ending with the launch; it prints nothing whenever more than
 one session could be the one that closed, or the database cannot be read.
 
+### Chat with Antigravity in the OMH terminal
+
+If you already use Google's Antigravity CLI, you can keep its agent, login and
+models while using the OMH composer and transcript, and move between it and
+Hermes in one terminal. It isn't a Hermes provider: each agent keeps its own
+chat, tools and permissions. Plain `omh` still opens Hermes.
+
+For your usual login (`main`), check `agy login --status` and `agy acp --help`
+in a folder you trust. Sign in with `agy login` if needed. Then type `/antigravity` in an open Hermes
+chat, or start from the shell:
+
+```sh
+omh --antigravity                       # a new Antigravity chat
+omh --antigravity --resume <hermes-id>  # Antigravity, linked to that Hermes chat
+omh --antigravity --resume <agy-id>     # an earlier Antigravity chat
+```
+
+Check the account, executable and folder on the opening screen. **Y** offers OMH's
+MCP tools for this visit, including access to governed project memory.
+**N** starts the agent without adding that server. Both choices let Google's
+agent use its own tools, configured integrations and account. Prompts, file
+contents and tool results can reach Google. **Esc** goes back before it starts.
+
+**Choose a separate login (optional, Linux)**
+
+With `agy` 1.6.5, type `/antigravity work` in Hermes or run
+`omh --antigravity --agy-account work`. Pick a short name starting with a
+lowercase letter, up to 32 lowercase letters, digits or hyphens. `main` is
+the usual CLI login; `accounts` and `context` are commands.
+
+- Press **L**, check the folder and press **Enter** to sign in through
+  Google's browser flow. Use a desktop with a browser. Never paste login
+  details into the chat. Return to the opening screen and choose **Y** or **N**
+  to start the chat. Press **O**, then **Enter** to sign out of that folder.
+  **Esc** cancels before confirmation. Sign-out keeps local history, so use a
+  different name for each Google account, even after signing out.
+- `/antigravity accounts` in Hermes lists local names, not sign-in status.
+  Choose the name every time, including on resume:
+  `omh --antigravity --agy-account work --resume <hermes-id>`. Without a name
+  you get `main`. OMH never rotates accounts or retries with a different one.
+- `agy` saves the login **in a file instead of the desktop keyring**, under
+  `~/.omh-antigravity/work/`. Protect that folder and its backups. OMH
+  uninstall leaves it alone. This separates logins, not access to your files:
+  tools still run as you. Close the other visit before reopening a name.
+  If OMH can't verify separate storage it refuses the named visit.
+
+**Move between the agents**
+
+- `/antigravity` switches from Hermes and `/hermes` returns to the same chat.
+  Hermes has to be idle, with nothing queued or drafted; otherwise the switch
+  is refused, not queued. News from Hermes waits until you return.
+- Your first message to a new Antigravity chat links it to the Hermes chat.
+  After that, switching reopens the same pair for that account, folder and
+  Hermes home. Press **F** on the opening screen for a new Antigravity
+  chat instead; the link moves when you send a message there.
+- Switching sends nothing. `/hermes context` in Antigravity, or `/antigravity
+  context` in Hermes, puts recent messages from the other chat in the composer
+  as a quoted draft, at most 8,000 characters and without tool output or
+  approvals. Edit it, add your request and press Enter.
+- After you return, resizing the window redraws only the Hermes chat. Your
+  Antigravity messages are back when you switch to it again.
+
+**Reopen a chat from the shell**
+
+- `<hermes-id>` is the whole ID from the exit card, in the profile plain `omh`
+  opens or the one `-p <profile>` names. Antigravity opens in that chat's
+  folder with a new chat the first time and the linked one after that.
+- `/session` and the line printed on exit show the command that reopens the
+  chat. Start in the same folder for an Antigravity chat with no Hermes chat.
+- Write `hermes:<id>` or `agy:<id>` if OMH says an ID is ambiguous.
+
+**In an Antigravity chat**
+
+- `/model` and `/effort` list the choices this agent offers. Use the arrows
+  and Enter to select. `/usage` shows context use, not quota. `agy usage`
+  in another terminal reports quota for `main`, not a named folder.
+  `/help` lists commands.
+- `/omh plan a release` recommends workflows locally. Enter on a suggestion
+  fills the composer; edit it and press Enter again to send. `/dag plan a
+  release` previews a dependency plan locally. Neither runs Hermes workers or
+  installs skills.
+- When the agent asks for permission, review the action with ↑/↓ or Page
+  Up/Down. Enter defaults to denial. To allow it once, scroll to the end,
+  press →, check the selection and press Enter. Esc denies a request, closes
+  a menu or stops a running turn. Ctrl+C stops a turn even during a request.
+
+See [Antigravity session boundaries](OMH-TUI-BOUNDARY.md#antigravity-agent-mode)
+for what crosses the process boundary.
+
 ### The OMH TUI
 
 The OMH TUI is OMH's own terminal over your Hermes install. Bare `omh` runs
@@ -1630,6 +1719,8 @@ wake pipe on real Windows pipes.
   rewind goes once that is settled.
   Esc twice with text clears it, keeping it in this session's input history
   (not in Hermes' history file, since it was never sent).
+- `/antigravity` switches this terminal to Google's Antigravity agent and `/hermes`
+  brings you back ([Chat with Antigravity](#chat-with-antigravity-in-the-omh-terminal)).
 - `/sessions` (also `/resume`, `/switch`, `/session`, or Ctrl+X) opens a compact table of
   sessions across **All local profiles**, one block per bot (its name in the
   colour of its face on the bot board, a blank row between bots), each
@@ -2108,7 +2199,7 @@ commands about this terminal (`/help`, `/keys`, `/whats-new`, `/redraw`, `/histo
 `/logs`, `/dag`, `/bots`, `/kanban`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
 first and lets running turns finish, `/quit`, `/yolo`, `/effort <level>` and `/reasoning <level>`, the typed forms
 of Shift+Tab and Ctrl+T, which set the session and leave the turn as it is, and the ones that only say where they
-run. Bare `/reasoning`, or with anything but a level, is Hermes' own and waits. Interrupting is Esc or
+run. `/antigravity` answers at once too, but refuses to switch until Hermes is idle. Bare `/reasoning`, or with anything but a level, is Hermes' own and waits. Interrupting is Esc or
 `/stop`, never Enter. The echo and output of a command run during a turn wait under what is running and are
 written after it, as a steer is, so a command never cuts off a running tool call or splits a reply; one Hermes has not finished
 answering when the turn ends is written above that turn's done line with what it printed so far, and

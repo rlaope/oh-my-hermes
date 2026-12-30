@@ -1,0 +1,123 @@
+"""A real OMH terminal and stdio child. Only the Google side is a recording."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+from _tui_pty import terminal_session
+from test_tui_antigravity import RECORDINGS, recording
+
+
+# This executable can only play the checked-in ACP frames; it executes no tool calls.
+REPLAY = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+assert sys.argv[1:] == ['acp', '--process-per-session']
+assert not {'HERMES_HOME', 'OMH_HOME', 'PYTHONPATH', 'OMH_TEST_MARKER'} & os.environ.keys()
+root = pathlib.Path.home()
+frames = iter((root / 'recording').read_text(encoding='utf-8').splitlines())
+for line in sys.stdin:
+    request = json.loads(line)
+    with (root / 'received').open('a', encoding='utf-8') as log:
+        log.write(line)
+    if request.get('method') in ('initialize', 'session/new', 'session/load'):
+        print(next(frames), flush=True)
+    else:
+        for frame in frames:
+            print(frame, flush=True)
+            if json.loads(frame).get('method') == 'session/request_permission':
+                break
+'''
+
+
+@unittest.skipUnless(os.name == 'posix', 'needs a PTY')
+class AntigravityTerminalTests(unittest.TestCase):
+    @contextmanager
+    def launch(self, name, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'recording').write_bytes((RECORDINGS / f'agy-{name}.jsonl').read_bytes())
+            cli = root / 'agy'
+            cli.write_text(REPLAY, encoding='utf-8')
+            cli.chmod(0o700)
+            self.log = root / 'received'
+            (root / 'python3').symlink_to(sys.executable)
+            env = dict(PATH=tmp,
+                       OMH_TEST_MARKER='parent', TERM='xterm-256color', HOME=tmp, TMPDIR=tmp,
+                       OMH_HOME=str(root / 'omh'), HERMES_HOME=str(root / 'hermes'),
+                       LANG='C.UTF-8', OMH_TUI_UPDATE_CHECK='0', OMH_TUI_KEYBOARD='legacy')
+            main = ("import os; from omh.cli import main; os.chdir(os.environ['HOME']); "
+                    f"raise SystemExit(main({['--antigravity', *args]!r}))")
+            with terminal_session(env, 100, 32, main=main) as (terminal, child):
+                self.terminal = terminal
+                self.see('Offer OMH tools')
+                self.assertFalse(self.log.exists())
+                yield
+                terminal.pump(6, until=lambda: child.poll() is not None)
+                self.assertEqual(child.wait(timeout=6), 0, self.screen())
+
+    def screen(self):
+        return '\n'.join(self.terminal.screen.lines())
+
+    def see(self, text):
+        if text not in self.screen():
+            self.terminal.pump(10, until=lambda: text in self.screen())
+        self.assertIn(text, self.screen())
+
+    def send(self, data):
+        os.write(self.terminal.master, data)
+
+    def requests(self):
+        return [json.loads(line) for line in self.log.read_text(encoding='utf-8').splitlines()]
+
+    def test_escape_before_consent_never_starts_a_child(self):
+        with self.launch('1-plain'):
+            self.send(b'\x1b[200~y\x1b[201~')
+            self.terminal.pump(0.2)
+            self.send(b'\x1b')
+            self.terminal.pump(0.3)
+            self.assertFalse(self.log.exists())
+
+    def test_explicit_consent_local_preview_then_agent_turn_and_resume_card(self):
+        with self.launch('3-allow-once'):
+            self.send(b'y')
+            self.see('Ready')
+            self.assertIn('OMH tools offered', self.screen())
+            self.assertIn('Gemini 4 Neon', self.screen())
+            self.send(b'/dag plan a release\r')
+            self.see('not executed or sent')
+            self.send(b'test\r')
+            self.see('Antigravity · Permission')
+            self.assertIn('echo hi > a.txt', self.screen())
+            self.assertIn('› Deny', self.screen())
+            self.terminal.pump(0.5, full_window=True)
+            self.send(b'\x1b[C')
+            self.see('› Allow once')
+            self.assertEqual(len(self.requests()), 3)
+            self.send(b'\r')
+            self.see('done')
+            self.see('Ready')
+            init, opened, prompt, reply = self.requests()
+            self.assertEqual(init['method'], 'initialize')
+            self.assertEqual(opened['params']['mcpServers'][0]['name'], 'omh')
+            self.assertEqual(prompt['params']['prompt'], [{'type': 'text', 'text': 'test'}])
+            self.assertEqual(reply['result']['outcome']['optionId'], 'allow')
+            self.send(b'/exit\r')
+            self.see('Resume: omh --antigravity --resume ' + prompt['params']['sessionId'])
+
+    def test_resume_without_extra_tools_or_replay(self):
+        sid = recording('2-resume')[1]['result']['sessionId']
+        with self.launch('2-resume', '--resume', sid):
+            self.send(b'n')
+            self.see('Ready')
+            init, opened = self.requests()
+            self.assertEqual(opened['method'], 'session/load')
+            self.assertEqual(opened['params']['sessionId'], sid)
+            self.assertEqual(opened['params']['mcpServers'], [])
+            self.send(b'\x04')
+            self.see('Resume: omh --antigravity --resume ' + sid)
+            self.assertEqual(self.requests(), [init, opened])

@@ -457,6 +457,7 @@ from ..version import __version__
 NO_DELEGATION_GRAPH = "No delegation graph: this session has no recent delegated work."
 
 if TYPE_CHECKING:
+    from .agent_switch import Link
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
     from .kanban_view import KanbanView
@@ -2893,6 +2894,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region = self._new_region()
         self.sid = ""
         self.stored_id = ""
+        self.agent_context = ""
+        self.agent_arrived = False
+        self.agent_input_changed = False
         self._graphics_announced = False
         self._graphics_session_marker = ""
         self._session_generation = 0
@@ -3325,6 +3329,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if stale:
             self.transcript.add_notice(GATEWAY_UPDATE_NOTICE, NOTICE_WARN)
         self._redeliver(result.get("open_requests"))
+        self.agent_arrived = self._receive_agent_handoff()
+        if self.agent_arrived:
+            return  # no implicit continue on a handoff, even for a session with unfinished work
         if resume and relaunched:
             self._say_work_left(result)
         elif resume:
@@ -3945,6 +3952,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
         self._hold_persistent("Stored session changed")
         left, self.stored_id = self.stored_id, stored
+        self.agent_context = ""
         self._restore_persistent()
         self._stop_dag_history_reader()
         self._cancel_dag_resume()
@@ -4003,8 +4011,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         as it does after a full redraw (`_full_redraw`) and at the start of
         Hermes' own TUI in its default alternate-screen mode (its main-screen
         native mode, `display.tui_native`, writes only a line feed). A
-        terminal that ignores ED 3 keeps them one scroll up.
+        terminal that ignores ED 3 keeps them one scroll up. After a switch from
+        another agent nothing is erased: that chat stays above this one.
         """
+        if self.agent_arrived:
+            self.adopt_cursor_row(row)
+            return
         rows = self.size[1]
         if rows < 2 or self.region.height:
             return
@@ -4084,7 +4096,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
-                if typed:
+                if typed and not self.agent_arrived:  # else the keys were meant for the agent just left
                     self._take_input(typed)
                 self._render_when_due()  # the first frame does not wait for a first read
                 while self.exit_code is None:
@@ -4193,6 +4205,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             for event in pending:
                 self.dirty = True
                 self._on_input(event)
+                if self.agent_input_changed:
+                    self.agent_input_changed = False
+                    self.held_input.clear()
+                    self.decoder.clear_pending()
+                    return  # no trailing Enter from the previous editor may send a handoff
                 if self.exit_code is not None:
                     return
             pending, self.held_input = self.held_input, []
@@ -11046,8 +11063,99 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """
         self.transcript.add_output(text, level, command=command, whole=whole)
 
+    def _agent_location(self):
+        """The homes and folder both agents share here; None while the session's folder is not on this machine."""
+        from ..paths import OmhPaths
+
+        home, hermes = self._omh_home(), self.environ.get("HERMES_HOME")
+        cwd = self.session_cwd or self.transcript.cwd or self.environ.get("HERMES_TUI_CWD") or ""
+        if not home or not hermes or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            return None
+        return OmhPaths(home, Path(hermes)), Path(cwd)
+
+    def _receive_agent_handoff(self) -> bool:
+        marker = self.environ.get(SESSION_FILE_ENV)
+        if not marker or not os.path.lexists(Path(marker).with_name("agent-handoff")):
+            return False
+        from .agent_switch import AgentError, arrival
+
+        try:
+            location = self._agent_location()
+            link = arrival(Path(marker), *location, self.stored_id) if location else None
+        except AgentError as error:
+            self.transcript.add_notice(str(error), NOTICE_WARN)
+            return True
+        if link is None:
+            self.transcript.add_notice("Agent destination changed. No context transferred.", NOTICE_WARN)
+            return True
+        problem = link.pair(self.stored_id, link.agy) if link.agy else ""
+        self._agent_left("Switched to Hermes", link, problem)
+        return True
+
+    def _agent_left(self, said: str, link: Link, problem: str = "") -> None:
+        """Say where the person is after agy, and offer its messages for review; nothing is sent."""
+        from .agent_switch import offer
+
+        if link.account != "main":
+            said += f" · /antigravity {link.account} to return"
+        self.transcript.add_notice(said + (f" · linked to Antigravity {link.agy}" if link.agy else ""))
+        if problem:
+            self.transcript.add_notice(problem, NOTICE_WARN)
+        self.agent_context = link.context
+        if self.agent_context:
+            self.transcript.add_notice(offer("Antigravity"))
+
+    def _antigravity(self, arg: str) -> None:
+        from .antigravity_accounts import MAIN, names, valid_name
+        from .antigravity_session import AgentError
+
+        arg = arg.strip()
+        if arg == "accounts":
+            try:
+                self.transcript.add_notice("Local folders (not sign-in status): " + ", ".join(names()) +
+                                           ". Use /antigravity NAME to open one or sign in.")
+            except AgentError as error:
+                self.transcript.add_notice(str(error), NOTICE_WARN)
+            return
+        if arg not in ("", "context") and not valid_name(arg):
+            self.transcript.add_notice("Use /antigravity [name], /antigravity accounts or /antigravity context. Nothing sent.")
+            return
+        if self.viewing is not None or self._relaunch_hold() is not None or self._draft().images:
+            self.transcript.add_notice("Use /antigravity at an idle main prompt with no queued work or draft.", NOTICE_WARN)
+            return
+        if arg == "context":
+            if self.agent_context:
+                self._give_back(self.agent_context)
+                self.agent_input_changed = True
+                self.transcript.add_notice("Draft only. Review, edit and add your request before sending.")
+            else:
+                self.transcript.add_notice("No Antigravity messages to quote yet.")
+            return
+        from .agent_switch import for_hermes
+        from .antigravity import visit
+
+        location = self._agent_location()
+        if not location:
+            self.transcript.add_notice("This session's folder is not on this machine, so agy cannot open it.", NOTICE_WARN)
+            return
+        self.agent_input_changed = True
+        self._set_mouse(False)
+        self.selection.forget()
+        self.region.clear(self.size[1])
+        try:
+            link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
+            if visit(self.terminal, link):
+                self._agent_left("Back in Hermes", link)
+        except AgentError as error:
+            self.transcript.add_notice(str(error), NOTICE_WARN)
+        finally:
+            self._take_size()
+            self.region = self._new_region()
+            self.dirty = True
+
     def _local_handlers(self) -> dict[str, Callable[[str], None]]:
         return {
+            "antigravity": self._antigravity,
             "help": self._help,
             "keys": self._keys,
             "whats-new": self._whats_new_command,

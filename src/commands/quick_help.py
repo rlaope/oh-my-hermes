@@ -10,6 +10,7 @@ Getting started & TUI:
   setup             Connect OMH workflows to Hermes
   doctor            Check install health and Hermes registration
   quickstart        Show the first-use OMH/Hermes path
+  --antigravity     Chat with Google's agy [--agy-account NAME] [--resume ID]
   theme             Pick or list TUI themes (`omh theme --list`)
   update            Update OMH and refresh generated links
 
