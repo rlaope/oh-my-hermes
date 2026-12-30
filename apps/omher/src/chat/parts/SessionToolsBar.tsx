@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bot, OpMap } from "../../lib/protocol";
 import { bridgeErrorText } from "../../lib/bridge";
+import { composing } from "../../lib/ime";
+import { usePromptDrafts } from "../../state/promptDrafts";
 import { folderKey, getStore, useStore } from "../../state/store";
 import { t, type Key } from "../../i18n";
 
@@ -41,8 +43,9 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
   const [open, setOpen] = useState(inline);
   const [btwOpen, setBtwOpen] = useState(false);
-  const [btwText, setBtwText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const btw = usePromptDrafts(bot.name, session);
+  const [acting, setBusy] = useState(false);
+  const busy = acting || btw.sending("btw");
   const [confirmReset, setConfirmReset] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
 
@@ -116,13 +119,16 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
   };
 
   const sendBtw = async () => {
-    const text = btwText.trim();
-    if (!text) return;
-    await runAction(async () => {
-      const res = await getStore().actions.chatBtw(bot.name, text, session);
-      setBtwText("");
-      return t("ctx.btwSent", { id: (res.task_id || "ok").slice(0, 8) });
-    });
+    if (busy) return;
+    await btw.submit(
+      "btw",
+      async (text) => {
+        const res = await getStore().actions.chatBtw(bot.name, text, session);
+        void loadCtx(() => !btw.shown());
+        return { sent: true, note: t("ctx.btwSent", { id: (res.task_id || "ok").slice(0, 8) }) };
+      },
+      setStatusLine,
+    );
   };
 
   if (bot.status !== "online") return null;
@@ -217,19 +223,26 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         )}
       </div>
       {btwOpen && (
-        <div className="sess-btw-box" data-testid="sess-btw-drawer">
+        <div
+          className="sess-btw-box"
+          onKeyDown={(e) => {
+            // a held Enter presses the focused button again and again
+            if (e.key === "Enter" && e.repeat) e.preventDefault();
+          }}
+          data-testid="sess-btw-drawer"
+        >
           <input
             type="text"
             className="pn-input"
-            value={btwText}
-            onChange={(e) => setBtwText(e.target.value)}
+            value={btw.text("btw")}
+            onChange={(e) => btw.edit("btw", e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void sendBtw();
+              if (e.key === "Enter" && !e.repeat && !composing(e)) void sendBtw();
             }}
             placeholder={t("ctx.btwPh")}
             data-testid="sess-btw-input"
           />
-          {sessionAction("sess-btw-send", "ctx.btwSend", busy || !btwText.trim(), () => void sendBtw())}
+          {sessionAction("sess-btw-send", "ctx.btwSend", busy || !btw.text("btw").trim(), () => void sendBtw())}
         </div>
       )}
       {btwAnswer && (btwAnswer.text || btwAnswer.error) && (
