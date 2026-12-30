@@ -12569,6 +12569,12 @@ const messages = {
     "送っていません: エージェントがまだ作業中です。",
     "未发送：智能体仍在工作。",
   ],
+  "tchat.linked": [
+    "omher does not read this conversation because its folder or file is a link.",
+    "이 대화의 폴더나 파일이 링크여서 omher가 읽지 않아요.",
+    "この会話のフォルダーかファイルがリンクのため、omher は読みません。",
+    "由于这个对话的文件夹或文件是链接，omher 不会读取它。",
+  ],
   "tchat.modelChip": ["Model", "모델", "モデル", "模型"],
   "tchat.modelCurrent": ["Current", "현재", "現在", "当前"],
   "tchat.modelSection": ["Models", "모델", "モデル", "模型"],

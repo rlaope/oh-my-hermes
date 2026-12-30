@@ -280,12 +280,103 @@ class CliSessions(unittest.TestCase):
         d.mkdir(parents=True)
         link = d / "s2.jsonl"
         link.symlink_to(real)
-        with self.assertRaises(ob.BridgeError):
+        with self.assertRaises(ob.BridgeError) as cm:
             self.ns.claude_read(link, "claude:x/s2")
+        self.assertEqual(cm.exception.code, "linked")
         self.assertIsNone(self.ns.claude_find(self.wt, AT, "secret prompt"))
         # a ref through the op is refused the same way
-        with self.assertRaises(ob.BridgeError):
+        with self.assertRaises(ob.BridgeError) as cm2:
             self.ns.read({"name": "kami", "path": self.root}, None, None, None, f"claude:{d.name}/s2")
+        self.assertEqual(cm2.exception.code, "linked")
+
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    def test_symlinked_projects_and_subdir_refused_with_linked_code(self):
+        slug = ob.claude_slug(self.wt)
+        real_claude = self.root / "real_claude"
+        write_claude(real_claude, self.wt, "s-proj", "secret prompt", "ls", "hidden answer")
+
+        # 1. Linked `projects` folder pointing to a real directory containing the transcript
+        cfg_linked = self.root / "cfg_linked"
+        cfg_linked.mkdir()
+        (cfg_linked / "projects").symlink_to(real_claude / "projects", target_is_directory=True)
+        ns_linked = ob.NodeSessions(homes={"claude": cfg_linked, "codex": self.codex})
+        ref = f"claude:{slug}/s-proj"
+        path = cfg_linked / "projects" / slug / "s-proj.jsonl"
+        with self.assertRaises(ob.BridgeError) as cm:
+            ns_linked.claude_read(path, ref)
+        self.assertEqual(cm.exception.code, "linked")
+        self.assertNotIn(str(self.root), cm.exception.message)
+        self.assertNotIn("secret", cm.exception.message)
+        with self.assertRaises(ob.BridgeError) as cm2:
+            ns_linked.read(None, None, None, None, ref)
+        self.assertEqual(cm2.exception.code, "linked")
+        self.assertIsNone(ns_linked.claude_find(self.wt, AT, "secret prompt"))
+
+        # 2. Dangling symlinked `projects` folder still reports `linked` without following
+        cfg_dangling = self.root / "cfg_dangling"
+        cfg_dangling.mkdir()
+        (cfg_dangling / "projects").symlink_to(self.root / "does-not-exist", target_is_directory=True)
+        ns_dangling = ob.NodeSessions(homes={"claude": cfg_dangling, "codex": self.codex})
+        with self.assertRaises(ob.BridgeError) as cm3:
+            ns_dangling.read(None, None, None, None, ref)
+        self.assertEqual(cm3.exception.code, "linked")
+
+        # 3. Linked project subfolder (`projects/<slug> -> elsewhere`) reports `linked`
+        cfg_sub = self.root / "cfg_sub"
+        (cfg_sub / "projects").mkdir(parents=True)
+        (cfg_sub / "projects" / slug).symlink_to(real_claude / "projects" / slug, target_is_directory=True)
+        ns_sub = ob.NodeSessions(homes={"claude": cfg_sub, "codex": self.codex})
+        with self.assertRaises(ob.BridgeError) as cm4:
+            ns_sub.read(None, None, None, None, ref)
+        self.assertEqual(cm4.exception.code, "linked")
+        self.assertIsNone(ns_sub.claude_find(self.wt, AT, "secret prompt"))
+
+        # 4. Symlinked CLAUDE_CONFIG_DIR whose `projects/` child is a real directory still reads normally
+        cfg_home_link = self.root / "cfg_home_link"
+        cfg_home_link.symlink_to(real_claude, target_is_directory=True)
+        ns_home_link = ob.NodeSessions(homes={"claude": cfg_home_link, "codex": self.codex})
+        sess = ns_home_link.read(None, None, None, None, ref)["session"]
+        self.assertEqual(sess["prompt"], "secret prompt")
+
+        # 5. Real `projects` folder with missing transcript stays `not_found`
+        missing_ref = f"claude:{slug}/missing-session"
+        with self.assertRaises(ob.BridgeError) as cm5:
+            ns_home_link.claude_read(cfg_home_link / "projects" / slug / "missing-session.jsonl", missing_ref)
+        self.assertEqual(cm5.exception.code, "not_found")
+
+        # 6. DAG fanout node with executor=claude returns why="linked" when `projects` is a symlink
+        omh = self.root / "omh"
+        run_dir = omh / "runtime" / "dag" / "20261102_235818_fcfb1bdd-96bc7f91f27a766c" / "claude-run"
+        run_dir.mkdir(parents=True)
+        b_dir = omh / "runtime" / "runs" / "fanout-1234567890ab-n1" / "executor_progress"
+        b_dir.mkdir(parents=True)
+        (run_dir / "fanout-1234567890ab-units.json").write_text(json.dumps({
+            "units": [{"unit_id": "n1", "owner": "claude", "title": "Fix"}],
+        }), encoding="utf-8")
+        (b_dir / "binding.json").write_text(json.dumps({
+            "executor": "claude",
+            "created_at": "2026-11-02T15:39:03Z",
+            "correlation_aliases": [{"kind": "worktree", "value": self.wt}],
+        }), encoding="utf-8")
+
+        class _FakeRuns:
+            def get(self, _bot, _prof, _run_id):
+                return {"run": {"nodes": [{"id": "n1", "executor": "claude", "started": AT}]}}
+
+        prof = self.root / "profiles" / "kami"
+        prof.mkdir(parents=True)
+        (prof / "config.yaml").write_text(
+            f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {json.dumps(str(omh))}\n",
+            encoding="utf-8",
+        )
+        fanout_res = ns_linked.read(
+            {"name": "kami", "path": prof, "display_name": "Kami"},
+            _FakeRuns(),
+            "dag:20261102_235818_fcfb1bdd-96bc7f91f27a766c/claude-run",
+            "n1",
+            None,
+        )
+        self.assertEqual(fanout_res, {"session": None, "why": "linked", "executor": "claude"})
 
     def test_other_folders_session_not_picked(self):
         other = str(self.root / "wt" / "codex-coexist-t1-other")
@@ -368,6 +459,77 @@ class Op(unittest.IsolatedAsyncioTestCase):
             self.assertIn("runs.node_session", ob.PEER_FORWARD)
             with self.assertRaises(ob.BridgeError):
                 await br.op_runs_node_session({"bot": "nobody", "run": "r", "node": "n"})
+
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    async def test_node_session_sub_reports_linked_separately_from_missing_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            wt = str(root / "wt")
+            os.makedirs(wt)
+            slug = ob.claude_slug(wt)
+            real_claude = root / "real_claude"
+            write_claude(real_claude, wt, "s1", "hello", "ls", "world")
+
+            cfg_linked = root / "cfg_linked"
+            cfg_linked.mkdir()
+            (cfg_linked / "projects").symlink_to(real_claude / "projects", target_is_directory=True)
+
+            cfg_dangling = root / "cfg_dangling"
+            cfg_dangling.mkdir()
+            (cfg_dangling / "projects").symlink_to(root / "gone", target_is_directory=True)
+
+            cfg_sub = root / "cfg_sub"
+            (cfg_sub / "projects").mkdir(parents=True)
+            (cfg_sub / "projects" / slug).symlink_to(real_claude / "projects" / slug, target_is_directory=True)
+
+            cfg_file = root / "cfg_file"
+            (cfg_file / "projects" / slug).mkdir(parents=True)
+            (cfg_file / "projects" / slug / "s1.jsonl").symlink_to(real_claude / "projects" / slug / "s1.jsonl")
+
+            cfg_home_link = root / "cfg_home_link"
+            cfg_home_link.symlink_to(real_claude, target_is_directory=True)
+
+            br = ob.Bridge(token="x" * 32, hermes_home=root / "hermes")
+            ws = object()
+            br.clients.add(ws)
+            ref = f"claude:{slug}/s1"
+            try:
+                for label, home in (
+                    ("projects-link", cfg_linked),
+                    ("projects-dangling", cfg_dangling),
+                    ("subdir-link", cfg_sub),
+                    ("file-link", cfg_file),
+                ):
+                    with self.subTest(case=label):
+                        br.node_sessions = ob.NodeSessions(homes={"claude": home, "codex": root / "codex"})
+                        sub_id = f"sub-{label}"
+                        try:
+                            res = await br.op_runs_node_session_sub({"sub_id": sub_id, "ref": ref}, ws)
+                        finally:
+                            await br.op_runs_node_session_sub({"sub_id": sub_id, "action": "unsubscribe"}, ws)
+                        self.assertEqual(res, {"subscribed": True, "sub_id": sub_id, "session": None, "why": "linked"})
+
+                # Missing file under real `projects/` keeps `{session: null}` with no `why`
+                br.node_sessions = ob.NodeSessions(homes={"claude": real_claude, "codex": root / "codex"})
+                try:
+                    empty = await br.op_runs_node_session_sub(
+                        {"sub_id": "sub-empty", "ref": f"claude:{slug}/no-such-file"}, ws
+                    )
+                finally:
+                    await br.op_runs_node_session_sub({"sub_id": "sub-empty", "action": "unsubscribe"}, ws)
+                self.assertEqual(empty, {"subscribed": True, "sub_id": "sub-empty", "session": None})
+                self.assertNotIn("why", empty)
+
+                # Symlinked CLAUDE_CONFIG_DIR itself with real `projects/` still loads the session
+                br.node_sessions = ob.NodeSessions(homes={"claude": cfg_home_link, "codex": root / "codex"})
+                try:
+                    ok = await br.op_runs_node_session_sub({"sub_id": "sub-home-link", "ref": ref}, ws)
+                finally:
+                    await br.op_runs_node_session_sub({"sub_id": "sub-home-link", "action": "unsubscribe"}, ws)
+                self.assertTrue(ok["subscribed"])
+                self.assertEqual(ok["session"]["prompt"], "hello")
+            finally:
+                br.clients.discard(ws)
 
 
 if __name__ == "__main__":

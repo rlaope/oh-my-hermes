@@ -248,12 +248,19 @@ function useNodeSession(
           setRes(r);
           emitSync(r.session);
           const still = running || pollFast.current || r.session?.state === "running";
-          if (still) timer = setTimeout(load, pollMs());
+          if (still) timer = setTimeout(load, r.why === "linked" ? POLL_MS : pollMs());
         },
         (e) => {
           if (!live) return;
           if ((e as { code?: string })?.code === "disconnected") {
             timer = setTimeout(load, RETRY_MS);
+            return;
+          }
+          if ((e as { code?: string })?.code === "linked") {
+            setError(null);
+            setRes({ session: null, why: "linked" });
+            emitSync(null);
+            if (running || pollFast.current) timer = setTimeout(load, POLL_MS);
             return;
           }
           if (own && (e as { code?: string })?.code === "not_found") {
@@ -279,7 +286,7 @@ function useNodeSession(
       unsub = subscribeNodeSession(
         "",
         stableTarget,
-        delta => publish({ ...snapshot, session: applyConversationDelta(snapshot.session, delta) }),
+        delta => publish({ ...snapshot, why: undefined, session: applyConversationDelta(snapshot.session, delta) }),
         {
           includeThinking: true,
           onSnapshot: publish,
@@ -304,6 +311,31 @@ function useNodeSession(
 function chatAgentLabel(id: HarnessId, narrow: boolean): string {
   const { label } = harness(id);
   return narrow ? phoneAgentLabel(id, label) : label;
+}
+
+export function emptySessionNotice({
+  res,
+  own,
+  narrow,
+  rootName,
+  hasOverlay,
+}: {
+  res: NodeSessionResult | null;
+  own: boolean;
+  narrow: boolean;
+  rootName?: string;
+  hasOverlay: boolean;
+}): { text: string; why: string } | null {
+  if (!res || res.session) return null;
+  if (res.why === "linked") return { text: t("tchat.linked"), why: "linked" };
+  if (hasOverlay) return null;
+  if (res.why === "no_cli_session") {
+    return {
+      text: t("harness.noCli", { agent: rootName ?? chatAgentLabel(harnessOf({ executor: res.executor }).harness, narrow) }),
+      why: "no_cli_session",
+    };
+  }
+  return { text: t(own ? "tchat.empty" : "harness.none"), why: "empty" };
 }
 
 export function AgentChat({
@@ -389,6 +421,7 @@ export function AgentChat({
   const atEnd = useRef(true);
   const planCounts = activePlan ? countsOf(activePlan) : null;
   const hasOverlay = activeBusy || !!activePending || !!activePlan;
+  const notice = emptySessionNotice({ res, own, narrow, rootName, hasOverlay });
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -465,9 +498,9 @@ export function AgentChat({
           </div>
         )}
         {error && !hasOverlay && <div className="ac-none bad" data-testid="agent-chat-error">{t("harness.error", { error })}</div>}
-        {res && !s && !hasOverlay && (
-          <div className="ac-none" data-testid="agent-chat-none">
-            {res.why === "no_cli_session" ? t("harness.noCli", { agent: rootName ?? chatAgentLabel(harnessOf({ executor: res.executor }).harness, narrow) }) : t(own ? "tchat.empty" : "harness.none")}
+        {notice && (
+          <div className="ac-none" data-testid="agent-chat-none" data-why={notice.why}>
+            {notice.text}
           </div>
         )}
         {(s || hasOverlay) && (
@@ -547,7 +580,7 @@ function SubagentDrawerContent({ bot, crumb, read }: { bot: string; crumb: Crumb
     );
   }
   if (error) return <div className="ac-none bad">{t("harness.error", { error })}</div>;
-  if (!s) return <div className="ac-none">{t("harness.none")}</div>;
+  if (!s) return <div className="ac-none" data-why={res?.why ?? "empty"}>{res?.why === "linked" ? t("tchat.linked") : t("harness.none")}</div>;
   return (
     <AgentChatTimeline
       s={s}

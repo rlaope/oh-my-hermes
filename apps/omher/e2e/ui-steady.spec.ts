@@ -1,6 +1,8 @@
 // UI steadiness: what the person clicks stays under the pointer, a list they scrolled keeps its place across a
 // refresh, and a refresh with data already on screen never flashes "Loading…" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openKamiWithHistory as openKami, sendComposer } from "./chat-actions";
 import { dockPanel } from "./panel-dock";
@@ -283,8 +285,8 @@ async function agentChatByHand(page: Page) {
     const session = (id: string) => ({
       session: { state: "done", kind: "claude", model: "claude-sonnet-4", prompt: "", steps: [], children: [], items: [{ type: "assistant", text: `Reply from ${id}` }], answer: "" },
     });
-    const mount = (title: string, running = false) =>
-      flushSync(() => root.render(h(agent.AgentChat, { bot: "kami", title, target: { ref: title }, read, running })));
+    const mount = (title: string, running = false, extra: Record<string, unknown> = {}) =>
+      flushSync(() => root.render(h(agent.AgentChat, { bot: "kami", title, target: { ref: title }, read, running, ...extra })));
     Object.assign(window, { qaAgent: { pending, atRead, session, mount } });
     mount("A");
   });
@@ -324,6 +326,54 @@ test("a node's chat never draws the previous node's transcript under the new nod
   await q('qaAgent.pending.filter((p) => p.target.ref === "A").at(-1).resolve(qaAgent.session("A"))');
   await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
   await expect(box.getByText("Reply from B", { exact: true })).toHaveCount(0);
+});
+
+test("a linked Claude folder names the link while idle and while working, while an empty file keeps Nothing here yet", async ({ page }) => {
+  const shots = process.env.OMHER_SHOTS || process.env.OMHER_SHOTS_DIR || "";
+  const { q, box } = await agentChatByHand(page);
+  await box.evaluate((el) => {
+    el.style.cssText = "position:fixed;inset:48px 24px auto 24px;z-index:99;padding:16px 20px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);max-width:640px;";
+  });
+  await expect.poll(() => q("qaAgent.pending.length")).toBe(1);
+
+  // 1. Linked folder while idle
+  await q('qaAgent.mount("claude:proj/s1", false, { own: true, busy: false })');
+  await expect.poll(() => q('qaAgent.pending.filter((p) => p.target.ref === "claude:proj/s1").length')).toBe(1);
+  await q('qaAgent.pending.find((p) => p.target.ref === "claude:proj/s1").resolve({ session: null, why: "linked" })');
+  const notice = box.getByTestId("agent-chat-none");
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-why", "linked");
+  await expect(notice).toContainText("link");
+  await expect(notice).not.toContainText("Nothing here yet");
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    await box.screenshot({ path: join(shots, "linked-idle.png") });
+  }
+
+  // 2. Linked folder stays visible while the agent is working
+  await q('qaAgent.mount("claude:proj/s1", true, { own: true, busy: true })');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-why", "linked");
+  await expect(box.getByTestId("term-live-activity")).toBeVisible();
+  if (shots) {
+    await box.screenshot({ path: join(shots, "linked-working.png") });
+  }
+
+  // 3. Fallback RPC error code="linked" while working renders the same notice, not a raw error
+  await q('qaAgent.mount("claude:proj/s2", true, { own: true, busy: true })');
+  await expect.poll(() => q('qaAgent.pending.filter((p) => p.target.ref === "claude:proj/s2").length')).toBe(1);
+  await q('qaAgent.pending.find((p) => p.target.ref === "claude:proj/s2").reject({ code: "linked", message: "linked" })');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-why", "linked");
+  await expect(box.getByTestId("agent-chat-error")).toHaveCount(0);
+
+  // 4. Empty conversation with no file yet keeps tchat.empty
+  await q('qaAgent.mount("claude:proj/s3", false, { own: true, busy: false })');
+  await expect.poll(() => q('qaAgent.pending.filter((p) => p.target.ref === "claude:proj/s3").length')).toBe(1);
+  await q('qaAgent.pending.find((p) => p.target.ref === "claude:proj/s3").resolve({ session: null })');
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveAttribute("data-why", "empty");
+  await expect(notice).toContainText("Nothing here yet");
 });
 
 const gapBelow = (page: Page) => tl(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
