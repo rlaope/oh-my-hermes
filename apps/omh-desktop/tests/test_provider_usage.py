@@ -40,6 +40,34 @@ class Peer:
 
 @patch.object(usage.time, "time", lambda: NOW)
 class TestProviderUsage(unittest.TestCase):
+    def test_antigravity_quota_labels_follow_the_bucket_not_the_row_number(self):
+        for labels in (
+            ("Gemini 7d", "Gemini 5h", "Claude/GPT 7d", "Claude/GPT 5h"),
+            ("Gemini Models - Weekly Limit Remaining", "Gemini Models - Five Hour Limit Remaining",
+             "Claude and GPT models - Weekly Limit Remaining", "Claude and GPT models - Five Hour Limit Remaining"),
+        ):
+            with self.subTest(labels=labels):
+                windows = [window(0.2, labels[0]), window(0, labels[1]),
+                           window(0, labels[2], resets_at=None), window(0, labels[3], resets_at=None)]
+                peer = Peer({"slug": "antigravity-oauth", "usage": {"windows": windows[::-1]}})
+                account, = usage.provider_usage(peer)["accounts"]
+                self.assertEqual([(w["label"], w["used_percent"], w["resets_at"]) for w in account["windows"]], [
+                    ("Claude/GPT · 5 hours", 0, None), ("Claude/GPT · Weekly", 0, None),
+                    ("Gemini · 5 hours", 0, RESET), ("Gemini · Weekly", 0.2, RESET),
+                ])
+
+    def test_antigravity_keeps_cached_and_pooled_labels_private(self):
+        known = {"as_of": "2027-01-15T07:59:00Z", "expires_at": FUTURE, "windows": [
+            window(0, "Gemini 5h"), window(0, "Claude/GPT 7d (private)"), window(0, "private 5h")]}
+        for usage_data in ({"last_known": known}, {"accounts": [{"windows": known["windows"]}]}):
+            peer = Peer({"slug": "antigravity-oauth", "usage": usage_data},
+                        {"slug": "custom:demo", "usage": usage_data})
+            result = usage.provider_usage(peer)
+            agy, other = result["accounts"]
+            self.assertEqual([w["label"] for w in agy["windows"]], ["Gemini · 5 hours", "Window 2", "Window 3"])
+            self.assertEqual(other["windows"][0]["label"], "Window 1")
+            self.assertNotIn("private", json.dumps(result))
+
     def test_pool_deduplicates_and_keeps_account_limits_separate(self):
         accounts = [
             {"id": "private-id", "label": "private-alias", "state": "unknown"},
