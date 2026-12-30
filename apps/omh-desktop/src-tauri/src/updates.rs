@@ -273,6 +273,7 @@ impl Progress {
                 .as_nanos()
         ));
         let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
