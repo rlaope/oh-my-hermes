@@ -17,7 +17,7 @@ export async function runStep(bot: string, step: PendingStep): Promise<boolean> 
         return true;
       case "template":
         // applyTemplate keeps the template pending itself while the bot cannot use it yet
-        return await applyTemplate(bot, step.template);
+        return (await applyTemplate(bot, step.template)) === "sent";
       case "message": {
         const text = roleMessage(step.role, step.style, step.own);
         return !!text && (await sendOnce(bot, text));
