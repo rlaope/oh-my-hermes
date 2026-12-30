@@ -151,7 +151,7 @@ class UpdateCheckTests(unittest.TestCase):
         with patch.dict(os.environ, {"API_KEY": "private", "PYTHONPATH": "project", "HOME": str(self.root)}):
             self.assertEqual(check._hermes_channel(self.hermes), "stable")
         args, options = run.call_args.args[0], run.call_args.kwargs
-        self.assertEqual(args[:4], [str(self.root / "python"), "-I", "-B", "-c"])
+        self.assertEqual(args[:6], [str(self.root / "python"), "-I", "-B", "-X", "utf8", "-c"])
         self.assertEqual(options["timeout"], 5)
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
         self.assertNotIn("API_KEY", options["env"])
@@ -162,6 +162,29 @@ class UpdateCheckTests(unittest.TestCase):
         run.return_value.stdout = b'{"channel":"stable","official":false}'
         with self.assertRaises(ValueError):
             check._hermes_channel(self.hermes)
+
+    def test_packaged_hermes_uses_its_committed_dependencies_without_activation(self):
+        source = self.hermes / "hermes-agent"
+        cli, pm = source / "hermes_cli", source / "pm"
+        cli.mkdir(parents=True)
+        pm.mkdir()
+        for directory in (cli, pm):
+            (directory / "__init__.py").touch()
+        (cli / "source_releases.py").write_text(
+            'OFFICIAL_REPOSITORY = "official"\ndef source_repository(**kwargs): return OFFICIAL_REPOSITORY\n')
+        (cli / "update_channel.py").write_text(
+            'def read_channel_config():\n    import desktop_channel_dependency as dep\n    return dep.channel\n'
+            'def resolve_update_channel(config, source): return config\n')
+        (pm / "environments.py").write_text(
+            'import sys\ndef committed_venv(source): return source / "committed"\n'
+            'def site_packages(env): return env / "packages"\n'
+            'def venv_python_version(env): return sys.version_info[:2]\n'
+            'def activate_dependencies(source): raise AssertionError("read-only check")\n')
+        packages = source / "committed/packages"
+        packages.mkdir(parents=True)
+        (packages / "desktop_channel_dependency.py").write_text('channel = "stable"\n')
+        with patch.object(check, "_hermes_install", return_value=(source, Path(sys.executable))):
+            self.assertEqual(check._hermes_channel(self.hermes), "stable")
 
     def test_omh_uses_installer_channel_before_package_metadata(self):
         prefix = self.root / "installer/generations/test/venv"

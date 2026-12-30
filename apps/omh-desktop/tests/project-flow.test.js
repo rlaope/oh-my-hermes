@@ -29,7 +29,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
           return new Promise(resolve => { finishRestart = resolve })
         }
         if (name === "desktop_check_updates")
-          return { desktop: "0.2.0", currentDesktop: "0.1.0", hermes: "", omh: "", unavailable: [], canUpdateDesktop: true }
+          return { desktop: "0.2.0", currentDesktop: "0.1.0", hermes: "", omh: "7.0.3", unavailable: [], canUpdateDesktop: true }
         if (name === "desktop_update" && args.target === "desktop")
           return new Promise(resolve => { finishInstall = resolve })
         if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
@@ -46,7 +46,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
         const { id, method, params } = args.request
         calls.push(args.request)
         const replies = {
-          environment: { profile: profile.name, profiles: [profile], hermes: true, cwd: "/home" },
+          environment: { profile: profile.name, profiles: [profile], hermes: true, version: "7.0.2", cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
           "providers.usage": { available:true, accounts:[{provider:"openai-codex",index:1,windows:[{label:"Weekly",used_percent:58}]}] },

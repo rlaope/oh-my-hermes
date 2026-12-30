@@ -12,6 +12,7 @@ function setup() {
     c, tabs: [c], closedTabs: [], open: [], sessions: [], page: "versions",
     profile: "work", epoch: 1, connected: true, updating: "", updateSteps: [], updateError: "",
     env: { hermes_version: "v1.2", version: "7.0.0" },
+    updateAvailable: { hermes: "1.3", omh: "7.0.1", desktop: "", unavailable: [] },
   }
   const calls = []
   const notices = []
@@ -30,6 +31,36 @@ function setup() {
   const request = target => requestUpdate(s, target, actions)
   return { s, calls, notices, frames, actions, request }
 }
+
+test("Settings never runs current or unchecked components, including through Update both", async () => {
+  const { s, request, calls } = setup()
+  s.env = { hermes_version: "1.1.2", version: "7.0.2" }
+  s.desktopVersion = "0.1.24"
+  const checked = { hermes: "", omh: "", desktop: "", unavailable: [] }
+  for (const result of [null, checked, { ...checked, unavailable: ["hermes"] }]) {
+    s.updateAvailable = result
+    for (const target of ["both", "hermes", "omh"]) assert.equal(request(target), undefined)
+    const html = versionsPage(s)
+    assert.doesNotMatch(html, /data-action="update:/)
+    if (result) assert.equal(html.match(/>Up to date</g).length, result.unavailable.length ? 2 : 3)
+    if (result?.unavailable.length) assert.match(html, /Check unavailable/)
+  }
+  for (const target of ["hermes", "omh"]) {
+    s.updateAvailable = { ...checked, [target]: "8.0.0" }
+    assert.doesNotMatch(versionsPage(s), /data-action="update:both"/)
+    assert.equal(request("both"), undefined)
+    const open = request(target)
+    s.updateAvailable = checked
+    await open.accept()
+    s.updateAvailable = { ...checked, [target]: "8.0.0" }
+    s.updateChecking = true
+    assert.equal(request(target), undefined)
+    s.updateChecking = false
+  }
+  assert.deepEqual(calls, [])
+  await request("omh").accept()
+  assert.deepEqual(calls[0], ["desktop_update", { target: "omh", confirmed: true }])
+})
 
 test("non-Mac and non-standard installs get downloads, never a Mac install attempt", () => {
   for (const limits of [{setupAvailable:false}, {setupAvailable:true,canUpdateDesktop:false}]) {

@@ -239,6 +239,7 @@ test("changed profile or native busy refusal cannot silently restart", async () 
 
 test("successful update prompts restart after recovery and preserves its results", async () => {
   const {s,actions,calls}=setup()
+  s.updateAvailable=release
   actions.invoke=async()=>({steps:[{target:"omh",ok:true,message:"Updated",elapsedSeconds:12}]})
   actions.restartPrompt=()=>calls.push(["restartPrompt",s.updateSteps[0].ok])
   await requestUpdate(s,"omh",actions).accept()
@@ -251,6 +252,7 @@ test("successful update prompts restart after recovery and preserves its results
 
 test("incomplete reconnect keeps the restart prompt closed", async () => {
   const {s,actions,calls}=setup()
+  s.updateAvailable=release
   actions.invoke=async()=>({steps:[{target:"omh",ok:true}]})
   actions.recover=async()=>{s.restoring=true}
   actions.restartPrompt=()=>calls.push(['restartPrompt'])

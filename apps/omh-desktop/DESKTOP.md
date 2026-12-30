@@ -240,7 +240,10 @@ metadata from GitHub and the npm registry, without prompts or credentials.
 as such. Set `OMH_DESKTOP_UPDATE_CHECK=0` to disable release checks. Desktop
 also respects the OMH launch and TUI update check opt-outs.
 
-**Update Hermes** and **Update OMH** run the selected installation's updater.
+With release checks on, **Update Hermes** and **Update OMH** appear only
+for confirmed newer releases. **Update both** requires two newer releases.
+If a check fails, retry **Check for updates**. Manual updates remain available
+when checks are disabled or you are browsing local history.
 **Update both** runs Hermes first and stops if that step fails. Confirm once for
 the selected operation. Desktop checks for known running work and decisions.
 From **Browse local history**, check that work is idle yourself before confirming.
