@@ -18,7 +18,6 @@ import threading
 import zlib
 
 from gateway_monitor import GatewayMonitor, MONITOR_READS as LOCAL_READS
-from gateway_projection import project
 from gateway_reader import READ_FIELDS
 
 
@@ -90,6 +89,8 @@ class _Reader:
         proc.stdout.close()
 
     def read(self, method, params):
+        from gateway_projection import project
+
         fields = READ_FIELDS[method]
         data = {k: params[k] for k in fields if k in params}
         if any(v is not None and not isinstance(v, bool) and not (

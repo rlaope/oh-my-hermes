@@ -11,29 +11,33 @@ export function disconnect() {
 export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
   const tauri = window.__TAURI__
   if (!tauri) throw new Error("Open Oh-My-Hermes in the desktop app to connect to your local profile.")
-  await tauri.event.listen("omh-message", ({ payload }) => {
-    if (payload.event) return onEvent(payload.event, payload.params || {})
-    const entry = pending.get(payload.id)
-    if (!entry) return
-    pending.delete(payload.id)
-    if (payload.error) {
-      const info = payload.error
-      const message = typeof info === "object" && "message" in info ? info.message : info
-      entry.reject(Object.assign(new Error(String(message)), {
-        code: typeof info === "object" && "code" in info ? info.code : undefined,
-      }))
-    } else entry.resolve(payload.result ?? {})
-  })
-  await tauri.event.listen("omh-disconnected", () => {
-    disconnect()
-    onDisconnect()
-  })
-  await tauri.event.listen("tauri://drag-enter", () => onDrag(true))
-  await tauri.event.listen("tauri://drag-leave", () => onDrag(false))
-  await tauri.event.listen("tauri://drag-drop", ({ payload }) => {
-    onDrag(false)
-    onFiles(payload.paths)
-  })
+  // Register independent native listeners concurrently. Discovery must
+  // still wait for every handler, including disconnect and file drops.
+  await Promise.all([
+    tauri.event.listen("omh-message", ({ payload }) => {
+      if (payload.event) return onEvent(payload.event, payload.params || {})
+      const entry = pending.get(payload.id)
+      if (!entry) return
+      pending.delete(payload.id)
+      if (payload.error) {
+        const info = payload.error
+        const message = typeof info === "object" && "message" in info ? info.message : info
+        entry.reject(Object.assign(new Error(String(message)), {
+          code: typeof info === "object" && "code" in info ? info.code : undefined,
+        }))
+      } else entry.resolve(payload.result ?? {})
+    }),
+    tauri.event.listen("omh-disconnected", () => {
+      disconnect()
+      onDisconnect()
+    }),
+    tauri.event.listen("tauri://drag-enter", () => onDrag(true)),
+    tauri.event.listen("tauri://drag-leave", () => onDrag(false)),
+    tauri.event.listen("tauri://drag-drop", ({ payload }) => {
+      onDrag(false)
+      onFiles(payload.paths)
+    }),
+  ])
 }
 
 export function rpc(method, params = {}) {

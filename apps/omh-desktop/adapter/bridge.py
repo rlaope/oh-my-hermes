@@ -21,7 +21,6 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
 from gateway_machines import MachineMonitor, MONITOR_READS  # noqa: E402
-from offline import LocalHistory, stored_folders  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
@@ -157,7 +156,11 @@ class Connection:
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
             missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
                        and row["source"].lower() in ("cli", "tui", "desktop", "local")]
-            folders = stored_folders(Path(self.env["HERMES_HOME"]), missing)
+            folders = {}
+            if missing:
+                from offline import stored_folders
+
+                folders = stored_folders(Path(self.env["HERMES_HOME"]), missing)
             active = {s["stored_id"]: s["info"].get("cwd") for s in self.sessions.copy().values()}
             for row in result["sessions"]:
                 sid = row["id"]
@@ -529,6 +532,8 @@ class Bridge:
         if method == "environment":
             return self.environment().describe()
         if method == "offline":
+            from offline import LocalHistory
+
             env = self.environment()
             history = LocalHistory(env, params.get("profile", env.profile))
             self.close()
@@ -632,7 +637,8 @@ def main():
                 except Exception as exc:
                     emit("error", failure(exc))
             try:
-                line = inbox.get(timeout=.025)
+                # Only a live client needs periodic gateway and task polling.
+                line = inbox.get(timeout=.025 if isinstance(conn, Connection) else None)
             except queue.Empty:
                 continue
             if line is None:

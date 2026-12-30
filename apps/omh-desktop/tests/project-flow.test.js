@@ -10,7 +10,11 @@ test("a new chat can send directly or opt into a folder before its first send", 
     handlers[name] = fn
   }
   const app = { addEventListener, innerHTML: "" }
-  const popup = {}
+  let menuHtml = "", menuWrites = 0
+  const popup = {
+    get innerHTML() { return menuHtml },
+    set innerHTML(value) { menuWrites++; menuHtml = value },
+  }
   const calls = []
   const released = []
   let finishInstall
@@ -365,6 +369,13 @@ test("a new chat can send directly or opt into a folder before its first send", 
   handlers.keydown({ key: "Tab", target: draft, preventDefault() {} })
   assert.equal(draftText(), "Review the output")
   assert.equal(paramsFor("prompt.submit").length, priorCalls)
+  const idleWrites = menuWrites
+  type("normal draft")
+  assert.equal(menuWrites, idleWrites)
+  type("$do")
+  assert.match(popup.innerHTML,/\$docs/)
+  type("plain text again")
+  assert.equal(popup.innerHTML, "")
   type("$do")
   assert.match(popup.innerHTML,/\$docs/)
   await enter()

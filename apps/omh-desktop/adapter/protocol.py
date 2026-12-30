@@ -13,7 +13,6 @@ from chat_media import scrub, visible_text
 from prompt_hints import split_reply
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
-from omh.tui.model_picker import model_rows, provider_entries
 from omh.tui.session_picker import session_rows
 from omh.tui.slash import catalog_pairs, catalog_skill_names
 
@@ -431,6 +430,8 @@ def _model_option(row, provider):
 
 
 def models(call, sid, refresh):
+    from omh.tui.model_picker import model_rows, provider_entries
+
     params = {"session_id": sid} if sid else {}
     if refresh:
         params["refresh"] = True

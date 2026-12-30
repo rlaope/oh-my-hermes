@@ -32,7 +32,7 @@ import { $, btn, ic, esc, icon, spin } from "./art.js"
 import { animateBrand } from "./flight.js"
 import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
-import { details, markdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
+import { details, streamMarkdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { refreshClocks } from "./activityClock.js"
 import { reactToReply } from "./replyActions.js"
@@ -271,7 +271,10 @@ function render() {
     "#shopResults",
     ".routingCategories",
     ".routingDetails",
-  ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
+  ].map((key) => {
+    const node = $(key)
+    return [key, node?.scrollTop || 0, node?.scrollLeft || 0]
+  })
   const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
@@ -379,7 +382,9 @@ function fit() {
 
 function pickCommand(el) {
   const end = el.selectionEnd ?? el.value.length
-  s.pick = !composing && (el.selectionStart ?? end) === end ? suggestions(el.value, end, catalogFor(s)) : null
+  const next = !composing && (el.selectionStart ?? end) === end ? suggestions(el.value, end, catalogFor(s)) : null
+  if (!next && !s.pick && !s.menu) return
+  s.pick = next
   s.menu = s.pick ? "slash" : ""
   $("#popup").innerHTML = menu(s)
   if (s.pick) el.setAttribute?.("aria-activedescendant", "invocation-0")
@@ -499,9 +504,12 @@ function laterRefresh() {
   }, 900)
 }
 async function discover() {
-  s.busy = "Finding Hermes"
-  s.error = ""
-  render()
+  // The initial render already shows discovery while native listeners attach.
+  if (s.busy !== "Finding Hermes" || s.error) {
+    s.busy = "Finding Hermes"
+    s.error = ""
+    render()
+  }
   s.missingRuntime = false
   try {
     s.env = await rpc("environment")
@@ -927,7 +935,7 @@ const queuePaint = paintQueue(render, c => {
   const scroll = $(".content")
   if (!block || !row?.streaming || !scroll) return false
   const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
-  block.innerHTML = markdown(row.text, "", [], c)
+  streamMarkdown(block, row.text, c)
   if (follow) scroll.scrollTop = scroll.scrollHeight
   return true
 })

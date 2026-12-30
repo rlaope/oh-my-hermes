@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -83,6 +85,32 @@ class TestBridge(unittest.TestCase):
 
     def call(self, method, **params):
         return self.conn.handle(method, params)
+
+    def test_discovery_leaves_session_and_archive_engines_unloaded(self):
+        # An isolated process observes the same cold import graph as the native app.
+        script = """
+import json, runpy, sys
+ns = runpy.run_path(sys.argv[1], run_name="__main__")
+print(json.dumps(sorted(sys.modules)))
+tasks = ns["Tasks"](None, None, {})
+snapshot = tasks.open("live", "stored", [])
+print(json.dumps([snapshot["persistent"], sorted(sys.modules)]))
+tasks.close()
+"""
+        script_path = Path(__file__).resolve().parents[1] / "adapter/bridge.py"
+        env = dict(os.environ, HOME=str(self.root), HERMES_HOME=str(self.root),
+                   OMH_HOME=str(self.root / "omh"))
+        child = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(script_path)],
+                               input='{"id":1,"method":"environment"}\n', capture_output=True,
+                               env=env, text=True, check=True, timeout=20)
+        reply, modules, (goal, opened) = map(json.loads, child.stdout.splitlines())
+        self.assertEqual(reply["result"]["profile"], "default")
+        deferred = {"gateway_archive", "gateway_profiles", "offline", "task_persistent", "timeline",
+                    "omh.tui.model_picker"}
+        self.assertEqual(deferred.intersection(modules), set())
+        self.assertIsNone(goal)
+        self.assertNotIn("omh.plugin_bundle.omh.persistent_evidence", opened)
+        self.assertNotIn("omh.plugin_bundle.omh.persistent", opened)
 
     def test_profile_discovery_and_path_validation(self):
         root = self.root / ".hermes"

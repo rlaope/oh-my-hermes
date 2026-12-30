@@ -7,13 +7,15 @@ import time
 
 from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
 
-from task_persistent import Foreground
-from timeline import Timeline
 from task_views import Checklist, read_dag, text
 
 
 class Session:
     def __init__(self, call, env: dict, sid: str, stored: str, info: dict):
+        # The task pump starts at connect, before any conversation needs a controller.
+        from task_persistent import Foreground
+        from timeline import Timeline
+
         self.sid, self.stored = sid, stored
         self.omh = Path(env["OMH_HOME"]) if env.get("OMH_HOME") else None
         self.home = Path(env["HERMES_HOME"]) if env.get("HERMES_HOME") else None
