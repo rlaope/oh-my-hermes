@@ -28,6 +28,22 @@ _PLAN = re.compile(r"(?:(?:nous|hermes|claude|chatgpt|codex|portal) )?"
                    r"premium|individual|go|edu|limited|scale)(?:[ -]?\d{1,3}x?)?\+?", re.I | re.ASCII)
 _PERIOD = re.compile(r"(?:current )?(?:session|weekly|daily|monthly|hourly|today|day|week|month|"
                      r"opus week|sonnet week|api key quota|[0-9]{1,3}\s?(?:m|h|d|w|hours?|days?|weeks?))", re.I | re.ASCII)
+# Antigravity OAuth plugins send either short group + period pairs or the CLI's
+# full bucket names. Rebuild labels from known values, never arbitrary plugin text.
+_AGY_BUCKET = re.compile(
+    r"(gemini|claude/gpt|claude and gpt)(?: models)?(?: [-·] | )"
+    r"(7d|weekly|5h|(?:5|five)[ -]hours?)(?: limit remaining)?", re.I | re.ASCII,
+)
+
+
+def _window_name(label, provider, index):
+    if label in _GAUGES.values() or _PERIOD.fullmatch(label):
+        return label
+    if provider == "antigravity-oauth" and (bucket := _AGY_BUCKET.fullmatch(label)):
+        group = "Gemini" if bucket[1].lower() == "gemini" else "Claude/GPT"
+        period = "Weekly" if bucket[2].lower() in ("7d", "weekly") else "5 hours"
+        return f"{group} · {period}"
+    return f"Window {index}"
 
 
 def _mapping(value):
@@ -73,7 +89,7 @@ def _time(value):
         return None
 
 
-def _windows(source, gauges, now, result):
+def _windows(source, gauges, now, result, provider):
     windows = []
     seen = set()
     rows = _items(source)
@@ -105,8 +121,7 @@ def _windows(source, gauges, now, result):
         if key in seen:
             continue
         seen.add(key)
-        if label not in _GAUGES.values() and not _PERIOD.fullmatch(label):
-            label = f"Window {len(windows) + 1}"
+        label = _window_name(label, provider, len(windows) + 1)
         windows.append({"label": label, "used_percent": used, "resets_at": reset, "scope": scope})
     return windows
 
@@ -152,7 +167,7 @@ def _account(provider, usage, index, pooled, active, bars, now, result):
     state = "unknown"
     as_of = expires_at = None
     gauges = _items(plan.get("gauges"))
-    windows = _windows(gauges or usage.get("windows"), bool(gauges), now, result)
+    windows = _windows(gauges or usage.get("windows"), bool(gauges), now, result, slug)
     limited = raw_state == "limited" or limit.get("scope") == "account"
     reset = _time(usage.get("resets_at") if pooled else limit.get("resets_at"))
     if reset is not None and reset <= now:
@@ -182,7 +197,7 @@ def _account(provider, usage, index, pooled, active, bars, now, result):
             known = _mapping(usage.get("last_known"))
             start, end = _time(known.get("as_of")), _time(known.get("expires_at"))
             if start and end and start <= now < end:
-                windows = _windows(known.get("windows"), False, now, result)
+                windows = _windows(known.get("windows"), False, now, result, slug)
                 if windows:
                     state, as_of, expires_at = "stale", start, end
             if not windows and provider.get("usage_pending") is True:
