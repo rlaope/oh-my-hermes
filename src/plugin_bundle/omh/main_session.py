@@ -723,7 +723,7 @@ def _steer_senders(joined: str, turn: _Turn, answers: list[str]) -> list[frozens
         for match in _ORIGIN_NOTE.finditer(body):
             try:
                 data = json.loads(match.group(1))
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(data, Mapping):
                 ids = _ids(

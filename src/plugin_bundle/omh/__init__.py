@@ -605,12 +605,14 @@ def register(ctx: _PluginContext) -> None:
     # reset rides the real session boundaries instead.
     from .local_middleware import reset_local_session
 
-    _register_optional_hook(ctx, "on_session_finalize", reset_local_session)
-    _register_optional_hook(ctx, "on_session_reset", reset_local_session)
     from .main_session import forget_runs
 
-    _register_optional_hook(ctx, "on_session_finalize", forget_runs)
-    _register_optional_hook(ctx, "on_session_reset", forget_runs)
+    def _omh_session_boundary(**kwargs: object) -> None:
+        reset_local_session(**kwargs)
+        forget_runs(**kwargs)
+
+    _register_optional_hook(ctx, "on_session_finalize", _omh_session_boundary)
+    _register_optional_hook(ctx, "on_session_reset", _omh_session_boundary)
     _register_local_context_engine(
         ctx,
         build_engine=build_local_context_engine,

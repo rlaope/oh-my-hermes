@@ -102,6 +102,11 @@ def _create_kanban_db(home: Path, tasks: list[tuple[str, str, str, str, str]]) -
     return db_path
 
 
+def _both_ends(paths: set[str]) -> set[str]:
+    """What `written` reports: each path and where it really is, which on Windows gains a drive."""
+    return paths | {os.path.realpath(path) for path in paths}
+
+
 class InChatHarness(unittest.TestCase):
     """Host-stubbed `main_session: free` harness supporting multiple chats and turns."""
 
@@ -314,7 +319,7 @@ class ReviewRegressionTests(InChatHarness):
         ):
             with self.subTest(command=command):
                 found = {str(path) for path in main_session.project_shell.written(command, "/tmp")}
-                self.assertEqual(found, expected)
+                self.assertEqual(found, _both_ends(expected))
 
     def test_advice_and_diagnosis_questions_never_unlock(self) -> None:
         for text in (
@@ -424,7 +429,8 @@ class ReviewRegressionTests(InChatHarness):
             ("chmod -R 600 /busy/a", {"/busy/a"}),
         ):
             with self.subTest(command=command):
-                self.assertEqual({str(p) for p in main_session.project_shell.written(command, "/tmp")}, expected)
+                found = {str(p) for p in main_session.project_shell.written(command, "/tmp")}
+                self.assertEqual(found, _both_ends(expected))
 
     def test_a_coalesced_failure_and_result_consume_the_result(self) -> None:
         self._run()
