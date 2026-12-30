@@ -101,3 +101,17 @@ test("close and reopen reuse the live object, keep inactive work, and bound clos
   assert.equal(s.closedTabs.length, 12)
   assert.equal(allChats(s).includes(running), true)
 })
+
+test("read-only transcripts live only in open tabs and the bounded reopen list", () => {
+  const live = conversation({ session_id: "running", info: { running: true } })
+  const s = { c: live, open: [live], tabs: [live], closedTabs: [] }
+  for (let i = 0; i < 80; i++) {
+    const transcript = conversation({ session_id: String(i), readOnly: true })
+    s.open.push(transcript)
+    showChat(s, transcript)
+    if (i % 2) removeTab(s, s.tabs.indexOf(transcript))
+    assert.deepEqual(new Set(s.open), new Set([...s.tabs, ...s.closedTabs]))
+  }
+  assert.ok(s.open.includes(live))
+  assert.equal(s.open.length, 13)
+})

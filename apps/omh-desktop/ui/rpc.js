@@ -57,11 +57,17 @@ export function rpc(method, params = {}) {
         reject(error)
       },
     })
-    window.__TAURI__.core.invoke("send", { request: { id, method, params } }).catch((error) => {
-      pending.delete(id)
+    function failed(error) {
+      if (!pending.delete(id)) return
       clearTimeout(timer)
       reject(error instanceof Error ? error : new Error(String(error)))
-    })
+    }
+    // The native IPC serializer can fail synchronously, before a promise exists.
+    try {
+      window.__TAURI__.core.invoke("send", { request: { id, method, params } }).catch(failed)
+    } catch (error) {
+      failed(error)
+    }
   })
 }
 

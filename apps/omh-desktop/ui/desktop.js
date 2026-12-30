@@ -45,7 +45,7 @@ import { gallery, imageList } from "./media.js"
 import { mountMedia, rememberMedia, photoAction } from "./mediaPreview.js"
 import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
-import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
+import { activeChat, adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
 
 import { preferences, setPreference, chooseSource } from "./preferences.js"
@@ -198,12 +198,21 @@ function dialog() {
   )
 }
 
+let saveFailed = false
+function saveTabs() {
+  if (s.restoring || s.offline || !s.connected) return
+  const failed = rememberTabs(s, localStorage) === false
+  if (failed && !saveFailed)
+    notify("Desktop could not save tabs and drafts. Copy unsent text before quitting.", 8500)
+  saveFailed = failed
+}
+
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
   if (painted && painted !== s.c) clearPrompt(painted)
   if (s.promptHints === false) clearPrompt(s.c)
-  rememberTabs(s, localStorage)
+  saveTabs()
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
   if (composing) {
@@ -618,9 +627,12 @@ async function leave() {
 }
 async function resetProfile(profile, keep = []) {
   if (s.connected) {
-    if (s.open.some((c) => c.running || c.pending || c.decisions.length))
+    if (loading || allChats(s).some(activeChat))
       throw Error("Finish the active turns and decisions before switching profiles.")
+    const epoch = s.epoch
     await leave()
+    if (epoch !== s.epoch || loading || allChats(s).some(activeChat))
+      throw Error("The current work changed. Review the profile switch again.")
   }
   s.epoch++
   s.billing = null
@@ -636,7 +648,9 @@ async function resetProfile(profile, keep = []) {
   s.error = ""
   s.modal = null
   s.menu = ""
-  const grants = allChats(s).flatMap(c => c.files)
+  const chats = allChats(s)
+  for (const chat of chats) clearTimeout(chat.activityTimer)
+  const grants = chats.flatMap(c => c.files)
   s.tabs = []
   s.closedTabs = []
   s.open = []
@@ -711,6 +725,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
       s.open.push(next)
       if (!readOnly) context(next)
     } else if (next.id && !next.readOnly) {
+      if (!next.catalog && !next.catalogRequest) loadCatalog(next)
       action(async () => {
         next.tasks = await call(next, "tasks.get")
         if (valid(next)) render()
@@ -744,10 +759,12 @@ const rowMenu = conversationMenu(s, {
 })
 
 function closeTab(index = s.tabs.indexOf(s.c)) {
+  // A pending tab switch owns the indices passed to moveTo until leave settles.
+  if (loading && s.connected) return
   if (!s.connected || s.tabs.length <= 1) {
     const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
     if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
-      return confirmAction("Close the window?", s.saveDrafts
+      return confirmAction("Close the window?", s.saveDrafts && !saveFailed
         ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
         : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
     return quit()
@@ -809,6 +826,10 @@ function suspend() {
   s.listing = null
   for (const c of allChats(s)) {
     c.pending = false
+    delete c.submittedDraft
+    c.pasting = false
+    clearTimeout(c.activityTimer)
+    c.activityTimer = null
     if (c.decisions.length) c.restoreDecisions = true
     c.decisions = []
   }
@@ -844,7 +865,8 @@ function recover(restart = false) {
       if (!profile || (profile.home || profile.name) !== s.profileKey)
         throw Error("The selected profile has moved. Reopen the app to choose a profile.")
       s.env = env
-      const connected = await rpc(s.offline ? "offline" : "connect", { profile: s.profile })
+      const connected = s.offline ? await rpc("offline", { profile: s.profile }) :
+        await rpc("connect", { profile: s.profile, recovering: true })
       if (!current()) return
       s.connection = connected
       s.defaults = { model: connected.model, provider: connected.provider }
@@ -946,7 +968,13 @@ function event(name, p) {
     return notify(p.message || p.text || "Hermes reported an error.")
   if (name === "skills.changed") {
     loadCatalog()
-    for (const chat of s.open) if (chat.id && !chat.readOnly) loadCatalog(chat)
+    // Invalidate old lookups too. Only the visible composer needs a fresh
+    // per-session catalog. Other chats refresh when activated.
+    for (const chat of s.open) {
+      chat.catalog = null
+      chat.catalogRequest = null
+    }
+    if (s.c.id && !s.c.readOnly && !s.c.gap) loadCatalog(s.c)
     return
   }
   if (name === "sessions.changed") return laterRefresh()
@@ -966,7 +994,7 @@ function event(name, p) {
     if (s.drawer && valid(c) && !c.activityTimer)
       c.activityTimer = setTimeout(() => {
         c.activityTimer = null
-        if (valid(c)) activity(c)
+        if (s.drawer && valid(c)) activity(c)
       }, 650)
     if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
@@ -978,7 +1006,7 @@ function event(name, p) {
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
     s.inbox.complete(c.stored, visibleChat() === c.stored)
   if (name === "message.complete" || name === "error") {
-    rememberTabs(s, localStorage)
+    saveTabs()
     laterRefresh()
     const epoch = s.epoch
     call(c, "session.info")
@@ -994,9 +1022,21 @@ function event(name, p) {
   queuePaint(name === "message.delta" ? c : null)
 }
 
+const activityReads = new WeakMap()
 async function activity(c) {
-  if (!c.id || c.readOnly) return
+  if (!c.id || c.readOnly || !s.drawer || !valid(c)) return
+  const epoch = s.epoch, handle = c.id
+  const active = activityReads.get(c)
+  if (active?.epoch === epoch && active.handle === handle) {
+    active.again = true
+    return
+  }
+  const read = { epoch, handle, again: false }
+  activityReads.set(c, read)
   const [agents, jobs] = await Promise.allSettled([call(c, "subagent.list"), call(c, "process.list")])
+  if (activityReads.get(c) !== read) return
+  activityReads.delete(c)
+  if (epoch !== s.epoch || handle !== c.id || !valid(c) || !s.drawer) return
   for (const [key, res] of Object.entries({ agents, jobs })) {
     if (res.status !== "fulfilled") continue
     const list = res.value
@@ -1005,7 +1045,8 @@ async function activity(c) {
     )
     if (rows) c[key] = rows
   }
-  if (valid(c)) render()
+  render()
+  if (read.again) void activity(c)
 }
 async function backToChat() {
   const c = s.c
@@ -1167,7 +1208,7 @@ async function submit(override, confirmed = false) {
     if (pending) {
       c.pending = true
       try { await pending.catch(() => {}) } finally { c.pending = false }
-      if (!valid(c) || (!override && raw !== c.draft.trim())) return render()
+      if (epoch !== s.epoch || !valid(c) || (!override && raw !== c.draft.trim())) return render()
     }
   }
   const armed = c.tasks.persistent?.status === "armed"
@@ -1248,6 +1289,9 @@ async function submit(override, confirmed = false) {
       if (epoch !== s.epoch || !valid(c)) return
       trackCompression(c, sample?.usage || sample)
     }
+    // Only the submitted value belongs to the pending turn. Edits while
+    // awaiting its receipt remain an independently recoverable draft.
+    if (!override || confirmed) c.submittedDraft = draft
     if (visible) c.messages.push(entry)
     if (!c.running && visible && text !== "/dag status")
       ticket = beginPrompt(c, raw, !!attachments.length)
@@ -1326,6 +1370,7 @@ async function submit(override, confirmed = false) {
   } finally {
     if (epoch === s.epoch) {
       c.pending = false
+      delete c.submittedDraft
       render()
       if (!s.modal) $("#draft")?.focus()
     }
@@ -2040,8 +2085,9 @@ async function act(element) {
       break
     case "attach": {
       close()
+      const epoch = s.epoch
       const paths = await pick(false)
-      if (valid(c)) filesAdded(paths)
+      if (epoch === s.epoch && valid(c)) filesAdded(paths)
       else releaseFiles(s, paths)
       return
     }
@@ -2163,7 +2209,7 @@ app.addEventListener("input", (e) => {
     clearPrompt(s.c)
     delete s.c.recall
     s.c.draft = e.target.value
-    if (s.saveDrafts) rememberTabs(s, localStorage)
+    if (s.saveDrafts) saveTabs()
     snowSpark(e.target)
     updateDraft(s.c)
     if (s.menu === "projects") { s.menu = ""; return render() }
@@ -2195,17 +2241,20 @@ app.addEventListener("paste", (e) => {
   if (s.restoring || s.updating || c.readOnly || c.pending || c.pasting || s.page || s.modal) return
   if (c.files.filter(imagePath).length + files.length > 10) return notify("Attach up to 10 images per message.")
   if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
+  const epoch = s.epoch
   c.pasting = true
   clearPrompt(c)
   fit()
   action(async () => {
     try {
       const paths = await pastedImages(s, files)
-      if (valid(c)) filesAdded(paths)
+      if (epoch === s.epoch && valid(c)) filesAdded(paths)
       else releaseFiles(s, paths)
     } finally {
-      c.pasting = false
-      if (valid(c)) render()
+      if (epoch === s.epoch) {
+        c.pasting = false
+        if (valid(c)) render()
+      }
     }
   })
 })
@@ -2381,7 +2430,7 @@ function checkForUpdates(refresh = false) {
 }
 function restartPrompt(gatewayOnly = false) {
   return requestRestart(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke,
-    remember: () => rememberTabs(s, localStorage), recover }, gatewayOnly)
+    remember: saveTabs, recover }, gatewayOnly)
 }
 function focusChanged() {
   probe()

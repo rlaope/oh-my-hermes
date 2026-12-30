@@ -449,54 +449,64 @@ class Connection:
 
     def poll(self):
         for item in self.client.poll():
-            if isinstance(item, GatewayExited):
-                raise GatewayUnavailable("Hermes disconnected.")
-            if isinstance(item, ServerRequest):
-                sid = item.params.get("session_id")
-                card = rpc.decision(item)
-                if sid not in self.sessions or not card:
-                    self.client.respond(item.id, contract.server_request_treatment(item.method).decline)
-                    if sid in self.sessions:
-                        self.emit("notification.show", {"session_id": sid,
-                                  "message": "A private input request was declined. Use the Hermes TUI."})
-                    continue
-                payload = {**card, "request_id": item.id, "session_id": sid, "kind": item.method}
-                self.pending[item.id] = payload
-                self.tasks.event("decision", payload)
-                self.emit("decision", payload)
-            if isinstance(item, Event):
-                sid = item.session_id
-                if sid and sid not in self.sessions:
-                    continue
-                if not sid and item.type not in {"cron.changed", "sessions.changed", "skills.changed", "error"}:
-                    continue
-                if item.type == "request.cancel":
-                    for key in item.payload.get("request_ids") or [item.payload.get("id")]:
-                        self.pending.pop(key, None)
-                payload = {**item.payload, "session_id": sid}
-                if item.type == "session.title" and "title" in payload:
-                    payload["title"] = rpc.session_label(payload["title"])
-                if item.type == "message.reaction":
-                    if (reaction := rpc.reaction_event(payload)) is not None:
-                        self.emit(item.type, reaction)
-                    continue
-                if item.admission_id:
-                    payload["admission_id"] = item.admission_id
-                if item.type in ("session.usage", "message.complete"):
-                    payload = rpc.with_compressions(payload)
-                if item.type in ("error", "message.complete"):
-                    payload = rpc.failure_fields(payload)
-                if sid and isinstance(payload.get("usage"), dict):
-                    self.sessions[sid]["info"]["usage"] = payload["usage"]
-                if item.type == "session.info":
-                    payload = {**self._info(sid, payload), "session_id": sid}
-                elif item.type in ("message.start", "message.complete", "error") and sid:
-                    self.sessions[sid]["info"]["running"] = item.type == "message.start"
-                self.tasks.event(item.type, payload)
-                if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
-                    shown = self.hints.project(item.type, self.media.event(sid, item.type, payload))
-                    if shown is not None:
-                        self.emit(item.type, shown)
+            try:
+                self._dispatch(item)
+            except GatewayUnavailable:
+                raise
+            except Exception as exc:
+                # poll() drains a batch. A failed projection must not discard
+                # later decisions, final replies, or the disconnect sentinel.
+                self.emit("error", failure(exc))
+
+    def _dispatch(self, item):
+        if isinstance(item, GatewayExited):
+            raise GatewayUnavailable("Hermes disconnected.")
+        if isinstance(item, ServerRequest):
+            sid = item.params.get("session_id")
+            card = rpc.decision(item)
+            if sid not in self.sessions or not card:
+                self.client.respond(item.id, contract.server_request_treatment(item.method).decline)
+                if sid in self.sessions:
+                    self.emit("notification.show", {"session_id": sid,
+                              "message": "A private input request was declined. Use the Hermes TUI."})
+                return
+            payload = {**card, "request_id": item.id, "session_id": sid, "kind": item.method}
+            self.pending[item.id] = payload
+            self.tasks.event("decision", payload)
+            self.emit("decision", payload)
+        if isinstance(item, Event):
+            sid = item.session_id
+            if sid and sid not in self.sessions:
+                return
+            if not sid and item.type not in {"cron.changed", "sessions.changed", "skills.changed", "error"}:
+                return
+            if item.type == "request.cancel":
+                for key in item.payload.get("request_ids") or [item.payload.get("id")]:
+                    self.pending.pop(key, None)
+            payload = {**item.payload, "session_id": sid}
+            if item.type == "session.title" and "title" in payload:
+                payload["title"] = rpc.session_label(payload["title"])
+            if item.type == "message.reaction":
+                if (reaction := rpc.reaction_event(payload)) is not None:
+                    self.emit(item.type, reaction)
+                return
+            if item.admission_id:
+                payload["admission_id"] = item.admission_id
+            if item.type in ("session.usage", "message.complete"):
+                payload = rpc.with_compressions(payload)
+            if item.type in ("error", "message.complete"):
+                payload = rpc.failure_fields(payload)
+            if sid and isinstance(payload.get("usage"), dict):
+                self.sessions[sid]["info"]["usage"] = payload["usage"]
+            if item.type == "session.info":
+                payload = {**self._info(sid, payload), "session_id": sid}
+            elif item.type in ("message.start", "message.complete", "error") and sid:
+                self.sessions[sid]["info"]["running"] = item.type == "message.start"
+            self.tasks.event(item.type, payload)
+            if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
+                shown = self.hints.project(item.type, self.media.event(sid, item.type, payload))
+                if shown is not None:
+                    self.emit(item.type, shown)
 
 
 def _still_starting(error):
@@ -528,6 +538,15 @@ class Bridge:
         if previous:
             previous.close()
 
+    def read(self, connection, method, params):
+        # A profile switch can happen while this read is queued or in flight.
+        if connection is not self.monitor and connection is not self.connection:
+            raise ValueError("This profile has been disconnected.")
+        result = connection.read(method, params)
+        if connection is not self.monitor and connection is not self.connection:
+            raise ValueError("This profile has been disconnected.")
+        return result
+
     def handle(self, method, params):
         if method == "environment":
             return self.environment().describe()
@@ -556,13 +575,19 @@ class Bridge:
                     if attempt == 2 or not _still_starting(exc) or time.monotonic() + 1 >= deadline:
                         raise
                     time.sleep(.5)
-            capabilities = [key for key, value in client.capabilities.items() if value is True]
-            if ready.payload.get("session_authority"):
-                capabilities.append("session_authority")
-            details["capabilities"] = capabilities
-            details["reasoning_options"] = list(contract.REASONING_LEVELS)
-            self.connection = Connection(client, resolved, details, self.emit)
-            return {**details, "suggestion_mode": self.connection.hints.mode()}
+            try:
+                capabilities = [key for key, value in client.capabilities.items() if value is True]
+                if ready.payload.get("session_authority"):
+                    capabilities.append("session_authority")
+                details["capabilities"] = capabilities
+                details["reasoning_options"] = list(contract.REASONING_LEVELS)
+                connection = Connection(client, resolved, details, self.emit)
+                mode = connection.hints.mode()
+            except Exception:
+                client.close()
+                raise
+            self.connection = connection
+            return {**details, "suggestion_mode": mode}
         if not self.connection:
             raise ValueError("Connect to Hermes first.")
         return self.connection.handle(method, params)
@@ -591,6 +616,24 @@ def failure(exc):
             "code": "adapter"}
 
 
+class _Reads:
+    """Bound outstanding reads without making the serial lane wait for a worker."""
+
+    def __init__(self, workers, limit):
+        self.pool = ThreadPoolExecutor(max_workers=workers)
+        self.slots = threading.BoundedSemaphore(limit)
+
+    def submit(self, query, *args):
+        if not self.slots.acquire(blocking=False):
+            raise ValueError("Too many pending reads. Wait for an earlier request and try again.")
+        try:
+            future = self.pool.submit(query, *args)
+        except RuntimeError:
+            self.slots.release()
+            raise
+        future.add_done_callback(lambda _: self.slots.release())
+
+
 def main():
     inbox = queue.Queue(maxsize=256)
     lock = threading.Lock()
@@ -603,20 +646,34 @@ def main():
         write({"event": event, "params": params})
 
     def receive():
-        for line in sys.stdin:
-            inbox.put(line)
-        inbox.put(None)
+        try:
+            for line in sys.stdin:
+                inbox.put(line)
+        finally:
+            inbox.put(None)
 
-    bridge = Bridge(emit)
-    readers = ThreadPoolExecutor(max_workers=4)
-    archive = ThreadPoolExecutor(max_workers=1)
+    wakeup = object()
+
+    def wake():
+        try:
+            inbox.put_nowait(wakeup)
+        except queue.Full:
+            # A queued command already guarantees another pass through poll.
+            pass
+
+    def attach(spawn):
+        client = _desktop_client(spawn)
+        client.wake = wake
+        return client
+
+    bridge = Bridge(emit, client=attach)
+    readers = _Reads(4, 64)
+    archive = _Reads(1, 16)
     threading.Thread(target=receive, daemon=True).start()
 
     def query(connection, request_id, method, params):
         try:
-            answer = connection.read(method, params)
-            if connection is not bridge.monitor and connection is not bridge.connection:
-                raise ValueError("This profile has been disconnected.")
+            answer = bridge.read(connection, method, params)
             write({"id": request_id, "result": answer})
         except Exception as exc:
             write({"id": request_id, "error": failure(exc)})
@@ -635,11 +692,16 @@ def main():
                     bridge.close()
                     emit("disconnected", {})
                 except Exception as exc:
+                    next_tick = time.monotonic() + .25
                     emit("error", failure(exc))
             try:
-                # Only a live client needs periodic gateway and task polling.
-                line = inbox.get(timeout=.025 if isinstance(conn, Connection) else None)
+                # Gateway delivery wakes this queue directly. Only the task
+                # controller needs a clock while a live profile is attached.
+                timeout = max(0, next_tick - time.monotonic()) if isinstance(bridge.connection, Connection) else None
+                line = inbox.get(timeout=timeout)
             except queue.Empty:
+                continue
+            if line is wakeup:
                 continue
             if line is None:
                 return
@@ -650,7 +712,10 @@ def main():
                     raise ValueError("Expected a JSON request.")
                 request_id = frame.get("id")
                 method, params = rpc.text(frame.get("method"), 64), frame.get("params", {})
-                if method in MONITOR_READS:
+                if method == "gateway.close":
+                    # Keep close ordered with reads even when their quota is full.
+                    archive.pool.submit(query, bridge.monitor, request_id, method, params)
+                elif method in MONITOR_READS:
                     archive.submit(query, bridge.monitor, request_id, method, params)
                 elif method in READS and bridge.connection:
                     readers.submit(query, bridge.connection, request_id, method, params)
@@ -659,10 +724,13 @@ def main():
             except Exception as exc:
                 write({"id": request_id, "error": failure(exc)})
     finally:
-        bridge.close()
-        readers.shutdown(wait=False, cancel_futures=True)
-        archive.shutdown(wait=True, cancel_futures=True)
-        bridge.monitor.close()
+        bridge.monitor.stop()
+        readers.pool.shutdown(wait=False, cancel_futures=True)
+        try:
+            bridge.close()
+        finally:
+            archive.pool.shutdown(wait=True, cancel_futures=True)
+            bridge.monitor.close()
 
 
 if __name__ == "__main__":

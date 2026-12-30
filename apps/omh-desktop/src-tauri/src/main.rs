@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adapter_pipe;
 mod appearance;
 mod attachments;
 mod dictation;
@@ -11,15 +12,17 @@ mod setup;
 mod updates;
 mod wallpaper;
 
+use adapter_pipe::Adapter;
 use serde_json::Value;
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        mpsc::Receiver,
+        Arc, Mutex, MutexGuard,
     },
     thread,
     time::Duration,
@@ -31,22 +34,80 @@ use tauri_plugin_dialog::DialogExt;
 // Closing stdin lets it detach without ever killing the person's gateway.
 #[derive(Default)]
 struct Client {
-    process: Mutex<Option<Child>>,
-    generation: AtomicU64,
+    process: Mutex<Option<Adapter>>,
+    generation: Arc<AtomicU64>,
+    // Serialize launches with exit, without holding the process lock while reaping.
+    exiting: Mutex<bool>,
 }
 
 impl Client {
-    fn restart(&self, start: impl FnOnce() -> Result<Child, String>) -> Result<(), String> {
-        let mut lock = self
-            .process
+    fn begin_launch(&self) -> Result<MutexGuard<'_, bool>, String> {
+        let guard = self
+            .exiting
             .try_lock()
             .map_err(|_| "Adapter busy. Try reconnecting again.")?;
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        if let Some(child) = lock.take() {
-            detach(child);
+        if *guard {
+            return Err("Desktop is closing.".into());
         }
-        *lock = Some(start()?);
+        Ok(guard)
+    }
+
+    fn take(&self, generation: u64, pid: u32) -> Option<Adapter> {
+        let mut lock = self.process.lock().expect("client lock");
+        if self.generation.load(Ordering::Acquire) != generation || lock.as_ref()?.id() != pid {
+            return None;
+        }
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        lock.take()
+    }
+
+    fn stop(&self) {
+        let old = {
+            let mut lock = self.process.lock().expect("client lock");
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            lock.take()
+        };
+        if let Some(adapter) = old {
+            adapter.detach();
+        }
+    }
+
+    fn shutdown(&self) {
+        let mut exiting = self.exiting.lock().expect("client lifecycle");
+        *exiting = true;
+        self.stop();
+    }
+
+    fn restart(&self, start: impl FnOnce() -> Result<Child, String>) -> Result<(), String> {
+        let _launch = self.begin_launch()?;
+        self.stop();
+        let mut lock = self.process.lock().map_err(|_| "Adapter busy")?;
+        *lock = Some(Adapter::new(start()?, self.generation.clone())?);
         Ok(())
+    }
+
+    fn enqueue(
+        &self,
+        bytes: Vec<u8>,
+        discover: bool,
+        start: impl FnOnce() -> Result<Child, String>,
+    ) -> Result<(Receiver<()>, u64, u32), String> {
+        let mut lock = self.process.lock().map_err(|_| "Adapter busy")?;
+        if lock.is_none() {
+            if !discover {
+                return Err("Connection lost. Reconnect to Hermes.".into());
+            }
+            // Never wait for a reconnect while holding the process lock.
+            let _launch = self.begin_launch()?;
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            *lock = Some(Adapter::new(start()?, self.generation.clone())?);
+        }
+        let adapter = lock.as_ref().ok_or("Adapter closed")?;
+        Ok((
+            adapter.enqueue(bytes)?,
+            self.generation.load(Ordering::Acquire),
+            adapter.id(),
+        ))
     }
 }
 
@@ -166,34 +227,41 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("OMH could not start. {e}"))?;
-    let stdout = child.stdout.take().ok_or("Missing adapter output")?;
+    let Some(stdout) = child.stdout.take() else {
+        detach(child);
+        return Err("Missing adapter output".into());
+    };
     let handle = app.clone();
     let pid = child.id();
     let generation = app.state::<Client>().generation.load(Ordering::Acquire);
-    thread::spawn(move || {
-        let client = handle.state::<Client>();
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if client.generation.load(Ordering::Acquire) != generation {
-                break;
-            }
-            if let Ok(msg) = serde_json::from_str::<Value>(&line) {
-                if msg.is_object() {
-                    let _ = handle.emit_to("main", "omh-message", msg);
+    let reader = thread::Builder::new()
+        .name("desktop-output".into())
+        .spawn(move || {
+            let client = handle.state::<Client>();
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if client.generation.load(Ordering::Acquire) != generation {
+                    break;
+                }
+                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                    if msg.is_object() {
+                        let _ = handle.emit_to("main", "omh-message", msg);
+                    }
                 }
             }
-        }
-        let mut lock = client.process.lock().expect("client lock");
-        if client.generation.load(Ordering::Acquire) == generation
-            && lock.as_ref().is_some_and(|c| c.id() == pid)
-        {
-            if let Some(child) = lock.take() {
-                drop(lock);
-                let _ = handle.emit_to("main", "omh-disconnected", ());
-                detach(child);
-            }
-        }
-    });
+            disconnected(&handle, generation, pid);
+        });
+    if reader.is_err() {
+        detach(child);
+        return Err("Could not start adapter output.".into());
+    }
     Ok(child)
+}
+
+fn disconnected(app: &tauri::AppHandle, generation: u64, pid: u32) {
+    if let Some(adapter) = app.state::<Client>().take(generation, pid) {
+        let _ = app.emit_to("main", "omh-disconnected", ());
+        adapter.detach();
+    }
 }
 
 #[tauri::command]
@@ -204,21 +272,18 @@ async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
         return Err("The request exceeds 4 MiB.".into());
     }
     bytes.push(b'\n');
-    let client = app.state::<Client>();
-    let mut lock = client.process.lock().map_err(|_| "Adapter busy")?;
-    if lock.is_none() {
-        if request["method"] != "environment" {
-            return Err("Connection lost. Reconnect to Hermes.".into());
+    let (receipt, generation, pid) =
+        app.state::<Client>()
+            .enqueue(bytes, request["method"] == "environment", || launch(&app))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = adapter_pipe::written(receipt, adapter_pipe::WRITE_TIMEOUT);
+        if result.is_err() {
+            disconnected(&app, generation, pid);
         }
-        *lock = Some(launch(&app)?);
-    }
-    let pipe = lock
-        .as_mut()
-        .and_then(|c| c.stdin.as_mut())
-        .ok_or("Adapter closed")?;
-    pipe.write_all(&bytes)
-        .and_then(|_| pipe.flush())
-        .map_err(|_| "Connection interrupted".into())
+        result
+    })
+    .await
+    .map_err(|_| "Adapter input interrupted.")?
 }
 
 // Close only our private adapter's stdin and launch a new interpreter. The
@@ -297,10 +362,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<attachments::Selections>().cleanup();
-                let child = app.state::<Client>().process.lock().unwrap().take();
-                if let Some(child) = child {
-                    detach(child);
-                }
+                app.state::<Client>().shutdown();
             }
         });
 }

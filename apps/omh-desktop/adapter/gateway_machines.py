@@ -79,14 +79,19 @@ class _Reader:
         self.process = _ssh(alias)
         self.startup = _reader_command()[1]
 
-    def close(self):
-        proc = self.process
-        if proc.poll() is None:
+    def interrupt(self):
+        if self.process.poll() is None:
             with suppress(OSError):
-                proc.kill()
+                self.process.kill()
+
+    def close(self):
+        self.interrupt()
+        proc = self.process
         proc.wait()
-        proc.stdin.close()
-        proc.stdout.close()
+        # A stalled exchange may still have buffered input after interruption.
+        for pipe in (proc.stdin, proc.stdout):
+            with suppress(OSError):
+                pipe.close()
 
     def read(self, method, params):
         from gateway_projection import project
@@ -132,6 +137,15 @@ class MachineMonitor:
     def __init__(self, environment):
         self.local = GatewayMonitor(environment)
         self.reader = None
+        self.stopping = threading.Event()
+
+    def stop(self):
+        # The archive worker owns close and wait. On adapter EOF interrupt a
+        # stalled exchange before joining that worker, including a racing open.
+        self.stopping.set()
+        reader = self.reader
+        if reader:
+            reader.interrupt()
 
     def close(self):
         if self.reader:
@@ -143,10 +157,14 @@ class MachineMonitor:
         if method == "gateway.close":
             self.close()
             return {}
+        if self.stopping.is_set():
+            raise ValueError("The desktop adapter is closing.")
         if method == "gateway.machine.open":
             self.close()
             try:
                 self.reader = _Reader(params.get("alias"))
+                if self.stopping.is_set():
+                    raise ValueError("The desktop adapter is closing.")
                 first = self.reader.read("gateway.snapshot", {})
                 return {"machine": self.reader.token, "snapshot": first}
             except (OSError, LookupError, ValueError) as error:

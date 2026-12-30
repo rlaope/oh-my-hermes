@@ -49,13 +49,15 @@ class Tasks:
     def open(self, session_id, stored_id, history, todo_state=None, info=None) -> dict:
         if self.current and self.current != session_id:
             self._leave(self.sessions[self.current])
-        self.current = session_id
         state = self.sessions.get(session_id)
         if not state or state.stored != stored_id:
             if state:
                 self._leave(state)
             state = Session(self.call, self.env, session_id, stored_id, info or {})
             self.sessions[session_id] = state
+        # Rebinding the same live handle leaves its previous stored session.
+        # That clears current, so claim the new controller only after the swap.
+        self.current = session_id
         state.info = dict(info or {})
         state.checklist.restore(history or [], todo_state)
         state.refresh()

@@ -4,6 +4,21 @@ import { conversation } from "./state.js"
 export const hasDraft = c => !!(c.draft || c.files.length)
 export const allChats = s => [...new Set([...s.open, ...s.tabs, ...s.closedTabs])]
 
+export function activeChat(c) {
+  const { dag, persistent, background } = c.tasks || {}
+  return c.running || c.pending || c.creating || c.pasting || c.decisions?.length || c.activeAgents?.size ||
+    dag?.status === "running" || dag?.nodes?.some(node => node.status === "running") ||
+    ["running", "armed"].includes(persistent?.status) ||
+    background?.some(task => task.status === "running" || task.kanban_status === "running")
+}
+
+// Read-only transcripts have no live events or task owner. Once a transcript
+// leaves the tab and reopen lists, the next visit can read it from history.
+function discardTranscripts(s) {
+  const retained = new Set([...s.tabs, ...s.closedTabs])
+  s.open = s.open.filter(c => !c.readOnly || retained.has(c))
+}
+
 // A tab points to a conversation, not a second gateway session. Its identity
 // survives the first send, when Hermes assigns a handle to the existing draft.
 export function newChat(s, inProject) {
@@ -22,6 +37,7 @@ export function showChat(s, next, append = false) {
     else s.tabs[current] = next
   }
   s.c = next
+  discardTranscripts(s)
   s.modelPick = null
 }
 
@@ -38,5 +54,6 @@ export function removeTab(s, index) {
   s.closedTabs.push(removed)
   if (s.c === removed) showChat(s, s.tabs[Math.min(index, s.tabs.length - 1)])
   const expired = s.closedTabs.length > 12 ? s.closedTabs.shift() : null
+  if (expired?.readOnly) discardTranscripts(s)
   return expired?.files || []
 }

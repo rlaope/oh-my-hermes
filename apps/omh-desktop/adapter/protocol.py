@@ -51,6 +51,15 @@ class DesktopClient(GatewayClient):
     Register only these calls with the same serialized writer and reader.
     """
 
+    wake = None
+
+    def _signal_wake(self):
+        # GatewayClient calls this under its inbox condition. Only notify on
+        # the first event of a batch, never on ordinary blocking RPC replies.
+        super()._signal_wake()
+        if self.wake and len(self._inbox) == 1:
+            self.wake()
+
     def _send_call(self, method, params, waiting):
         if method == "model.options" and "picker_usage" in params:
             if params["picker_usage"] is not True or set(params) - {"session_id", "picker_usage"}:
