@@ -124,8 +124,10 @@ def observe_real_loader_registration(
     tools = _string_list(payload.get("tools"))
     hooks = _string_list(payload.get("hooks"))
     valid_hooks = _string_list(payload.get("valid_hooks"))
+    # Match _register_answer_observer: this hook is outside the baseline
+    # manifest and is registered only when the host explicitly declares it.
     expected_hooks = (
-        sorted(h for h in PROVIDED_HOOKS if h in valid_hooks or h in REQUIRED_HOOKS)
+        sorted(h for h in (*PROVIDED_HOOKS, "on_steer_drained") if h in valid_hooks or h in REQUIRED_HOOKS)
         if valid_hooks
         else sorted(PROVIDED_HOOKS)
     )

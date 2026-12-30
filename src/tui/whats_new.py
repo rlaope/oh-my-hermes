@@ -36,6 +36,13 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "7.0.3": (
+        "OMH flags stale tests and failures hidden by shell pipelines",
+        "Single-query runs can suggest related files from earlier reads",
+        "Interrupted coding runs get recovery guidance on the next turn",
+        "The code graph now indexes JavaScript, Rust and Go",
+        "Press Ctrl+E in /sessions or /resume to change a session’s project",
+    ),
     "7.0.2": (
         "Handover replaces /persistent outcome for measured goals",
         "Review the measurement and token budget before approving a goal",

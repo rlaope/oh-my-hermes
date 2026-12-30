@@ -8,6 +8,20 @@ All notable changes will be documented here.
   `projects` folder is a link, omher does not read it. The chat view now says so
   instead of "Nothing here yet". (#4373)
 
+## 7.0.3 - 2026-12-30
+
+- **Check the current edit before finishing.** OMH can flag stale test runs,
+  a failing command hidden by a pipeline, or a run that skipped every test.
+  Feature edits get prompts for boundary cases and unchanged behavior.
+  Single-query runs can suggest related files from earlier reads in the
+  same turn, even in a fresh workspace. (#4359)
+
+- **Keep long coding runs on track.** OMH can flag repeated results and
+  help the next turn resume after an interrupted response. Operators can
+  set a time budget or limit which tools can fetch external material.
+  See [coding checks](https://github.com/rlaope/oh-my-hermes/blob/v7.0.3/docs/INSTALLATION.md#coding-checks-for-interactive-and-single-query-runs)
+  for the optional settings and their limits. (#4359)
+
 - **OMH Desktop skips up-to-date tools.** Settings offers only verified upgrades when checking online. Packaged Hermes can read its release channel, and OMH prints update results in UTF-8 even without a console on Windows.
 
 - **Keep a conversation open while checking other work.** Choose Lead in Appearance to pin a Bot Chat and peek at a thread, Space, board or another bot without losing your draft (#4184).
