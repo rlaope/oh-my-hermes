@@ -360,9 +360,10 @@ class RobustnessTests(unittest.TestCase):
         for line in ("eval " + " ".join(["`a`"] * 10_000), "bash " + " ".join(["<(curl a)"] * 4_000), "((" * 8_000,
                      "$((" * 5_000, "<<EOF\n" + "$((" * 6_000):
             with self.subTest(line=line[:12]):
-                started = time.perf_counter()
+                # Measure the parser's CPU use, excluding the time a busy runner schedules other jobs.
+                started = time.thread_time()
                 segments(line)
-                self.assertLess(time.perf_counter() - started, 0.5)
+                self.assertLess(time.thread_time() - started, 0.5)
 
 
 class SlotRowsTests(unittest.TestCase):

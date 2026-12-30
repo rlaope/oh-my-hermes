@@ -125,12 +125,12 @@ if "spawn-descendant" in prompt:
         "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
     ])
     (root / "descendant.pid").write_text(str(child.pid), encoding="utf-8")
-    if "notify-port=" in prompt:
-        port = int(prompt.split("notify-port=", 1)[1].split()[0])
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as ready:
-            ready.sendall(b"ready")
 if "ignore-term" in prompt:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if "notify-port=" in prompt:
+    port = int(prompt.split("notify-port=", 1)[1].split()[0])
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as ready:
+        ready.sendall(b"R")
 if "hang" in prompt or "cancel" in prompt:
     while True:
         time.sleep(60)
@@ -581,12 +581,44 @@ class HermesChildDispatchTests(unittest.TestCase):
         }
         self.assertEqual(remaining, prior_drainers)
 
+    def _ready_listener(self) -> tuple[int, Callable[[], None]]:
+        ready = self.enterContext(socket.socket())
+        ready.bind(("127.0.0.1", 0))
+        ready.listen(1)
+        ready.settimeout(10)
+
+        def wait_for_ready() -> None:
+            try:
+                connection, _ = ready.accept()
+                with connection:
+                    connection.settimeout(ready.gettimeout())
+                    if connection.recv(1) != b"R":
+                        raise RuntimeError("Hermes fixture closed before signalling readiness")
+            except OSError as exc:
+                # The dispatcher reaps the group before surfacing observer errors.
+                raise RuntimeError("Hermes fixture did not signal readiness during startup") from exc
+
+        return ready.getsockname()[1], wait_for_ready
+
+    def _dispatch_ready(self, prompt: str, **changes: object) -> hermes_child_dispatch.HermesChildResult:
+        # The dispatcher starts its deadline after the running observer returns.
+        # Give fixture startup its own bound, including the SQLite commit and
+        # (for the timeout test) the PID write and SIGTERM handler.
+        port, wait_for_ready = self._ready_listener()
+
+        def observe(item: hermes_child_dispatch.HermesChildObservation) -> None:
+            if item.status == "running":
+                wait_for_ready()
+
+        request = self.request(f"{prompt} notify-port={port}", **changes)
+        return _dispatch_confirmed(request, observe=observe)
+
     def test_nonzero_exit_is_failed_and_usage_is_still_read(self) -> None:
-        result = _dispatch_confirmed(self.request("fail"))
-        self.assertEqual(
-            (result.status, result.exit_code, result.usage["api_calls"], result.usage["total_tokens"]),
-            ("failed", 9, 1, 18),
-        )
+        result = self._dispatch_ready("fail")
+        self.assertEqual((result.status, result.exit_code), ("failed", 9))
+        self.assertIn("api_calls", result.usage)
+        self.assertIn("total_tokens", result.usage)
+        assert_fields(self, result.usage, api_calls=1, total_tokens=18)
         self.assertTrue(result.cleanup_verified)
 
     def test_usage_stays_empty_when_the_child_left_no_readable_ledger(self) -> None:
@@ -602,10 +634,12 @@ class HermesChildDispatchTests(unittest.TestCase):
                 self.assertFalse(Path(isolated["HERMES_HOME"]).exists())
 
     def test_timeout_sends_sigterm_then_sigkill_and_leaves_no_orphan(self) -> None:
-        result = _dispatch_confirmed(self.request("spawn-descendant ignore-term hang", timeout_seconds=1.0))
-        pid = int((self.root / "descendant.pid").read_text(encoding="utf-8"))
-        self.assertTrue(process_absent(pid))
+        result = self._dispatch_ready("spawn-descendant ignore-term hang", timeout_seconds=1.0)
         self.assertEqual(result.status, "timed_out")
+        pid_path = self.root / "descendant.pid"
+        self.assertTrue(pid_path.is_file(), "ready fixture left no descendant PID")
+        pid = int(pid_path.read_text(encoding="utf-8"))
+        self.assertTrue(process_absent(pid))
         self.assertEqual(
             result.termination_signals,
             (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)),
@@ -616,12 +650,7 @@ class HermesChildDispatchTests(unittest.TestCase):
         token = CancellationToken()
         outcome: list[object] = []
         finished = Event()
-        ready = socket.socket()
-        self.addCleanup(ready.close)
-        ready.bind(("127.0.0.1", 0))
-        ready.listen(1)
-        ready.settimeout(2)
-        port = ready.getsockname()[1]
+        port, wait_for_ready = self._ready_listener()
 
         def run() -> None:
             try:
@@ -639,9 +668,7 @@ class HermesChildDispatchTests(unittest.TestCase):
 
         thread = Thread(target=run)
         thread.start()
-        connection, _ = ready.accept()
-        with connection:
-            self.assertEqual(connection.recv(5), b"ready")
+        wait_for_ready()
         token.cancel()
         self.assertTrue(finished.wait(2), "cancelled dispatch did not finish")
         thread.join()
