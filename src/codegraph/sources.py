@@ -48,11 +48,44 @@ def read_source_bytes(path: Path) -> bytes:
 Rule = tuple[int, bool, bool, tuple[str, ...]]
 
 
-def ignore_rules(directory: str, depth: int) -> list[Rule]:
+class IgnoreRules:
+    """Match bare literals in one lookup and test only globs that can override them."""
+
+    def __init__(self, rules: list[Rule]) -> None:
+        self.rules = rules
+        self._files: dict[str, tuple[int, bool]] = {}
+        self._directories: dict[str, tuple[int, bool]] = {}
+        self._patterns: list[tuple[int, Rule]] = []
+        for index, rule in enumerate(rules):
+            depth, dirs_only, negated, pattern = rule
+            if depth == -1 and not any(char in pattern[0] for char in "*?["):
+                self._directories[pattern[0]] = index, not negated
+                if not dirs_only:
+                    self._files[pattern[0]] = index, not negated
+            else:
+                self._patterns.append((index, rule))
+        self._patterns.reverse()
+
+    def ignored(self, parts: tuple[str, ...], directory: bool) -> bool:
+        name = parts[-1]
+        literal = self._directories if directory else self._files
+        cutoff, excluded = literal.get(name, (-1, False))
+        for index, (depth, dirs_only, negated, pattern) in self._patterns:
+            if index < cutoff:
+                break
+            if dirs_only and not directory:
+                continue
+            matched = fnmatchcase(name, pattern[0]) if depth == -1 else _matches(parts[depth:], pattern)
+            if matched:
+                return not negated
+        return excluded
+
+
+def ignore_rules(directory: str, depth: int, inherited: IgnoreRules) -> IgnoreRules:
     try:
         text = read_source(Path(directory) / ".gitignore")
     except FileNotFoundError:
-        return []
+        return inherited
     rules = []
     for line in text.splitlines():
         line = line.rstrip()
@@ -64,10 +97,12 @@ def ignore_rules(directory: str, depth: int) -> list[Rule]:
         pattern = pattern.replace(r"\ ", " ").replace(r"\#", "#").replace(r"\!", "!")
         rules.append((depth if "/" in pattern else -1, line.endswith("/"), line.startswith("!"),
                       tuple(pattern.removeprefix("/").split("/"))))
-    return rules
+    return IgnoreRules(inherited.rules + rules) if rules else inherited
 
 
 def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    if len(parts) != len(pattern) and "**" not in pattern:
+        return False
     # Advance a set of positions instead of backtracking on repeated **.
     positions = {0}
     for i, token in enumerate(pattern):
@@ -80,13 +115,3 @@ def _matches(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
         if not positions:
             return False
     return len(parts) in positions
-
-
-def ignored(parts: tuple[str, ...], directory: bool, rules: list[Rule]) -> bool:
-    for depth, dirs_only, negated, pattern in reversed(rules):
-        if dirs_only and not directory:
-            continue
-        matched = fnmatchcase(parts[-1], pattern[0]) if depth == -1 else _matches(parts[depth:], pattern)
-        if matched:
-            return not negated
-    return False
