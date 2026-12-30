@@ -51,6 +51,10 @@ def safe_cache_directory(directory: Path) -> bool:
 
 
 def write_private(path: Path, text: str) -> None:
+    write_private_parts(path, (text.encode("utf-8"),))
+
+
+def write_private_parts(path: Path, parts: tuple[bytes | memoryview, ...]) -> None:
     """Create at 0600 with O_EXCL and O_NOFOLLOW where available, then rename."""
     if not safe_cache_directory(path.parent) or path.is_symlink():
         raise OSError("unsafe cache path")
@@ -58,7 +62,8 @@ def write_private(path: Path, text: str) -> None:
     fd, temp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(text.encode("utf-8"))
+            for part in parts:
+                stream.write(part)
         os.replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
@@ -105,11 +110,14 @@ def save_codegraph_cache(
         "schema_version": CODEGRAPH_CACHE_SCHEMA_VERSION,
         "repo_root": str(repo_root),
         "package_dirs": package_dirs,
-        "entries": entries,
     }
-    # The scanner already emits entries in path order. Sorting each nested
-    # import and symbol mapping again adds work to every single-file edit.
-    write_private(path, json.dumps(payload, separators=(",", ":")) + "\n")
+    # One complete member per line. JSON strings cannot contain a literal
+    # newline, so a summary refresh can replace an entry without decoding
+    # the entire graph. Older readers still see a normal JSON object.
+    prefix = json.dumps(payload, separators=(",", ":"))[:-1] + ',"entries":{'
+    rows = (json.dumps(name) + ":" + json.dumps(entry, separators=(",", ":"))
+            for name, entry in entries.items())
+    write_private(path, prefix + "\n" + ",\n".join(rows) + "\n}}\n")
     return path
 
 
