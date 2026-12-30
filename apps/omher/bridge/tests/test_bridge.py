@@ -4862,6 +4862,47 @@ class RunsJoin(unittest.TestCase):
             _, at = self._returned_profile(Path(d), [first, ("deleg_00aa22cc", t0 + 300, "running", 30)], [(t0, None)])
             self.assertNotIn("returned", at(t0 + 360)[1])
 
+    def _edit_record(self, prof, change):
+        path = next((prof.parent / "omh" / "runtime" / "dag").rglob("docs-run.json"))
+        rec, was = json.loads(path.read_text(encoding="utf-8")), path.stat().st_mtime
+        change(rec)
+        path.write_text(json.dumps(rec), encoding="utf-8")
+        os.utime(path, (was, was))
+
+    def test_a_paused_run_stays_paused_when_its_children_stop_and_never_goes_stale(self):
+        t0 = 1_797_900_000.0
+        with tempfile.TemporaryDirectory() as d:
+            prof, at = self._returned_profile(Path(d), [("deleg_00aa22bb", t0 + 1, "interrupted", 30)], [(t0, None)])
+            self._edit_record(prof, lambda rec: rec.update(paused_at=t0 + 20))
+            for now in (t0 + 60, t0 + 31 + ob.STALE_AFTER + 1, t0 + 3 * ob.QUIET_RUN):
+                run, node, row = at(now)
+                self.assertEqual((row["state"], row["counts"]["running"]), ("paused", 0), now)
+                self.assertEqual(node["returned"]["outcome"], "cancelled")
+                self.assertNotIn("stale", run)
+                self.assertNotIn("ended", run)
+
+    def test_a_replaced_repair_whose_helper_still_writes_keeps_the_run_running(self):
+        # `check` is a member of an older repair group; the newer group's fix passed, so the record alone reads as over
+        t0 = 1_797_900_000.0
+
+        def replaced(rec):
+            rec["nodes"][0]["attempts"][0]["outcome"] = "failed"
+            rec["nodes"].append({"id": "fix2", "label": "Fix", "role": "build", "depends_on": [], "repairs": "build",
+                                 "attempts": [{"n": 1, "handed_out_at": t0, "settled_at": t0 + 5, "outcome": "accepted"}]})
+            rec["nodes"][1].update(role="build", repairs="build", depends_on=[])
+            rec["repairs"] = {"build": [["check"], ["fix2"]]}
+
+        for status, paused_at, state in (("running", None, "running"), ("running", t0 + 20, "paused"),
+                                         ("completed", None, "done"), ("completed", t0 + 20, "done")):
+            with self.subTest(status, paused_at=paused_at), tempfile.TemporaryDirectory() as d:
+                prof, at = self._returned_profile(Path(d), [("deleg_00aa22bb", t0 + 1, status, 30)], [(t0, None)])
+                self._edit_record(prof, replaced)
+                self._edit_record(prof, lambda rec: rec.update(paused_at=paused_at))
+                run, _, row = at(t0 + 60)
+                self.assertEqual(row["state"], state)
+                self.assertEqual("ended" in run, state == "done")
+                self.assertEqual(at(t0 + 31 + ob.STALE_AFTER + 1)[2]["state"], "done")  # nothing writes any more
+
     def test_a_helper_hermes_goes_on_with_keeps_its_node_running(self):
         import sqlite3
         t0 = 1_797_900_000.0

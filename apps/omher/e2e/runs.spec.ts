@@ -135,7 +135,7 @@ test("the list: running first with a live dot, then newest; dots differ by state
   await expect(rows.nth(1).locator(".rn-n")).toHaveText(/^5\/6 · /);
   const dot = (i: number) => rows.nth(i).locator("i").first().evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await dot(1)).not.toBe(await dot(2));
-  await expect(rows.nth(2).locator("i").first()).toHaveAttribute("aria-label", "cancelled");
+  await expect(rows.nth(2).locator("i").first()).toHaveAttribute("aria-label", "Cancelled");
 });
 
 test("the list is plans: \"Kami's plans\"; a row is plain text: the plan's title, then 3/6 · 14m, and a small state dot", async ({ page }) => {
@@ -1158,7 +1158,7 @@ test("a cancelled run says so in its header and on its unfinished nodes", async 
   await openRuns(page);
   await showList(page);
   const r = rowOf(page, "omh-dap");
-  await expect(r.locator("i").first()).toHaveAttribute("aria-label", "cancelled");
+  await expect(r.locator("i").first()).toHaveAttribute("aria-label", "Cancelled");
   await r.click();
   const box = panel(page);
   await expect(box).toHaveAttribute("data-run", CANCELLED);

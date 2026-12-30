@@ -24,6 +24,9 @@ export const PLAN_STATE_KEY: Record<RunState, Key> = {
   done: "graph.run.done",
   failed: "graph.run.failed",
   cancelled: "graph.run.cancelled",
+  paused: "graph.run.paused",
+  needs_repair: "graph.run.needs_repair",
+  stopped: "graph.run.stopped",
 };
 
 /** The badge words for a run started somewhere other than the bot's own chat or one of its threads. */

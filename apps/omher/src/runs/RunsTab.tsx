@@ -6,7 +6,7 @@
 import { useWidth } from "../lib/useWidth";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import { cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
+import { clockEnd, cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
 import { getStore, useBridgeConnection, useStore } from "../state/store";
 import { Refresh } from "../elsewhere/PanelTabs";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
@@ -131,7 +131,7 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
         }}
         title={[r.title, r.goal, r.cwd].filter(Boolean).join(" · ")}
       >
-        <i className={live ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}${r.state === "done" && r.counts.failed > 0 ? " mixed" : ""}`} aria-label={r.state} />
+        <i className={live ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}${r.state === "done" && r.counts.failed > 0 ? " mixed" : ""}`} aria-label={t(`graph.run.${r.state}`)} />
         {r.agent && (
           <span className="rn-agent" data-testid="run-agent">
             <ModelIcon model={r.agent} size={11} />
@@ -153,7 +153,7 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
             <span data-testid="run-row-stale">{t("plans.stale", { t: span(nowS - r.updated) })}</span>
           ) : (
             <>
-              {r.counts.done}/{r.counts.nodes} · {lengthOf(r.started, r.ended, nowS)}
+              {r.counts.done}/{r.counts.nodes} · {lengthOf(r.started, clockEnd(r), nowS)}
             </>
           )}
         </span>
@@ -186,9 +186,9 @@ function useDetail(bot: string, summary: AgentRunSummary | null, n = 0) {
     return () => {
       live = false;
     };
-    // re-read when the list shows the run changed: its time, its counts (a fan-out's task that finishes moves no
+    // re-read when the list shows the run changed: its state, its time, its counts (a fan-out's task that finishes moves no
     // time of the run), or which helpers are quiet or have ended (neither moves a time or a count of its own)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null]), n, connection]);
+  }, [bot, summary?.id, summary?.state, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null]), n, connection]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);

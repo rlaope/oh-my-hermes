@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 
 DAG_KEYS = "q Close  Tab/n next  Shift-Tab/p prev  Space/Enter fold  d Details  ↑↓ Scroll"
 RUNNING_STATES = ("running", "stuck")
+# A saved run's state (`dag_run.run_state`, or `unavailable`) in the Runs list. Only `done` takes the check mark.
+RUN_GLYPHS = {"running": "●", "done": "✓", "paused": "▪", "needs_repair": "!", "stopped": "✗", "cancelled": "⊘",
+              "unavailable": "?"}
 EVIDENCE_REFRESH_SECONDS = 1.0
 
 
@@ -493,11 +496,10 @@ class DagPager(Pager):
                 name = str(data.get("name") or data.get("dag_run") or "ad-hoc")
                 text = f"{pointer}[Live] {name}"
             else:
-                active = bool(data.get("active"))
                 pruned = bool(data.get("ledger_pruned"))
                 state = str(data.get("state") or "settled")
-                glyph = "●" if active else "✓"
-                tag = "[active]" if active else f"[{state}]"
+                glyph = RUN_GLYPHS.get(state, "·")
+                tag = f"[{state.replace('_', ' ')}]"
                 if pruned:
                     tag += " [pruned >24h]"
                 name = str(data.get("name") or data.get("run") or "")
