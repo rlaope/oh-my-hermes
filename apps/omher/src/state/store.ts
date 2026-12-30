@@ -3055,6 +3055,12 @@ export function reduce(state: AppState, a: Action): AppState {
   if (leaving && leaving !== next.selectedBot && leaving !== leadFocus?.name && next.chats[leaving]?.target) {
     next = touchChat(next, leaving, c => ({ ...c, target: undefined }));
   }
+  // Only the unsent quote belongs to the thread view. Draft text and queued/sent references stay in that chat.
+  if (state.selectedBot && state.ui.thread && (next.selectedBot !== state.selectedBot ||
+      next.ui.thread !== state.ui.thread || next.ui.view !== state.ui.view)) {
+    const leaving = threadKey(state.selectedBot, state.ui.thread);
+    if (next.chats[leaving]?.target) next = touchChat(next, leaving, c => ({ ...c, target: undefined }));
+  }
   if (state.ui.chatPreview && a.type !== "ui.chatPreview") {
     const left = next.selectedBot !== state.selectedBot || next.ui.thread !== state.ui.thread || next.ui.view !== "chat";
     if (left || !next.ui.panelOpen || a.type === "ui.panelTab" || a.type === "ui.run" || a.type === "ui.restore" || (a.type === "ui.panelMax" && a.tab)) {
@@ -6719,7 +6725,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "target.set", bot, target });
     },
     sendReply(bot, target, text, files) {
-      if ((state.selectedBot !== bot && leadFocus?.name !== bot) || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
+      const activeThread = state.selectedBot && state.ui.thread ? threadKey(state.selectedBot, state.ui.thread) : null;
+      const active = state.selectedBot === bot || leadFocus?.name === bot || (activeThread === bot && threadKeys.has(bot));
+      if (!active || state.chats[bot]?.target !== target || state.replyTo[bot]) throw new Error(tr("mr.invalid"));
       const id = `local-${++localSeq}`;
       held.set(id, { bot, text, wire: text, target, files });
       dispatch({ type: "local.user", bot, id, text, target, files: shownFiles(files), now: now(), held: true });

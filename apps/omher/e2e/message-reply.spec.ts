@@ -47,6 +47,53 @@ const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcom
 const answer = (id: string, text: string) => mock("mock.emit", { events: [
   { event: "message", bot: "kami", id, text, reply_stamp: id.padStart(64, "a") },
 ] });
+
+test("thread replies quote the selected answer, survive reopen, and leave drafts behind on switch", async ({ page }) => {
+  const stamp = "a".repeat(64);
+  const { threads: [one, two] } = await mock("mock.threads", { bot: "kami", threads: [
+    { title: "Gateway", messages: [["user", "Check the gateway"], ["assistant", "Keep the retry limit", stamp],
+      ["user", "Anything else?"], ["assistant", "Keep the timeout too", "b".repeat(64)]] },
+    { title: "Unrelated" },
+  ] });
+  await page.goto("/");
+  const open = (id: string) => page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();
+  await open(one);
+  const thread = page.getByTestId("thread-chat");
+  const source = thread.locator(`[data-answer="seed-${one}-1"]`);
+  const pick = source.getByTestId("message-reply");
+  const tag = thread.getByTestId("reply-tag");
+  const box = thread.getByTestId("composer");
+  await expect(source).toContainText("Keep the retry limit");
+  await source.hover();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await thread.screenshot({ path: join(SHOTS, "thread-actions.png"), animations: "disabled" });
+  }
+  await expect(pick).toBeVisible({ timeout: 2000 });
+  await pick.click();
+  await expect(box).toBeFocused();
+  await expect(tag).toContainText("Kami · Keep the retry limit");
+  if (SHOTS) await thread.screenshot({ path: join(SHOTS, "thread-quote.png"), animations: "disabled" });
+  await say(page, "Keep that limit");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
+  expect((await calls("chat.send"))[0].params).toMatchObject({ bot: "kami", session: one, text: "Keep that limit",
+    message_reply: { id: `seed-${one}-1`, stamp } });
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+
+  await pick.click();
+  await box.fill("Draft stays in Gateway");
+  await open(two);
+  await expect(thread).toHaveAttribute("data-thread", two);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("");
+  await open(one);
+  await expect(thread).toHaveAttribute("data-thread", one);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("Draft stays in Gateway");
+  await page.reload();
+  await open(one);
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+});
 for (const first of [true, false]) test(`reply to A across B: select first ${first}`, async ({ page }) => {
   await running(page);
   const box = page.getByTestId("composer");
