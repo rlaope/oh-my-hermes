@@ -2280,13 +2280,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /** Mount session `id`'s terminal into `container` (creating and starting it the first time). */
-  const attach = (id: string, container: HTMLElement, mode: "dark" | "light"): (() => void) => {
+  const attach = (id: string, container: HTMLElement, mode: "dark" | "light", hidden = false): (() => void) => {
     look = mode;
-    if (xtermMods) return mount(xtermMods, id, container);
+    if (xtermMods) return mount(xtermMods, id, container, hidden, hidden);
     let detach: (() => void) | null = null;
     let gone = false;
     void loadXterm().then((m) => {
-      if (!gone) detach = mount(m, id, container);
+      if (!gone) detach = mount(m, id, container, hidden, hidden);
     });
     return () => {
       gone = true;
@@ -2294,7 +2294,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
-  const mount = ([{ Terminal }, { FitAddon }]: Xterm, id: string, container: HTMLElement, quiet = false): (() => void) => {
+  const mount = ([{ Terminal }, { FitAddon }]: Xterm, id: string, container: HTMLElement, quiet = false, hidden = false): (() => void) => {
     const settings = termLook(look, readTermSettings());
     const theme = termTheme(look, settings);
     let t = terms.get(id);
@@ -2469,6 +2469,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (fresh) {
       tt.raw.open(tt.el);
       tt.undo = afterOpen(tt.raw, tt.el, settings, tt.remake);
+    }
+    if (hidden) {
+      if (fresh || !isParked(tt.raw)) applyLook(tt.raw, theme, settings);
+      onVisible(tt.raw, false);
+      if (fresh) void ready().then(() => startTerm(id, tt));
+      return () => {
+        if (tt.el.parentElement === container) container.removeChild(tt.el);
+        tt.size.flush();
+      };
     }
     applyLook(tt.term, theme, settings);
     const refit = () => {
