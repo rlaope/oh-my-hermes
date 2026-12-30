@@ -192,6 +192,14 @@ class PersistentReplan(unittest.TestCase):
         self.refused("invalid_run_id", self.create, run="../feat")
         self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "next").exists())
 
+    def test_same_folder_is_not_a_replacement_worker(self):
+        source = self.original
+        source["workspace_root"] = str(self.home.omh.resolve())
+        dag_run.write_run(dag_run.record_path(self.home.omh, PARENT, "feat"), source)
+        with patch.dict(os.environ, TERMINAL_CWD=str(self.home.omh)):
+            self.refused("workspace_changed", self.create, prior_session=PARENT, session="later")
+        self.assertFalse(dag_run.record_path(self.home.omh, "later", "next").exists())
+
     def test_recorded_workspace_required_for_moving_writes_to_a_replacement_worker(self):
         source = self.original
         source.update(workspace_root=str(self.home.omh.resolve()), kanban_dispatch="1" * 64)

@@ -204,14 +204,16 @@ def _hand_over(home: Path, repositories: handover_repository.Project | None = No
             f"for work in place use dir. Never do it here or refuse for a missing tool: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
-            "Check the project, memory and earlier tasks first. Write the body "
+            "Check the project, memory and earlier tasks first. For a correction use kanban_comment on the matching task, not a second task. Write the body "
             "in the person's language, under these labels exactly as written:\n"
             "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
             "and what you decided for them. No cause, no file names; the worker does not see this line\n"
             "Stays open: only for what one go cannot settle, such as something to keep so, to wait for, or to have by a later day; else no such "
             "line. Write `no end`, or until when or what. Workers then come back to this card by themselves and tell the person when it is "
             "there or needs them, so promise no updates and set no schedule for it. Its command may pass today\n"
-            "Metric: only for a number to move in several goes or to keep in range: in code marks the command that prints it. OMH says the rest\n"
+            "Metric: only for a number to reach or maintain: the command that prints it, in code marks. Add `Target: at most N` or "
+            "`Target: at least N`; for maintenance use `Target: keep at most N` or `keep at least N` even if met. Add `Budget: N tokens` "
+            "for all runs together and ask for approval in Reply. Omit these three lines for ordinary tasks\n"
             "Goal: what the person has afterwards\n"
             "Constraints: what has to stay as it is, and what you decided where they left it open\n"
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that proves it in the "
@@ -879,7 +881,18 @@ def _change(turn: _Turn, args: Mapping[str, Any], title: str, card: str) -> dict
     task = str(args.get("task_id") or "")
     if not turn.words or not task:
         return _refuse("Only what the person just wrote changes a task, named by its task_id.")
-    if why := chat_card.change(turn.home, args.get("board"), task, title, card):
+
+    def can_return(conn: sqlite3.Connection) -> bool:
+        if turn.chat[0] == "local":
+            return True
+        if not _same_writer(turn):
+            return False
+        row = conn.execute("SELECT user_id, user_id_alt FROM kanban_notify_subs WHERE task_id = ? AND platform = ? "
+                           "AND chat_id = ? AND COALESCE(thread_id, '') = ? AND COALESCE(NULLIF(notifier_profile, ''), 'default') = ? "
+                           "AND delivery_mode IN ('wake', 'notify+wake')", (task, *turn.chat, turn.profile)).fetchone()
+        return row is not None and _ids(turn.chat[0], *row) == turn.sender
+
+    if why := chat_card.change(turn.home, args.get("board"), task, title, card, can_return=can_return):
         return _refuse(why)
     turn.restarted.add(task)
     _safe(_stopped, turn, task)
@@ -970,7 +983,7 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     turn.waiting.pop(task)
     if proposal:
         with kanban_db_connect.connect_closing(board=board) as conn:
-            if why := outcome_card.agree(conn, task, turn.home, proposal):
+            if why := outcome_card.agree(conn, task, turn.home, proposal, event=event):
                 turn.waiting[task] = (board, event)
                 return _refuse(why)
     turn.answer, turn.before = "", None

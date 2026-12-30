@@ -373,11 +373,19 @@ def propose(conn: sqlite3.Connection, task: str, home: Path) -> tuple[int, str]:
     return event, f"◎ OMH: {story(now)}"
 
 
-def agree(conn: sqlite3.Connection, task: str, home: Path, proposal: Mapping[str, Any]) -> str:
+def agree(conn: sqlite3.Connection, task: str, home: Path, proposal: Mapping[str, Any], *, event: int | None = None) -> str:
     """The person said yes to that proposal. Why it does not start, or ""."""
-    with _one_at_a_time():
+    from hermes_cli import kanban_db
+
+    with _one_at_a_time(), kanban_db.write_txn(conn):
         if other := open_one(home, task):
             return f"Not started: one Outcome at a time, and {other} is open. Tell the person; that one has to be stopped first."
+        card = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
+        now = state(conn, task)
+        latest = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ? AND kind = 'blocked'", (task,)).fetchone()[0]
+        if (not card or card["status"] != "blocked" or not event or event != latest or now.ended or now.yes
+                or not now.asked or asdict(now.asked) != proposal or not _as_agreed(card, now.asked)):
+            return "Not started: the proposal changed or was already answered. Check the card and show current terms before asking again."
         _note(conn, task, yes=proposal)
     return ""
 
