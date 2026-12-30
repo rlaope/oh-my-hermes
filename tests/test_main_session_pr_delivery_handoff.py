@@ -6,7 +6,9 @@ import subprocess
 import unittest
 
 from omh.plugin_bundle.omh import pr_delivery_gate as gate
+from omh.plugin_bundle.omh.hooks import session_attendance
 from test_main_session import HostCase, chat_tools
+from test_pr_delivery_grant import SESSION, _Home
 
 
 def refused(command: str) -> bool:
@@ -40,6 +42,14 @@ class AttendedDeliveryTests(HostCase):
         self.assertEqual(self.before("omh_dag")["action"], "block")
 
 
+class UnattendedDeliveryTests(_Home):
+    def test_a_worker_with_the_grant_off_cannot_push_or_open_a_pr(self) -> None:
+        session_attendance.note_session_platform(SESSION, "oneshot")
+        for command in ("git push -u origin fix/x", "gh pr create --head fix/x --title t --body b"):
+            with self.subTest(command=command):
+                self.assertEqual(self.terminal(command)["action"], "block")
+
+
 class StoreNameInAnUnrelatedPathTests(unittest.TestCase):
     def test_reading_around_the_delivery_tests_is_not_a_grant_change(self) -> None:
         for command in (
@@ -52,6 +62,21 @@ class StoreNameInAnUnrelatedPathTests(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertFalse(refused(command))
+
+    def test_code_naming_a_repo_test_file_is_not_a_grant_change(self) -> None:
+        for code in (
+            "print(open('tests/test_main_session_pr_delivery_handoff.py').read())",
+            "import glob\nprint(glob.glob('tests/test_pr_delivery*.py'))",
+        ):
+            with self.subTest(code=code):
+                self.assertIsNone(gate.grant_change_directive(tool_name="execute_code", tool_input={"code": code}))
+        for code in (
+            "open(home + '/runtime/pr_delivery/x.json', 'w')",
+            "os.path.join(home, 'runtime', 'pr_delivery')",
+            "shutil.rmtree(root / 'pr_delivery')  # test_pr_delivery.py",
+        ):
+            with self.subTest(code=code):
+                self.assertIsNotNone(gate.grant_change_directive(tool_name="execute_code", tool_input={"code": code}))
 
     def test_a_glob_that_reaches_the_store_is_still_refused(self) -> None:
         for command in (
