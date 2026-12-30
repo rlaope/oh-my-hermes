@@ -13,6 +13,8 @@ metadata:
 
 # Lifecycle Growth
 
+For visible onboarding, test the promised result and an equally usable way to decline. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `lifecycle-growth` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

@@ -19,6 +19,12 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
+
+Compare a post in the feed with its linked first screen. A launch claim should identify the same action, eligibility and result after the tap. Distinguish paid placements from organic posts.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
@@ -50,6 +56,21 @@ Which words carry the hierarchy, and which scripts and sizes must the type serve
 
 - **pixels** — Compare glyph shapes, collisions and punctuation at final size and after wrapping. Check both the start and the end of a mixed-direction run. If unavailable, request a fresh render and a crop from the same revision.
 - **export** — For exported type, reopen with the requested font resources and compare searchable text and shaping against the source. If unavailable, request a reopened export and its inspected properties.
+
+## Feed
+
+What can a stranger establish about the product from this placement, before opening the link?
+
+- For a visible outcome, compare a legible still with a short demonstration using the same claim and source. Prefer the still if movement contributes nothing.
+- For a change over time, keep the triggering action and its consequence in the same recognizable view. Disclose sped-up waits. Preserve real time when speed is the claim.
+- For a sequence, let the first item stand alone. Use later items for the edge case, source or next action. Give each a meaningful text equivalent where supported.
+
+**Optional stress test** — Preview a crop without surrounding post text, then restore the post. Ask what changed, what is proven and what happens on tap. Check an interrupted replay as well as the start.
+
+- **pixels** — Inspect the actual placement at reading size with controls visible. Check the subject, qualification and next action against the source. Verify in-feed and expanded crops separately. If unavailable, request a fresh render and a crop from the same revision.
+- **playback** — For video, watch once muted without scrubbing. Locate the action, result and any hidden wait. Check the delivery encode separately from a platform transcode. If unavailable, request a real-time playback observation with timecodes.
+- **interaction** — For a destination, use an authorized preview in the target in-app browser. Check the promised state, sign-in boundary and back path without posting or completing a transaction. If unavailable, request a live task trace with the action and resulting state.
+- **assistive-tech** — Where available, read the post with its media alternative in sequence. Check that the important difference survives without the image or sound. If unavailable, request observations from the relevant assistive technology in the target environment.
 
 ## Editing Korean and English in context
 

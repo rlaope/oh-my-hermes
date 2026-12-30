@@ -16,6 +16,27 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
+
+Compare a bookmarked deep link with a fresh visit. A cleaner shell that resets a filter or steals the caret changes the workflow.
+
+## Check timing when it matters
+
+Keep input, callback, presentation and encoded timestamps separate. Record
+device, refresh mode, power setting, capture overhead and the active window.
+Separate cold start and resume from steady motion. Compare the worst interval
+with the action at that time and check a slower device or reduced motion.
+At 120 Hz a fixed slot lasts about 8.33 ms. A 60 fps recording cannot show
+every such presentation. A callback alone cannot prove a visible frame.
+
+For one active trace, OMH can summarize supplied intervals offline with
+`omh design cadence --source callback --fps 120 --intervals-ms 8.3 8.4 25 8.3 --json`.
+Use the real source and target. For variable displays use `--variable-refresh`.
+Treat a timing outlier as a lead. Confirm it in the relevant trace or playback
+and preserve intentional holds.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
@@ -30,7 +51,7 @@ Which real task must survive a change in screen width?
 - For repeated work, keep the selection and primary control in a stable rail. Preserve filter, focus and scroll on return from detail. Expose empty, pending, failure and retry in the same region.
 - For a reusable block, let the containing column trigger a layout change. Put it in a sidebar and main column at the same viewport width. Choose a breakpoint where real content starts to collide.
 
-**Optional stress test** — Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.
+**Optional stress test** — Use the longest real content and hide decoration on a copy. For dense tools, also try a populated row with an inline failure. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.
 
 - **pixels** — Inspect both sides of the wrap breakpoint with fallback fonts and the longest label. Check crop, baseline and the next action. If unavailable, request a fresh render and a crop from the same revision.
 - **interaction** — Complete the primary action by keyboard, induce a recoverable failure and retry. Check the resulting state and restored focus. If unavailable, request a live task trace with the action and resulting state.

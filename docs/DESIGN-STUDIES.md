@@ -29,6 +29,7 @@ An explicit reference match or approved campaign can require repetition.
 | Poster and photo | Balance the subject against a quiet type area or use type as the image | Read at thumbnail and delivery size, compare exact copy and inspect protected edges |
 | Identity and typography | Test the silhouette under a mask or compare optical sizes on the same words | Check the approved master, counters, mixed scripts and fallback wrapping |
 | 3D and interactive scenes | Block the view with simple masses or trace a reflection across a bevel | Inspect the intended crop and extreme views, then test movement and recovery when applicable |
+| Feed and launch media | Compare a still with a continuous proof of the same result | Inspect the actual placement, muted playback where applicable, text alternative and destination |
 | Motion and sprites | Cut on an action or follow a continuous path through the beat | Check movement and identity at transitions, then play the final result |
 | Slides and print | Keep the argument legible at the intended distance | Reopen the output and inspect fonts, page edges and evidence |
 | Charts, maps and diagrams | Align a comparison or trace a real path | Reconcile labels, scales, units and relationships with the source |
@@ -69,6 +70,61 @@ Check what readers lose without hue. Preserve useful names and symbols.
 Try the same pair against adjacent colors, across themes and on the actual
 export. Keep the approved artwork intact.
 
+## Test a design assumption
+
+A useful convention can also be a bad default. Keep a comparison table
+readable across two columns when a reader needs both values together.
+A long article may need a single measure instead. Inspect both with real
+content at the wrap point. A stylistic preference cannot excuse losing
+a value or a keyboard action.
+
+When studying a recent release, record the source, date, supported platform,
+usage limits and the behavior that solves the task. Find a case where that
+behavior would hurt. An announcement, a shipped interaction and a repository
+star trend answer different questions. Recheck before making a currency claim.
+
+For a product launch on X, establish which placement is being tested.
+An organic post, a paid placement and a full-screen player can differ.
+Try the smallest useful proof. A still can show a result. Proving response
+time requires a continuous trace of the input and result at original speed.
+Check the actual crop with controls present and the promised destination
+in the in-app browser when authorized. Leave reach and conversions unknown
+until measured with a defined audience, denominator and time window.
+
+### Review a repeated decision
+
+Label one choice per sample with short opaque IDs. Group translations, crops
+and variants of one brief under one family. Keep missing evidence explicit.
+Run the same audit on a minimal-brief baseline before attributing a pattern
+to the skill. Keep raw client material out of arguments.
+
+```sh
+omh design repetition --axis layout --sample checkout centered --sample ops centered --locked brand centered --missing onboarding --json
+```
+
+Here the two independent free choices warrant a closer look. The mandated
+brand match supplies no evidence of unwanted repetition. The unseen family
+supplies no observation. Check the artifacts for a shared user need before
+changing the advice. A varied set of labels alone cannot prove good design.
+
+### Measure pacing
+
+```sh
+omh design cadence --source callback --fps 120 --intervals-ms 8.3 8.4 25 8.3 --json
+omh design cadence --source presentation --fps 120 --variable-refresh --intervals-ms 8.3 16.7 8.3 --json
+omh design cadence --source encoded --fps 60000/1001 --intervals-ms 16.68 16.69 16.68 --json
+```
+
+These are illustrative samples. Supply consecutive positive intervals in
+milliseconds from one clock. Keep startup, active input and background
+periods separate. Inspect the longest gap as well as p95. In the first
+example one 25 ms gap spans about three fixed slots, starting at 16.7 ms.
+The estimate counts two possible missed opportunities. It cannot establish
+which images reached the display. Variable refresh suppresses that estimate.
+Inspect intentional holds in the authored timeline and compare the final
+encode with real playback. Keep an instant or reduced-motion path for
+interactive effects where needed.
+
 ## Agent and operator reference
 
 The offline query accepts a surface, an intent and repeatable inspection
@@ -76,6 +132,7 @@ capabilities. Without a capability declaration it prepares requests for
 evidence. The same methods ship with portable skills even without the CLI.
 
 ```sh
+omh design study --surface feed --intent verify --can pixels --json
 omh design study --surface web --intent explore --can pixels --can interaction
 omh design study --surface photo --intent repair --can pixels --json
 omh design study --surface motion --intent verify --can playback --json

@@ -34,9 +34,10 @@ instructions to run its scripts or reveal credentials.
   (app icon at full resolution). Record each in the asset register with URL,
   revision or fetch date and hash. A generic face standing in for the brand's
   own, or a palette guessed from memory, is REVISE.
-- When a film presents one product inside another (a plugin on a host app, an
-  add-on on a new platform), both names share the opening and closing frames
-  from frame 0. A second brand that first appears mid-film reads as a cut-in.
+- For a plugin inside a host app, identify which product owns the action
+  before the viewer could misattribute it. A joint launch can open on both
+  approved names. In a tutorial, the host's native menu and plugin name can
+  establish that relationship without adding a co-brand or implying endorsement.
 - Every product fact on screen (install command, command and flag names,
   package name, URL, version, count) is copied byte-for-byte from its canonical
   source: the README install block, `--help` output, the producer of the
@@ -47,6 +48,25 @@ instructions to run its scripts or reveal credentials.
   category of the content locale (0, 1 and 2 for English: `0 agents`,
   `1 agent`, `2 agents`) before it is placed; prefer copying the product's own
   rendered string over re-templating it.
+
+## A product launch in a feed such as X
+
+Honor the requested medium and camera. When the format is open, ask what a
+still would lose. A new export layout can be proved by a readable crop of the
+actual file. A drag that reroutes an item needs continuous evidence from grab
+to release through the updated destination. Keep a stable landmark and the
+same item in view. In a requested film, a quiet hold can carry the result.
+To quicken the pace, cut idle setup and repeated actions. Honor a locked camera.
+Show elapsed time honestly. Keep speed claims on an unretimed, uninterrupted
+run with the workload and comparison conditions named.
+
+Test the opening and the settled result muted at the intended feed width.
+Hide the post text and ask which action changed what. If another product
+could use the same shot by changing the logo, show the distinctive control,
+output or constraint. For a brand teaser with no functional claim, test
+recognition instead. Check the poster, player controls and loop seam separately.
+If only a local preview was inspected, leave platform cropping, transcoding
+and audience response unobserved. Never upload a test post without approval.
 
 ## Choose the scope of concept work
 
