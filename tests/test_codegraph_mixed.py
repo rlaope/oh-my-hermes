@@ -159,6 +159,24 @@ class MixedGraphTests(unittest.TestCase):
         self.assertEqual(graph["files"][0]["defines"], ["entry.after"])
         self.assertEqual(checked, [])
 
+    def test_literal_ignores_obey_later_globs_directory_scope_and_nested_overrides(self):
+        self.write(".gitignore", "*.py\n!keep.py\nkeep.py/\nold.ts\n!o?d.ts\n!keep.js\n[ak]*.js\n"
+                   "blocked.rs\n!sub/**/blocked.rs\n/sub/exact.go\n")
+        self.write("sub/.gitignore", "keep.py\n!keep.js\nblocked.rs\n!/deep/blocked.rs\n")
+        for name in ("keep.py", "foo.py", "lib/keep.py/member.ts", "lib/old.ts", "keep.js", "blocked.rs",
+                     "sub/keep.py", "sub/keep.js", "sub/blocked.rs", "sub/deep/blocked.rs", "sub/exact.go",
+                     "sub/deep/exact.go"):
+            self.write(name, "")
+        graph = build_codegraph(self.root)
+        self.assertEqual([f["path"] for f in graph["files"]], [
+            "keep.py", "lib/old.ts", "sub/deep/blocked.rs", "sub/deep/exact.go", "sub/keep.js",
+        ])
+        self.write("sub/.gitignore", "old.ts\n")
+        graph = build_codegraph(self.root)
+        self.assertEqual([f["path"] for f in graph["files"]], [
+            "keep.py", "lib/old.ts", "sub/blocked.rs", "sub/deep/blocked.rs", "sub/deep/exact.go", "sub/keep.py",
+        ])
+
     def test_nested_ignores_binary_secrets_and_size_limit(self):
         self.write(".gitignore", "/out/\n**/scratch/*.js\n*.local.py\n!keep.local.py\n")
         self.write("sub/.gitignore", "ignored.rs\n")

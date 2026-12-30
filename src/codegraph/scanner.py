@@ -22,7 +22,7 @@ from .cache import (
     safe_cache_directory,
     write_private,
 )
-from .sources import BinarySource, MAX_SOURCE_BYTES, ignored, ignore_rules, read_source, read_source_bytes, sensitive
+from .sources import BinarySource, MAX_SOURCE_BYTES, IgnoreRules, ignore_rules, read_source, read_source_bytes, sensitive
 from .impact import refresh_impact_index
 from .native import go_packages, resolve_go, resolve_rust, scan_native_file
 from .typescript import JS_SUFFIXES, TS_SUFFIXES, is_typescript_source, resolve_typescript_import, scan_typescript_file
@@ -330,7 +330,7 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
     """
     paths: dict[str, os.stat_result | OSError] = {}
     extractors = _extractors()
-    pending = [(str(repo_root), (), [])]
+    pending = [(str(repo_root), (), IgnoreRules([]))]
     while pending:
         directory, parts, inherited = pending.pop()
         # Like os.walk(followlinks=False), check again before descending in
@@ -338,7 +338,7 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
         if parts and os.path.islink(directory):
             continue
         try:
-            rules = inherited + ignore_rules(directory, len(parts))
+            rules = ignore_rules(directory, len(parts), inherited)
             with os.scandir(directory) as entries:
                 for entry in entries:
                     name = entry.name
@@ -347,7 +347,7 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             child = (*parts, name)
-                            if not _is_excluded_dir(child) and not ignored(child, True, rules):
+                            if not _is_excluded_dir(child) and not rules.ignored(child, True):
                                 pending.append((entry.path, child, rules))
                             continue
                     except OSError as exc:
@@ -357,7 +357,7 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
                         continue
                     if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
                         continue
-                    if ignored((*parts, name), False, rules):
+                    if rules.ignored((*parts, name), False):
                         continue
                     rel_path = "/".join((*parts, name))
                     try:
