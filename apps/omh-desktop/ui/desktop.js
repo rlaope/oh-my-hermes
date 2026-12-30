@@ -151,7 +151,7 @@ function close() {
   const returnToUsage = s.modal?.accountPanel
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
-  const focus = { grouping: "grouping", models: "models", projects: "add" }[s.menu]
+  const focus = { grouping: "grouping", models: "models", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
   s.menu = ""
   s.modal = null
   render()

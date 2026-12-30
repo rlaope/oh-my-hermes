@@ -12,6 +12,7 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   const profile = { name: "work", configured: true, omh: true }
   const env = { profile: "work", profiles: [profile], hermes: true }
   const connection = []
+  const sessions = []
   Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true })
   globalThis.document = {
     addEventListener: app.addEventListener, documentElement: { addEventListener() {} },
@@ -29,6 +30,7 @@ test("installation requires consent, supports cancellation and rediscovers an ex
           const { id, method, params } = args.request
           if (!profileReady) throw new Error("OMH was not found. Install OMH.")
           if (method === "connect") connection.push(params.profile)
+          if (method === "session.create" || method === "prompt.submit") sessions.push(method)
           const result = { environment: env, connect: {}, "session.list": { sessions: [] } }[method] || {}
           events["omh-message"]({ payload: { id, result } })
         },
@@ -44,6 +46,7 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   await settle()
   await click("setup")
   assert.match(app.innerHTML, /Open Terminal/)
+  assert.doesNotMatch(app.innerHTML, /draftLocation/)
   await click("close")
   assert.deepEqual(installed, [])
   await click("setup")
@@ -54,12 +57,15 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   await click("retry")
   assert.deepEqual(connection, ["work"])
   assert.match(app.innerHTML, /id="draft"/)
-  assert.doesNotMatch(app.innerHTML, /Choose project|projectChoice/)
+  assert.doesNotMatch(app.innerHTML, /projectChoice|class="subject clip"/)
   assert.match(app.innerHTML, /What should Hermes call you/)
   await click("saveName")
   assert.equal(storage.get("omh.desktop.displayName.v1.work"), "김희망")
   assert.match(app.innerHTML, /김희망/)
   assert.doesNotMatch(app.innerHTML, /id="displayName"/)
+  assert.match(app.innerHTML, /class="draftLocation".*?>This Computer<.*?data-action="project".*?>No Project</s)
+  assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
+  assert.deepEqual(sessions, [])
   await click("profiles")
   await click("editName")
   await click("clearName")

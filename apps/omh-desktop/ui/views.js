@@ -74,7 +74,24 @@ function projectButton(c) {
   const folder = projectArgs(c)
   if (folder?.project !== "folder") return ""
   return btn("project", icon("folder") + '<span class="clip">' + esc(base(folder.cwd)) + "</span>",
-    "crumb projectChoice", c.id ? folder.cwd + " · Start a new conversation elsewhere" : folder.cwd)
+    "crumb projectChoice", folder.cwd + " · Start a new conversation elsewhere")
+}
+
+function draftLocation(s) {
+  const target = projectArgs(s.c)
+  const path = target?.cwd
+  const name = path ? base(path) : target ? "No Project" : "Choose Project"
+  const busy = !!(s.c.creating || s.restoring || s.updating)
+  return (
+    '<div class="draftLocation">' +
+    btn("profiles", icon("computer") + '<span>This Computer</span>' + mini(), "localProfiles",
+      "This Computer · Hermes profiles" + (s.profile ? " · " + s.profile : ""), busy) +
+    '<button type="button" data-action="project" aria-haspopup="dialog" aria-expanded="' + (s.menu === "projects") +
+    '" title="' + esc((path || "Choose project") + " · " + keys.project) + '"' + (busy ? " disabled" : "") + '>' +
+    '<span class="clip">' + esc(name) + "</span>" + mini() + "</button>" +
+    (s.menu === "projects" ? menu(s) : "") +
+    "</div>"
+  )
 }
 
 export function projectMenu(s) {
@@ -118,7 +135,7 @@ function topbar(s) {
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
     (s.page ? ic("backToChat", "left", "Back to conversation") :
-      !s.offline ? projectButton(c) : "") +
+      !s.offline && c.id ? projectButton(c) : "") +
     (name ? '<span class="subject clip" title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
     '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
@@ -288,6 +305,7 @@ function composer(s, home) {
       btn("reloadSession", "Reopen", "soft") +
       "</div>"
     )
+  const showLocation = home && !c.id && !c.stored
   return (
     '<div class="wrap ' +
     (home ? "" : "bottom") +
@@ -295,6 +313,7 @@ function composer(s, home) {
     decision(c) +
     (s.restoring ? "" : recoveryBar(c)) +
     persistent(c) +
+    (showLocation ? '<div class="draftComposer">' + draftLocation(s) : "") +
     (s.snow === false
       ? '<div class="composer">'
       : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
@@ -329,8 +348,10 @@ function composer(s, home) {
       s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
-    menu(s) +
-    "</div></div></div>"
+    (showLocation && s.menu === "projects" ? "" : menu(s)) +
+    "</div></div>" +
+    (showLocation ? "</div>" : "") +
+    "</div>"
   )
 }
 

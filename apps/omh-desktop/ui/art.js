@@ -16,6 +16,7 @@ const paths = {
   left: "M15 6l-6 6 6 6",
   right: "M9 6l6 6-6 6",
   down: "M6 9l6 6 6-6",
+  computer: "M4 4h16a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2ZM12 17v3m-4 0h8",
   side: "M3 4h18v16H3zM10 4v16",
   panel: "M3 4h18v16H3zM14 4v16",
   switch: "M4 7h12M19 7h1M4 17h3M10 17h10M16 4v6M8 14v6",

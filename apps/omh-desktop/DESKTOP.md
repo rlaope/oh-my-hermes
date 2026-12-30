@@ -50,9 +50,10 @@ also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
    install both tools separately and run `omh setup` before opening Desktop.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
    one and type immediately. Each new chat starts in its own workspace unless you
-   select a folder. To work in a project, choose **+ → Add folder…** (Cmd/Ctrl+O)
-   and select a recent project or **Open folder…**. Only a selected folder appears
-   in the title bar. Choosing a different folder during a session starts a separate
+   select a folder. Above the new message field, **This Computer** opens local Hermes
+   profiles. Click **No Project** (Cmd/Ctrl+O) to pick a recent project or **Open folder…**.
+   The row disappears after the first send. A selected folder then appears in the
+   title bar. Choosing a different folder during a session starts a separate
    conversation. A read-only origin stays read-only.
 4. The first send creates the session and applies the staged provider, model and reasoning
    choices before submitting the prompt. Hermes may require separate confirmation for a

@@ -143,7 +143,7 @@ test("empty live sessions retain the new conversation title and preserve literal
   const s = state()
   s.c = conversation({ session_id: "local-long-opaque-handle" })
   const html = body(s)
-  assert.doesNotMatch(html, /local-long-opaque-handle/)
+  assert.doesNotMatch(html, /local-long-opaque-handle|draftLocation/)
   assert.match(html, /autocapitalize="off" autocorrect="off"/)
 })
 
@@ -151,17 +151,24 @@ test("project selection belongs to a new draft, separate from profile selection"
   const s = state()
   s.connected = false
   s.env = { hermes: true, profiles: [{ name: "default", omh: true }] }
-  assert.doesNotMatch(body(s), /data-action="project"|Open workspace/)
+  assert.doesNotMatch(body(s), /draftLocation|data-action="project"|Open workspace/)
   s.connected = true
-  assert.doesNotMatch(body(s), /Choose project|class="subject clip"|projectChoice/)
+  const fresh = body(s)
+  assert.doesNotMatch(fresh, /class="subject clip"|projectChoice/)
+  assert.equal(fresh.match(/data-action="project"/g)?.length, 1)
+  const strip = html => html.match(/class="wrap [^"]*">.*?class="draftLocation">(.*?)<\/div><div class="composer[ "]/s)?.[1]
+  assert.match(strip(fresh), /data-action="profiles".*?>This Computer</s)
+  assert.match(strip(fresh), /data-action="project"[^>]*aria-expanded="false".*?>No Project</s)
   s.recents = ["/tmp/<script>"]
   s.menu = "projects"
-  assert.match(body(s), /Choose project/)
-  assert.match(body(s), /data-action="noProject"/)
-  assert.doesNotMatch(body(s), /data-action="send"[^>]*disabled/)
-  assert.doesNotMatch(body(s), /<script>/)
+  const opened = body(s)
+  assert.match(strip(opened), /data-action="project"[^>]*aria-expanded="true"/)
+  assert.match(strip(opened), /role="dialog" aria-label="Choose project".*?data-action="noProject"/s)
+  assert.equal(opened.match(/class="pop scroll projectPop"/g)?.length, 1)
+  assert.doesNotMatch(opened, /data-action="send"[^>]*disabled|<script>/)
+  s.menu = ""
   s.c = conversation({ session_id: "resumed", info: { project: "none", cwd: "/private/hidden" } })
-  assert.match(body(s), /No project/)
+  assert.doesNotMatch(body(s), /draftLocation|projectChoice|\/private\/hidden/)
   assert.doesNotMatch(body(s), /data-action="send"[^>]*disabled/)
 })
 
