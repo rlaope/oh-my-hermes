@@ -268,8 +268,28 @@ def _coordination_board_limit(args: argparse.Namespace) -> int:
     return limit
 
 
+def cmd_goal_question_watch(args: argparse.Namespace) -> int:
+    from ..plugin_bundle.omh.native_question_watch import control
+    import sqlite3
+
+    paths = _paths(args)
+    with command_errors(ValueError, OSError, sqlite3.Error):
+        result = control(paths.hermes_home, args.action, board=args.board, task=args.task,
+                         chat=args.chat, thread=args.thread, profile=args.profile, confirm=args.confirm)
+    _print_json(result)
+    return 0
+
+
 def _add_goal_commands(sub) -> None:
     goal_sub = add_group(sub, "goal", help="Manage durable local goal ledgers and completion gates.")
+
+    watch = add_command(goal_sub, "question-watch", cmd_goal_question_watch,
+                        "Enroll one existing native goal's local question subscription for recovery by the goals job.")
+    watch.add_argument("action", choices=("enable", "disable", "status"))
+    for option, default in (("board", "default"), ("task", ""), ("chat", ""), ("thread", ""), ("profile", "default")):
+        watch.add_argument(f"--{option}", default=default)
+    add_flag(watch, "--confirm", "Confirm enrollment of this existing local question subscription.")
+    add_json_flag(watch)
 
     goal_create = add_command(goal_sub, "create", cmd_goal_create)
     goal_create.add_argument("--goal-id", default="")

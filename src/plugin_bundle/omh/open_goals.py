@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths, stewardship
+from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, native_question_watch, outcome_card, persistent_input, runtime_paths, stewardship
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
@@ -340,6 +340,7 @@ def look(home: Path) -> str:
                         lines.append(f"- {task}: failed: OMH could not read this card ({str(err)[:200]})")
         except stewardship.ERRORS as err:
             lines.append(f"- board {board}: failed: OMH could not read it ({str(err)[:200]})")
+    lines += main_session._safe(native_question_watch.reconcile, home, now, failed=["- native question watch: unavailable"]) or []
     lines += main_session._safe(cron_repair.tend, home, now, failed=["- cron repair: OMH could not look at the cron jobs"]) or []
     lines += main_session._safe(stewardship.tend, home, now, failed=["- stewardship: OMH could not look"]) or []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
