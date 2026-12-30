@@ -128,6 +128,9 @@ complete.run.verdict = 'verify_failed'
 assert.equal(runReview(complete).tone, 'error')
 complete.run.verdict = 'verified'
 assert.equal(runReview(complete).tone, 'ok')
+complete.run.verdict = 'reported'
+assert.deepEqual(runReview(complete), {
+  node:'', text:'Work complete. OMH did not see every criterion pass itself.', tone:'muted'})
 delete complete.run.verdict
 assert.equal(runReview(complete).text, '')
 assert.equal(runReview({...complete,error:'offline'}).text, '')

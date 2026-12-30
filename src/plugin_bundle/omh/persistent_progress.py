@@ -86,7 +86,7 @@ def advance(hermes: Path, home: Path, session: str, links: list[dict], now: floa
         valid = False
     if not valid:
         return "hold", "Could not verify the persistent DAG history. Check the original runs.", "pending"
-    result = ("verified", "Verification and independent review passed", "passed")
+    result = ("verified", "An independent review passed", "passed")
     exhausted = None
     for link in links:
         if "successor" in link:

@@ -221,7 +221,7 @@ class ChatWorker(unittest.TestCase):
         self.assertIn("result unverified", self.send("status"))
         with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
             row.update(review="passed")
-        self.assertIn("verification and independent review passed", self.send("status"))
+        self.assertIn("an independent review passed", self.send("status"))
         task.status = "review"
         self.assertIn("waiting for review", self.send("status"))
         self.assertNotIn("passed", self.send("status"))

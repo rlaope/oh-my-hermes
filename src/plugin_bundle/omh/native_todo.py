@@ -35,7 +35,7 @@ report as skipped and the evidence check passes over.
 
 What a native write may not do is take over a plan only `omh_todo` can
 express. A plan awaiting acceptance is the plan-stage gate's own record, held
-while it is open. An accepted plan (``plan_stage=accepted`` and its
+until it is accepted, replaced or cleared. An accepted plan (``plan_stage=accepted`` and its
 ``check:`` items, which a checked team lane runs) is held until it goes
 stale whether or not it is finished. A code-story template is a phase shape a native list cannot
 hold, held while it is open. While any of them stands, the native write is
@@ -105,7 +105,6 @@ from .todo_store import (
     TODO_STALE_SECONDS,
     PLAN_STAGE_ACCEPTED,
     PLAN_STAGE_AWAITING_ACCEPTANCE,
-    TODO_PLAN_STAGES,
     build_todo_record,
     clear_session_todo,
     paired_with_prior,
@@ -383,19 +382,19 @@ def _result_todos(result: object) -> list[Any] | None:
 def _held_by_omh_todo(prior: dict[str, Any]) -> bool:
     """Whether the stored plan is one only `omh_todo` can express, and still holds.
 
-    Fresh, always: a stale plan holds nothing. An accepted plan holds while it
-    is fresh, finished or not, because a checked team lane still reads a
-    finished accepted plan's `check:` items. A plan awaiting acceptance or a template holds while it is
-    open too, the test the plan-stage gate itself applies (`established`).
+    A plan awaiting acceptance holds whatever its age and items say, as the
+    plan-stage gate reads it. The others hold only while fresh: an accepted
+    plan finished or not, because a checked team lane still reads its
+    `check:` items, and a template while it is open.
     """
     stage = prior.get("plan_stage")
-    if stage not in TODO_PLAN_STAGES and not prior.get("template"):
-        return False
+    if stage == PLAN_STAGE_AWAITING_ACCEPTANCE:
+        return True
     items = prior.get("items")
     is_open = isinstance(items, list) and any(
         isinstance(item, dict) and item.get("state") != "done" for item in items
     )
-    if stage != PLAN_STAGE_ACCEPTED and not is_open:
+    if stage != PLAN_STAGE_ACCEPTED and not (prior.get("template") and is_open):
         return False
     try:
         written = datetime.fromisoformat(str(prior.get("updated_at", "")).replace("Z", "+00:00"))

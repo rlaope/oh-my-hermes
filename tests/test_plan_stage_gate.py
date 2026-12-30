@@ -24,9 +24,9 @@ wording happens to work.
 `PlanStageUnknownIsSilentTest` is the other half, and it is the half that
 decides whether this is shippable. The approval gate is the strongest thing
 OMH can do to a person's turn, so every state the records cannot settle
-answers None: no record, another session's record, a stale one, a finished
-plan, an unreadable home, a stamp this build cannot classify, a call with no
-session, and every tool that is not one of the host's two file-mutating ones.
+answers None: no record, another session's record, an unreadable home, a
+stamp this build cannot classify, a call with no session, and every tool that
+is not one of the host's two file-mutating ones.
 A wrong escalation stops work; a missed one leaves the person exactly where
 the prose rule already left them.
 
@@ -41,8 +41,11 @@ so it is withheld there.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
+import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -62,10 +65,10 @@ from omh.plugin_bundle.omh.todo_store import (
     PLAN_STAGE_ACCEPTED,
     PLAN_STAGE_AWAITING_ACCEPTANCE,
     TODO_PLAN_STAGES,
-    TODO_STALE_SECONDS,
     TodoValidationError,
     advance_todo_item,
     build_todo_record,
+    clear_todo,
     todo_path,
     write_todo,
 )
@@ -158,6 +161,30 @@ class PlanStageEscalationTest(_PlanStageHomeTest):
         for tool in ("read_file", "search_files", "terminal", "execute_code", "omh_todo", "delegate_task"):
             with self.subTest(tool=tool):
                 self.assertIsNone(self.directive(tool_name=tool))
+
+    def test_only_an_answer_ends_the_hold(self):
+        """A day, the last tick and another session's list are not the person's answer."""
+        _ = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE, items=PLANNING_ITEMS[1:2])
+        advanced = advance_todo_item(
+            self.home, item=1, item_text="options", state="done", source="omh_todo", session_ref=SESSION
+        )
+        self.assertIsNotNone(self.directive(), "the last item is ticked")
+        stale = datetime.now(timezone.utc) - timedelta(hours=25)
+        self.rewrite({**advanced, "updated_at": stale.isoformat()})
+        self.assertIsNotNone(self.directive(), "25 hours later")
+        plan, plain = todo_path(self.home, SESSION), todo_path(self.home, "20260921_303030_aaa789")
+        half_written = plan.with_name(f".{plan.name}.1-ab.tmp")
+        half_written.write_bytes(plan.read_bytes())
+        self.rewrite(build_todo_record("", PLANNING_ITEMS, source="omh_todo", session_ref="20260921_303030_aaa789"))
+        unreadable = todo_path(self.home, "20260921_404040_bbb789")
+        unreadable.write_bytes(b"\xff")  # nobody can say that it is no waiting plan
+        for path in (plan, plain, half_written, unreadable):
+            os.utime(path, (time.time() - 25 * 3600,) * 2)
+        _ = self.write_plan(session_ref=OTHER_SESSION)
+        self.assertEqual((plan.exists(), unreadable.exists(), plain.exists(), half_written.exists()), (True, True, False, False))
+        self.assertIsNotNone(self.directive(), "another session wrote a list")
+        self.assertTrue(clear_todo(self.home, SESSION))
+        self.assertIsNone(self.directive())
 
     def test_the_hook_returns_the_directive_the_host_reads(self):
         """End to end through `pre_tool_call`, because the module is not the seam.
@@ -357,21 +384,6 @@ class PlanStageUnknownIsSilentTest(_PlanStageHomeTest):
             "shell plan", PLANNING_ITEMS, source="omh runtime todo", session_ref=""
         )
         self.rewrite(record)
-        self.assertIsNone(self.directive())
-
-    def test_a_finished_plan(self):
-        _ = self.write_plan(
-            plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE,
-            items=[{"text": "plan recorded and accepted", "state": "done"}],
-        )
-        self.assertIsNone(self.directive())
-
-    def test_a_stale_record(self):
-        record = self.write_plan(plan_stage=PLAN_STAGE_AWAITING_ACCEPTANCE)
-        aged = dict(record)
-        aged["updated_at"] = "2020-01-01T00:00:00Z"
-        self.rewrite(aged)
-        self.assertGreater(TODO_STALE_SECONDS, 0)
         self.assertIsNone(self.directive())
 
     def test_a_stamp_this_build_cannot_classify(self):

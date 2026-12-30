@@ -260,11 +260,11 @@ class RunDetailTests(unittest.TestCase):
             judged = plugin_api.runs_payload(home.hermes, bundle_root=BUNDLE)["runs"][0]
             detail = plugin_api.run_payload(home.hermes, KEY, "feat", bundle_root=BUNDLE)["run"]
         self.assertNotIn("verdict", open_list, "no verify read yet: nothing was judged")
-        self.assertEqual((judged["state"], judged["verdict"]), ("done", "verified"))
+        self.assertEqual((judged["state"], judged["verdict"]), ("done", "reported"), "no code ran a check")
         self.assertIsNotNone(judged["ended"])
-        self.assertEqual(detail["criteria"], [{"id": "api", "text": "The export API returns CSV", "verdict": "met"},
-                                              {"id": "docs", "text": "The docs name it", "verdict": "met"}])
-        self.assertEqual((detail["verdict"], detail["verdict_reasons"]), ("verified", []))
+        self.assertEqual(detail["criteria"], [{"id": "api", "text": "The export API returns CSV", "verdict": "met", "evidence": "reported"},
+                                              {"id": "docs", "text": "The docs name it", "verdict": "met", "evidence": "reported"}])
+        self.assertEqual((detail["verdict"], detail["verdict_reasons"]), ("reported", []))
 
 
 class RunReferenceTests(unittest.TestCase):

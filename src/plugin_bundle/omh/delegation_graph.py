@@ -86,6 +86,7 @@ from .dag_run import (
     criteria_view,
     derive,
     goal_verdict,
+    shown_verdict,
     handoff_unchecked,
     node_role,
     read_run,
@@ -1211,11 +1212,11 @@ def _build(
             graph["ledger_pruned"] = True
             graph["child_telemetry_status"] = LEDGER_PRUNED_STATUS
         if dag["state"] in FINISHED_STATES:
-            # A finished run's goal verdict, as `omh_dag` and `omh_run_summary` give it (the same states).
-            graph["dag_verdict"] = goal_verdict(dag["record"], dag["derived"])[0]
+            # A finished run's goal verdict in the word a person reads, and its count beside it.
             criteria = criteria_view(dag["record"], dag["derived"])
+            graph["dag_verdict"] = shown_verdict(goal_verdict(dag["record"], dag["derived"])[0], criteria)
             if criteria is not None:
-                graph["dag_criteria"] = criteria_count(criteria)  # `2/3 criteria met`, shown beside the verdict
+                graph["dag_criteria"] = criteria_count(criteria)
     return graph
 
 
