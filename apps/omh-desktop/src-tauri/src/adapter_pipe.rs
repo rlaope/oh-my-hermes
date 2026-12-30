@@ -82,12 +82,22 @@ impl Adapter {
 
     pub fn enqueue(&self, bytes: Vec<u8>) -> Result<Receiver<()>, String> {
         // Charge the actual allocation until it is written or discarded.
-        self.pending
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(bytes.capacity())
-                    .filter(|size| *size <= MAX_BUFFERED)
-            })
-            .map_err(|_| BUSY)?;
+        let mut used = self.pending.load(Ordering::Relaxed);
+        loop {
+            let next = used
+                .checked_add(bytes.capacity())
+                .filter(|size| *size <= MAX_BUFFERED)
+                .ok_or(BUSY)?;
+            match self.pending.compare_exchange_weak(
+                used,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => used = actual,
+            }
+        }
         let (sent, receipt) = mpsc::channel();
         self.input
             .try_send(Frame {

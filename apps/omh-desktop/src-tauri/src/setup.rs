@@ -21,6 +21,9 @@ fn shell_path(path: &Path) -> Result<String, String> {
 
 pub(super) fn profile_home(root: &Path, name: &str) -> Result<PathBuf, String> {
     if name == "default" {
+        if root.is_symlink() {
+            return Err("Select an existing Hermes profile before starting setup.".into());
+        }
         return Ok(root.to_path_buf());
     }
     let profiles = root.join("profiles");
@@ -158,7 +161,10 @@ pub async fn desktop_setup(
             .and_then(Path::parent)
             .unwrap_or(&current);
         let body = script(&home, root, &mode, &profile)?;
-        open_terminal(&body).map_err(|e| format!("Could not open setup in Terminal. {e}"))
+        tauri::async_runtime::spawn_blocking(move || open_terminal(&body))
+            .await
+            .map_err(|_| "Could not open setup in Terminal.".to_string())?
+            .map_err(|e| format!("Could not open setup in Terminal. {e}"))
     }
     #[cfg(not(target_os = "macos"))]
     {

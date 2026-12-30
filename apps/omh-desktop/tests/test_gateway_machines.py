@@ -154,3 +154,16 @@ class GatewayMachinesTest(unittest.TestCase):
                 self.assertEqual(self.monitor.read("gateway.snapshot", {})["bots"], [])
                 with self.assertRaises(ValueError):
                     self.monitor.read("gateway.snapshot", {"machine": other["machine"]})
+
+    def test_reader_close_suppresses_broken_pipe_and_clears_monitor_reader(self):
+        from unittest.mock import Mock
+        import gateway_machines
+        broken_proc = Mock()
+        broken_proc.poll.return_value = 0
+        broken_proc.stdin.close.side_effect = BrokenPipeError("broken")
+        broken_proc.stdout.close.side_effect = OSError("closed")
+        reader = object.__new__(gateway_machines._Reader)
+        reader.process = broken_proc
+        self.monitor.reader = reader
+        self.monitor.close()
+        self.assertIsNone(self.monitor.reader)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import secrets
 import sqlite3
+import threading
 
 from omh.tui import profile_sessions as stores
 
@@ -61,10 +62,12 @@ class LocalHistory:
         self.env = {**environment.env, "HERMES_HOME": entry["home"]}
         self.home = Path(entry["home"])
         self.media = Media(self.home)
+        self._lock = threading.RLock()
         self.inventory = stores.Inventory()
 
     def close(self):
-        self.inventory = stores.Inventory()
+        with self._lock:
+            self.inventory = stores.Inventory()
 
     def _list(self):
         with stores._store(self.home) as (db, identity):
@@ -76,21 +79,25 @@ class LocalHistory:
                 FROM sessions s WHERE {clause}
                 ORDER BY 4 DESC, s.id DESC LIMIT 501
                 """, stores._NOISE).fetchall()
-        result = []
-        inventory = stores.Inventory()
-        for index, (sid, title, source, updated, count, cwd) in enumerate(records[:500]):
-            handle = "history-" + secrets.token_hex(16)
-            inventory._targets[handle] = (self.details["profile"], self.home, sid, identity)
-            result.append({"id": handle, "title": session_label(title) or f"Conversation {index + 1}",
-                           "source": source,
-                           "updated": updated, "message_count": count, "resumable": False, "status": "idle",
-                           **project_fields(self.env, cwd)})
-        self.inventory = inventory
+        with self._lock:
+            existing = {target: handle for handle, target in self.inventory._targets.items()}
+            result = []
+            inventory = stores.Inventory()
+            for index, (sid, title, source, updated, count, cwd) in enumerate(records[:500]):
+                target = (self.details["profile"], self.home, sid, identity)
+                handle = existing.get(target) or ("history-" + secrets.token_hex(16))
+                inventory._targets[handle] = target
+                result.append({"id": handle, "title": session_label(title) or f"Conversation {index + 1}",
+                               "source": source,
+                               "updated": updated, "message_count": count, "resumable": False, "status": "idle",
+                               **project_fields(self.env, cwd)})
+            self.inventory = inventory
         return {"sessions": result, "truncated": len(records) > 500}
 
     def _transcript(self, handle):
-        inventory = self.inventory
-        target = inventory._targets.get(handle)
+        with self._lock:
+            inventory = self.inventory
+            target = inventory._targets.get(handle)
         if target is None:
             raise ValueError("Choose a conversation from local history.")
         _, _, sid, identity = target
@@ -111,7 +118,9 @@ class LocalHistory:
                 return self._list()
             if method == "media.read":
                 handle = text(params.get("session_id"), 512)
-                if handle not in self.inventory._targets:
+                with self._lock:
+                    known = handle in self.inventory._targets
+                if not known:
                     raise ValueError("Choose a conversation from local history.")
                 return self.media.read(handle, text(params.get("ref"), 4096))
             if method == "session.transcript":

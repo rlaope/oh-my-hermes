@@ -214,6 +214,14 @@ def _profile_settings(provider, model, maximum, change):
     return result
 
 
+_CHILD_ENV_KEYS = (
+    "HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "LANG", "LC_CTYPE",
+    "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+    "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT", "OMH_HOME", "HERMES_DISABLE_LAZY_INSTALLS",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8", "PYTHONIOENCODING",
+)
+
+
 def context_settings(env, provider, model, advertised, change=None):
     """Caller authorizes this exact route and supplies only gateway-advertised limits."""
     _validate(provider, model, change)
@@ -222,10 +230,12 @@ def context_settings(env, provider, model, advertised, change=None):
         python, source = Path(env["HERMES_PYTHON"]), Path(env["HERMES_PYTHON_SRC_ROOT"])
         if not python.is_absolute() or not source.is_absolute():
             raise ValueError()
+        child_env = {key: env[key] for key in _CHILD_ENV_KEYS if key in env}
         child = subprocess.run(
             [str(python), "-I", "-B", str(Path(__file__).resolve())],
             input=json.dumps([provider, model, maximum, change]), text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=str(source), timeout=12, check=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=child_env, cwd=str(source), timeout=12, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         data = json.loads(child.stdout)
         if (not isinstance(data, dict) or data.get("reason") not in _REASONS

@@ -427,6 +427,18 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes"/)
   handlers.keydown({ key: "Escape" })
   assert.doesNotMatch(app.innerHTML, /role="dialog"/)
+  // Native close request respects active drafts and confirms before closing.
+  await handlers["desktop-close-requested"]()
+  assert.match(app.innerHTML, /Close the window\?/)
+  await click("close")
+  assert.equal(windowCloses, 1)
+  // compositionend preserves committed CJK draft even if a deferred render runs before input fires.
+  handlers.compositionstart({ target: draft })
+  draft.value = "최종 한글"
+  await click("review")
+  handlers.compositionend({ target: draft })
+  await click("close")
+  assert.equal(draftText(), "최종 한글")
   assert.equal(paramsFor("prompt.submit").length,4)
   assert.equal(paramsFor("slash").length,1)
   assert.equal(paramsFor("session.create").length,4)

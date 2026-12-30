@@ -15,12 +15,13 @@ mod wallpaper;
 use adapter_pipe::Adapter;
 use serde_json::Value;
 use std::{
-    env, fs,
-    io::{BufRead, BufReader},
+    env,
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Receiver,
         Arc, Mutex, MutexGuard,
     },
@@ -30,6 +31,10 @@ use std::{
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+const MAX_STDOUT_LINE: usize = 16 * 1024 * 1024;
+const MAX_STDERR_LOG: u64 = 256 * 1024;
+const MAX_SHEBANG_BYTES: u64 = 4096;
+
 // A single, app-owned stdio client. The adapter owns its Hermes attachment.
 // Closing stdin lets it detach without ever killing the person's gateway.
 #[derive(Default)]
@@ -38,6 +43,13 @@ struct Client {
     generation: Arc<AtomicU64>,
     // Serialize launches with exit, without holding the process lock while reaping.
     exiting: Mutex<bool>,
+    ui_ready: AtomicBool,
+    close_allowed: AtomicBool,
+}
+
+pub(crate) fn should_intercept_close(app: &tauri::AppHandle) -> bool {
+    let client = app.state::<Client>();
+    client.ui_ready.load(Ordering::Acquire) && !client.close_allowed.load(Ordering::Acquire)
 }
 
 impl Client {
@@ -160,7 +172,12 @@ fn interpreter_from(home: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
                 }
             }
             // pipx/uv may copy the launcher instead of symlinking it.
-            if let Ok(script) = fs::read_to_string(&entry) {
+            let mut head = Vec::new();
+            if fs::File::open(&entry)
+                .and_then(|file| file.take(MAX_SHEBANG_BYTES).read_to_end(&mut head))
+                .is_ok()
+            {
+                let script = String::from_utf8_lossy(&head);
                 if let Some(path) = script.lines().next().and_then(|s| s.strip_prefix("#!")) {
                     let python = PathBuf::from(path.trim());
                     if python.is_absolute()
@@ -178,6 +195,81 @@ fn interpreter_from(home: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
     // The official installer uses venv directly before its first managed update.
     runtime::managed_python(home).ok_or_else(||
         "OMH was not found. Install OMH, or launch with OMH_DESKTOP_PYTHON set to its Python interpreter.".into())
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    limit: usize,
+) -> std::io::Result<Option<bool>> {
+    buf.clear();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok((!buf.is_empty() || oversized).then_some(!oversized));
+        }
+        let newline = available.iter().position(|&b| b == b'\n');
+        let take = newline.map_or(available.len(), |pos| pos + 1);
+        if !oversized {
+            if buf.len() + take > limit {
+                oversized = true;
+                buf.clear();
+            } else {
+                buf.extend_from_slice(&available[..take]);
+            }
+        }
+        reader.consume(take);
+        if newline.is_some() {
+            return Ok(Some(!oversized));
+        }
+    }
+}
+
+fn spawn_stderr_logger(app: &tauri::AppHandle, mut stderr: std::process::ChildStderr) {
+    let log_path = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("adapter.log"));
+    thread::spawn(move || {
+        let mut out = log_path.and_then(|path| {
+            let parent = path.parent()?;
+            fs::create_dir_all(parent).ok()?;
+            if path.is_symlink() {
+                return None;
+            }
+            if fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_STDERR_LOG) {
+                let _ = fs::write(&path, b"");
+            }
+            let mut opts = OpenOptions::new();
+            opts.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(&path).ok()
+        });
+        let mut written = out
+            .as_ref()
+            .and_then(|f| f.metadata().ok().map(|m| m.len()))
+            .unwrap_or(0);
+        let mut buf = [0u8; 4096];
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if let Some(file) = out.as_mut() {
+                        if written + n as u64 <= MAX_STDERR_LOG {
+                            let _ = file.write_all(&buf[..n]);
+                            written += n as u64;
+                        }
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
@@ -224,13 +316,16 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("OMH could not start. {e}"))?;
     let Some(stdout) = child.stdout.take() else {
         detach(child);
         return Err("Missing adapter output".into());
     };
+    if let Some(stderr) = child.stderr.take() {
+        spawn_stderr_logger(app, stderr);
+    }
     let handle = app.clone();
     let pid = child.id();
     let generation = app.state::<Client>().generation.load(Ordering::Acquire);
@@ -238,11 +333,19 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
         .name("desktop-output".into())
         .spawn(move || {
             let client = handle.state::<Client>();
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let mut buf_reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            while let Ok(Some(valid)) =
+                read_bounded_line(&mut buf_reader, &mut line, MAX_STDOUT_LINE)
+            {
                 if client.generation.load(Ordering::Acquire) != generation {
                     break;
                 }
-                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                if !valid {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&line);
+                if let Ok(msg) = serde_json::from_str::<Value>(text.trim_end()) {
                     if msg.is_object() {
                         let _ = handle.emit_to("main", "omh-message", msg);
                     }
@@ -266,6 +369,7 @@ fn disconnected(app: &tauri::AppHandle, generation: u64, pid: u32) {
 
 #[tauri::command]
 async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
+    app.state::<Client>().ui_ready.store(true, Ordering::Release);
     app.state::<attachments::Selections>().authorize(&request)?;
     let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
     if bytes.len() > 4 * 1024 * 1024 {
@@ -300,26 +404,33 @@ async fn desktop_reconnect(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn select_paths(app: tauri::AppHandle, folder: bool) -> Vec<String> {
-    let dialog = app.dialog().file();
-    let paths = if folder {
-        dialog.blocking_pick_folder().map(|p| vec![p])
-    } else {
-        dialog.blocking_pick_files()
-    };
-    let chosen = paths
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|p| p.into_path().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    if !folder {
-        app.state::<attachments::Selections>().remember(&chosen);
-    }
-    chosen
+    tauri::async_runtime::spawn_blocking(move || {
+        let dialog = app.dialog().file();
+        let paths = if folder {
+            dialog.blocking_pick_folder().map(|p| vec![p])
+        } else {
+            dialog.blocking_pick_files()
+        };
+        let chosen = paths
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        if !folder {
+            app.state::<attachments::Selections>().remember(&chosen);
+        }
+        chosen
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn desktop_close_window(window: tauri::Window) -> Result<(), String> {
+fn desktop_close_window(app: tauri::AppHandle, window: tauri::Window) -> Result<(), String> {
+    app.state::<Client>()
+        .close_allowed
+        .store(true, Ordering::Release);
     window.close().map_err(|err| err.to_string())
 }
 
@@ -365,4 +476,21 @@ fn main() {
                 app.state::<Client>().shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_bounded_line_skips_oversized_and_preserves_following_frames() {
+        let mut input = std::io::Cursor::new(b"small\n0123456789abcdef\nok\n");
+        let mut buf = Vec::new();
+        assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), Some(true));
+        assert_eq!(buf, b"small\n");
+        assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), Some(false));
+        assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), Some(true));
+        assert_eq!(buf, b"ok\n");
+        assert_eq!(read_bounded_line(&mut input, &mut buf, 10).unwrap(), None);
+    }
 }

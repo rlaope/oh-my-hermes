@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -20,6 +21,23 @@ from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
 from omh.tui.gateway import gateway_spawn
 from omh.tui.gateway_contract import plain_word
+
+_REPARSE_POINT = 0x0400
+_SECRET_FILES = frozenset({
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+})
+_PRIVATE_KEY_HEADER = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _is_link(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT)
 
 
 def workspace(value: object) -> Path:
@@ -83,7 +101,7 @@ def project_directory(env, params, *, create=False) -> Path:
         # Only create one at session admission, never on discovery or file queries.
         root = _workspaces(env)
         try:
-            if not root.is_absolute() or root.is_symlink() or root.parent.is_symlink():
+            if not root.is_absolute() or _is_link(root) or _is_link(root.parent):
                 raise ValueError("The workspace storage directory must be an absolute, unlinked path.")
             root.mkdir(parents=True, mode=0o700, exist_ok=True)
             return Path(tempfile.mkdtemp(prefix="chat-", dir=root)).resolve()
@@ -126,7 +144,7 @@ def _hermes_version(source: Path) -> str:
     # Current builds stamp their display version. The source tree's pyproject
     # may still name an older release. Never launch Hermes during discovery.
     stamp = source / "install-stamp.json"
-    if not stamp.is_symlink():
+    if not _is_link(stamp):
         with suppress(ValueError, RecursionError):
             data = json.loads((read_bounded_text(stamp) or "{}").removeprefix("\ufeff"))
             if isinstance(data, dict):
@@ -181,7 +199,7 @@ class Environment:
         self.profile = "default"
         for name, home in homes:
             if home != root and (
-                home.is_symlink() or home.parent.is_symlink() or name == "default"
+                _is_link(home) or _is_link(home.parent) or name == "default"
                 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)
             ):
                 continue
@@ -259,7 +277,7 @@ def files(root: Path, query: str) -> dict:
     stack = [root]
     while stack:
         here = stack.pop()
-        if here.is_symlink():
+        if _is_link(here):
             continue
         dirs, matches = [], []
         # os.walk materializes the entire directory before yielding. Count
@@ -273,20 +291,22 @@ def files(root: Path, query: str) -> dict:
                     if entry.name.startswith("."):
                         continue
                     with suppress(OSError):
+                        path = here / entry.name
                         if entry.is_dir(follow_symlinks=False):
-                            if entry.name not in _SKIP_DIRS:
+                            if entry.name not in _SKIP_DIRS and not _is_link(path):
                                 dirs.append(entry.name)
                             continue
-                        path = here / entry.name
                         relative = path.relative_to(root).as_posix()
-                        if (needle in relative.casefold() and _visible_name(path)
-                                and entry.is_file(follow_symlinks=False)):
-                            matches.append((relative, entry))
+                        if needle in relative.casefold() and _visible_name(path):
+                            st = entry.stat(follow_symlinks=False)
+                            if (stat.S_ISREG(st.st_mode)
+                                    and not _is_link(path)
+                                    and not (os.name == "posix" and st.st_nlink > 1)):
+                                matches.append((relative, st.st_size))
         except OSError:
             continue
-        for relative, entry in sorted(matches):
-            with suppress(OSError):
-                found.append({"path": relative, "size": entry.stat(follow_symlinks=False).st_size})
+        for relative, size in sorted(matches):
+            found.append({"path": relative, "size": size})
             if len(found) >= 200:
                 return {"files": found, "truncated": True}
         if remaining < 0:
@@ -296,12 +316,41 @@ def files(root: Path, query: str) -> dict:
 
 
 def _visible_name(path):
-    return (not path.name.startswith(".") and path.name not in {"id_rsa", "id_ed25519"}
+    return (not path.name.startswith(".")
+            and path.name.lower() not in _SECRET_FILES
             and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".keystore"})
 
 
 def _visible(path):
-    return _visible_name(path) and not path.is_symlink() and path.is_file()
+    if not _visible_name(path) or _is_link(path):
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if os.name == "posix" and st.st_nlink > 1:
+        return False
+    return True
+
+
+def _read_regular_preview(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        raise ValueError("Select a regular file inside the active project.") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (os.name == "posix" and st.st_nlink > 1):
+            raise ValueError("Select a regular file inside the active project.")
+        with os.fdopen(fd, "rb") as source:
+            fd = -1
+            return source.read(65537)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def preview(root: Path, relative: str) -> dict:
@@ -313,10 +362,11 @@ def preview(root: Path, relative: str) -> dict:
         raise ValueError("Select a regular file inside the active project.")
     if path.suffix.lower() in IMAGES:
         return {"path": relative, **local_image(root, path)}
-    with path.open("rb") as source:
-        data = source.read(65537)
+    data = _read_regular_preview(path)
     if b"\0" in data:
         raise ValueError("Binary files cannot be previewed.")
+    if _PRIVATE_KEY_HEADER.search(data):
+        raise ValueError("Select a regular file inside the active project.")
     try:
         import codecs
         text = codecs.getincrementaldecoder("utf-8")().decode(data[:65536], final=len(data) <= 65536)

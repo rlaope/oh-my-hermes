@@ -321,3 +321,11 @@ test("an empty first status probe is distinct from a refused DAG operation", () 
   assert.match(render("settle"), />Blocked</)
   assert.match(render("status","named-run"), />Blocked</)
 })
+
+test("empty string tool result falls back to error text", () => {
+  const c = start()
+  observe(c, "tool.start", { name: "terminal", tool_id: "t1", args: { command: "rm -rf /" } })
+  observe(c, "tool.complete", { name: "terminal", tool_id: "t1", result: "", error: "Permission denied" })
+  assert.equal(c.messages[0].text, "Permission denied")
+  assert.equal(c.messages[0].status, "error")
+})

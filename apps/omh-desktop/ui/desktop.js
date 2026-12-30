@@ -604,9 +604,15 @@ async function connect(offline = false) {
     if (offline || s.connected || !["starting", "offline", "timeout"].includes(error?.code)) throw error
     const epoch = s.epoch
     s.error = "Waiting for the local Hermes gateway. Desktop will retry automatically."
-    launchTimer = setTimeout(() => {
-      if (s.epoch === epoch && !s.connected && !s.modal) action(() => connect())
-    }, retryDelay(++launchAttempt))
+    const scheduleLaunchRetry = () => {
+      clearTimeout(launchTimer)
+      launchTimer = setTimeout(() => {
+        if (s.epoch !== epoch || s.connected) return
+        if (s.modal) return scheduleLaunchRetry()
+        action(() => connect())
+      }, retryDelay(++launchAttempt))
+    }
+    scheduleLaunchRetry()
   } finally {
     loading = false
     s.busy = ""
@@ -758,17 +764,19 @@ const rowMenu = conversationMenu(s, {
   fork: forkConversation,
 })
 
+function closeWindow() {
+  const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
+  if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
+    return confirmAction("Close the window?", s.saveDrafts && !saveFailed
+      ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
+      : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
+  return quit()
+}
+
 function closeTab(index = s.tabs.indexOf(s.c)) {
   // A pending tab switch owns the indices passed to moveTo until leave settles.
   if (loading && s.connected) return
-  if (!s.connected || s.tabs.length <= 1) {
-    const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
-    if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
-      return confirmAction("Close the window?", s.saveDrafts && !saveFailed
-        ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
-        : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
-    return quit()
-  }
+  if (!s.connected || s.tabs.length <= 1) return closeWindow()
   if (s.tabs[index] !== s.c) {
     releaseFiles(s, removeTab(s, index))
     return render()
@@ -987,7 +995,24 @@ function event(name, p) {
     return render()
   }
   if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
-  if (name === "session.replay_gap") return onDisconnect()
+  if (name === "session.replay_gap") {
+    observe(c, name, p)
+    render()
+    const epoch = s.epoch
+    Promise.all([call(c, "session.history"), call(c, "session.info")])
+      .then(([snapshot, info]) => {
+        if (epoch !== s.epoch || !s.open.includes(c)) return
+        c.messages = conversation({ history: snapshot.history }).messages
+        c.info = { ...c.info, ...info }
+        c.running = !!info.running
+        c.gap = false
+        render()
+      })
+      .catch(() => {
+        if (epoch === s.epoch) onDisconnect()
+      })
+    return
+  }
   if (name.startsWith("subagent.") || name.startsWith("process.")) {
     if (name === "subagent.start" && s.followAgents && valid(c) && !s.page && !s.modal && !s.menu)
       s.drawer = true
@@ -2185,8 +2210,12 @@ app.addEventListener("click", (e) => {
 })
 app.addEventListener("change", (e) => {
   if (e.target.id === "usageAccount" && s.modal?.accountPanel) {
-    s.billing.choice = s.billing.usage.accounts[Number(e.target.value)]
-    return render()
+    const accounts = s.billing?.usage?.accounts
+    if (accounts) {
+      s.billing.choice = accounts[Number(e.target.value)]
+      return render()
+    }
+    return
   }
   if (e.target.id === "contextWindow") return action(() => windows.choose(Number(e.target.value)))
   if (s.page !== "appearance") return
@@ -2264,12 +2293,17 @@ app.addEventListener("compositionstart", (e) => {
   syncDraftHighlight($("#draft"), "")
   if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
 })
-app.addEventListener("compositionend", () => {
+app.addEventListener("compositionend", (e) => {
   composing = false
+  if (e?.target?.id === "draft" && typeof e.target.value === "string") {
+    s.c.draft = e.target.value
+  }
   fit()
+  const shownDecision = $(".decision")?.dataset.key ?? ""
+  const nextDecision = s.c.decisions[0]?.request_id != null ? String(s.c.decisions[0].request_id) : ""
   // A dialog request can arrive before the IME releases the composer. Flush
   // the deferred paint once, without losing the final input or dialog focus.
-  if (paintAfterComposition || $(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) {
+  if (paintAfterComposition || $(".micLive") || shownDecision !== nextDecision) {
     const opened = s.modal && !$(".dialog")
     render()
     if (opened) focusDialog()
@@ -2468,6 +2502,7 @@ action(async () => {
     document.documentElement.classList?.toggle("droppingFiles", ready)
   })
   await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
+  await window.__TAURI__.event.listen("desktop-close-requested", () => action(() => closeWindow()))
   await window.__TAURI__.event.listen("desktop-update", ({ payload }) => {
     if (!s.updating || !["hermes", "omh", "desktop"].includes(String(payload.target))) return
     if (payload.state === "running") {

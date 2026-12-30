@@ -174,15 +174,25 @@ def _hermes(request):
     return {"decision": request["action"]}
 
 
+_CHILD_ENV_KEYS = (
+    "HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "LANG", "LC_CTYPE",
+    "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+    "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT", "OMH_HOME", "HERMES_DISABLE_LAZY_INSTALLS",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8", "PYTHONIOENCODING",
+)
+
+
 def run_hermes(env, request):
     try:
         python, source = Path(env["HERMES_PYTHON"]), Path(env["HERMES_PYTHON_SRC_ROOT"])
         if not python.is_absolute() or not source.is_absolute():
             raise ValueError()
+        child_env = {key: env[key] for key in _CHILD_ENV_KEYS if key in env}
         child = subprocess.run(
             [str(python), "-I", "-B", str(Path(__file__).resolve())],
             input=json.dumps(request), text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=env, cwd=source, timeout=15, check=True,
+            env=child_env, cwd=source, timeout=15, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         result = json.loads(child.stdout)
         expected = {"valid": True} if request["action"] == "validate" else {"decision": request["action"]}
@@ -196,4 +206,8 @@ def run_hermes(env, request):
 
 
 if __name__ == "__main__":
-    print(json.dumps(_hermes(json.load(sys.stdin))))
+    from contextlib import redirect_stdout
+    payload = json.load(sys.stdin)
+    with redirect_stdout(sys.stderr):
+        result = _hermes(payload)
+    print(json.dumps(result))

@@ -101,7 +101,7 @@ class PromptHints:
             payload.pop("prompt_hints", None)
         if not sid or contract is None:
             return payload
-        if event in ("error", "session.replay_gap", "session.disconnected"):
+        if event in ("error", "session.interrupted", "session.replay_gap", "session.disconnected"):
             self.streams.pop(sid, None)
             return payload
         stream = self.streams.get(sid)
@@ -145,9 +145,9 @@ class PromptHints:
             said, proposed = split_reply(stream.raw.getvalue())
             if original is None or isinstance(reply, str) and reply.strip() == said.strip():
                 block = block or proposed
-            # The gateway can send null after streaming. Settle any held suffix
+            # The gateway can send null or empty text after streaming. Settle any held suffix
             # (including a literal unfinished Markdown fence) on the original row.
-            if (original is None or event == "message.interim" and not original and not payload.get("images")) and len(said) != stream.sent:
+            if (original is None or (original == "" and not payload.get("images"))) and len(said) != stream.sent:
                 reply = said
         result = dict(payload)
         if event == "message.interim" and stream and stream.raw.tell() and not stream.sent and reply:

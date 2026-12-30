@@ -92,6 +92,27 @@ struct Grants {
     number: usize,
 }
 
+fn open_preview_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0x0100 | 0x0004); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o400000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(0o100000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
+    }
+    opts.open(path)
+}
+
 // A user can replace a temporary path, then select that replacement.
 // Its current grant must never become proof that Desktop created the file.
 fn remove_paste(name: String, original: Fingerprint) {
@@ -136,7 +157,7 @@ impl Selections {
         {
             return Err(RESELECT);
         }
-        let file = fs::File::open(&granted.path).map_err(|_| RESELECT)?;
+        let file = open_preview_file(&granted.path).map_err(|_| RESELECT)?;
         let check = |file: &fs::File| {
             file.metadata().is_ok_and(|m| {
                 m.is_file() && stamp(granted.path.clone(), &m).as_ref() == Some(&granted)
@@ -267,6 +288,7 @@ impl Selections {
                 std::process::id()
             ));
             let mut builder = fs::DirBuilder::new();
+            builder.recursive(false);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
@@ -342,13 +364,21 @@ pub async fn selection_preview(
 
 #[tauri::command]
 pub async fn paste_png(
+    app: tauri::AppHandle,
     request: ipc::Request<'_>,
-    state: State<'_, Selections>,
 ) -> Result<String, String> {
-    match request.body() {
-        ipc::InvokeBody::Raw(png) => state.paste(png),
-        _ => Err("Paste a PNG image.".into()),
-    }
+    let png = match request.body() {
+        ipc::InvokeBody::Raw(bytes) => {
+            if bytes.len() as u64 > MAX_FILE {
+                return Err("The pasted image exceeds 20 MiB.".into());
+            }
+            bytes.clone()
+        }
+        _ => return Err("Paste a PNG image.".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || app.state::<Selections>().paste(&png))
+        .await
+        .map_err(|_| "Could not store this image. Try attaching the file instead.".to_string())?
 }
 
 #[tauri::command]
@@ -400,7 +430,7 @@ mod tests {
         assert!(!Path::new(&first).exists());
         assert!(files.authorize(&submission(&first)).is_err());
         assert!(Path::new(&second).exists());
-        files.authorize(&json!({"method":"connect"})).unwrap();
+        files.authorize(&json!({"method":"connect","params":{"profile":"default"}})).unwrap();
         assert!(!Path::new(&second).exists());
     }
 

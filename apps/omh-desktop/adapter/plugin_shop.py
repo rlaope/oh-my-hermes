@@ -78,8 +78,11 @@ def plugin_shop(env):
         home = Path(env["HERMES_HOME"])
         if not all(path.is_absolute() for path in (python, source, home)):
             return _UNAVAILABLE
-        allowed = ("HOME", "PATH", "SYSTEMROOT", "TMPDIR", "LANG", "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT",
-                   "HERMES_DISABLE_LAZY_INSTALLS", "SSL_CERT_FILE", "SSL_CERT_DIR")
+        allowed = ("HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "LANG", "LC_CTYPE",
+                   "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+                   "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT", "HERMES_DISABLE_LAZY_INSTALLS",
+                   "SSL_CERT_FILE", "SSL_CERT_DIR",
+                   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
         child_env = {key: env[key] for key in allowed if key in env}
         command = [str(python), "-I", "-B", str(Path(__file__).resolve())]
         for mode in ("live", "offline"):
@@ -87,6 +90,7 @@ def plugin_shop(env):
                 child = subprocess.run(
                     [*command, mode], env=child_env, cwd=source, stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60 if mode == "live" else 35, check=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 return _public(json.loads(child.stdout))
             except (ValueError, RecursionError, subprocess.SubprocessError):
@@ -97,7 +101,9 @@ def plugin_shop(env):
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, os.environ["HERMES_PYTHON_SRC_ROOT"])
-    from hermes_cli import plugin_catalog
-
-    print(json.dumps(_catalog(plugin_catalog, offline=sys.argv[1:] != ["live"])))
+    from contextlib import redirect_stdout
+    with redirect_stdout(sys.stderr):
+        sys.path.insert(0, os.environ["HERMES_PYTHON_SRC_ROOT"])
+        from hermes_cli import plugin_catalog
+        result = _catalog(plugin_catalog, offline=sys.argv[1:] != ["live"])
+    print(json.dumps(result))

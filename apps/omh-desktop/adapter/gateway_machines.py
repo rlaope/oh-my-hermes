@@ -87,11 +87,13 @@ class _Reader:
     def close(self):
         self.interrupt()
         proc = self.process
-        proc.wait()
+        with suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
         # A stalled exchange may still have buffered input after interruption.
         for pipe in (proc.stdin, proc.stdout):
-            with suppress(OSError):
-                pipe.close()
+            if pipe is not None:
+                with suppress(OSError, ValueError):
+                    pipe.close()
 
     def read(self, method, params):
         from gateway_projection import project
@@ -148,10 +150,12 @@ class MachineMonitor:
             reader.interrupt()
 
     def close(self):
-        if self.reader:
-            self.reader.close()
-            self.reader = None
-        self.local.read("gateway.close", {})
+        reader, self.reader = self.reader, None
+        try:
+            if reader:
+                reader.close()
+        finally:
+            self.local.read("gateway.close", {})
 
     def read(self, method, params):
         if method == "gateway.close":

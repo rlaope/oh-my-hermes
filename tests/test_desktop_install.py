@@ -285,3 +285,32 @@ class DesktopInstallTests(unittest.TestCase):
             self.assertEqual(parsed.func(parsed), 0)
         installed.assert_called_once_with(self.source, None)
         self.assertTrue(json.loads(emit.call_args.args[0])["installed"])
+
+    def test_unpack_enforces_streaming_size_limit_and_rejects_chained_symlink_escape(self):
+        archive = self.root / "bomb.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr(desktop.APP_NAME + "/Contents/blob", b"a" * 4096)
+        with patch.object(desktop, "MAX_EXPANDED", 1024):
+            with self.assertRaisesRegex(desktop.DesktopInstallError, "too large"):
+                desktop._unpack(archive, self.root / "out-bomb")
+
+        if os.name == "posix":
+            loop_app = self.root / "loop" / desktop.APP_NAME
+            self.make_app(loop_app)
+            (loop_app / "Contents/a").symlink_to("b")
+            (loop_app / "Contents/b").symlink_to("a")
+            with self.assertRaisesRegex(desktop.DesktopInstallError, "links outside"):
+                desktop._validate(loop_app)
+
+            chain_zip = self.root / "chain.zip"
+            with zipfile.ZipFile(chain_zip, "w") as z:
+                dir_link = zipfile.ZipInfo(desktop.APP_NAME + "/Contents/escape")
+                dir_link.create_system = 3
+                dir_link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(dir_link, "..")
+                child_link = zipfile.ZipInfo(desktop.APP_NAME + "/Contents/escape/nested")
+                child_link.create_system = 3
+                child_link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(child_link, "Info.plist")
+            with self.assertRaisesRegex(desktop.DesktopInstallError, "links outside"):
+                desktop._unpack(chain_zip, self.root / "out-chain")

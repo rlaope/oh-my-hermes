@@ -160,7 +160,7 @@ class Tasks:
         if not state:
             if event in ("error", "session.replay_gap", "session.disconnected") and not params.get("session_id"):
                 for session in self.sessions.values():
-                    session.controller.hold("Connection changed. Check the session before resuming.")
+                    session.controller.event(event, params)
                     self._publish(session)
             return
         state.controller.event(event, params)

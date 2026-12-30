@@ -184,8 +184,17 @@ class Foreground:
             self.plan = bool(data["plan_mode"])
             if self.plan:
                 self.hold("Plan mode is active.")
+        if kind == "session.info" and "running" in data and not data["running"]:
+            self.busy = False
+            if self.started:
+                self.started = False
+                self.ticket = None
         if kind in _HOLD_EVENTS:
             self.hold("Another input, a decision or a connection change needs attention.")
+            if kind in ("error", "session.interrupted", "session.disconnected", "session.replay_gap"):
+                self.busy = False
+                self.started = False
+                self.ticket = None
         if kind not in ("message.start", "tool.start", "tool.complete", "message.complete"):
             return
         if kind == "message.start":
