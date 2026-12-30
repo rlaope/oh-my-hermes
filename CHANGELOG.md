@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher says why a Claude Code chat view is empty.** When Claude Code's
+  `projects` folder is a link, omher does not read it. The chat view now says so
+  instead of "Nothing here yet". (#4373)
+
 - **OMH Desktop skips up-to-date tools.** Settings offers only verified upgrades when checking online. Packaged Hermes can read its release channel, and OMH prints update results in UTF-8 even without a console on Windows.
 
 - **Keep a conversation open while checking other work.** Choose Lead in Appearance to pin a Bot Chat and peek at a thread, Space, board or another bot without losing your draft (#4184).

@@ -7564,6 +7564,12 @@ const messages = {
     "{agent} がこの部分を担当しましたが、そのセッションはこのコンピュータにありません。",
     "{agent} 负责了这一部分，但它的会话不在这台电脑上。",
   ],
+  "harness.linkedFolder": [
+    "omher can't show this conversation: Claude Code's projects folder is a link, and omher does not read linked folders. Use the terminal view.",
+    "이 대화는 여기서 볼 수 없어요. Claude Code의 projects 폴더가 링크인데, omher는 링크된 폴더를 읽지 않아요. 터미널 보기를 사용해 주세요.",
+    "この会話はここでは表示できません。Claude Code の projects フォルダーがリンクで、omher はリンクされたフォルダーを読みません。ターミナル表示を使ってください。",
+    "无法在此显示这段对话：Claude Code 的 projects 文件夹是一个链接，而 omher 不读取链接的文件夹。请使用终端视图。",
+  ],
   "harness.openChild": ["Open {name}", "{name} 열기", "{name} を開く", "打开 {name}"],
   "harness.status.interrupted": ["Interrupted", "중단됨", "中断されました", "已中断"],
   "harness.status.compacted": ["Conversation compacted", "대화 압축됨", "会話を圧縮しました", "对话已压缩"],

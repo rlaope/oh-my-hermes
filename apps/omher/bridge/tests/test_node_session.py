@@ -3,6 +3,7 @@ Code / Codex sessions from the CLI homes). Fixtures: two real kami subagent sess
 real fanout units file (fixtures/node_session)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -287,6 +288,23 @@ class CliSessions(unittest.TestCase):
         with self.assertRaises(ob.BridgeError):
             self.ns.read({"name": "kami", "path": self.root}, None, None, None, f"claude:{d.name}/s2")
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    def test_linked_projects_folder_says_why_and_is_not_read(self):
+        """`projects` itself a link (Claude config folders that share one history): still not read, and the answer says
+        so, never that the conversation has no messages yet."""
+        real = write_claude(self.root / "shared", self.wt, "s2", "secret prompt", "ls", "x")
+        self.claude.mkdir(parents=True, exist_ok=True)
+        (self.claude / "projects").symlink_to(self.root / "shared" / "projects", target_is_directory=True)
+        for ref in (f"claude:{real.parent.name}/s2", f"claude-sub:{real.parent.name}/s2/a1"):
+            with self.subTest(ref=ref):
+                self.assertEqual(self.ns.read(None, None, None, None, ref, include_thinking=True),
+                                 {"session": None, "why": "linked_folder"})
+        self.assertIsNone(self.ns.claude_find(self.wt, AT, "secret prompt"))
+        for ref in ("claude:onepart", "claude-sub:x/s2"):  # a malformed ref is refused as it always is
+            with self.subTest(ref=ref), self.assertRaises(ob.BridgeError) as e:
+                self.ns.read(None, None, None, None, ref)
+            self.assertEqual(e.exception.code, "bad_request")
+
     def test_other_folders_session_not_picked(self):
         other = str(self.root / "wt" / "codex-coexist-t1-other")
         os.makedirs(other)
@@ -368,6 +386,44 @@ class Op(unittest.IsolatedAsyncioTestCase):
             self.assertIn("runs.node_session", ob.PEER_FORWARD)
             with self.assertRaises(ob.BridgeError):
                 await br.op_runs_node_session({"bot": "nobody", "run": "r", "node": "n"})
+
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    async def test_live_chat_of_a_linked_projects_folder_says_why(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "shared").mkdir()
+            (root / "claude").mkdir()
+            (root / "claude" / "projects").symlink_to(root / "shared", target_is_directory=True)
+            br = ob.Bridge(token="x" * 32, hermes_home=root / "hermes")
+            br.node_sessions = ob.NodeSessions(homes={"claude": root / "claude", "codex": root / "codex"})
+            ws = object()
+            br.clients.add(ws)
+            got = await br.op_runs_node_session_sub({"sub_id": "s", "ref": "claude:x/s1"}, ws)
+            self.assertEqual((got["subscribed"], got["session"], got["why"]), (True, None, "linked_folder"))
+            await br.op_runs_node_session_sub({"sub_id": "s", "action": "unsubscribe"}, ws)
+
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    async def test_open_chat_keeps_its_messages_when_the_projects_folder_becomes_a_link(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            real = write_claude(root / "claude", str(root / "wt"), "s1", "Fix the fence", "ls", "Fence fixed.")
+            br = ob.Bridge(token="x" * 32, hermes_home=root / "hermes")
+            br.node_sessions = ob.NodeSessions(homes={"claude": root / "claude", "codex": root / "codex"})
+            sent, ws = [], object()
+
+            async def send(_ws, msg):
+                sent.append(msg)
+
+            br._send = send
+            br.clients.add(ws)
+            got = await br.op_runs_node_session_sub(
+                {"sub_id": "s", "ref": f"claude:{real.parent.name}/s1", "poll_s": 0.15}, ws)
+            self.assertTrue(got["session"]["items"])
+            (root / "claude" / "projects").rename(root / "moved")
+            (root / "claude" / "projects").symlink_to(root / "moved", target_is_directory=True)
+            await asyncio.sleep(0.6)
+            await br.op_runs_node_session_sub({"sub_id": "s", "action": "unsubscribe"}, ws)
+            self.assertEqual(sent, [])
 
 
 if __name__ == "__main__":

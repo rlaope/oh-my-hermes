@@ -49,7 +49,8 @@ export interface NodeSession {
 
 export interface NodeSessionResult {
   session: NodeSession | null;
-  /** Why there is none: `no_cli_session` (the fanout's CLI session is not on this computer). */
+  /** Why there is none: `no_cli_session` (the fanout's CLI session is not on this computer), `linked_folder` (Claude
+   *  Code's `projects` folder is a link, which omher does not read). */
   why?: string;
   executor?: string;
 }

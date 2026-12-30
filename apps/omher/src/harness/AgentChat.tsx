@@ -465,9 +465,9 @@ export function AgentChat({
           </div>
         )}
         {error && !hasOverlay && <div className="ac-none bad" data-testid="agent-chat-error">{t("harness.error", { error })}</div>}
-        {res && !s && !hasOverlay && (
+        {res && !s && (!hasOverlay || res.why === "linked_folder") && (
           <div className="ac-none" data-testid="agent-chat-none">
-            {res.why === "no_cli_session" ? t("harness.noCli", { agent: rootName ?? chatAgentLabel(harnessOf({ executor: res.executor }).harness, narrow) }) : t(own ? "tchat.empty" : "harness.none")}
+            {res.why === "no_cli_session" ? t("harness.noCli", { agent: rootName ?? chatAgentLabel(harnessOf({ executor: res.executor }).harness, narrow) }) : t(res.why === "linked_folder" ? "harness.linkedFolder" : own ? "tchat.empty" : "harness.none")}
           </div>
         )}
         {(s || hasOverlay) && (

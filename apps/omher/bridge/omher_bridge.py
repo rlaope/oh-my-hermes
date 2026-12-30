@@ -14714,12 +14714,17 @@ class NodeSessions:
                 parts = rest.split("/")
                 if len(parts) != 3 or not all(re.match(r"^[A-Za-z0-9_-]{1,200}$", p) for p in parts):
                     raise BridgeError("bad_request", "bad session ref")
+                if _is_link(self._claude_root()):
+                    return {"session": None, "why": "linked_folder"}
                 path = self._claude_root() / parts[0] / parts[1] / "subagents" / f"agent-{parts[2]}.jsonl"
                 return {"session": self.claude_read(path, ref)}
             if kind == "claude":
                 parts = rest.split("/")
                 if len(parts) != 2 or not all(re.match(r"^[A-Za-z0-9_-]{1,200}$", p) for p in parts):
                     raise BridgeError("bad_request", "bad session ref")
+                if _is_link(self._claude_root()):
+                    # not read (rules 16, 30), and said so: an empty chat would claim that nothing was said yet
+                    return {"session": None, "why": "linked_folder"}
                 path = self._claude_root() / parts[0] / f"{parts[1]}.jsonl"
                 session = self.claude_read(path, ref)
                 if include_thinking:
@@ -28397,6 +28402,8 @@ class Bridge:
                     snap = await asyncio.to_thread(read)
                 except BridgeError:
                     continue
+                if snap.get("why") == "linked_folder":
+                    continue  # refused, as an error is: what the chat already shows stays
                 session = snap.get("session") or {}
                 ops = compute_session_delta(previous.get("items") or [], session.get("items") or [])
                 if ops or any(previous.get(k) != session.get(k) for k in ("ref", "state", "model")):

@@ -69,8 +69,9 @@ subagent card in the chat). The op is read-only and returns:
 - **Claude Code / Codex.** The fanout units file gives the binding, and the binding's worktree gives the session.
   That is the Claude transcript in exactly that folder's slug, or the Codex rollout whose `session_meta.cwd` is that
   folder, started at or after the binding's `created_at`. The bridge reads only plain files whose real path is inside
-  the CLI home. Symlinks are refused, and a session from another folder is never picked. `thinking` parts and
-  `reasoning` items are skipped.
+  the CLI home. Symlinks are refused, and a session from another folder is never picked. When Claude Code's `projects`
+  folder is itself a link, a read by `ref` returns `{session: null, why: "linked_folder"}` and the chat says so.
+  `thinking` parts and `reasoning` items are skipped.
 - **Every input and result** is clipped to 4 KB. Token-like strings
   (`sk-…`, `gh[pousr]_…`, `github_pat_…`, `glpat-…`, `xox[abprs]-…`, `AKIA…`, and the value of `token=`,
   `credential=`, `password=`, `secret=`, `api_key=`) are replaced by `••••`, by omher's one masker
