@@ -23850,8 +23850,8 @@ class Bridge:
         shown_text, attached_names = _reply_identity(p["text"])
         fp_payload = json.dumps([shown_text, attached_names, ref, quote], ensure_ascii=True)
         fingerprint = hashlib.sha256(fp_payload.encode()).digest()
-        requests = target.reply_requests
-        previous = requests.get(request)
+        pending = target.reply_requests
+        previous = pending.get(request)
         if previous:
             if previous[0] != fingerprint or not previous[1]:
                 raise BridgeError("bad_request", "Reply already pending. Reopen the conversation to check delivery.")
@@ -23864,18 +23864,18 @@ class Bridge:
         attachments = _take_staged_attachments(conn, main, p.get("attachment_ids"))
         if chat is None and conn.persistent:
             conn.persistent.hold("New user input")
-        requests[request] = (fingerprint, None)
+        pending[request] = (fingerprint, None)
         try:
             res = await self._submit_input(conn, main, text, request, True, attachments=attachments)
         except Exception:
             # Retry uses the same input id (Hermes admission deduplication).
-            requests.pop(request, None)
+            pending.pop(request, None)
             raise
         result = {"input_id": request, **_admission_key((res or {}).get("admission_id")),
                   **({"paused": True} if target.lost_turns or (res or {}).get("status") == "queued" else {})}
-        requests[request] = (fingerprint, result)
-        if len(requests) > 1024:
-            requests.pop(next(iter(requests)))
+        pending[request] = (fingerprint, result)
+        if len(pending) > 1024:
+            pending.pop(next(iter(pending)))
         return result
 
     async def op_chat_send(self, p) -> dict:
