@@ -71,7 +71,7 @@ _SAFE_COMMANDS = frozenset(tuple(line.split()) for line in (
     "hermes status", "hermes version", "hermes cron list", "hermes cron status", "hermes kanban list", "ps aux", "pwd"))
 
 Owner = tuple[str, str]  # profile and the chat id of its local conversation
-_briefed: dict[str, tuple[Path, list[str]]] = {}  # turn id -> the reports that turn answers
+_briefed: dict[str, tuple[Path, dict[str, int]]] = {}  # turn id -> home and the report event for each task
 
 
 def is_diagnosis_key(key: object) -> bool:
@@ -586,7 +586,7 @@ def _chase(conn: Any, home: Path, task: str, key: str, main: Owner, now: float) 
     from hermes_cli import kanban_db, kanban_db_notify as notify
 
     ended = _ended(conn, task)
-    if not ended or now - ended["created_at"] > _KEPT or _cron_off(key, home) or _answered(conn, task):
+    if not ended or now - ended["created_at"] > _KEPT or _cron_off(key, home) or _answered(conn, task, ended):
         return []
     marks = conn.execute("SELECT body, created_at FROM task_comments WHERE task_id = ? AND author = ? AND created_at >= ? "
                          "ORDER BY id", (task, BY, ended["created_at"])).fetchall()
@@ -611,11 +611,14 @@ def _chase(conn: Any, home: Path, task: str, key: str, main: Owner, now: float) 
     return [f"- {task}: its owner did not answer, sent to the main bot"]
 
 
-def _answered(conn: Any, task: str) -> bool:
-    """Whether an owner acknowledged the newest report; an answer to an older one does not count."""
-    ended = _ended(conn, task)
-    rows = conn.execute("SELECT body FROM task_comments WHERE task_id = ? AND author LIKE ? AND created_at >= ?",
-                        (task, _OWNER + "%", ended["created_at"] if ended else 0)).fetchall()
+def _answered(conn: Any, task: str, ended: sqlite3.Row) -> bool:
+    """An older answer cannot acknowledge a new report, even in the same second."""
+    # Hermes records a commented event in the same transaction as the comment.
+    rows = conn.execute("SELECT body FROM task_comments c WHERE task_id = ? AND author LIKE ? AND "
+                        "(created_at > ? OR (created_at = ? AND EXISTS (SELECT 1 FROM task_events e WHERE "
+                        "e.task_id = c.task_id AND e.kind = 'commented' AND e.id > ? AND e.created_at = c.created_at "
+                        "AND json_valid(e.payload) AND json_extract(e.payload, '$.author') = c.author)))",
+                        (task, _OWNER + "%", ended["created_at"], ended["created_at"], ended["id"])).fetchall()
     return any(_valid_answer(str(row["body"] or "")) for row in rows)
 
 
@@ -704,14 +707,14 @@ def brief(
     """A wake for a report: the whole report, and the ask to acknowledge and decide."""
     from hermes_cli import kanban_db, kanban_db_connect
 
-    reports, tasks = [], []
+    reports, tasks = [], {}
     check_sub = require_subscriber or bool(session_id or chat_id)
     with kanban_db_connect.connect_closing(board="default") as conn:
         for task in _wake_task_ids(message):
             card = kanban_db.get_task(conn, task)
             if not card or not str(card.idempotency_key or "").startswith(PREFIX):
                 continue
-            if card.status not in _TERMINAL or _answered(conn, task):
+            if card.status not in _TERMINAL or not (ended := _ended(conn, task)) or _answered(conn, task, ended):
                 continue
             if _cron_off(card.idempotency_key, _home_of(home, _filer(card.body))):  # paused or removed since
                 continue
@@ -719,7 +722,7 @@ def brief(
                 continue
             found = kanban_db.latest_summary(conn, task) or card.result or f"the diagnosis stopped ({card.status}); see the card"
             reports.append(f"{card.title} ({task})\n{found}")
-            tasks.append(task)
+            tasks[task] = ended["id"]
     if not tasks:
         return None
     _briefed[turn_id] = (home, tasks)
@@ -756,9 +759,11 @@ def _keep_answers(conn: Any, home: Path) -> set[str]:
         waiting = {}
         for task, entry in _read_held(path).items():
             try:
-                ended = _ended(conn, task)
-                if ended and ended["id"] == entry["event"]:  # an answer to an older report answers nothing
-                    kanban_db.add_comment(conn, task, entry["author"], entry["body"])
+                # Read and write in one transaction. A crash after commit can leave a replayable file.
+                with kanban_db.write_txn(conn):
+                    ended = _ended(conn, task)
+                    if ended and ended["id"] == entry["event"] and not _answered(conn, task, ended):
+                        kanban_db.add_comment(conn, task, entry["author"], entry["body"])
             except ERRORS as err:
                 logger.warning("omh: stewardship still holds the answer for %s (%s)", task, err)
                 waiting[task] = entry
@@ -767,21 +772,24 @@ def _keep_answers(conn: Any, home: Path) -> set[str]:
 
 
 def answered(turn_id: str, session_id: str, reply: str) -> None:
-    home, tasks = _briefed.pop(turn_id, (None, []))
+    home, tasks = _briefed.pop(turn_id, (None, {}))
     if not tasks or not _valid_answer(reply):
         return
-    from hermes_cli import kanban_db, kanban_db_connect
+    from hermes_cli import kanban_db_connect
 
-    author, body = _OWNER + session_id, reply.strip()[:2000]
-    with kanban_db_connect.connect_closing(board="default") as conn:
-        for task in tasks:
-            try:
-                kanban_db.add_comment(conn, task, author, body)
-            except ERRORS as err:
-                logger.warning("omh: stewardship holds the answer for %s until the board takes it (%s)", task, err)
-                ended = _ended(conn, task)
-                if ended:
-                    path = _held(home)
-                    with state_file_lock(path):
-                        write_text_atomic(path, json.dumps(
-                            {**_read_held(path), task: {"event": ended["id"], "author": author, "body": body}}))
+    # Even opening the board can fail. Keep the reply against the event seen at
+    # briefing time before any board access, without replacing a newer reply.
+    path = _held(home)
+    with state_file_lock(path):
+        waiting = _read_held(path)
+        for task, event in tasks.items():
+            previous = waiting.get(task)
+            if isinstance(previous, dict) and isinstance(previous.get("event"), int) and previous["event"] >= event:
+                continue
+            waiting[task] = {"event": event, "author": _OWNER + session_id, "body": reply.strip()[:2000]}
+        write_text_atomic(path, json.dumps(waiting))
+    try:
+        with kanban_db_connect.connect_closing(board="default") as conn:
+            _keep_answers(conn, home)
+    except ERRORS as err:
+        logger.warning("omh: stewardship holds the answer until the board takes it (%s)", err)

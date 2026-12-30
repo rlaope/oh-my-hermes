@@ -297,6 +297,87 @@ class ResilienceTests(base.StewardshipCase):
         self.look(3700)
         self.assertEqual(self.comments(task), ["Ack: seen.\nDecision: retry."])
 
+    def test_answer_survives_a_failed_board_open_and_later_event_read(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-open", f"[kanban] {task} completed"))
+        reply = "Ack: seen.\nDecision: retry."
+        with mock.patch.object(kbc, "connect_closing", side_effect=sqlite3.OperationalError("unavailable")), self.assertLogs(level=logging.WARNING):
+            stewardship.answered("turn-open", BOT, reply)
+        stewardship._briefed.clear()  # a new process picks up the saved answer
+        with mock.patch.object(stewardship, "_ended", side_effect=sqlite3.OperationalError("locked")), self.assertLogs(level=logging.WARNING):
+            self.look(3700)
+        self.assertEqual(self.comments(task), [])
+        self.look(3700)
+        self.look(3700)
+        self.assertEqual(self.comments(task), [reply])
+
+    def test_event_read_failure_during_answer_is_retried(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-read", f"[kanban] {task} completed"))
+        reply = "Ack: seen.\nDecision: retry."
+        with mock.patch.object(stewardship, "_ended", side_effect=sqlite3.OperationalError("locked")), self.assertLogs(level=logging.WARNING):
+            stewardship.answered("turn-read", BOT, reply)
+        self.assertEqual(self.comments(task), [])
+        self.look(3700)
+        self.assertEqual(self.comments(task), [reply])
+
+    def test_late_and_deferred_replies_cannot_acknowledge_a_new_report(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        for turn in ("turn-deferred", "turn-late"):
+            self.assertIsNotNone(stewardship.brief(self.home, turn, f"[kanban] {task} completed"))
+        reply = "Ack: earlier report.\nDecision: retry."
+        with mock.patch.object(kb, "add_comment", side_effect=sqlite3.OperationalError("locked")), self.assertLogs(level=logging.WARNING):
+            stewardship.answered("turn-deferred", BOT, reply)
+        with kbc.connect_closing() as conn, kb.write_txn(conn):
+            kb._append_event(conn, task, "completed", {"summary": "a new report"})
+        stewardship.answered("turn-late", BOT, reply)
+        self.look(3700)
+        self.assertEqual([body.split()[0] for body in self.comments(task)], ["resent"])
+
+    def test_replay_after_a_committed_answer_does_not_duplicate_it(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-replay", f"[kanban] {task} completed"))
+        reply = "Ack: seen.\nDecision: retry."
+        write = stewardship.write_text_atomic
+
+        def stop_before_cleanup(path, text):
+            if path == stewardship._held(self.home) and json.loads(text) == {}:
+                raise KeyboardInterrupt
+            write(path, text)
+
+        with mock.patch.object(stewardship, "write_text_atomic", stop_before_cleanup), self.assertRaises(KeyboardInterrupt):
+            stewardship.answered("turn-replay", BOT, reply)
+        self.assertEqual(self.comments(task), [reply])
+        self.look(3700)
+        self.assertEqual(self.comments(task), [reply])
+
+    def test_same_second_reports_keep_the_new_answer_when_an_older_turn_finishes_last(self) -> None:
+        self.stuck_goal()
+        self.look()
+        task = self.done()
+        wake = f"[kanban] {task} completed"
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-slow", wake))
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-first", wake))
+        first = "Ack: first report.\nDecision: retry."
+        stewardship.answered("turn-first", BOT, first)
+        with kbc.connect_closing() as conn, kb.write_txn(conn):
+            kb._append_event(conn, task, "completed", {"summary": "another report"})
+        self.assertIsNotNone(stewardship.brief(self.home, "turn-new", wake))
+        second = "Ack: new report.\nDecision: escalate."
+        with mock.patch.object(kbc, "connect_closing", side_effect=sqlite3.OperationalError("unavailable")), self.assertLogs(level=logging.WARNING):
+            stewardship.answered("turn-new", BOT, second)
+            stewardship.answered("turn-slow", BOT, first)
+        self.look(3700)
+        self.assertEqual(self.comments(task), [first, second])
+
     def test_an_undelivered_report_wakes_nobody_later(self) -> None:
         self.stuck_goal()
         self.look()
