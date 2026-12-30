@@ -40,9 +40,11 @@ Neither choice writes a global MCP entry or installs skills.
 
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
-`session/cancel`. No queued draft is sent on completion. The model and
-thinking selectors use `session/set_config_option` with the agent's options,
-never alter approval mode, and show the confirmed settings. `/omh <task>`
+`session/cancel`. No queued draft is sent on completion. Tab searches local
+and advertised commands and inserts a choice without running it. Ctrl+G
+(model) and Ctrl+T (thinking level) preserve the draft. They filter labels
+and IDs locally and use `session/set_config_option` with the original agent
+value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
 not Hermes DAG execution. `/usage`, `/session` and `/help` are local too.
 
@@ -74,8 +76,8 @@ is outside the OMH installation and survives removal of OMH.
 
 The storage switch is undocumented. After the person's choice, before each
 named action, OMH starts a disposable `agy` with an empty home and working
-directory, no desktop bus and no MCP servers. It requires the tested 1.6.5
-agent, an authentication refusal from `session/new` and a positive file-storage
+directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5 or
+1.6.6, an authentication refusal from `session/new` and a positive file-storage
 diagnostic in that temporary worker's log. Only the check requests diagnostic
 logging. The real connection must report the same agent and version before
 any session or account request. A missing signal stops the visit; this is a

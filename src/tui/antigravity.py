@@ -145,12 +145,12 @@ def connected(executable: str, cwd: Path | None = None, *, gemini_dir: Path | No
             worker.join(timeout=0.5)
 
 
-def _check_storage(executable: str, cancel: Callable[[], bool]) -> None:
+def _check_storage(executable: str, cancel: Callable[[], bool]) -> str:
     # Never point an unverified process at a named folder, even for sign-out.
     with tempfile.TemporaryDirectory(prefix="omh-agy-probe-") as directory:
         empty = Path(directory).resolve()
         with connected(executable, probe=empty) as wire:
-            verify(wire, empty, cancel)
+            return verify(wire, empty, cancel)
 
 
 def visit(terminal: Terminal, link: Link) -> bool:
@@ -171,17 +171,17 @@ def visit(terminal: Terminal, link: Link) -> bool:
                     interact(terminal, wire, link, choice)
                 return True
             with account_wait(terminal, link, "Checking isolated storage") as cancel:
-                _check_storage(executable, cancel)
+                checked_version = _check_storage(executable, cancel)
             signing_in = choice == "login"
             with claim(link.account, signing_in=signing_in) as gemini:
                 if isinstance(choice, bool):
                     with connected(executable, link.cwd, gemini_dir=gemini) as wire:
-                        interact(terminal, wire, link, choice)
+                        interact(terminal, wire, link, choice, checked_version=checked_version)
                     return True
                 action = "Finish Google sign-in in your browser" if signing_in else "Signing out"
                 with account_wait(terminal, link, action) as cancel:
                     with connected(executable, gemini.parent, gemini_dir=gemini) as wire:
-                        manage(wire, signing_in, cancel)
+                        manage(wire, signing_in, cancel, checked_version)
                 if has_login(gemini) != signing_in:
                     raise AgentError(f"Could not confirm the login change for {link.account}. No chat opened.")
                 notice = "Signed in" if signing_in else "Signed out"

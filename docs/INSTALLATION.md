@@ -616,7 +616,7 @@ contents and tool results can reach Google. **Esc** goes back before it starts.
 
 **Choose a separate login (optional, Linux)**
 
-With `agy` 1.6.5, type `/antigravity work` in Hermes or run
+With `agy` 1.6.5 or 1.6.6, type `/antigravity work` in Hermes or run
 `omh --antigravity --agy-account work`. Pick a short name starting with a
 lowercase letter, up to 32 lowercase letters, digits or hyphens. `main` is
 the usual CLI login; `accounts` and `context` are commands.
@@ -664,10 +664,15 @@ the usual CLI login; `accounts` and `context` are commands.
 
 **In an Antigravity chat**
 
-- `/model` and `/effort` list the choices this agent offers. Use the arrows
-  and Enter to select. `/usage` shows context use, not quota. `agy usage`
+- Press **Tab** at an empty prompt or after a partial command like `/mo`.
+  Type to filter local commands and those offered by this agent. Use ↑/↓
+  and Enter to insert one for editing. Press Enter again to run it.
+- While drafting, **Ctrl+G** opens the model list and **Ctrl+T** opens the
+  thinking levels. Search by name or ID. Enter selects; Esc goes back.
+  Neither sends your draft. `/model` and `/effort` also open these lists.
+  If you type while the agent works, press Enter after it says Ready to send.
+- `/help` lists commands. `/usage` shows context use, not quota. `agy usage`
   in another terminal reports quota for `main`, not a named folder.
-  `/help` lists commands.
 - `/omh plan a release` recommends workflows locally. Enter on a suggestion
   fills the composer; edit it and press Enter again to send. `/dag plan a
   release` previews a dependency plan locally. Neither runs Hermes workers or
