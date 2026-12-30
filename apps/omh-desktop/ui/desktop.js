@@ -1589,7 +1589,7 @@ async function act(element) {
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
-  if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx)
+  if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx, element)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
     return shopAction(key, s, render, notify)
