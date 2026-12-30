@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import hashlib
 import io
 import json
 import os
@@ -739,25 +740,77 @@ def _worst(classes: list[str]) -> str:
     return min(classes, key=_SEVERITY.index) if classes else LOCAL
 
 
+# A deliberately small command language. Match at the current raw offset, never
+# search for a flag inside another value, and never join shell continuations.
+_CREATE_FIELD = re.compile(
+    r" +(?:(--draft)|(--head|--repo|--base|--title) +([a-zA-Z0-9_./:~-]+|'[a-zA-Z0-9_./: ,()-]+'))"
+)
+_LITERAL_BODY = re.compile(r" +--body +'([^'\\$\x00-\x09\x0b-\x1f\x7f]+)'")
+
+
+def _literal_create(command: str) -> bool:
+    """Prove one final literal body in the raw Bash grammar, before shlex."""
+    start = "gh pr create"
+    if not command.startswith(start):
+        return False
+    pos = len(start)
+    seen: set[str] = set()
+    while field := _CREATE_FIELD.match(command, pos):
+        flag = field[1] or field[2]
+        if flag in seen or (field[3] and field[3].strip("'").startswith(("-", "~"))):
+            return False
+        seen.add(flag)
+        pos = field.end()
+    match = _LITERAL_BODY.fullmatch(command, pos)
+    if not match or "--head" not in seen:
+        return False
+    body = match[1]
+    if not (body.startswith("#") or "`" in body or "\n" in body):
+        return False
+    if not body.replace("\n", "").isprintable() or re.match(r"-\S", body):
+        return False
+    if any(mark in body for mark in ("<(", ">(", "<<")):
+        return False
+    return _tokens(command) == [*_tokens(command[:pos]), "--body", body]
+
+
+def _local_bash(task_id: object) -> bool:
+    if not isinstance(task_id, str) or not task_id or os.name != "posix":
+        return False
+    try:
+        from terminal_backends.local import _find_bash
+        from tools.terminal_tool import _planned_backends
+
+        return _planned_backends(task_id) == {"local"} and _find_bash() in ("/bin/bash", "/usr/bin/bash")
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, LookupError):
+        return False
+
+
 def _classify_with_trigger(
     command: object,
     *,
+    literal: bool = False,
     prefix: str,
     opened: frozenset[tuple[str, int]] = frozenset(),
     gh_login: str = "",
     upstreams: frozenset[str] = frozenset(),
 ) -> tuple[str, str]:
-    """Return `(forge_class, trigger_label)` for one command line. Pure; reads no file."""
+    """Return `(forge_class, trigger_label)` for one command line."""
     context = _Context(prefix, opened, gh_login=gh_login, upstreams=upstreams)
-    result = _classify(command, context, 0)
-    if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
-        # One PR, as a command of its own: nothing else in the line can print
-        # into its output, and a loop cannot open many.
-        result = context.note(UNCLASSIFIED, "gh pr create combined with other commands")
+    result = _standalone(command, context, literal)
     if result in (LOCAL, NOT_GOVERNED):
         return result, ""
     trigger = context.trigger if context.trigger_class == result else ""
     return result, trigger or _DESCRIPTIONS.get(result, result)
+
+
+def _standalone(command: object, context: _Context, literal: bool) -> str:
+    result = _classify(command, context, 0, literal=literal)
+    if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
+        # One PR, as a command of its own: nothing else in the line can print
+        # into its output, and a loop cannot open many.
+        result = context.note(UNCLASSIFIED, "gh pr create combined with other commands")
+    return result
 
 
 def classify_command(
@@ -772,19 +825,20 @@ def classify_command(
     return _classify_with_trigger(command, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)[0]
 
 
-def _classify(command: object, context: _Context, depth: int) -> str:
+def _classify(command: object, context: _Context, depth: int, *, literal: bool = False) -> str:
     if not isinstance(command, str) or not command.strip():
         return LOCAL
     if depth > _MAX_DEPTH:
         return context.note(UNCLASSIFIED, "nested command depth limit")
     if len(command) > _MAX_READ_CHARS and _FORGE_WORD.search(command):
         return context.note(UNCLASSIFIED, "command exceeds 256 KB limit")
+    literal = literal and _literal_create(command)
     command = _join_continuations(command)
     mentions_forge = _FORGE_WORD.search(command.replace("\\", "/")) is not None
     cred_match = _CREDENTIAL.search(command)
     if cred_match is not None:
         return context.note(UNCLASSIFIED, f"forge credential reference ({_safe_label(cred_match.group(0))})")
-    if mentions_forge and ("`" in command or "$(" in command or "<(" in command or ">(" in command):
+    if mentions_forge and not literal and ("`" in command or "$(" in command or "<(" in command or ">(" in command):
         extracted = _extract_safe_substitutions(command)
         if extracted is not None:
             rewritten, inners = extracted
@@ -830,7 +884,7 @@ def _classify(command: object, context: _Context, depth: int) -> str:
             else:
                 subst_trigger = "command substitution ($(...))"
             return context.note(UNCLASSIFIED, subst_trigger)
-    lines = command.splitlines()
+    lines = [command] if literal else command.splitlines()
     if len(lines) > 1 and "<<" in command and mentions_forge:
         # A heredoc's body is lines too, and its extent is not tracked here.
         return context.note(UNCLASSIFIED, "multi-line heredoc beside git/gh")
@@ -839,7 +893,7 @@ def _classify(command: object, context: _Context, depth: int) -> str:
         return context.note(UNCLASSIFIED, "unbalanced quote or unparseable syntax") if mentions_forge else LOCAL
     if mentions_forge and _command_word_is_a_windows_path(command):
         return context.note(UNCLASSIFIED, "Windows path command word")
-    if mentions_forge and any(token.startswith("#") for token in whole):
+    if mentions_forge and any(token.startswith("#") for token in (whole[:-1] if literal else whole)):
         prefix_cmd = _split_single_line_comment(command)
         if prefix_cmd is not None:
             probe = _Context(context.prefix, context.opened, gh_login=context.gh_login, upstreams=context.upstreams)
@@ -2493,6 +2547,23 @@ def _classify_code(code: str) -> tuple[str, str]:
     )
 
 
+# One-use evidence for the post hook only. Never re-resolve a potentially
+# changed backend after a successful call, or the session could lose its cap.
+_LITERAL_PENDING: dict[tuple[str, str, str], bytes] = {}
+_LITERAL_LOCK = threading.Lock()
+
+
+def _literal_key(tool_input: object) -> bytes | None:
+    if not isinstance(tool_input, Mapping) or set(tool_input) - {"command", "workdir", "timeout", "background", "pty"}:
+        return None
+    if any(tool_input.get(k, False) is not False for k in ("background", "pty")):
+        return None
+    command = _text_arg(tool_input, "command")
+    if len(command) > _MAX_READ_CHARS or not _literal_create(command):
+        return None
+    return hashlib.sha256(command.encode("utf-8", "surrogatepass")).digest()
+
+
 def _tool_class_with_trigger(
     tool: str,
     tool_input: object,
@@ -2501,10 +2572,12 @@ def _tool_class_with_trigger(
     task_id: object = None,
     gh_login: str = "",
     upstreams: frozenset[str] = frozenset(),
+    literal: bool = False,
 ) -> tuple[str, str]:
     if tool == TERMINAL_TOOL:
         return _classify_with_trigger(
-            _text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams
+            _text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams,
+            literal=literal,
         )
     if tool in PROCESS_TOOLS:
         data = _process_data(tool_input, tool)
@@ -2658,8 +2731,10 @@ def delivery_directive(
     opened = pr_delivery.opened_prs(omh_home, hermes_home) if reads_commands else frozenset()
     gh_login = _gh_authenticated_login() if reads_commands else ""
     upstreams = pr_delivery.upstream_repos(grant)
+    key = _literal_key(tool_input) if tool == TERMINAL_TOOL and session_id and not _bridged else None
     forge_class, trigger = _tool_class_with_trigger(
-        tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams
+        tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams,
+        literal=key is not None and _local_bash(task_id),
     )
     if _bridged and forge_class == OPEN_PR:
         # A raw `tool_call` is neither observed by `observe_opened_pr` nor capped across batched calls.
@@ -2673,9 +2748,19 @@ def delivery_directive(
         return {"action": "block", "message": _code_refusal(trigger)}
     delegated = _delegated(session_id, omh_home=omh_home)
     if forge_class in GRANT_COVERED and grant.get("state") == "on" and not delegated:
-        if forge_class != OPEN_PR or pr_delivery.opened_count(omh_home, hermes_home, session_id) < 1:
+        if forge_class != OPEN_PR:
             return None
-        return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True, trigger=trigger)}
+        scope = (str(omh_home), str(hermes_home), session_id)
+        with _LITERAL_LOCK:
+            if scope in _LITERAL_PENDING or (key is not None and len(_LITERAL_PENDING) >= 256):
+                return {"action": "block", "message": _refusal(UNCLASSIFIED, grant, prefix, delegated,
+                                                               trigger="pending PR observation")}
+            if pr_delivery.opened_count(omh_home, hermes_home, session_id) >= 1:
+                return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True,
+                                                               trigger=trigger)}
+            if key is not None:
+                _LITERAL_PENDING[scope] = key
+        return None
     return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, trigger=trigger)}
 
 
@@ -2737,17 +2822,42 @@ def observe_opened_pr(
     """
     if str(tool_name or "").strip() != TERMINAL_TOOL:
         return False
+    key = _literal_key(tool_input)
+    if key is not None:
+        scope = (str(omh_home), str(hermes_home), session_id)
+        with _LITERAL_LOCK:
+            if _LITERAL_PENDING.get(scope) != key:
+                return False
+            recorded = _record_create(tool_input, result, session_id, omh_home, hermes_home, literal=True)
+            # An ambiguous success or failed append must not release the cap.
+            if recorded or _explicit_failure(result):
+                del _LITERAL_PENDING[scope]
+            else:
+                _LITERAL_PENDING[scope] = b""
+            return recorded
+    return _record_create(tool_input, result, session_id, omh_home, hermes_home, literal=False)
+
+
+def _explicit_failure(result: object) -> bool:
+    try:
+        parsed = json.loads(result) if isinstance(result, str) else None
+    except (ValueError, RecursionError):
+        return False
+    code = parsed.get("exit_code") if isinstance(parsed, dict) else None
+    return type(code) is int and code != 0
+
+
+def _record_create(tool_input: object, result: object, session_id: str, omh_home: str, hermes_home: str,
+                   *, literal: bool) -> bool:
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     if grant.get("state") != "on":
         return False
     command = _text_arg(tool_input, "command")
     gh_login = _gh_authenticated_login()
     upstreams = pr_delivery.upstream_repos(grant)
-    if classify_command(command, prefix=pr_delivery.branch_prefix(grant), gh_login=gh_login,
-                        upstreams=upstreams) != OPEN_PR:
-        return False
     context = _Context(pr_delivery.branch_prefix(grant), frozenset(), gh_login=gh_login, upstreams=upstreams)
-    _ = _classify(command, context, 0)
+    if _standalone(command, context, literal) != OPEN_PR:
+        return False
     url = _last_output_line(result)
     if not url:
         return False

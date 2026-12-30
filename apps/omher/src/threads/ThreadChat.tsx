@@ -89,6 +89,7 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
           face={face}
           connectionNotice={false}
           speak={bot}
+          messageReply
           genuiBot={!serverMode && !bot.host && !phonePage() ? bot.name : undefined}
           afterAnswer={afterAnswer}
           emptyHint={
@@ -106,6 +107,7 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
           key={key}
           bot={peek ? { ...as, display_name: `@${bot.name} · ${title}` } : as}
           voice={bot}
+          messageReply={!phonePage()}
           running={!!chat?.turn}
           asking={askingIn(s, key)}
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name

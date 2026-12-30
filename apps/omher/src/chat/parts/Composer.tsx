@@ -193,7 +193,7 @@ export function Composer({
   terminalDraft?: string;
   /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
   onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
-  /** Allow Bot Chat single-answer message reply targeting (BOUNDARY rule 130). */
+  /** Allow same-chat single-answer message reply targeting (BOUNDARY rule 130). */
   messageReply?: boolean;
 }) {
   const phone = usePhone();

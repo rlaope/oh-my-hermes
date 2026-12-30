@@ -12,13 +12,13 @@ import { Refresh } from "../elsewhere/PanelTabs";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
 import { isMac } from "../app/shortcuts";
 import { useNow } from "../elsewhere/useNow";
-import { t, tx } from "../i18n";
+import { locale, t, tx } from "../i18n";
 import { frontiers } from "./boxView";
 import { RunGraph } from "./RunGraph";
 import { NodeDrawer } from "./NodeDrawer";
 import { PlanHeader } from "./PlanHeader";
 import { PanelBlobs } from "./PanelBlobs";
-import { runName } from "./format";
+import { pickRun, sameThread } from "./pick";
 import { withPrs } from "./pr";
 import { isLive, LIVE_POLL_MS, refreshRuns, useBotRuns } from "./live";
 import { pollAfterAnswer } from "./cliPoll";
@@ -39,14 +39,6 @@ export function shownRuns<T extends { id: string }>(sorted: T[], all: boolean, s
   const head = sorted.slice(0, LIST_CAP);
   const sel = selected === undefined ? undefined : sorted.find((r) => r.id === selected);
   return sel && !head.includes(sel) ? [...head, sel] : head;
-}
-
-/** The run a `ui.runId` names (a full id, or a dag run's short name from a chat line) among the bot's own runs and
- *  the CLI agents' runs; with none named, the bot's first own run. A CLI agent's run is never picked unasked: a bot
- *  with no runs of its own opens on its empty state, not on someone's CLI session as if it were its plan. */
-export function pickRun<T extends { id: string }>(own: T[], cli: T[], runId: string | null): T | null {
-  const all = [...own, ...cli];
-  return all.find((r) => r.id === runId) ?? all.find((r) => runId !== null && runName(r.id) === runId) ?? own[0] ?? null;
 }
 
 /** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the
@@ -109,9 +101,13 @@ function useRuns(bot: string, n = 0) {
   return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
 }
 
+/** "Dec 30, 14:02:33" in the current language. */
+const startedAt = (ts: number) =>
+  new Date(ts * 1000).toLocaleString(locale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
 /** One plan in the list, as plain text: a small state dot, its goal (its title when it has none), then "3/7 · 12m".
  *  No pills. A CLI agent's row names the agent before the text. */
-function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string; origin?: boolean }) {
+function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false, choice = false }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string; origin?: boolean; choice?: boolean }) {
   const s = useStore();
   const live = isLive(r);
   return (
@@ -129,7 +125,7 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
           s.openRun(r.id);
           onPick();
         }}
-        title={[r.title, r.goal, r.cwd].filter(Boolean).join(" · ")}
+        title={[r.title, r.goal, r.cwd, choice && r.id].filter(Boolean).join(" · ")}
       >
         <i className={live ? "rn-live" : `rn-dot ${r.stale ? "stale" : r.state}${r.state === "done" && r.counts.failed > 0 ? " mixed" : ""}`} aria-label={r.state} />
         {r.agent && (
@@ -149,7 +145,10 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
           {r.title || r.goal}
         </span>
         <span className="rn-n">
-          {r.stale ? (
+          {/* runs to choose between can share a name, a title and a chat: when each started tells them apart */}
+          {choice ? (
+            <span data-testid="run-row-started">{startedAt(r.started)}</span>
+          ) : r.stale ? (
             <span data-testid="run-row-stale">{t("plans.stale", { t: span(nowS - r.updated) })}</span>
           ) : (
             <>
@@ -237,6 +236,21 @@ export function RunsTab({ bot }: { bot: Bot }) {
   const { runs: every, cli: cliAll, error } = useRuns(bot.name, n);
   const [scope, setScope] = useState<RunScope>("here");
   const omhMissing = hermesOnly(useSessions().agents);
+  // the run asked for in the conversation on screen, whichever conversation or CLI agent's it is (a row under All, a
+  // fan-out that opened the panel). It is that conversation's selection: another one opens on its own first plan, and
+  // coming back finds this one open again
+  const { runId, runLink, thread } = s.ui;
+  const asked = every && runId !== null && runLink?.on.bot === bot.name && sameThread(every, runLink.on.thread, thread);
+  // a pinned lead chat can link a run of a bot that is not the panel's: none of this bot's plans answers its name
+  const link = !asked ? null
+    : runLink!.from.bot === bot.name ? pickRun([...every, ...cliAll], runId, runLink!.from.thread, s.chats[bot.name]?.sessionId)
+    : { run: null, matches: [] };
+  // not listed, or not surely: say so, never show another in its place
+  const unsure = link && !link.run ? link : null;
+  const lost = !!unsure;
+  useEffect(() => {
+    if (lost) void refreshRuns(bot.name); // it may have started since the last read
+  }, [lost, runId, bot.name]);
   const nowMs = useNow(!!every?.some(isLive) || cliAll.some(isLive), 1_000);
   if (!every) {
     if (error) {
@@ -259,9 +273,9 @@ export function RunsTab({ bot }: { bot: Bot }) {
   const runs = scoped ? scopeRuns(every, scope, s.ui.thread) : every;
   // the CLI agents' runs are this computer's, not this conversation's: under All only
   const cli = here ? [] : cliAll;
-  // a run named from the chat (a fan-out card, a dag line) opens whatever the switch shows; else the list's first
-  const named = s.ui.runId !== null ? pickRun([] as AgentRunSummary[], [...every, ...cliAll], s.ui.runId) : null;
-  const selected = named ?? pickRun(runs, cli, null);
+  // a run named from the chat (a fan-out card, a dag line) opens whatever the switch shows; else the bot's first own
+  // run. A CLI agent's run is never picked unasked: a bot with no runs of its own opens on its empty state
+  const selected = link?.run ?? (unsure ? null : (runs[0] ?? null));
   const nowS = nowMs / 1000;
   const lists = !selected || listOpen;
   const picked = () => setListOpen(false);
@@ -292,6 +306,18 @@ export function RunsTab({ bot }: { bot: Bot }) {
             </button>
           ))}
         </div>
+      )}
+      {unsure && (
+        <div className="pn-empty rn-empty" role="status" data-testid={unsure.matches.length ? "run-which" : "run-missing"}>
+          <span>{unsure.matches.length ? t("plans.which", { name: runId! }) : t("plans.missing")}</span>
+        </div>
+      )}
+      {!!unsure?.matches.length && (
+        <ul className="rn-list" data-testid="run-matches">
+          {unsure.matches.map((r) => (
+            <RunRow key={r.id} r={r} on={false} nowS={nowS} onPick={picked} testId="run-match" origin choice />
+          ))}
+        </ul>
       )}
       {here && runs.length === 0 && every.length > 0 && !selected && (
         <div className="pn-empty rn-empty" data-testid="plans-here-none">

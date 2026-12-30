@@ -7,6 +7,8 @@ import { Spinner } from "../ui";
 import { DelegatedFast } from "../settings/DelegatedFast";
 import { Refresh } from "./PanelTabs";
 import { actionButton, guardedButton } from "../ui/actionButton";
+import { composing } from "../lib/ime";
+import { usePromptDrafts } from "../state/promptDrafts";
 
 type SubagentRow = OpMap["subagents.list"]["result"]["subagents"][number];
 type DelegationStatus = OpMap["delegation.status"]["result"];
@@ -23,7 +25,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
   const [openTailId, setOpenTailId] = useState<string | null>(null);
   const [tailText, setTailText] = useState<string>("");
   const [tailLoading, setTailLoading] = useState(false);
-  const [steerDraft, setSteerDraft] = useState<Record<string, string>>({});
+  const steers = usePromptDrafts(bot.name, session);
   const [notice, setNotice] = useState<string | null>(null);
   const scopeGenRef = useRef(0);
   const loadGenRef = useRef(0);
@@ -141,22 +143,16 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
     }
   };
 
-  const steer = async (id: string) => {
-    const text = (steerDraft[id] || "").trim();
-    if (!text) return;
-    setNotice(null);
-    try {
-      const res = await getStore().actions.subagentsSteer(bot.name, id, text, session);
-      if (res.status === "queued") {
-        setSteerDraft((d) => ({ ...d, [id]: "" }));
-        setNotice(t("sa.steered"));
-      } else {
-        setNotice(res.status || t("sa.notFound"));
-      }
-    } catch (e) {
-      setNotice(bridgeErrorText(e));
-    }
-  };
+  const steer = (id: string) =>
+    steers.submit(
+      id,
+      async (text) => {
+        const res = await getStore().actions.subagentsSteer(bot.name, id, text, session);
+        const sent = res.status === "queued";
+        return { sent, note: sent ? t("sa.steered") : res.status || t("sa.notFound") };
+      },
+      setNotice,
+    );
 
   const stop = async (id: string) => {
     setNotice(null);
@@ -229,15 +225,21 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
                   `subagent-stop-${sa.subagent_id}`, t("sa.stop"),
                 )}
               </div>
-              <div className="pn-steer-row">
+              <div
+                className="pn-steer-row"
+                onKeyDown={(e) => {
+                  // a held Enter presses the focused button again and again
+                  if (e.key === "Enter" && e.repeat) e.preventDefault();
+                }}
+              >
                 <input
                   type="text"
                   className="pn-input"
-                  value={steerDraft[sa.subagent_id] ?? ""}
+                  value={steers.text(sa.subagent_id)}
                   disabled={!sa.accepting_steer}
-                  onChange={(e) => setSteerDraft((d) => ({ ...d, [sa.subagent_id]: e.target.value }))}
+                  onChange={(e) => steers.edit(sa.subagent_id, e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && sa.accepting_steer) void steer(sa.subagent_id);
+                    if (e.key === "Enter" && !e.repeat && !composing(e) && sa.accepting_steer) void steer(sa.subagent_id);
                   }}
                   placeholder={t("sa.steerPh")}
                   data-testid={`subagent-steer-input-${sa.subagent_id}`}
@@ -246,7 +248,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
                   type="button"
                   className="pn-btn"
                   onClick={() => void steer(sa.subagent_id)}
-                  disabled={!sa.accepting_steer || !(steerDraft[sa.subagent_id] || "").trim()}
+                  disabled={!sa.accepting_steer || steers.sending(sa.subagent_id) || !steers.text(sa.subagent_id).trim()}
                   data-testid={`subagent-steer-btn-${sa.subagent_id}`}
                 >
                   {t("sa.steer")}

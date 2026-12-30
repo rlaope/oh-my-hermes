@@ -46,7 +46,7 @@ import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost } from "./host";
 import { getSessions, useSessions } from "./sessions";
 import { pickTitle } from "./titles";
-import { onCloseNewSessionMenu, onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
+import { closeNewSessionMenu, openNewSessionMenu, toggleNewSessionMenu, useNewSessionMenuState, useShells } from "./newMenu";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermLinkGone } from "./termLinkOpen";
 import { getAddOmh } from "./addOmh";
@@ -104,25 +104,43 @@ export async function addTermFolder(): Promise<void> {
   requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-testid="term-group"]')].find((g) => pathKey(g.dataset.cwd ?? "") === pathKey(got))?.scrollIntoView({ block: "nearest" }));
 }
 
+/** Single always-mounted host for the new-session launcher so it works across every sidebar tab. */
+export function NewSessionMenuHost() {
+  const menu = useNewSessionMenuState();
+  const [attachSeed, setAttachSeed] = useState<AttachSeed | null>(null);
+  return (
+    <>
+      {menu.open && (
+        <NewSessionMenu
+          key={`${menu.seq}:${menu.device ?? "local"}:${menu.folder ?? ""}`}
+          initialFolder={menu.folder}
+          initialDevice={menu.device}
+          onClose={closeNewSessionMenu}
+          onConnectMachine={(seed) => setAttachSeed(seed)}
+          trigger={menu.trigger}
+        />
+      )}
+      {attachSeed && (
+        <AttachCard
+          seed={attachSeed}
+          onClose={() => setAttachSeed(null)}
+          onDone={(st) => {
+            setAttachSeed(null);
+            openNewSessionMenu({ device: st.id });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 export function SessionsHeader() {
-  const [open, setOpen] = useState(false);
-  // a folder header's + opens this menu with its folder already picked; a remote group's + pre-selects that computer
-  const [inFolder, setInFolder] = useState<string | undefined>(undefined);
-  const [inDevice, setInDevice] = useState<string | undefined>(undefined);
+  const menu = useNewSessionMenuState();
   const [attachSeed, setAttachSeed] = useState<AttachSeed | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
   const remoteOnly = useServerMode().mode === "remote";
   const remoteTermsOn = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
-  useEffect(
-    () =>
-      onOpenNewSessionMenu((opts) => {
-        setInFolder(opts?.folder);
-        setInDevice(opts?.device);
-        setOpen(true);
-      }),
-    [],
-  );
-  useEffect(() => onCloseNewSessionMenu(() => setOpen(false)), []);
+  const expanded = menu.open && (!menu.trigger || menu.trigger === plus.current || menu.trigger.dataset.testid !== "session-start");
   return (
     <div className="side-sh side-sh-row">
       <span>{t("nav.terminals")}</span>
@@ -147,26 +165,12 @@ export function SessionsHeader() {
           aria-label={t("term.new")}
           title={t("term.new")}
           aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => {
-            setInFolder(undefined);
-            setInDevice(undefined);
-            setOpen((v) => !v);
-          }}
+          aria-expanded={expanded}
+          onClick={(e) => toggleNewSessionMenu({ trigger: e.currentTarget })}
           data-testid="session-new"
         >
           <PlusIcon size={14} />
         </button>
-        {open && (
-          <NewSessionMenu
-            key={`${inDevice ?? "local"}:${inFolder ?? ""}`}
-            initialFolder={inFolder}
-            initialDevice={inDevice}
-            onClose={() => setOpen(false)}
-            onConnectMachine={(seed) => setAttachSeed(seed)}
-            trigger={plus}
-          />
-        )}
       </span>
       {attachSeed && (
         <AttachCard
@@ -174,9 +178,7 @@ export function SessionsHeader() {
           onClose={() => setAttachSeed(null)}
           onDone={(st) => {
             setAttachSeed(null);
-            setInFolder(undefined);
-            setInDevice(st.id);
-            setOpen(true);
+            openNewSessionMenu({ device: st.id });
           }}
         />
       )}
@@ -223,7 +225,7 @@ function NewSessionMenu({
   onConnectMachine,
 }: {
   onClose: () => void;
-  trigger: RefObject<HTMLButtonElement | null>;
+  trigger: HTMLElement | null;
   initialFolder?: string;
   initialDevice?: string;
   onConnectMachine?: (seed: AttachSeed) => void;
@@ -306,7 +308,9 @@ function NewSessionMenu({
   const close = useCallback(
     (why: "escape" | "outside" | "pick") => {
       onClose();
-      if (why === "escape") trigger.current?.focus();
+      if (why === "escape" && trigger && trigger.isConnected && !trigger.closest("[inert]")) {
+        trigger.focus({ preventScroll: true });
+      }
     },
     [onClose, trigger],
   );
@@ -1066,9 +1070,7 @@ const coding = (a: AgentInfo) => a.id !== "omh";
  *  What it does and the installed coding agents sit in its tooltip; nothing else shows, nothing is centred or boxed. */
 function SessionStart() {
   const ss = useSessions();
-  const [open, setOpen] = useState(false);
-  const [attachSeed, setAttachSeed] = useState<AttachSeed | null>(null);
-  const [pickedDevice, setPickedDevice] = useState<string | undefined>(undefined);
+  const menu = useNewSessionMenuState();
   const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
@@ -1087,36 +1089,13 @@ function SessionStart() {
           className="ss-start"
           title={tip}
           aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => {
-            setPickedDevice(undefined);
-            setOpen((v) => !v);
-          }}
+          aria-expanded={menu.open && menu.trigger === btn.current}
+          onClick={(e) => toggleNewSessionMenu({ trigger: e.currentTarget })}
           data-testid="session-start"
         >
           <PlusIcon size={16} />
           {t("term.new")}
         </button>
-        {open && (
-          <NewSessionMenu
-            key={pickedDevice ?? "local"}
-            initialDevice={pickedDevice}
-            onClose={() => setOpen(false)}
-            onConnectMachine={(seed) => setAttachSeed(seed)}
-            trigger={btn}
-          />
-        )}
-        {attachSeed && (
-          <AttachCard
-            seed={attachSeed}
-            onClose={() => setAttachSeed(null)}
-            onDone={(st) => {
-              setAttachSeed(null);
-              // Adding the first remote device switches SessionList out of SessionStart, so delegate via SessionsHeader
-              openNewSessionMenu({ device: st.id });
-            }}
-          />
-        )}
       </div>
     </div>
   );

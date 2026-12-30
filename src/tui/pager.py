@@ -45,6 +45,7 @@ from functools import lru_cache
 from typing import ClassVar, NamedTuple
 import unicodedata
 
+from .fuzzy import search_key
 from .keys import list_nav_step
 from .keys import (
     BACKSPACE, BUTTON_LEFT, CHAR, END, ENTER, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, WHEEL_DOWN, WHEEL_UP, Key, Mouse, Paste,
@@ -52,7 +53,7 @@ from .keys import (
 from .screen import HIDE_CURSOR, SYNC_BEGIN, SYNC_END, paint_line, without_controls
 from .style import CSI, WRAP_SPACE, WRAP_VERBATIM, Line, Span, wrap_of
 from .theme import Theme
-from .width import cluster_width, clusters, clusters_as_written
+from .width import cluster_width, clusters, clusters_as_written, without_last_cluster
 
 ALT_SCREEN_ON = f"{CSI}?1049h"
 ALT_SCREEN_OFF = f"{CSI}?1049l"
@@ -171,11 +172,11 @@ class Pager:
     def _find_matches(self, query: str) -> list[int]:
         if not query:
             return []
-        needle = query.casefold()
+        needle = search_key(query)
         return [
             idx
             for idx, line in enumerate(self.lines)
-            if needle in "".join(span.text for span in line).casefold()
+            if needle in search_key("".join(span.text for span in line))
         ]
 
     def _update_search_matches(self, rows: int, *, jump: bool) -> None:
@@ -220,7 +221,7 @@ class Pager:
             self._update_search_matches(rows, jump=True)
             return True
         if event.name == BACKSPACE:
-            self._search_query = self._search_query[:-1]
+            self._search_query = without_last_cluster(self._search_query)
             self._update_search_matches(rows, jump=bool(self._search_query))
             return True
         if event.name == CHAR and not event.ctrl and not event.alt and event.char:

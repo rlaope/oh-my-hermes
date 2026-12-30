@@ -19,7 +19,7 @@ import {
 } from "../sessions/folders";
 import { isRemote } from "../sessions/rterm";
 import { useSessions } from "../sessions/sessions";
-import { openNewSessionMenu } from "../sessions/newMenu";
+import { toggleNewSessionMenu, useNewSessionMenuOpen } from "../sessions/newMenu";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
 import { selectSidebarBots, useStore } from "../state/store";
@@ -56,6 +56,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
   const folders = useFolderPrefs();
   const pendingReqs = usePendingRequests();
   const termAsks = useTermAsks();
+  const menuOpen = useNewSessionMenuOpen();
 
   const localTerms = useMemo(
     () => ss.list.filter((r) => isTerminalRec(ss.agents, r) && !isRemote(r)),
@@ -128,8 +129,10 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
             className="ss-plus"
             aria-label={t("term.new")}
             title={t("term.new")}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
             data-testid="spaces-new-terminal"
-            onClick={() => openNewSessionMenu()}
+            onClick={(e) => toggleNewSessionMenu({ trigger: e.currentTarget })}
           >
             <PlusIcon size={14} />
           </button>

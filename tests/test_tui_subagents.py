@@ -407,7 +407,40 @@ class OutOfOrderTests(unittest.TestCase):
         roster = started(FIRST, now=1.0)
         roster.clear()
         feed(roster, "tool", 6.0, tool_count=3, tool_name="terminal")
-        self.assertEqual((roster.agents[FIRST].status, roster.agents[FIRST].started_at), ("running", 6.0))
+        self.assertEqual((roster.agents[FIRST].status, roster.agents[FIRST].started_at), ("running", 1.0))
+
+    def test_a_running_agent_keeps_its_clock_whichever_way_it_left_the_roster(self) -> None:
+        # A worker 50 minutes in read `28s` after a new turn, as if it had just been sent.
+        def fill(roster: Roster) -> None:
+            for index in range(ROSTER_CAP):
+                feed(roster, "start", 2.0, subagent_id=f"sa-{index}")
+
+        for name, leave in (
+            ("a new turn", lambda roster: roster.clear()),
+            ("the cap", fill),
+            ("its dag run left the view", lambda roster: roster.drop_runs(frozenset({"d:export"}))),
+        ):
+            with self.subTest(name):
+                roster = Roster()
+                feed(roster, "start", 1.0, goal="Build the API [dag:export/api]")
+                leave(roster)
+                self.assertNotIn(FIRST, roster.agents)
+                feed(roster, "tool", 3001.0, tool_name="terminal")
+                self.assertEqual(roster.agents[FIRST].elapsed(3001.0), 3000.0)
+
+    def test_a_run_that_ended_out_of_sight_leaves_no_clock_for_the_next_one(self) -> None:
+        # Hermes continues a child under the same id: that is a new run, timed from its own start.
+        for name, end in (
+            ("it completed", lambda roster: feed(roster, "complete", 5.0, status="completed")),
+            ("its gateway exited", lambda roster: roster.lose_unfinished(5.0)),
+        ):
+            with self.subTest(name):
+                roster = started(FIRST, now=1.0)
+                roster.clear()
+                end(roster)
+                self.assertEqual(roster.agents, {})
+                feed(roster, "start", 9.0)
+                self.assertEqual(roster.agents[FIRST].started_at, 9.0)
 
 
 class MalformedPayloadTests(unittest.TestCase):

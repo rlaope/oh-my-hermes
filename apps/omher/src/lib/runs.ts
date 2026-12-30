@@ -122,6 +122,20 @@ export interface RunOrigin {
   lineage?: string[];
 }
 
+/** One conversation of a bot: a thread or folder chat, or its main chat (`thread` null). */
+export interface ChatRef {
+  bot: string;
+  thread: string | null;
+}
+
+/** Where the open run was asked for. `from`: the conversation its short name is of. `on`: the conversation on screen
+ *  then, the only one it stays open in. They differ for a run opened over another chat (a main chat's fan-out while
+ *  one of its threads is open, a pinned lead chat's link). */
+export interface RunLink {
+  from: ChatRef;
+  on: ChatRef;
+}
+
 /** OMH's `criteria_view` for the run, not necessarily the verify attempt's own status. A remote check can be
  *  `unobserved` even before the first read. Never CI, review or merge evidence. */
 export type CriterionStatus = "met" | "unmet" | "unobserved" | "unchecked";

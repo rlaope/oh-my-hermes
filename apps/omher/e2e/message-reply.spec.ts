@@ -47,6 +47,53 @@ const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcom
 const answer = (id: string, text: string) => mock("mock.emit", { events: [
   { event: "message", bot: "kami", id, text, reply_stamp: id.padStart(64, "a") },
 ] });
+
+test("thread replies quote the selected answer, survive reopen, and leave drafts behind on switch", async ({ page }) => {
+  const stamp = "a".repeat(64);
+  const { threads: [one, two] } = await mock("mock.threads", { bot: "kami", threads: [
+    { title: "Gateway", messages: [["user", "Check the gateway"], ["assistant", "Keep the retry limit", stamp],
+      ["user", "Anything else?"], ["assistant", "Keep the timeout too", "b".repeat(64)]] },
+    { title: "Unrelated" },
+  ] });
+  await page.goto("/");
+  const open = (id: string) => page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();
+  await open(one);
+  const thread = page.getByTestId("thread-chat");
+  const source = thread.locator(`[data-answer="seed-${one}-1"]`);
+  const pick = source.getByTestId("message-reply");
+  const tag = thread.getByTestId("reply-tag");
+  const box = thread.getByTestId("composer");
+  await expect(source).toContainText("Keep the retry limit");
+  await source.hover();
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await thread.screenshot({ path: join(SHOTS, "thread-actions.png"), animations: "disabled" });
+  }
+  await expect(pick).toBeVisible({ timeout: 2000 });
+  await pick.click();
+  await expect(box).toBeFocused();
+  await expect(tag).toContainText("Kami · Keep the retry limit");
+  if (SHOTS) await thread.screenshot({ path: join(SHOTS, "thread-quote.png"), animations: "disabled" });
+  await say(page, "Keep that limit");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
+  expect((await calls("chat.send"))[0].params).toMatchObject({ bot: "kami", session: one, text: "Keep that limit",
+    message_reply: { id: `seed-${one}-1`, stamp } });
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+
+  await pick.click();
+  await box.fill("Draft stays in Gateway");
+  await open(two);
+  await expect(thread).toHaveAttribute("data-thread", two);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("");
+  await open(one);
+  await expect(thread).toHaveAttribute("data-thread", one);
+  await expect(tag).toHaveCount(0);
+  await expect(box).toHaveValue("Draft stays in Gateway");
+  await page.reload();
+  await open(one);
+  await expect(thread.getByTestId("sent-reply")).toContainText("Kami · Keep the retry limit");
+});
 for (const first of [true, false]) test(`reply to A across B: select first ${first}`, async ({ page }) => {
   await running(page);
   const box = page.getByTestId("composer");
@@ -65,9 +112,15 @@ for (const first of [true, false]) test(`reply to A across B: select first ${fir
   await expect(held(page, "진행해 주세요")).toBeVisible();
   await expect(page.getByTestId("reply-tag")).toHaveCount(0);
   expect(await calls("chat.steer")).toHaveLength(0);
+  if (first) {
+    await page.getByTestId("bot-friren").click();
+    await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+  }
   await endTurn();
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "진행해 주세요"]);
-  expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
+  expect((await calls("chat.send"))[1].params).toMatchObject({ bot: "kami", message_reply: { id: "101" } });
+  if (first) await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("sent-reply")).toContainText("저장 화면 개선");
 });
 
@@ -100,6 +153,49 @@ test("a pending Bot Chat reply stays separate from a direct thread handover", as
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "Keep it"]);
   expect((await calls("chat.send"))[1].params.message_reply.id).toBe("101");
   expect(await calls("chat.steer")).toHaveLength(0);
+});
+
+test("switching bot chats discards an unsent reply but keeps the text draft", async ({ page }) => {
+  await running(page);
+  await answer("101", "Only in Kami's chat");
+  await page.getByTestId("message-reply").first().click();
+  const tag = page.getByTestId("reply-tag");
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await expect(tag).toContainText("Only in Kami's chat");
+  await box.fill(text);
+
+  await page.getByTestId("bot-friren").click();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await expect(box).toBeEditable();
+  await expect(tag).toHaveCount(0);
+  await say(page, text);
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(2);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "friren", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
+
+  await page.getByTestId("bot-kami").click();
+  await expect(box).toHaveValue(text);
+  await expect(tag).toHaveCount(0);
+});
+
+test("canceling a reply sends the unchanged draft without the reference", async ({ page }) => {
+  await running(page);
+  await answer("101", "Answer to quote");
+  await endTurn();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await page.getByTestId("message-reply").first().click();
+  const box = page.getByTestId("composer");
+  const text = "Continue with the update";
+  await box.fill(text);
+  await expect(page.getByTestId("reply-tag")).toContainText("Answer to quote");
+  await page.getByTestId("reply-remove").click();
+  await expect(page.getByTestId("reply-tag")).toHaveCount(0);
+  await expect(box).toHaveValue(text);
+  await box.press("Enter");
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", text]);
+  expect((await calls("chat.send"))[1].params).toEqual({ bot: "kami", text });
+  await expect(page.getByTestId("sent-reply")).toHaveCount(0);
 });
 
 for (const theme of ["dark", "light"]) test(`reply keys, files and preview in ${theme}`, async ({ page }) => {
