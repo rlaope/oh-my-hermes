@@ -302,6 +302,37 @@ class YesTests(OutcomeCase):
         self.assertTrue(self.comments(tid)[0].startswith("yes"), "the person's own words stay on the card")
         self.assertIn(STORY.format("5", "0"), self.begins(tid)["context"])
 
+    def test_a_yes_cannot_start_changed_target_or_maintenance_terms(self) -> None:
+        for original, old, new in ((CARD, "at most 2", "at most 1"), (KEEP, "keep at most 5", "at most 5"),
+                                   (KEEP, "1000 tokens", "9000 tokens")):
+            with self.subTest(change=old):
+                tid, _ = self.files(original)
+                self.on_the_board(tid, "body = replace(body, ?, ?)", old, new)
+                answer = self.says(tid)
+                self.assertEqual(answer["action"], "block", answer)
+                self.assertIn("proposal changed", answer["message"])
+                self.assertEqual(self.status(tid), "blocked")
+                with kbc.connect_closing() as conn:
+                    self.assertFalse(outcome_card.state(conn, tid).yes)
+                    self.assertIsNone(kb.claim_task(conn, tid))
+                self.stops(tid)
+
+    def test_a_second_budget_change_needs_a_fresh_question_on_the_same_card(self) -> None:
+        tid = self.agreed()
+        self.on_the_board(tid, "body = replace(body, '1000 tokens', '2000 tokens')")
+        self.look()
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("2,000 tokens", self.person("hm"))
+        self.on_the_board(tid, "body = replace(body, '2000 tokens', '3000 tokens')")
+        self.assertEqual(self.says(tid)["action"], "block")
+        with kbc.connect_closing() as conn:
+            self.assertFalse(outcome_card.state(conn, tid).yes)
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("3,000 tokens", self.person("hm"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn("3,000 tokens", self.begins(tid)["context"])
+
     def test_a_worker_tool_call_is_not_a_yes_to_an_outcome(self) -> None:
         tid, _ = self.files()
         for words in ("no", "not yet", "Yes, but lower the budget", f"{tid}: no"):

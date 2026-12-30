@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 import re
 import shlex
@@ -106,7 +106,7 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
         return any(_passes(argv, inside, until) is False for argv in checks)
 
 
-def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
+def change(home: Path, board: Any, task: str, title: str, body: str, *, can_return: Callable[[Any], bool]) -> str:
     """Put the person's new wish on a card and let it run again, or say why not."""
     from hermes_cli import kanban_db, kanban_db_connect
     from hermes_cli.profiles import current_profile_name, profile_exists
@@ -117,6 +117,9 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
         card = kanban_db.get_task(conn, task)
         if card is None or card.status == "archived":
             return gone
+        missing = "No confirmed return route. Leave this card unchanged and ask whether to start a new task here."
+        if not can_return(conn):
+            return missing
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
         if (card_contract.is_outcome(conn, task) or "metric" in outcome_card.lines(body)) and (
@@ -133,8 +136,11 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
         if problem or not title:
             return (f"OMH did not change this card: {problem or 'missing a line `Title: ...` above it'}. `body` has to be the whole card as "
                     "it reads now. If the person only answers a worker's question, call kanban_unblock; to drop the task, kanban_block.")
-        kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
         with kanban_db.write_txn(conn):
+            # A slow check can outlive the subscription. The edit event renews activity in this same transaction.
+            if not can_return(conn):
+                return missing
+            kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
             if not conn.execute("UPDATE tasks SET title = ?, body = ?, last_failure_error = NULL "  # with that error Hermes holds it back
                                 "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
                 return gone

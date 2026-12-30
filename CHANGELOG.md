@@ -35,6 +35,8 @@ All notable changes will be documented here.
   changing the main chat’s speed. Fast is off by default and may cost more.
   Unsupported routes stay at normal speed (#4304 by @jaehyeokl).
 
+- **Revising work in chat checks where the result can go.** With handover enabled, a messenger correction stops if the matching wake subscription has expired. A reply to an old proposal cannot approve a changed target or budget. Persistent replans no longer treat a shared folder alone as a worker handoff.
+
 ## 7.0.2 - 2026-12-29
 
 Version 7.0.2 carries forward the changes in the [7.0.1 release notes](https://github.com/rlaope/oh-my-hermes/blob/v7.0.1/CHANGELOG.md#701---2026-12-29).

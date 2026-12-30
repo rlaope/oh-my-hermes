@@ -182,7 +182,8 @@ def _workspace(record: Mapping[str, Any], hermes: Path, moved: bool) -> None:
     original = record.get("workspace_root")
     current = os.path.realpath(dag_tool._workspace_root("default") or os.getcwd())
     if ((original and (os.path.normcase(current) != os.path.normcase(original) or not Path(original).is_dir()))
-            or (moved and not original and any(dag_run.is_producer(node) for node in record["nodes"]))):
+            or (moved and (not original or not record.get("kanban_dispatch"))
+                and any(dag_run.is_producer(node) for node in record["nodes"]))):
         raise _refuse("workspace_changed")
 
 
