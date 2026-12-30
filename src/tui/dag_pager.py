@@ -19,9 +19,12 @@ Keys: Tab / n the next box, Shift-Tab / p the one before, in reading order
 highlighted box; d Node details on or off; e opens or closes selected-node
 evidence, r rereads the current view; ↑↓ (j / k) a line, PageUp /
 PageDown (b) a page, g / G either end. The graph opens on the first running
-node, else the first box. h opens Runs; arrows navigate and Enter picks an
-exact run from this conversation. Esc backs out of the picker or evidence,
-and q closes the pager.
+node, else the first box. h opens Runs; ↑↓, PageUp / PageDown, Home / End and the
+wheel move its highlight, which the page follows, and Enter picks an exact run
+from this conversation. The highlight stays on its run while the list changes
+under it; when that run leaves the list the footer says so and Enter opens
+nothing until a key picks another. Esc backs out of the picker or evidence, and
+q closes the pager.
 """
 
 from __future__ import annotations
@@ -102,7 +105,9 @@ class DagPager(Pager):
     _evidence_frame: tuple[Any, ...] | None = field(default=None, init=False)
     _graph_top: int = field(default=0, init=False)
     _picker: bool = field(default=False, init=False, repr=False, compare=False)
-    _picker_index: int = field(default=0, init=False, repr=False, compare=False)
+    # The highlighted run, (kind, pin) as `_picker_items` lists it; None until the first listed one takes it.
+    _picker_pick: tuple[str, DagRunPin | None] | None = field(default=None, init=False, repr=False, compare=False)
+    _picker_index: int = field(default=0, init=False, repr=False, compare=False)  # where it was last listed
     _runs: tuple[dict[str, Any], ...] = field(default=(), init=False, repr=False, compare=False)
     _runs_truncated: bool = field(default=False, init=False, repr=False, compare=False)
     _history_status: str = field(default="", init=False, repr=False, compare=False)
@@ -193,28 +198,59 @@ class DagPager(Pager):
         return bool(self._runs) or self.history_enabled
 
     def _picker_items(self) -> list[tuple[str, DagRunPin | None, Any]]:
-        from .dag_history import pin_from_run
+        from .dag_history import pin_from_graph, pin_from_run
 
         items: list[tuple[str, DagRunPin | None, Any]] = []
         hud = self.payload()
         hud_graph = hud.get("delegation_graph") if isinstance(hud, Mapping) else None
         if isinstance(hud_graph, Mapping) and hud_graph.get("status") in ("active", "settled"):
-            items.append(("live", None, hud_graph))
+            items.append(("live", pin_from_graph(hud_graph), hud_graph))
         for run in self._runs:
-            items.append(("run", pin_from_run(run), run))
+            pin = pin_from_run(run)
+            if pin is not None:  # a run with no identity cannot be opened
+                items.append(("run", pin, run))
         return items
 
-    def _open_picker(self) -> None:
+    def _picker_at(self, items: list[tuple[str, DagRunPin | None, Any]]) -> int | None:
+        """Where the highlighted run is listed now; None when it is not, never another run in its place."""
         from .dag_history import pins_match
 
+        if not items:
+            return None
+        if self._picker_pick is None:
+            self._picker_pick = items[0][:2]
+        kind, pin = self._picker_pick
+        same = [at for at, (_kind, other, _data) in enumerate(items) if other == pin or pins_match(other, pin)]
+        if not same:
+            self._picker_index = min(self._picker_index, len(items))
+            return None
+        # A run can be both live and saved: its own row first, else the other one.
+        self._picker_index = next((at for at in same if items[at][0] == kind), same[0])
+        self._picker_pick = items[self._picker_index][:2]
+        return self._picker_index
+
+    def _scroll(self, step: int, rows: int) -> None:
+        """Scroll the page; in Runs, move the highlight instead (`Pager` sends the wheel here too)."""
+        if not self._picker:
+            super()._scroll(step, rows)
+            return
+        items = self._picker_items()
+        if not items:
+            return
+        at = self._picker_at(items)
+        if at is None:  # from the gap it left: down takes the run now in its place, up the one above
+            at = self._picker_index - (step > 0)
+        self._picker_index = min(max(at + step, 0), len(items) - 1)
+        self._picker_pick = items[self._picker_index][:2]
+
+    def _open_picker(self) -> None:
         self._picker = True
+        self._graph_top = self.top
         items = self._picker_items()
         self._picker_index = 0
-        if self._user_pinned and self._pinned is not None:
-            for idx, (kind, pin, _data) in enumerate(items):
-                if kind == "run" and pins_match(pin, self._pinned):
-                    self._picker_index = idx
-                    break
+        self._picker_pick = ("run", self._pinned) if self._user_pinned and self._pinned is not None else None
+        if items and self._picker_at(items) is None:
+            self._picker_pick = None
         self._drawn = None
         self.clear_selection()
 
@@ -276,26 +312,28 @@ class DagPager(Pager):
             return False
         if event.name == ESCAPE:
             self._picker = False
+            self.top = self._graph_top
             self._drawn = None
             self.clear_selection()
             return True
         items = self._picker_items()
         nav = list_nav_step(event)
         if nav == 1 or char in ("j", "n"):
-            if items:
-                self._picker_index = min(self._picker_index + 1, len(items) - 1)
-                self._drawn = None
+            self._scroll(1, rows)
         elif nav == -1 or char in ("k", "p"):
-            if items:
-                self._picker_index = max(self._picker_index - 1, 0)
-                self._drawn = None
+            self._scroll(-1, rows)
+        elif event.name in (PAGE_DOWN, PAGE_UP):
+            self._scroll(self.body_rows(rows) * (1 if event.name == PAGE_DOWN else -1), rows)
+        elif event.name in (HOME, END):
+            self._scroll(len(items) * (1 if event.name == END else -1), rows)
         elif char == "r" and self.on_refresh_history is not None:
             self.on_refresh_history()
         elif event.name == ENTER or char == " ":
             from .dag_history import pins_match
 
-            if items and 0 <= self._picker_index < len(items):
-                kind, pin, _data = items[self._picker_index]
+            at = self._picker_at(items)
+            if at is not None:
+                kind, pin, _data = items[at]
                 if kind == "live":
                     self._prefer_live = True
                     self._user_pinned = False
@@ -396,8 +434,18 @@ class DagPager(Pager):
 
     def _page(self, cols: int, rows: int, theme: Theme) -> tuple[list[Line], str]:
         if self._picker:
-            self._draw_picker(cols, theme)
-            return super()._page(cols, rows, theme)
+            items = self._picker_items()
+            at = self._picker_at(items)
+            self._draw_picker(items, at, cols, theme)
+            if items:
+                row = self._picker_index + 1  # under the header, which the first run brings back
+                self.top = max(min(self.top, row if row > 1 else 0), row - self.body_rows(rows) + 1)
+            shown, _rows = super()._page(cols, rows, theme)
+            position = f"{0 if at is None else at + 1}/{len(items)}"
+            if items and at is None and self._picker_pick is not None:
+                pin = self._picker_pick[1]
+                position += f" · no longer listed: {pin.run_id if pin is not None else 'live run'}"
+            return shown, position
         if self._evidence:
             self._draw_evidence(cols, theme)
             return super()._page(cols, rows, theme)
@@ -465,11 +513,12 @@ class DagPager(Pager):
             self.lines = evidence_lines(*evidence(node, self._handoff, step=self._step_evidence), cols, theme)
             self._evidence_frame = frame
 
-    def _draw_picker(self, cols: int, theme: Theme) -> None:
+    def _draw_picker(
+        self, items: list[tuple[str, DagRunPin | None, Any]], at: int | None, cols: int, theme: Theme
+    ) -> None:
         from ..plugin_bundle.omh.hud_text import elapsed_text
         from .dag_history import pins_match
 
-        items = self._picker_items()
         lines: list[Line] = []
         if not items:
             if self._history_status == "empty":
@@ -480,13 +529,11 @@ class DagPager(Pager):
                 lines.append((Span("Reading saved runs…", theme.muted),))
             self.lines = lines
             return
-        if self._picker_index >= len(items):
-            self._picker_index = max(0, len(items) - 1)
         header = f"Runs · {len(self._runs)} saved" + (" (truncated)" if self._runs_truncated else "")
         lines.append((Span(header, theme.muted),))
         now = self.clock()
         for idx, (kind, pin, data) in enumerate(items):
-            selected = idx == self._picker_index
+            selected = idx == at
             pointer = "> " if selected else "  "
             style = theme.menu_current if selected else theme.menu
             if kind == "live":
@@ -660,10 +707,11 @@ class DagPager(Pager):
         return lines, boxes
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
-        """The keys, then the title and the rows the page shows."""
+        """The keys, then the title and the rows the page shows (in Runs, the highlighted run's place)."""
         if self._picker:
-            keys, title = "q Close  Enter Select  Esc Back  ↑↓ Move  r Refresh", "dag runs"
-        elif self._evidence:
+            keys = "q Close  Enter Select  Esc Back  ↑↓ Move  r Refresh  PgUp/PgDn Page  Home/End"
+            return [(Span(f" {keys} ", theme.status),), (Span(f" dag runs · {position} ", theme.status),)]
+        if self._evidence:
             keys = (
                 "q Close  Esc Back  e Graph  r Refresh  ↑↓ Scroll"
                 if self._direct_evidence
