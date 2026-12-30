@@ -118,8 +118,10 @@ jobs:
         if: matrix.platform == 'macos' && matrix.arch == 'arm64'
         run: |
           (cd apps/omh-desktop && pnpm test)
-          PYTHONPATH=src python -m unittest discover -s apps/omh-desktop/tests -v
-          PYTHONPATH=src:tests python -m unittest tests/test_desktop_install.py -v
+          python -m venv "$RUNNER_TEMP/desktop-test-venv"
+          "$RUNNER_TEMP/desktop-test-venv/bin/python" -m pip install --no-deps .
+          "$RUNNER_TEMP/desktop-test-venv/bin/python" -m unittest discover -s apps/omh-desktop/tests -v
+          PYTHONPATH=tests "$RUNNER_TEMP/desktop-test-venv/bin/python" -m unittest tests/test_desktop_install.py -v
       - name: Build native packages
         working-directory: apps/omh-desktop
         run: pnpm tauri build --target "$BUILD_TARGET" --bundles "${{ matrix.bundles }}"

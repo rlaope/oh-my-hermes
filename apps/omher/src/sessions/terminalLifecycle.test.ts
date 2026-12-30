@@ -161,3 +161,39 @@ it.each(["codex", "shell"] as const)("restores conversation tracking for a %s ro
     detach();
   }
 });
+
+it("keeps a hidden-hold attach off-screen without resizing or focusing an existing terminal, and starts a fresh one hidden", async () => {
+  const { id, ss, host, start } = terminalRow("grok");
+  start.mockResolvedValueOnce(41);
+  const resize = vi.spyOn(host, "resize");
+  const focus = vi.mocked(Terminal.prototype.focus);
+  const shownBox = { appendChild: vi.fn() } as unknown as HTMLElement;
+  const hiddenBox = { appendChild: vi.fn() } as unknown as HTMLElement;
+
+  const detachShown = ss.attach(id, shownBox, "dark");
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+  detachShown();
+  resize.mockClear();
+  focus.mockClear();
+
+  const detachHidden = ss.attach(id, hiddenBox, "dark", true);
+  await Promise.resolve();
+  expect(hiddenBox.appendChild).toHaveBeenCalledOnce();
+  expect(resize).not.toHaveBeenCalled();
+  expect(focus).not.toHaveBeenCalled();
+  detachHidden();
+  ss.close(id);
+  ss.close(id);
+
+  // Fresh hidden attach (e.g. a restored row opened directly into TermChat) still starts the program without focusing.
+  const freshId = ss.startTerminal("grok", "/work")!;
+  start.mockResolvedValueOnce(42);
+  focus.mockClear();
+  const detachFresh = ss.attach(freshId, hiddenBox, "dark", true);
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(focus).not.toHaveBeenCalled();
+  detachFresh();
+  ss.close(freshId);
+  ss.close(freshId);
+});

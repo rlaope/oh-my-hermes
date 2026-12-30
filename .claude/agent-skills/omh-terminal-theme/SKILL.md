@@ -13,6 +13,8 @@ metadata:
 
 # Terminal Theme
 
+Check text, cursor and selection over the actual background at different window sizes. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `terminal-theme` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

@@ -349,7 +349,7 @@ export function buildRoomBoard(input: BuildRoomBoardInput): Record<RoomBoardColu
     for (const run of runs) {
       if (run.kind !== "dag" || seenRunIds.has(run.id)) continue;
       if (!matchesRoomOrigin(run.origin, input.roomId, input.roomName)) continue;
-      const isLive = run.state === "running" && !run.stale;
+      const isLive = (run.state === "running" && !run.stale) || run.state === "paused";
       const isRecent = nowSec - (run.ended ?? run.updated ?? run.started ?? 0) <= DAG_DONE_WINDOW_S;
       if (!isLive && !isRecent) continue;
       seenRunIds.add(run.id);

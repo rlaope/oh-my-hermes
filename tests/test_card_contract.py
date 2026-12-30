@@ -512,10 +512,7 @@ class OpenGoalTests(CardBoard):
         (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
         for step in (("add", "look.py", *["june.csv"][:committed]), ("commit", "-qm", "look")):
             _git(self.repo, *step)
-        for patcher in (mock.patch.object(kanban_lifecycle, "_CLOSE_LOOK_SECONDS", 1),
-                        mock.patch.object(check_command, "READERS", check_command.READERS | {"python"})):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(check_command, "READERS", check_command.READERS | {"python"}))
         self.goal("python3 look.py june.csv")
 
     def test_a_look_that_runs_out_of_time_leaves_it_to_what_this_run_showed(self) -> None:
@@ -526,13 +523,15 @@ class OpenGoalTests(CardBoard):
                 self.assertTrue(self.verify())
                 before = self.receipt()
                 self.assertEqual(bool(before["commit_sha"]), committed)
-                self.pace.write_text("5 0", encoding="utf-8")
-                self.assertEqual(self.complete(), "")
-                self.close()
-                self.assertEqual((self.status(), self.receipt()), ("done", before))
-                self.sql("INSERT INTO task_runs (id, task_id, status) VALUES (2, ?, 'completed')", TASK)  # Hermes' own, for a close by hand
-                self.close(run=2)
-                self.assertEqual((self.status(), self.receipt()), ("done", before))
+                # Only the deliberate timeout uses a short deadline. The failing control needs a normal interpreter startup.
+                with mock.patch.object(kanban_lifecycle, "_CLOSE_LOOK_SECONDS", 1):
+                    self.pace.write_text("5 0", encoding="utf-8")
+                    self.assertEqual(self.complete(), "")
+                    self.close()
+                    self.assertEqual((self.status(), self.receipt()), ("done", before))
+                    self.sql("INSERT INTO task_runs (id, task_id, status) VALUES (2, ?, 'completed')", TASK)  # Hermes' own, for a close by hand
+                    self.close(run=2)
+                    self.assertEqual((self.status(), self.receipt()), ("done", before))
                 self.pace.write_text("0 1", encoding="utf-8")
                 self.assertIn("checks_failed", self.complete(), "it ended in time and failed")
 
@@ -541,6 +540,7 @@ class OpenGoalTests(CardBoard):
             with self.subTest(committed=committed):
                 self.setUp()
                 self.slow(committed, 5)
+                self.enterContext(mock.patch.object(kanban_lifecycle, "_CLOSE_LOOK_SECONDS", 1))
                 self.assertIn("missing_receipt", self.complete())
                 self.assertEqual(self.receipt(), {})
                 self.pace.write_text("0 0", encoding="utf-8")

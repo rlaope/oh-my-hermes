@@ -19,6 +19,12 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
+
+Compare an executive summary with the source table on its own page. Keep units, denominators and caveats attached when either is shared alone.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.

@@ -150,6 +150,50 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
     .join("") + gallery(photos, key)
 }
 
+// A completed line stays valid once the next line starts with prose. Keep
+// tables, possible fence markers and indented/blank continuations together.
+// Use the same multiline fence rule as markdown, which splits lines on LF.
+function proseBoundary(text) {
+  let fenced = false, cut = 0
+  for (const match of text.matchAll(/^```|^[^\s|`]/gm)) {
+    if (match[0] === "```") fenced = !fenced
+    else if (!fenced && text[match.index - 1] === "\n") cut = match.index
+  }
+  return cut
+}
+
+const streamed = new WeakMap()
+
+export function streamMarkdown(block, text, chat) {
+  // Copied ID badges depend on previous messages and can change mid-reply.
+  if (idFormatter(chat) !== esc) {
+    streamed.delete(block)
+    block.innerHTML = markdown(text, "", [], chat)
+    return
+  }
+  const saved = streamed.get(block)
+  // Include the first character after the cut when checking for corrections.
+  // A replacement could otherwise turn prose into a table continuation.
+  const keep = saved && text.startsWith(saved.prefix)
+  const start = keep ? saved.prefix.length - 1 : 0
+  const cut = start + proseBoundary(text.slice(start))
+  if (keep) {
+    while (block.lastElementChild && block.lastElementChild !== saved.last) block.lastElementChild.remove()
+  } else {
+    streamed.delete(block)
+    if (!cut) {
+      block.innerHTML = markdown(text)
+      return
+    }
+    block.replaceChildren()
+  }
+  if (cut > start) {
+    block.insertAdjacentHTML("beforeend", markdown(text.slice(start, cut - 1)))
+    streamed.set(block, { prefix: text.slice(0, cut + 1), last: block.lastElementChild })
+  }
+  block.insertAdjacentHTML("beforeend", markdown(text.slice(cut)))
+}
+
 // Hermes appends one provenance footer even when it coalesces several
 // notifications. Quoted markers and partial batches stay visible as chat.
 function delegationNotice(text) {

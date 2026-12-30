@@ -54,6 +54,19 @@ return. If the source disappeared, open directly. With reduced motion,
 replace travel, parallax and bounce with a stationary state change. Preserve
 the selection, meaning and route to completion.
 
+For a same-document web transition, define one update that changes the
+view and restores meaningful focus. If motion is welcome and supported,
+pass it to `document.startViewTransition`. Otherwise run it directly.
+Interrupt the transition with Back. Check the selected item, history and
+focus. A skipped animation must never replay the action. Try forced colors
+with shadows gone and verify that focus and selection remain distinct.
+
+On Apple platforms, try resizing a list and detail view with a draft open.
+At an accessibility Dynamic Type size, let secondary actions move while
+preserving the draft and selection. With VoiceOver, follow the item into
+detail and back. Check where focus lands if the item was removed. Repeat
+with Reduce Motion and an opaque fallback for Reduce Transparency.
+
 For a delayed action, acknowledge input locally. Preview a reversible
 change while pending and reserve final success for confirmation. Correlate
 responses with their request and item. Test two edits whose replies arrive
@@ -71,6 +84,15 @@ excludes continuous pointer moves. Batch geometry reads before writes,
 update visual transforms on the frame clock and retain intermediate samples
 where the path matters, as in drawing. Recheck the original failure under
 load. A screenshot proves neither responsiveness nor interruption behavior.
+
+For custom motion, use elapsed time from `requestAnimationFrame` timestamps
+or the native display clock. A fixed step per callback doubles the speed
+when callbacks double. Replay the same distance at 60 Hz and 120 Hz where
+available. Check duration and endpoint, then isolate the longest gaps.
+Separate a background pause from an active drag. On resume, rebase an
+interactive gesture or resync playback to its media clock. Record the
+device, power mode, sample source and refresh changes. Callback intervals
+alone cannot establish which frames reached the display.
 
 ## Interaction checks
 

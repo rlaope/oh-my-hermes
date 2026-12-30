@@ -218,7 +218,7 @@ export function buildHome(input: HomeInput, now: number): HomeModel {
     const r = p.run;
     const base = { key: `plan:${p.bot}:${r.id}`, kind: "plan" as const, name: r.title || r.goal || r.id, from: p.botName, bot: p.bot, line: "", nodes: nodesOf(r), open: { to: "plan" as const, bot: p.bot, run: r.id } };
     const at = (r.ended ?? r.updated) * 1000;
-    if (r.state === "cancelled") continue;
+    if (r.state === "cancelled" || r.state === "paused") continue;
     if (liveRun(r)) {
       if (r.counts.failed > 0) {
         failed.push({ ...base, mark: "failed", at });
@@ -228,7 +228,7 @@ export function buildHome(input: HomeInput, now: number): HomeModel {
         breakdown.running.plans++;
       }
     } else if (r.state === "running") continue;
-    else if (r.state === "failed" || r.counts.failed > 0) {
+    else if (r.state !== "done" || r.counts.failed > 0) {
       if (fresh(at)) {
         failed.push({ ...base, mark: "failed", at });
         breakdown.failed.plans++;

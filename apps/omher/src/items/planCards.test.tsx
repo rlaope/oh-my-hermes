@@ -46,7 +46,7 @@ describe("a plan card", () => {
     const { criteriaCount: _count, ...older } = summaryOf("mixed");
     const html = cards([{ ...older, criteria: older.criteria!.map(({ id, text }) => ({ id, text })) }]);
     expect(html).not.toContain("items-plan-criteria-count");
-    expect(subOf(html)).toBe("Failed · 1/2 done");
+    expect(subOf(html)).toBe("Needs repair · 1/2 done");
   });
 });
 

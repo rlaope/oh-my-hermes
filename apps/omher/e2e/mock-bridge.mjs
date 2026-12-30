@@ -1361,8 +1361,10 @@ function listThreads(p) {
 }
 
 const delegatedSpeed = new Map();
+let mockNodeSessions = new Map();
 function reset() {
   delegatedSpeed.clear();
+  mockNodeSessions.clear();
   kanbanReset();
   memoryReset();
   v1AdoptionReset();
@@ -1916,12 +1918,19 @@ const NS_SESSIONS = {
 };
 function nodeSessionOp(p) {
   nsClock = 0;
-  const b = needBot(p);
-  const pick = (k) => (NS_SESSIONS[k] ? { session: NS_SESSIONS[k]() } : { session: null });
+  const pick = (k) =>
+    mockNodeSessions.has(k)
+      ? { session: structuredClone(mockNodeSessions.get(k)) }
+      : NS_SESSIONS[k]
+        ? { session: NS_SESSIONS[k]() }
+        : { session: null };
   if (typeof p.ref === "string") {
-    if (!/^(hermes|claude|claude-sub|codex):[A-Za-z0-9_.:/@-]{1,300}$/.test(p.ref) || p.ref.includes("..")) throw new OpError("bad_request", "bad session ref");
+    if (p.bot !== undefined) needBot(p);
+    if (!/^(hermes|claude|claude-sub|codex|omh|agy|omo|opencode|pi|omp|gemini|qwen|grok|kimi|copilot|cline|dsh):[A-Za-z0-9_.:/@-]{1,300}$/.test(p.ref) || p.ref.includes(".."))
+      throw new OpError("bad_request", "bad session ref");
     return pick(p.ref);
   }
+  const b = needBot(p);
   if (typeof p.goal === "string") {
     const m = /^\[dag:([a-z0-9-]+)\/([a-z0-9-]+)\]$/.exec(p.goal.trim());
     if (m && m[1] === "codex-coexist-live") return pick("hermes:contrast");
@@ -3529,6 +3538,7 @@ const OPS = {
     return got ? { ...got } : { title: "", model: "" };
   },
   "runs.node_session": (p) => nodeSessionOp(p),
+  "term_queue.list": () => ({ items: [] }),
   "runs.get": (p) => {
     const id = needStr(p, "run");
     const cli = cliRuns.find((r) => r.id === id);
@@ -4411,6 +4421,12 @@ const OPS = {
     if (p.omh === "missing" || p.omh === "unavailable") boardRead = { omh: p.omh, board: null };
     else if (p.board && typeof p.board === "object") boardRead = { omh: "ok", board: structuredClone(p.board) };
     for (const [id, d] of Object.entries(p.items ?? {})) kanban[id] = { parents: [], children: [], summary: null, comments: [], events: [], ...structuredClone(d), id };
+    return {};
+  },
+  "mock.nodeSession": (p) => {
+    const ref = needStr(p, "ref");
+    if (p.session == null) mockNodeSessions.delete(ref);
+    else mockNodeSessions.set(ref, structuredClone(p.session));
     return {};
   },
   "mock.reset": () => {

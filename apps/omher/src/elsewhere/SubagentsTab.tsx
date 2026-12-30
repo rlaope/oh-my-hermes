@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { bridgeErrorText } from "../lib/bridge";
-import { getStore, useStore } from "../state/store";
+import { folderKey, getStore, useBridgeConnection, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
 import { DelegatedFast } from "../settings/DelegatedFast";
@@ -17,6 +17,9 @@ type DelegationStatus = OpMap["delegation.status"]["result"];
 export function SubagentsTab({ bot }: { bot: Bot }) {
   const s = useStore();
   const session = s.ui.thread ?? undefined;
+  const connection = useBridgeConnection();
+  const chat = s.chats[session ? folderKey(bot.name, session) : bot.name];
+  const chatId = `${chat?.sessionId ?? ""}:${chat?.resetSeq ?? 0}`;
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<SubagentRow[]>([]);
   const [delegation, setDelegation] = useState<DelegationStatus | null>(null);
@@ -29,23 +32,30 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
   const [notice, setNotice] = useState<string | null>(null);
   const scopeGenRef = useRef(0);
   const loadGenRef = useRef(0);
+  const loadBusyRef = useRef(false);
+  const tailGenRef = useRef(0);
   const pauseGenRef = useRef(0);
   const pausingRef = useRef(false);
 
   const load = useCallback(
-    async (silent = false, cancelled?: () => boolean) => {
+    async (silent = false) => {
       const scopeGen = scopeGenRef.current;
       const loadGen = ++loadGenRef.current;
-      const pauseAtStart = pauseGenRef.current;
-      const staleLoad = () => Boolean(cancelled?.()) || scopeGenRef.current !== scopeGen || loadGenRef.current !== loadGen;
-      if (!silent) setLoading(true);
-      setError(null);
+      // a read that starts during a pause click may still hold the state from before it
+      const pauseAtStart = pausingRef.current ? null : pauseGenRef.current;
+      const staleLoad = () => scopeGenRef.current !== scopeGen || loadGenRef.current !== loadGen;
+      loadBusyRef.current = true;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       const delPromise = getStore()
         .actions.delegationStatus(bot.name)
         .catch(() => null);
       try {
         const [res, del] = await Promise.all([getStore().actions.subagentsList(bot.name, session), delPromise]);
         if (staleLoad()) return;
+        setError(null);
         setItems(res.subagents);
         if (pauseGenRef.current === pauseAtStart && !pausingRef.current) {
           setDelegation(del && del.supported ? del : null);
@@ -60,7 +70,11 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
         setError(bridgeErrorText(e));
         setItems([]);
       } finally {
-        if (!silent && !staleLoad()) setLoading(false);
+        // the newest read ends the spinner even when silent: it may have replaced the read that started it
+        if (!staleLoad()) {
+          loadBusyRef.current = false;
+          setLoading(false);
+        }
       }
     },
     [bot.name, session],
@@ -93,54 +107,71 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
     }
   };
 
+  const readTail = async (id: string) => {
+    const tailGen = ++tailGenRef.current;
+    setTailLoading(true);
+    let text: string;
+    try {
+      const res = await getStore().actions.subagentsTail(bot.name, id, session);
+      text = res.available && res.text ? res.text : t("sa.tailEmpty");
+    } catch (e) {
+      text = bridgeErrorText(e);
+    }
+    if (tailGenRef.current !== tailGen) return;
+    setTailText(text);
+    setTailLoading(false);
+  };
+
+  // Before the scope effect, so a scope change in the same render drops these reads.
+  const lastConnection = useRef(connection);
   useEffect(() => {
-    let dead = false;
+    if (connection === null || lastConnection.current === connection) return;
+    lastConnection.current = connection;
+    void load(true);
+    if (openTailId) void readTail(openTailId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection]);
+
+  useEffect(() => {
     scopeGenRef.current += 1;
+    tailGenRef.current += 1;
     pausingRef.current = false;
     setDelegation(null);
     setPausing(false);
     setOpenTailId(null);
     setTailText("");
+    setTailLoading(false);
     setNotice(null);
-    void load(false, () => dead);
+    void load();
     return () => {
-      dead = true;
       scopeGenRef.current += 1;
+      tailGenRef.current += 1;
       pausingRef.current = false;
     };
-  }, [load]);
+  }, [load, chatId]);
 
   const hasActive =
     items.some((sa) => sa.status === "running" || sa.status === "working") ||
     (delegation?.active.length ?? 0) > 0;
   useEffect(() => {
-    if (!hasActive) return;
-    let dead = false;
+    if (!hasActive || connection === null) return;
     const timer = window.setInterval(() => {
-      void load(true, () => dead);
+      // a poll never replaces a read in flight: with replies slower than the interval none would ever land
+      if (!loadBusyRef.current) void load(true);
     }, 3000);
-    return () => {
-      dead = true;
-      window.clearInterval(timer);
-    };
-  }, [hasActive, load]);
+    return () => window.clearInterval(timer);
+  }, [hasActive, connection, load]);
 
-  const toggleTail = async (id: string) => {
+  const toggleTail = (id: string) => {
     if (openTailId === id) {
+      tailGenRef.current += 1;
       setOpenTailId(null);
       setTailText("");
+      setTailLoading(false);
       return;
     }
     setOpenTailId(id);
-    setTailLoading(true);
-    try {
-      const res = await getStore().actions.subagentsTail(bot.name, id, session);
-      setTailText(res.available && res.text ? res.text : t("sa.tailEmpty"));
-    } catch (e) {
-      setTailText(bridgeErrorText(e));
-    } finally {
-      setTailLoading(false);
-    }
+    void readTail(id);
   };
 
   const steer = (id: string) =>
@@ -155,13 +186,15 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
     );
 
   const stop = async (id: string) => {
+    const scopeGen = scopeGenRef.current;
     setNotice(null);
     try {
       const res = await getStore().actions.subagentsInterrupt(bot.name, id, session);
+      if (scopeGenRef.current !== scopeGen) return;
       setNotice(res.found ? t("sa.stopped") : t("sa.notFound"));
       await load(true);
     } catch (e) {
-      setNotice(bridgeErrorText(e));
+      if (scopeGenRef.current === scopeGen) setNotice(bridgeErrorText(e));
     }
   };
 
@@ -216,7 +249,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
               <div className="pn-card-title">{sa.goal || sa.subagent_id}</div>
               {sa.last_tool && <div className="pn-sub">{sa.last_tool}</div>}
               <div className="pn-actions">
-                <button type="button" className="pn-btn" onClick={() => void toggleTail(sa.subagent_id)}>
+                <button type="button" className="pn-btn" onClick={() => toggleTail(sa.subagent_id)}>
                   {openTailId === sa.subagent_id ? t("sa.hideTail") : t("sa.tail")}
                 </button>
                 {actionButton(

@@ -130,7 +130,7 @@ export interface SceneNode {
  *  `cancelled`, `interrupted` or `stopped`: those are not falls. */
 export const FALL_OUTCOMES: ReadonlySet<string> = new Set([
   ...Object.entries(OUTCOME_STATE)
-    .filter(([, st]) => st === "failed" || st === "blocked" || st === "waiting")
+    .filter(([o, st]) => st === "failed" || st === "blocked" || o === "retry")
     .map(([o]) => o),
   ...Object.entries(TASK_STATE)
     .filter(([, st]) => st === "failed" || st === "blocked")

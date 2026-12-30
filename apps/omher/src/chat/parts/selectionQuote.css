@@ -1,0 +1,23 @@
+.selection-quote {
+  position: fixed;
+  z-index: 40;
+  max-inline-size: min(10rem, calc(100vw - 12px));
+  min-block-size: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--pop);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.selection-quote:hover {
+  background: linear-gradient(var(--hover), var(--hover)), var(--pop);
+}
+
+.selection-quote:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

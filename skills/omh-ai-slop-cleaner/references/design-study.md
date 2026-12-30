@@ -16,6 +16,12 @@ example. An original approach is welcome. No points for following a recipe,
 novelty alone or using more effects. Keep a working convention when it serves
 the task. Follow explicit option requests and the owning workflow's contracts.
 
+## Check the assumption
+
+Compare a repeated decoration with a repeated state indicator. Remove one on a copy. If position or severity becomes harder to infer, preserve the signal.
+
+## Choose the requested scope
+
 - **Explore** — Start from the brief, audience and protected facts. Develop your own direction before reading examples. If a choice is unresolved, explore independent alternatives before critique. Render options before presenting a choice.
 - **Match** — Lock the approved reference, brand and behavior. Measure anchors, type, color and timing in matched conditions. Preserve intentional likeness and explain unavoidable differences.
 - **Repair** — Reproduce one defect. Protect everything outside the requested change. Repair the smallest cause, recapture the same state and check a neighboring state for regressions.
@@ -30,7 +36,7 @@ Which real task must survive a change in screen width?
 - For repeated work, keep the selection and primary control in a stable rail. Preserve filter, focus and scroll on return from detail. Expose empty, pending, failure and retry in the same region.
 - For a reusable block, let the containing column trigger a layout change. Put it in a sidebar and main column at the same viewport width. Choose a breakpoint where real content starts to collide.
 
-**Optional stress test** — Replace the hero with real long copy and remove decorative chrome. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.
+**Optional stress test** — Use the longest real content and hide decoration on a copy. For dense tools, also try a populated row with an inline failure. If the main task vanishes, change the information order. Keep an existing product's conventions for a local fix.
 
 - **pixels** — Inspect both sides of the wrap breakpoint with fallback fonts and the longest label. Check crop, baseline and the next action. If unavailable, request a fresh render and a crop from the same revision.
 - **interaction** — Complete the primary action by keyboard, induce a recoverable failure and retry. Check the resulting state and restored focus. If unavailable, request a live task trace with the action and resulting state.

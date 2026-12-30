@@ -1,3 +1,5 @@
+import { themeMotion } from "./themeMotion.js"
+
 // Device preferences only. Never write an image, a filesystem path or a
 // gateway setting to the browser store.
 export const themes = {
@@ -45,6 +47,7 @@ function readPigments(root) {
 }
 
 export function createAppearance({root, system, mac, invoke, notify, redraw, storage}) {
+  const shade = themeMotion(root)
   let saved
   try { saved = JSON.parse((storage ?? globalThis.localStorage).getItem(storeKey)) } catch {}
   const state = { ...appearanceValues(saved), resolved: "", loading: false, preview: "new" }
@@ -120,18 +123,23 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     root.style.setProperty("--wall-position", state.position)
   }
 
-  function apply() {
+  function apply(refresh = false, origin) {
     const resolved = state.theme === "system" ? (system.matches ? "light" : "dark") : state.theme
-    if (root?.dataset) {
-      root.dataset.palette = resolved
-      root.dataset.wall = state.background
-      root.dataset.wallScope = state.homeOnly ? "new" : "all"
-    }
-    if (resolved !== state.resolved) readPigments(root)
+    const changed = resolved !== state.resolved
     state.resolved = resolved
     state.resolvedIcon = state.icon === "match" ? themes[resolved][1] : state.icon
-    surface()
-    return Promise.all([syncIcon(), syncTransparency()])
+    function paint() {
+      if (root?.dataset) {
+        root.dataset.palette = state.resolved
+        root.dataset.wall = state.background
+        root.dataset.wallScope = state.homeOnly ? "new" : "all"
+      }
+      if (changed) readPigments(root)
+      surface()
+      if (refresh) redraw()
+    }
+    const painted = refresh && changed ? shade(origin, paint) : paint()
+    return Promise.all([syncIcon(), syncTransparency(), painted])
   }
 
   async function photo(action) {
@@ -191,7 +199,7 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     pendingSave = setTimeout(persist, 150)
   }
 
-  function change(key, value) {
+  function change(key, value, origin) {
     if (key === "preview" && ["new", "thread"].includes(value)) {
       state.preview = value
       redraw()
@@ -213,15 +221,12 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
       state[key] = value
     } else return
     persist()
-    const ready = apply()
-    redraw()
-    return ready
+    return apply(true, origin)
   }
 
   system.addEventListener("change", () => {
     if (state.theme !== "system") return
-    void apply()
-    redraw()
+    void apply(true)
   })
   void apply()
   if (state.background === "photo" && mac) void photo("load")

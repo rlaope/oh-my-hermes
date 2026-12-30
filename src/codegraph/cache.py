@@ -107,8 +107,9 @@ def save_codegraph_cache(
         "package_dirs": package_dirs,
         "entries": entries,
     }
-    # The cache is machine-only and read in full even for a one-file change.
-    write_private(path, json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
+    # The scanner already emits entries in path order. Sorting each nested
+    # import and symbol mapping again adds work to every single-file edit.
+    write_private(path, json.dumps(payload, separators=(",", ":")) + "\n")
     return path
 
 
@@ -131,33 +132,33 @@ def cache_entry_matches(
         return False
     if len(defines) != len(symbols):
         return False
-    for item in imports:
-        if not (
-            isinstance(item, dict)
-            and isinstance(item.get("module"), str)
-            and isinstance(item.get("kind"), str)
-            and isinstance(item.get("line"), int)
-        ):
-            return False
-        if "call_lines" in item:
-            lines = item["call_lines"]
-            if not isinstance(lines, list) or not all(isinstance(line, int) for line in lines):
+    # Index required fields once on hits. An incomplete entry is a cache miss.
+    try:
+        for item in imports:
+            if not (
+                isinstance(item, dict)
+                and isinstance(item["module"], str)
+                and isinstance(item["kind"], str)
+                and isinstance(item["line"], int)
+            ):
                 return False
-    # Check the cached definition list in lockstep instead of constructing
-    # another list of every qualified name on a hit.
-    for name, sym in zip(defines, symbols, strict=True):
-        if not (
-            isinstance(name, str)
-            and isinstance(sym, dict)
-            and isinstance(sym.get("path"), str)
-            and sym["path"] == rel_path
-            and isinstance(sym.get("line"), int)
-            and isinstance(sym.get("kind"), str)
-            and isinstance(sym.get("name"), str)
-            and isinstance(sym.get("qualified_name"), str)
-            and sym["qualified_name"] == name
-        ):
-            return False
+            if "call_lines" in item:
+                lines = item["call_lines"]
+                if not isinstance(lines, list) or not all(isinstance(line, int) for line in lines):
+                    return False
+        for name, sym in zip(defines, symbols, strict=True):
+            if not (
+                isinstance(name, str)
+                and isinstance(sym, dict)
+                and sym["path"] == rel_path
+                and isinstance(sym["line"], int)
+                and isinstance(sym["kind"], str)
+                and isinstance(sym["name"], str)
+                and sym["qualified_name"] == name
+            ):
+                return False
+    except KeyError:
+        return False
     return True
 
 

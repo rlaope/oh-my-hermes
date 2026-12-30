@@ -300,3 +300,28 @@
   .look-reduced { display: block; }
   .wall-layer { display: none; }
 }
+
+/* The opaque old surface keeps the text still. A soft edge lets the next
+   palette develop from the chosen swatch out to the farthest corner. */
+@property --shade-radius {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+@keyframes palette-shade {
+  from { --shade-radius: -38%; }
+  to { --shade-radius: 100%; }
+}
+:root[data-shading]::view-transition { pointer-events: none; }
+:root[data-shading]::view-transition-old(root),
+:root[data-shading]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-shading]::view-transition-new(root) {
+    mask-image: radial-gradient(circle farthest-corner at var(--shade-origin, 50% 50%),
+      black var(--shade-radius), transparent calc(var(--shade-radius) + 38%));
+    animation: palette-shade 480ms cubic-bezier(.24,.58,.26,1) both;
+  }
+}

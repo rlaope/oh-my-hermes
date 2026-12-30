@@ -818,6 +818,7 @@ RULES = (
     "an opened card shows the run's goal criteria (OMH's `criteria`, each an id and one clipped line with token-like text"
     " masked) and its nodes' pull requests through the same `runs.get` and `runs.prs`",
     "A repaired verifier keeps the plan running until it checks the work again. A failed recheck remains an open failure.",
+    "A plan's state follows OMH's `run_state` in its order: cancelled, done, paused, running, needs repair (a failure has a repair cycle left), stopped.",
     # rule 14: each criterion's recorded status (the verify node's own words, OMH's rule; no verdict, no receipt)
     "From those same records omher also reads what each verify node's attempts recorded for the run's criteria (an"
     " attempt's `criteria`: the status words `met`, `unmet` and `unobserved`, never the evidence text or anything else of"

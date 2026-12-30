@@ -73,14 +73,14 @@ def _read(root: Path, relative: Path, *, retained=False, capture_window=None) ->
             raise ValueError(_UNAVAILABLE)
         if stamp.st_size > MAX_FILE:
             raise ValueError(_BAD_IMAGE)
-        if capture_window is None:
-            return f.read(MAX_FILE + 1)
-        if (not capture_window[0] <= stamp.st_mtime_ns <= capture_window[1]
+        if capture_window is not None and (
+                not capture_window[0] <= stamp.st_mtime_ns <= capture_window[1]
                 or (hasattr(os, "getuid") and stamp.st_uid != os.getuid())):
             raise ValueError(_UNAVAILABLE)
-        data = f.read(MAX_FILE + 1)
+        # Bound allocation to this image, with one extra byte to detect growth.
+        data = f.read(stamp.st_size + 1)
         after = os.fstat(f.fileno())
-        if (after.st_nlink != 1 or len(data) != stamp.st_size or after.st_size != stamp.st_size
+        if (after.st_nlink != stamp.st_nlink or len(data) != stamp.st_size or after.st_size != stamp.st_size
                 or after.st_mtime_ns != stamp.st_mtime_ns or after.st_ctime_ns != stamp.st_ctime_ns):
             raise ValueError(_UNAVAILABLE)
         return data

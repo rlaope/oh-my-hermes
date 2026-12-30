@@ -1,11 +1,12 @@
 // Bundled "What's new" notes for omher releases, shown once on the first launch after an update
 // (matching src/tui/whats_new.py for the OMH TUI).
 //
-// Each omher release adds 3-5 one-line user-visible items from its `CHANGELOG.md` section here;
+// For each release, add 3–5 translated notes from CHANGELOG.md to i18n/en.ts and list their keys below.
 // `whatsNew.test.ts` fails if the bundled app version has no valid entry, so a release cannot ship without notes.
 // Only a single version string is persisted locally (`omher.whatsNew.shown`); no network call is made.
 import { useSyncExternalStore } from "react";
 import pkg from "../../package.json";
+import { t, type Key, type Lang } from "../i18n";
 
 /** Version embedded in this copy of omher (matches package.json, tauri.conf.json, Cargo.toml). */
 export const BUNDLED_VERSION: string = pkg.version;
@@ -13,33 +14,23 @@ export const BUNDLED_VERSION: string = pkg.version;
 /** Last version whose What's new dialog this install recorded (local storage only, single version string). */
 export const WHATS_NEW_SHOWN_KEY = "omher.whatsNew.shown";
 
-/** Hand-written user-visible changes per omher release, taken from `CHANGELOG.md`. */
-export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
-  "1.4.0": [
-    "Terminals can have a gradient, your own picture or one of eight new themes behind the text",
-    "Bots ask for logins, codes, keys and passwords on a secure card on your computer",
-    "Settings › Connections shows every connection and manages a bot's site logins and password managers",
-    "Your answers to a bot's questions are kept as you pick them, and you choose how long a bot waits",
-    "The phone page is for bots only: chats, what needs your answer, Rooms and settings",
-  ],
-  "1.3.10": [
-    "Approval cards show the full command and warn when hidden parts are masked",
-    "Scheduled job approvals let you pick individual jobs with checkboxes",
-    "Unread counts and typing dots show directly on each bot's avatar",
-    "Rooms, New bot, and the sidebar fit phones and short windows cleanly",
-    "Attached images and files follow messages into threads and stay after reload",
-  ],
-  "1.3.9": [
-    "The Agents sidebar tab restores structured rows grouped by state",
-    "Chats reattach after reconnect and refresh Elsewhere lists",
-    "Usage meters update right away after /login to a different account",
-    "Multi-bot rooms follow your latest messages and keep readable chat width",
-  ],
+/** Release order and item order stay the same in every language. */
+const releaseKeys: Readonly<Record<string, readonly Key[]>> = {
+  "1.4.0": ["wn.terminalBackground", "wn.secureCard", "wn.connections", "wn.answers", "wn.phone"],
+  "1.3.10": ["wn.approvals", "wn.scheduled", "wn.avatars", "wn.smallScreens", "wn.attachments"],
+  "1.3.9": ["wn.agentRows", "wn.reconnect", "wn.usage", "wn.roomWidth"],
 };
 
-export function whatsNewItems(version: string): readonly string[] {
-  return WHATS_NEW[version.trim()] ?? [];
+export function whatsNewItems(version: string, language: Lang = "en"): readonly string[] {
+  const key = version.trim();
+  if (!Object.hasOwn(releaseKeys, key)) return [];
+  return releaseKeys[key].map((item) => t(item, undefined, language));
 }
+
+/** The English catalog used by the existing release and changelog checks. */
+export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  Object.keys(releaseKeys).map((version) => [version, whatsNewItems(version)]),
+);
 
 export function readShownVersion(storage: Pick<Storage, "getItem"> | null): string | null {
   try {

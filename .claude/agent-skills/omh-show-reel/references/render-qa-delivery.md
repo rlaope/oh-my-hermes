@@ -41,7 +41,37 @@ launch/teaser uses `--profile kinetic`; explainers and evidence films use genera
 cut rate, motion, brightness, onsets, onset-to-cut distance and loudness, and pairs their
 frames. It describes differences and awards no score.
 
-The checker decodes at native fps capped at 60, area-scales to 320x180 grayscale,
+## Cadence at capture and delivery
+
+Separate the source rate, export timebase, diagnostic sample rate and observed
+player behavior. For a high-refresh drag, step through the fastest turn and
+the stop at the requested native rate. Compare adjacent decoded presentation
+timestamps in display order and track the handle against a fixed landmark.
+At 120 fps a nominal step is about 8.33 ms. A 25 ms gap spans three periods.
+Check the source at the same instant before attributing the gap to the encoder.
+Evenly spaced timestamps can still hide repeated pictures. A 30 fps capture
+duplicated into a 120 fps file still has only its original motion samples.
+Respect an authored hold or stepped animation. To improve true motion detail,
+recapture or render at the target rate. Keep the requested master unchanged
+when inspecting a separate share copy.
+
+With the optional OMH CLI, summarize consecutive presentation timestamp
+differences from one active segment of an encoded file. For example,
+`omh design cadence --source encoded --fps 120 --intervals-ms 8.33 8.34 25 8.33 --json`
+locates the long interval. Use the exact target rate, including fractions,
+and keep variable timing separate from fixed-rate expectations. Without
+the CLI, compare each interval to 1000 divided by the target fps in ms.
+Timing alone cannot distinguish a repeated picture from a deliberate pause.
+
+`motion_check.py` can resample variable-rate footage and caps diagnostics at
+60 fps. A single-frame defect at 120 fps can disappear. When native coverage
+is required, inspect the original frame sequence without resampling and record
+the range and any gaps. HOLD if that evidence is missing. Full decode alone
+proves neither smooth playback nor device support.
+
+## Reading the motion report
+
+The checker area-scales the diagnostic frames to 320x180 grayscale
 and measures `change_area`: the fraction of pixels with a luma change > 24 from
 the previous frame. Stillness compares frames 0.25 s apart instead, so a slow pan
 counts as motion: a stretch is still when, after a light blur against

@@ -656,7 +656,7 @@ def _card_contract(hermes_home: str | Path, board: str, task_id: str) -> dict[st
     problem, commands = card_contract.read(snap.get("body")) if snap else (_CARD_UNREADABLE, [])
     return {"card": True, "card_problem": problem, "verify_required": True, "verify_commands": commands,
             "checks_digest": compute_checks_digest(commands) if commands else "",
-            "reads": bool(snap.get("goal")) and all(check_command.program(check["argv"][0]) in check_command.READERS for check in commands)}
+            "reads": bool(snap.get("goal") or str(snap.get("idempotency_key") or "").startswith("omh-steward:")) and all(check_command.program(check["argv"][0]) in check_command.READERS for check in commands)}
 
 
 def load_task_contract(

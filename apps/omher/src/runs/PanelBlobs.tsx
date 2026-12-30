@@ -6,7 +6,7 @@
 // or off, or a screen of another pixel density, is followed while it shows. Nothing is sent, read or written: the run
 // comes from the panel, the colours from the app's tokens.
 import { useEffect, useMemo, useRef } from "react";
-import type { AgentRun } from "../lib/runs";
+import { isFlowing, type AgentRun } from "../lib/runs";
 import { actsOf, auraShown, hash, lightAt, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene, type Tier } from "./blobScene";
 import { drawScene, readColours } from "./blobDraw";
 import { reducedMotion } from "./format";
@@ -20,8 +20,11 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const glow = useRef<HTMLDivElement>(null);
   const lightsBox = useRef<HTMLDivElement>(null);
-  // a node whose helper has ended sits like a parked one: nobody works on it
-  const nodes = useMemo(() => sceneNodes(run.nodes.map((n) => (n.returned ? { ...n, state: "parked" as const } : n))), [run.nodes]);
+  // a node whose helper has ended, or whose run is paused, sits like a parked one
+  const nodes = useMemo(
+    () => sceneNodes(run.nodes.map((n) => (n.state === "running" && !isFlowing(run, n) ? { ...n, state: "parked" as const } : n))),
+    [run.nodes, run.state],
+  );
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const kick = useRef<() => void>(() => undefined);

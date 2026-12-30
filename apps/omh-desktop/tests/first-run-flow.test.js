@@ -6,7 +6,16 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   const events = {}
   const storage = new Map()
   const name = { value: "김희망", focus() {} }
-  const app = { innerHTML: "", addEventListener: (k, cb) => { events[k] = cb } }
+  let html = "", loadingPaints = 0, allowMessages
+  const connected = new Promise(resolve => { allowMessages = resolve })
+  const app = {
+    get innerHTML() { return html },
+    set innerHTML(value) {
+      html = value
+      if (value.includes("Finding Hermes")) loadingPaints++
+    },
+    addEventListener: (k, cb) => { events[k] = cb },
+  }
   const installed = []
   let profileReady = false
   const profile = { name: "work", configured: true, omh: true }
@@ -23,7 +32,10 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   globalThis.window = {
     addEventListener() {},
     __TAURI__: {
-      event: { listen: app.addEventListener },
+      event: { listen(key, handler) {
+        app.addEventListener(key, handler)
+        if (key === "omh-message") return connected
+      } },
       core: {
         async invoke(command, args) {
           if (command === "desktop_setup") return installed.push(args)
@@ -44,6 +56,11 @@ test("installation requires consent, supports cancellation and rediscovers an ex
   }
   await import("../ui/desktop.js")
   await settle()
+  assert.ok(events["tauri://drag-drop"])
+  assert.match(app.innerHTML, /Finding Hermes/)
+  allowMessages()
+  await settle()
+  assert.equal(loadingPaints, 1)
   await click("setup")
   assert.match(app.innerHTML, /Open Terminal/)
   assert.doesNotMatch(app.innerHTML, /draftLocation/)

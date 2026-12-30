@@ -86,10 +86,10 @@ fn image_header(path: &Path, bytes: &[u8]) -> bool {
 struct Grants {
     paths: HashMap<String, Fingerprint>,
     // Only files created here may ever be deleted.
-    pastes: HashMap<String, u64>,
+    pastes: HashMap<String, Fingerprint>,
+    profile: Option<String>,
     temp: Option<PathBuf>,
     number: usize,
-    active_profile: Option<String>,
 }
 
 fn open_preview_file(path: &Path) -> std::io::Result<fs::File> {
@@ -111,6 +111,25 @@ fn open_preview_file(path: &Path) -> std::io::Result<fs::File> {
         opts.custom_flags(0o100000 | 0o4000); // O_NOFOLLOW | O_NONBLOCK
     }
     opts.open(path)
+}
+
+// A user can replace a temporary path, then select that replacement.
+// Its current grant must never become proof that Desktop created the file.
+fn remove_paste(name: String, original: Fingerprint) {
+    if fingerprint(Path::new(&name)) == Some(original) {
+        let _ = fs::remove_file(name);
+    }
+}
+
+impl Grants {
+    fn discard(self) {
+        for (name, original) in self.pastes {
+            remove_paste(name, original);
+        }
+        if let Some(dir) = self.temp {
+            let _ = fs::remove_dir(dir);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -175,19 +194,24 @@ impl Selections {
     }
 
     pub fn authorize(&self, request: &Value) -> Result<(), String> {
-        if request["method"] == "connect" {
-            let next_profile = request["params"].get("profile").and_then(Value::as_str);
-            let should_clear = {
-                let mut state = self.0.lock().map_err(|_| RESELECT)?;
-                let same = next_profile.is_some()
-                    && state.active_profile.as_deref() == next_profile;
-                if !same {
-                    state.active_profile = next_profile.map(str::to_owned);
+        if request["method"] == "connect" || request["method"] == "offline" {
+            let params = &request["params"];
+            let profile = params["profile"].as_str().filter(|p| !p.trim().is_empty());
+            let online = request["method"] == "connect";
+            let mut state = self.0.lock().map_err(|_| RESELECT)?;
+            // Recovery verifies the profile home before reconnecting. A fresh
+            // connection (even by the same name) must start with no grants.
+            let resume = online
+                && params["recovering"] == true
+                && profile.is_some()
+                && state.profile.as_deref() == profile;
+            if !resume {
+                let old = std::mem::take(&mut *state);
+                if online {
+                    state.profile = profile.map(str::to_owned);
                 }
-                !same
-            };
-            if should_clear {
-                self.cleanup();
+                drop(state);
+                old.discard();
             }
         }
         let Some(files) = request["params"].get("attachments") else {
@@ -197,12 +221,17 @@ impl Selections {
         if request["method"] != "prompt.submit" || files.len() > MAX_FILES {
             return Err("Attach up to 12 files to a regular message.".into());
         }
-        let state = self.0.lock().map_err(|_| RESELECT)?;
+        if files.is_empty() {
+            return Ok(());
+        }
+        // A slow volume must not hold the grants mutex. Revalidate the whole
+        // batch together in case a selection was released during a stat.
+        let mut checked = Vec::with_capacity(files.len());
         let mut total = 0;
         for file in files {
             let name = file.as_str().ok_or(RESELECT)?;
-            let granted = state.paths.get(name).ok_or(RESELECT)?;
-            if fingerprint(Path::new(name)).as_ref() != Some(granted) {
+            let granted = self.grant(name)?;
+            if fingerprint(Path::new(name)).as_ref() != Some(&granted) {
                 return Err(RESELECT.into());
             }
             if granted.length > MAX_FILE {
@@ -212,19 +241,22 @@ impl Selections {
             if total > MAX_TOTAL {
                 return Err("The attachments exceed 40 MiB combined.".into());
             }
+            checked.push((name, granted));
+        }
+        let state = self.0.lock().map_err(|_| RESELECT)?;
+        for (name, granted) in checked {
+            if state.paths.get(name) != Some(&granted) {
+                return Err(RESELECT.into());
+            }
         }
         Ok(())
     }
 
     pub fn cleanup(&self) {
         if let Ok(mut state) = self.0.lock() {
-            for (path, _) in state.pastes.drain() {
-                let _ = fs::remove_file(path);
-            }
-            if let Some(dir) = state.temp.take() {
-                let _ = fs::remove_dir(dir);
-            }
-            state.paths.clear();
+            let old = std::mem::take(&mut *state);
+            drop(state);
+            old.discard();
         }
     }
 
@@ -241,7 +273,7 @@ impl Selections {
         let error = "Could not store this image. Try attaching the file instead.";
         let mut state = self.0.lock().map_err(|_| error)?;
         if state.pastes.len() >= MAX_FILES
-            || state.pastes.values().sum::<u64>() + png.len() as u64 > MAX_TOTAL
+            || state.pastes.values().map(|f| f.length).sum::<u64>() + png.len() as u64 > MAX_TOTAL
         {
             return Err("Remove some pasted images before adding another.".into());
         }
@@ -286,18 +318,23 @@ impl Selections {
             let _ = fs::remove_file(path);
             return Err(error.into());
         };
-        state.paths.insert(name.clone(), stamp);
-        state.pastes.insert(name.clone(), png.len() as u64);
+        state.paths.insert(name.clone(), stamp.clone());
+        state.pastes.insert(name.clone(), stamp);
         Ok(name)
     }
 
     fn release(&self, paths: Vec<String>) {
         if let Ok(mut state) = self.0.lock() {
+            let mut discarded = Vec::new();
             for name in paths {
                 state.paths.remove(&name);
-                if state.pastes.remove(&name).is_some() {
-                    let _ = fs::remove_file(name);
+                if let Some(original) = state.pastes.remove(&name) {
+                    discarded.push((name, original));
                 }
+            }
+            drop(state);
+            for (name, original) in discarded {
+                remove_paste(name, original);
             }
         }
     }
@@ -395,13 +432,61 @@ mod tests {
         assert!(Path::new(&second).exists());
         files.authorize(&json!({"method":"connect","params":{"profile":"default"}})).unwrap();
         assert!(!Path::new(&second).exists());
-        // Same-profile reconnect keeps staged attachments intact; switching profiles clears them.
-        let kept = files.paste(PNG).unwrap();
-        files.authorize(&json!({"method":"connect","params":{"profile":"default"}})).unwrap();
-        assert!(Path::new(&kept).exists());
-        assert!(files.authorize(&submission(&kept)).is_ok());
-        files.authorize(&json!({"method":"connect","params":{"profile":"work"}})).unwrap();
-        assert!(!Path::new(&kept).exists());
+    }
+
+    #[test]
+    fn reconnect_keeps_draft_grants_only_for_the_current_profile() {
+        let files = Selections::default();
+        let connect = |profile: &str, recovering: bool| {
+            files.authorize(&json!({"method":"connect","params":{"profile":profile,"recovering":recovering}})).unwrap();
+        };
+        connect("work", false);
+        let paste = files.paste(PNG).unwrap();
+        let document = Path::new(&paste).with_file_name("Report.txt");
+        fs::write(&document, "keep this document").unwrap();
+        let name = document.to_str().unwrap().to_owned();
+        files.remember(std::slice::from_ref(&name));
+        connect("work", true);
+        assert_eq!(files.preview(&paste).unwrap(), PNG);
+        assert!(files.authorize(&submission(&name)).is_ok());
+        fs::write(&document, "new document").unwrap();
+        assert!(files.authorize(&submission(&name)).is_err());
+        connect("other", true);
+        assert!(files.authorize(&submission(&name)).is_err());
+        assert!(!Path::new(&paste).exists());
+        assert_eq!(fs::read_to_string(&document).unwrap(), "new document");
+        fs::remove_file(&document).unwrap();
+        fs::remove_dir(document.parent().unwrap()).unwrap();
+
+        for request in [
+            json!({"method":"connect","params":{"profile":"work"}}),
+            json!({"method":"connect","params":{"recovering":true}}),
+            json!({"method":"connect","params":{"profile":"","recovering":true}}),
+            json!({"method":"offline","params":{"profile":"work"}}),
+        ] {
+            connect("work", false);
+            let paste = files.paste(PNG).unwrap();
+            files.authorize(&request).unwrap();
+            assert!(!Path::new(&paste).exists());
+        }
+    }
+
+    #[test]
+    fn cleanup_does_not_remove_replacements_at_former_paste_paths() {
+        for release in [true, false] {
+            let files = Selections::default();
+            let paste = files.paste(PNG).unwrap();
+            fs::remove_file(&paste).unwrap();
+            fs::write(&paste, "replacement").unwrap();
+            files.remember(std::slice::from_ref(&paste));
+            if release {
+                files.release(vec![paste.clone()]);
+            }
+            files.cleanup();
+            assert_eq!(fs::read_to_string(&paste).unwrap(), "replacement");
+            fs::remove_file(&paste).unwrap();
+            fs::remove_dir(Path::new(&paste).parent().unwrap()).unwrap();
+        }
     }
 
     #[test]
@@ -453,6 +538,9 @@ mod tests {
         files.remember(std::slice::from_ref(&pasted));
         assert!(files.preview(&pasted).is_err());
         files.cleanup();
+        // The test changed the paste. Its owner must now remove it.
+        fs::remove_file(&pasted).unwrap();
+        fs::remove_dir(Path::new(&pasted).parent().unwrap()).unwrap();
     }
 
     #[cfg(unix)]
