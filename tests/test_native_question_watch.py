@@ -12,11 +12,11 @@ from _cli_harness import run_cli
 from omh.plugin_bundle.omh import card_contract, main_session, native_question_watch as watch, open_goals
 import test_open_goals as goals
 
-GoalCase, HOUR, kb = goals.GoalCase, goals.HOUR, goals.kb
+HOUR, kb = goals.HOUR, goals.kb
 kbc, kbn = getattr(goals, "kbc", None), getattr(goals, "kbn", None)
 
 
-class NativeQuestionWatchTests(GoalCase):
+class NativeQuestionWatchTests(goals.GoalCase):
     def native(self, *, platform="local", goal=True):
         self.person("hello")
         with kbc.connect_closing() as conn:
