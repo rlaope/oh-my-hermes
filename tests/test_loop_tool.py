@@ -1624,8 +1624,10 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
         self.assertIn("Run `omh update` (or `omh setup`)", detail)
         self.assertIn("omh --omh-home <that home> loop status", detail)
         # The remedy the reporter already took, and those a PM environment forbids.
+        # The wording only: a random temp directory name can spell `pip`.
+        wording = detail.replace(backend["off_path_install"], "<site>")
         for forbidden in ("install oh-my-hermes", "manage yourself", "pip", "uv "):
-            self.assertNotIn(forbidden, detail)
+            self.assertNotIn(forbidden, wording)
         gate = observed["gate"]
         assert_fields(self, gate, status="unavailable", reason_code="package_backend_absent")
         self.assertEqual(gate["package_backend"].get("off_path_install"), backend.get("off_path_install"))

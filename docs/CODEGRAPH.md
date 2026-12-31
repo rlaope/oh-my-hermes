@@ -150,12 +150,23 @@ path and validated by `(size, mtime_ns, ctime_ns)`, so unchanged files are not
 re-parsed and the repository itself stays clean. The cache is a speed-up only:
 a missing, corrupt or stale entry costs one parse, the graph's schema and
 content do not depend on it, and a changed `pyproject.toml` `package-dir`
-layout invalidates it. A refresh walks the tree and relinks imports, even on a
-parse hit. Wall time also includes ranking, index publication and, for the CLI,
-startup and output. This is not a constant-time update. The internal cache
-format changed; rebuild once. Existing `omh_codegraph/v1` project artifacts
-remain readable. Use `omh --omh-home PATH codegraph build` to target a
-specific local store; use the same home in the consuming profile.
+layout invalidates it. Use `omh --omh-home PATH codegraph build` to target a
+specific local store and use the same home in the consuming profile.
+
+Plain text `build` and `summary` walk the source tree on every run. After a
+clean run, a private `overview.idx` binds the counts and entrypoints to the
+source stamps, project settings and three cache files. When only one file
+changes and its import records stay identical, the scanner parses that file,
+updates its definitions and affected impact stamps, and reuses the existing
+links and ranking. Writers share a per-repository lock. A lock failure
+produces a warning and an uncached result.
+
+Missing or damaged indexes, changed imports or call sites, additions, deletions,
+multiple edits and changed module mappings return to the ordinary linker.
+`build --json`, `--write` and `--force` still construct the full graph. Older
+parse caches remain readable. The first edit can require a full relink to
+write the new row layout. Runtime depends on tree size, cache I/O and process
+startup. See the [paired CLI measurements](../tools/benchmarks/codegraph-refresh.md).
 
 The scanner skips symlinks, special files, NUL-containing sources, files over
 512 KiB, `.env*`, common credential/key filenames and dependency/build trees

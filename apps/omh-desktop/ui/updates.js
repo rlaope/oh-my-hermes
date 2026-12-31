@@ -1,19 +1,11 @@
 import { btn, esc, icon, spin } from "./art.js"
-import { allChats } from "./tabs.js"
+import { activeChat, allChats } from "./tabs.js"
 
 const labels = { both: "Update both", hermes: "Update Hermes", omh: "Update OMH", desktop: "Update Desktop" }
 const reconnect = "Desktop reconnects automatically. Shared gateways keep running and may need a restart later."
 
 const offlineNotice = "Offline history cannot check active work. Verify your sessions are idle before updating. Desktop will reopen local history."
 const manualDesktop = s => s.setupAvailable === false || s.canUpdateDesktop === false
-
-function activeChat(c) {
-  const { dag, persistent, background } = c.tasks || {}
-  return c.running || c.pending || c.creating || c.pasting || c.decisions?.length || c.activeAgents?.size ||
-    dag?.status === "running" || dag?.nodes?.some(node => node.status === "running") ||
-    ["running", "armed"].includes(persistent?.status) ||
-    background?.some(task => task.status === "running" || task.kanban_status === "running")
-}
 
 function updateBlock(s) {
   if (s.restarting || s.gatewayRestarting) return "A restart is already in progress."
@@ -91,7 +83,12 @@ export function versionsPage(s) {
       (recovery ? " active" : "") + '"></i>', "wide preferenceAction", "Keep interrupted prompts after quitting",
       !!(s.restoring || s.updating || s.offline), recovery) +
     '<p>Save one pending or interrupted prompt per open session in local plaintext for this profile. ' +
-    'Prompts over 32,768 characters, attachments and terminal output are excluded. You choose what to resend.</p></div>'
+    'Prompts over 32,768 characters, attachments and terminal output are excluded. You choose what to resend.</p>' +
+    '<h3>Diagnostics</h3>' +
+    '<div class="row diagnosticsActions">' +
+    btn("showDiagnostics", icon("term") + "View diagnostics log", "soft") +
+    btn("copyDiagnostics", icon("copy") + "Copy diagnostics", "soft") +
+    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p></div>'
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {

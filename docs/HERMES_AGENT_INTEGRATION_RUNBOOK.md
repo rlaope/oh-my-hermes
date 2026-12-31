@@ -259,6 +259,43 @@ cannot establish whether an earlier write arrived, inspect the card
 and workspace before deciding what to do. To prevent new work, set
 `plugins.entries.omh.settings.persistent_mode` to `off`.
 
+### Recover a question from one native goal
+
+An operator can enroll one existing local native goal subscription for
+question recovery in a Hermes profile. First enable `main_session: free`,
+open a personal chat so its existing no-model goals job is registered, and
+use Hermes to create the native goal and its local wake subscription.
+Read the task and chat IDs from that subscription. Then run locally
+
+```sh
+omh --hermes-home ~/.hermes goal question-watch enable --board default --task TASK_ID --chat CHAT_ID --confirm
+omh --hermes-home ~/.hermes goal question-watch status --json
+omh --hermes-home ~/.hermes goal question-watch disable
+```
+
+For a named profile, select its directory with `--hermes-home` and supply its
+name with `--profile NAME` after `question-watch enable`. Include `--thread`
+when the existing subscription has one. Enrollment requires exactly one
+local DM wake subscription and binds its recipient, delivery settings,
+profile, board path and task creation time. Disable before changing the
+watched task or subscription. The metadata file lives under that profile's
+`runtime/native_question_watch.json` and contains no prompt or task body.
+
+On a normal goals-job tick, a claimed `needs_input` question first starts
+a grace period. After 30 minutes it can be queued once more if the local
+chat has neither received nor answered it. In-flight, muted, replaced,
+already delivered and answered events are left alone. Disable prevents
+later retries and preserves the original subscription. Re-enabling does
+not renew a spent retry for the same event. Each new question has its own
+retry allowance. A paused or removed Hermes job remains paused or removed.
+
+Hermes keeps the native task, scheduling, worker authority and acceptance
+controls. The watch does not adopt the task into OMH, restart it, decide an
+answer or perform technical remediation. This command is an operator
+control and grants only notification reconciliation on the existing job.
+An event watermark prevents a lost delivery ledger from rearming an observed
+question. After deleting both records, verify the chat's receipt before reenrolling.
+
 ### Native `/goal` fallback (goal driver handoff)
 
 Audience: agents, wrappers, and operators — not chat users. This subsection

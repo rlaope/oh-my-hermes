@@ -184,6 +184,11 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
     return "ok", {key: seen for key, seen in dismissed.items() if seen is not None}, muted
 
 
+@dataclass(frozen=True)
+class _Restore:
+    through: float
+
+
 class InitiativePreferenceStore:
     """This profile's dismissals and mutes: in memory, and in one JSON file every open TUI shares.
 
@@ -198,7 +203,7 @@ class InitiativePreferenceStore:
         self._file_lock = threading.Lock()
         self._dismissed: dict[str, float] = {}
         self._muted: set[str] = set()
-        self._unsaved_dismissed: dict[str, float | None] = {}  # None: taken back
+        self._unsaved_dismissed: dict[str, float | _Restore] = {}
         self._unsaved_muted: dict[str, bool] = {}  # False: taken back
 
     def dismiss(self, key: str, seen_at: float | None) -> bool:
@@ -215,8 +220,7 @@ class InitiativePreferenceStore:
         with self._lock:
             if key not in self._dismissed:
                 return False
-            del self._dismissed[key]
-            self._unsaved_dismissed[key] = None
+            self._unsaved_dismissed[key] = _Restore(self._dismissed.pop(key))
             return True
 
     def mute(self, key: str) -> bool:
@@ -242,8 +246,10 @@ class InitiativePreferenceStore:
     def _lay_unsaved_over(self, dismissed: dict[str, float], muted: set[str]) -> None:
         """This process's unsaved changes over what the file holds; the caller holds ``_lock``."""
         for key, seen in self._unsaved_dismissed.items():
-            if seen is None:  # taken back
-                dismissed.pop(key, None)
+            if isinstance(seen, _Restore):
+                # Another window may already have dismissed a more recent occurrence.
+                if dismissed.get(key, 0.0) <= seen.through:
+                    dismissed.pop(key, None)
             else:
                 dismissed[key] = max(dismissed.get(key, seen), seen)
         for key, on in self._unsaved_muted.items():
@@ -307,7 +313,7 @@ class InitiativePreferenceStore:
         with self._lock:
             # A choice made while this was writing is still unsaved; its own save follows.
             for key, seen in taken_dismissed.items():
-                if key in self._unsaved_dismissed and self._unsaved_dismissed[key] == seen:
+                if self._unsaved_dismissed.get(key) == seen:
                     del self._unsaved_dismissed[key]
             for key, on in taken_muted.items():
                 if self._unsaved_muted.get(key) is on:

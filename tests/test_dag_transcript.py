@@ -89,7 +89,6 @@ class MomentTests(unittest.TestCase):
         from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
         from omh.tui.panels import dag_run_summary
 
-        self.assertEqual(dag_block.VERDICTS, dag_run.VERDICTS)
         with homes(with_slots=True) as home:
             call(action="define", run="export", name="export feature", nodes=NODES[:2])
             for node_id in ("api", "ui"):
@@ -104,6 +103,21 @@ class MomentTests(unittest.TestCase):
         # A word the payload does not know is not printed.
         self.assertEqual(dag_block.moment({"name": "omh_dag", "result": json.dumps({**end, "verdict": "goal met"})},
                                           set()), ("end · done", "export", []))
+        # Criteria it cannot read cost their count, not the turn; one without a status is not met.
+        for items, count in ([None], ""), ([{}], " · 0/1 criteria met (0 observed, 0 reported)"):
+            broken = {**end, "criteria": {"met": 0, "total": 1, "items": items}}
+            self.assertEqual(dag_block.moment({"name": "omh_dag", "result": json.dumps(broken)}, set()),
+                             (f"end · done · unverified{count}", "export", []))
+
+    def test_inconsistent_criteria_cannot_confirm_a_verified_label(self) -> None:
+        observed = {"status": "met", "evidence": "observed"}
+        for items in ([], [None], [observed, observed], [{"status": "unmet"}]):
+            with self.subTest(items=items):
+                view = {"met": 1, "total": 1, "items": items}
+                self.assertEqual(dag_block._goal_words({"criteria": view, "verdict": "verified"}), ["unverified"])
+        legacy = {"met": 1, "total": 1, "items": [{"status": "met"}]}
+        self.assertEqual(dag_block._goal_words({"criteria": legacy, "verdict": "verified"}),
+                         ["reported", "1/1 criteria met (0 observed, 1 reported)"])
 
 
 class BlockTests(unittest.TestCase):

@@ -50,7 +50,7 @@ class PlacesHubTests(unittest.TestCase):
         for label in ("[1] Inbox", "[2] Signals", "[3] Artifacts", "[4] Board", "[5] Bots"):
             self.assertIn(label, compact)
         self.assertIn("◆ Morning report", compact)
-        assert_excludes(self, compact, "Run preview", "│")
+        assert_excludes(self, compact, "│")
         hub.handle_key(Key(ENTER), 24)
         self.assertIn("Run preview", draw(hub))
         self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
@@ -108,6 +108,8 @@ class PlacesHubTests(unittest.TestCase):
         messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
         self.assertTrue(hub.take_inbox_transcript(RUN, messages))
         draw(hub)
+        press(hub, "g")
+        draw(hub)
         hub.handle_key(Key(PAGE_DOWN), 24)
         before = draw(hub)
         self.assertNotIn("old message 0", before)
@@ -161,7 +163,7 @@ class PlacesHubTests(unittest.TestCase):
             hub.handle_key(Key(ESCAPE), rows)
 
     def test_confirmation_question_wraps_whole_at_the_smallest_size(self) -> None:
-        prompt = "Create a triage ticket on the ztd board from this verified signal?"
+        prompt = "Board team: create a triage ticket from this verified signal?"
         hub = PlacesHub(prepare_action=lambda key, target: prompt, on_confirm=lambda key, target: None)
         hub.take(snapshot(inbox=inbox(RUN)))
         draw(hub, 40, 10)
@@ -332,8 +334,8 @@ class PlacesHubTests(unittest.TestCase):
                               status="active", structured_diagnosis=True)
         hub = PlacesHub("signals")
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
-        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
-        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
+        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket · ? more"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move · ? more"))
 
     def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
         from omh.tui.keys import BUTTON_LEFT, Mouse

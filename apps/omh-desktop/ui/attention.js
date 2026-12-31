@@ -47,6 +47,6 @@ export function attentionPanel(s) {
       '</b><span class="clip">' + esc(String(subject).slice(0, 120)) + '</span>' +
       (folder ? '<span class="clip end">' + esc(folder) + '</span>' : "") +
       '</span><span class="requestPrompt">' + esc(String(text).slice(0, 260)) + '</span></span>' +
-      (disabled ? "" : icon("right")), "requestRow", "", !!disabled)
+      (disabled ? "" : icon("right")), "requestRow listitem", "", !!disabled)
   }).join("") + "</div>"
 }

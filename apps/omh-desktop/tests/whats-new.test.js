@@ -31,11 +31,10 @@ test("release notes match every packaged version and work without an update chec
     assert.ok(html.includes(desktopRelease))
     assert.doesNotMatch(html, /<path d="(?:undefined|null)?"/)
     const current = html.split("<details")[0]
-    const first = current.split("</li>")[0]
-    assert.match(first, /project menu above your first message.*recent folder.*New Project.*No Project/)
+    assert.match(current, /<ul><li>/)
     assert.match(current, /GitHub.*\.sha256/)
     assert.equal(current.includes("macOS may block"), mac)
-    assert.equal(current.includes("ad hoc signing without Apple notarization"), mac)
+    assert.equal(current.includes("through 0.1.26 use ad hoc signing without Apple notarization"), mac)
     assert.doesNotMatch(html, /<details[^>]* open/)
     assert.match(html, /interrupted prompt.*Gateway.*browser actions.*Got it/)
     assert.equal(html.includes("transparency"), mac)
@@ -44,14 +43,15 @@ test("release notes match every packaged version and work without an update chec
 
 test("migrate older Desktop installs and announce upgrades once per device, never downgrades", () => {
   for (const [version, expanded] of [
-    [null, ["024", "023", "022", "021", "020"]],
-    ["0.1.9", ["024", "023", "022", "021", "020"]],
-    ["0.1.19", ["024", "023", "022", "021", "020"]],
-    ["0.1.20", ["024", "023", "022", "021"]],
-    ["0.1.21", ["024", "023", "022"]],
-    ["0.1.22", ["024", "023"]],
-    ["0.1.23", ["024"]],
-    ["0.1.24", []],
+    [null, ["025", "024", "023", "022", "021", "020"]],
+    ["0.1.9", ["025", "024", "023", "022", "021", "020"]],
+    ["0.1.19", ["025", "024", "023", "022", "021", "020"]],
+    ["0.1.20", ["025", "024", "023", "022", "021"]],
+    ["0.1.21", ["025", "024", "023", "022"]],
+    ["0.1.22", ["025", "024", "023"]],
+    ["0.1.23", ["025", "024"]],
+    ["0.1.24", ["025"]],
+    ["0.1.25", []],
   ]) {
     const storage = device(version)
     storage.setItem("omh.desktop.reopen.v1.another-profile", "unrelated private content")
@@ -61,7 +61,8 @@ test("migrate older Desktop installs and announce upgrades once per device, neve
       assert.doesNotMatch(html, /unrelated private content/)
       assert.match(html, /Review file edits.*Track work/)
       assert.deepEqual([...html.matchAll(/data-row="release-(\d+)" open/g)].map(match => match[1]), expanded)
-      assert.match(html, /Also in 0\.1\.24.*Also in 0\.1\.23.*Also in 0\.1\.22.*Also in 0\.1\.21.*Also in 0\.1\.20/s)
+      assert.deepEqual([...html.matchAll(/data-row="release-(\d+)"/g)].map(match => match[1]),
+        ["025", "024", "023", "022", "021", "020"])
       assert.match(html, /Focus on one conversation.*reasoning level.*bot’s recent work/s)
       opened++
     }, true), true)

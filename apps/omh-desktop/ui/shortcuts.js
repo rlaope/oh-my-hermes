@@ -55,7 +55,7 @@ export function shortcutSheet(offline = false) {
       ["Inbox", keys.attention], ["Choose project", keys.project], ["Find files", keys.files],
       ["Command palette", keys.commands], ["Toggle overview", keys.overview],
       ["Command history", keys.commandHistory],
-      ["Find in memory entries", mod + "F"],
+      ["Find in conversation or memory", mod + "F"],
     ]],
     ["Navigation", [
       ["Search", keys.search], ["Gateway", keys.gateway], ["Toggle sidebar", keys.collapse],
@@ -67,7 +67,8 @@ export function shortcutSheet(offline = false) {
       ["Fit to window", "0"], ["Actual size", "1"], ["Close viewer", "Esc"],
     ]],
     ["Composer", [
-      ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Submit interview", mod + "Enter"],
+      ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Queue follow-up / submit interview", mod + "Enter"],
+      ["Mention workspace files or chats", "@"],
       ["Insert suggested prompt", "Tab"], ["Dismiss suggested prompt", "Esc"],
       ["Recall prompts from an empty draft", "↑ / ↓"],
     ]],

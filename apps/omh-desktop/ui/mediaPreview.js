@@ -4,7 +4,8 @@ import { closeViewer, viewImages } from "./imageViewer.js"
 
 // Scope previews to the current conversation. Keep only downsampled stills
 // between renders. Opening an original always rechecks its source.
-let owner, previews = new Map(), observer, resize, generation = 0
+let owner, workspace, observer, resize
+const previews = new Map()
 let waiting = [], active = 0
 const inflight = new Map()
 const locations = new WeakMap()
@@ -25,6 +26,7 @@ export async function readPhoto(c, item, file, original = false) {
   if (item.selection) {
     if (!c.files.includes(ref)) throw Error("Attachment removed.")
     const bytes = await window.__TAURI__.core.invoke("selection_preview", { path: ref })
+    if (!c.files.includes(ref)) throw Error("Attachment removed.")
     src = await selectionURL(bytes, ref)
   } else if (item.workspace && file?.path === ref) {
     const target = c.id ? { session_id: c.id } : projectArgs(c)
@@ -91,12 +93,13 @@ function pump() {
       inflight.get(key).push(node)
       continue
     }
-    const token = generation
-    inflight.set(key, [node])
+    const targets = [node]
+    inflight.set(key, targets)
+    const current = () => inflight.get(key) === targets
     active++
-    readPhoto(c, item, file).then(thumbnail).catch(() => "").then(src => {
-      if (generation !== token) return
-      for (const target of inflight.get(key) || []) if (target.isConnected) paint(target, src)
+    readPhoto(c, item, file).then(src => current() ? thumbnail(src) : "").catch(() => "").then(src => {
+      if (!current()) return
+      for (const target of targets) if (target.isConnected) paint(target, src)
       inflight.delete(key)
       if (!item.selection || c.files.includes(item.ref)) previews.set(key, src)
       while (previews.size > 48) previews.delete(previews.keys().next().value)
@@ -121,8 +124,9 @@ export function rememberMedia() {
 }
 
 export function mountMedia(c, file = null) {
+  // Every render remounts the photo tiles. Do not retain obsolete DOM trees.
+  for (const targets of inflight.values()) targets.length = 0
   if (owner !== c) {
-    generation++
     previews.clear()
     inflight.clear()
     closeViewer()
@@ -130,12 +134,20 @@ export function mountMedia(c, file = null) {
   }
   observer?.disconnect()
   resize?.disconnect()
+  observer = resize = undefined
   waiting = []
-  if (!c) return
-  for (const key of previews.keys()) {
-    if ((key.startsWith("draft:") && !c.files.includes(key.slice(6))) ||
-        (key.startsWith("workspace:") && key !== "workspace:" + file?.path)) previews.delete(key)
+  // Opening the same path again can return different bytes. Drop its old
+  // request too, so a late decode cannot overwrite the newer thumbnail.
+  if (workspace !== file && workspace) {
+    const key = "workspace:" + workspace.path
+    inflight.delete(key)
+    previews.delete(key)
   }
+  workspace = file
+  if (!c) return
+  const removed = key => key.startsWith("draft:") && !c.files.includes(key.slice(6))
+  for (const key of previews.keys()) if (removed(key)) previews.delete(key)
+  for (const key of inflight.keys()) if (removed(key)) inflight.delete(key)
   const groups = document.querySelectorAll("[data-gallery]")
   if (!groups.length) return
   observer = new IntersectionObserver((entries, source) => {
@@ -144,7 +156,8 @@ export function mountMedia(c, file = null) {
       if (!entry.isIntersecting) continue
       const node = entry.target
       source.unobserve(node)
-      waiting.push({ item: descriptor(node), node, c, file })
+      const item = descriptor(node)
+      waiting.push({ item, node, c, file: item.workspace ? file : null })
     }
     pump()
   }, { rootMargin: "140px" })

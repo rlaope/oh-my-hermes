@@ -20,6 +20,18 @@ it("suggests only the next step supported by the installation", () => {
   expect(details("omh", { status: "unsupported", installed: null, available: null })).toContain("installation source is unclear");
 });
 
+it("reports the local package without offering an update or declaring an unknown install absent", () => {
+  const detected = details("omh", { source: "standalone", status: "unsupported", available: null });
+  expect(detected).toContain("Installed 1.2.3");
+  expect(detected).toContain("default Hermes profile");
+  expect(detected).not.toContain("installation source is unclear");
+  expect(detected).not.toContain("omh update");
+  const missing = { status: "missing", installed: null, available: null } as const;
+  expect(details("omh", missing)).toContain("omh --version");
+  expect(details("omh", missing)).not.toContain("Not installed");
+  expect(details("hermes", missing)).toContain("Not installed");
+});
+
 it("keeps stale versions distinct from current or actionable releases", () => {
   const stale = details("hermes", { source: "source", status: "failed", stale: true });
   expect(stale).toContain("Last known version 1.2.4");

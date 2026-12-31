@@ -8,20 +8,27 @@ export function releaseFiles(s, paths) {
   if (unused.length) window.__TAURI__.core.invoke("release_selection", { paths: unused }).catch(() => {})
 }
 
-async function asPng(file) {
+function checkSize(file) {
   if (file.size > 20 * 1024 * 1024) throw Error("A pasted image exceeds 20 MiB.")
+}
+
+async function asPng(file) {
+  checkSize(file)
   if (file.type === "image/png") return file
   const bitmap = await createImageBitmap(file)
+  let canvas
   try {
     if (bitmap.width * bitmap.height > 24000000) throw Error("Choose the image file instead of pasting it.")
-    const canvas = document.createElement("canvas")
+    canvas = document.createElement("canvas")
     canvas.width = bitmap.width
     canvas.height = bitmap.height
     canvas.getContext("2d").drawImage(bitmap, 0, 0)
     const png = await new Promise(resolve => canvas.toBlob(resolve, "image/png"))
     if (!png) throw Error("Choose the image file instead of pasting it.")
+    checkSize(png)
     return png
   } finally {
+    if (canvas) canvas.width = canvas.height = 0
     bitmap.close()
   }
 }

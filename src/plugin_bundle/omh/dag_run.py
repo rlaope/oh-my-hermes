@@ -2237,21 +2237,19 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     if not criteria:
         return None
     found = _criterion_reads(record, derived, accepted_only=False)
-    checked = any(item.get("check") for item in criteria)
     items = []
     for item in criteria:
         status = found.get(item["id"], "unchecked")
         if item.get("check") and record.get("backend") and status != "unmet":
             status = "unobserved"
-        row = {"id": item["id"], "text": item["text"], "status": status}
+        row = {"id": item["id"], "text": item["text"], "status": status,
+               "evidence": ("observed" if item.get("check") and status == "met" else
+                            "reported" if status in ("met", "unmet") else "unobserved")}
         if item.get("check"):
             row["check"] = item["check"]
         if item.get("control"):
             row["control"] = item["control"]
             row["behavior_at_settle"] = "reproduced_to_fixed" if status == "met" else "unverified"
-        if checked:
-            row["evidence"] = ("observed" if item.get("check") and status == "met" else
-                               "reported" if status in ("met", "unmet") else "unobserved")
         items.append(row)
     if any(item.get("control") for item in items):
         items.sort(key=lambda row: row["status"] == "met")
@@ -2265,13 +2263,16 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 
 
 def criteria_count(view: Mapping[str, Any]) -> str:
-    """``2/3 criteria met``: what the status line, the done say and the run's end views add for a run with criteria."""
-    count = f"{view['met']}/{view['total']} criteria met"
-    items = view.get("items")
-    if isinstance(items, list) and any(isinstance(i, Mapping) and i.get("check") for i in items):
-        met = [i.get("evidence") for i in items if isinstance(i, Mapping) and i.get("status") == "met"]
-        count += f" ({met.count('observed')} observed, {met.count('reported')} reported)"
-    return count
+    """``2/3 criteria met (1 observed, 1 reported)``: what the status line, the done say and the run's end views add
+    for a run with criteria. A met that names no evidence, as in an older result, counts as reported."""
+    observed = sum(item.get("status") == "met" and item.get("evidence") == "observed" for item in view["items"])
+    return f"{view['met']}/{view['total']} criteria met ({observed} observed, {view['met'] - observed} reported)"
+
+
+def shown_verdict(verdict: str, view: Mapping[str, Any] | None) -> str:
+    """The verdict in the word a person reads: ``reported`` for a verified run with a criterion OMH did not see pass."""
+    reported = view is not None and any(item.get("status") != "met" or item.get("evidence") != "observed" for item in view["items"])
+    return "reported" if verdict == "verified" and reported else verdict
 
 
 def counts(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:

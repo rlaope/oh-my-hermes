@@ -1,0 +1,260 @@
+/* Phase 1 workbench surfaces: syntax highlighting, rich GFM, mentions, queue, tabs, search, subagents, diagnostics */
+
+/* Semantic syntax highlighting across all 8 palettes */
+.tok-kw { color: var(--violet); font-weight: 500; }
+.tok-str { color: var(--green); }
+.tok-num { color: var(--amber); }
+.tok-cmt { color: var(--faint); font-style: italic; }
+.tok-fn { color: var(--cyan); }
+.tok-type { color: var(--pink); }
+.tok-key { color: var(--cyan); }
+.tok-add { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); display: inline-block; width: 100%; }
+.tok-del { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); display: inline-block; width: 100%; }
+.tok-hdr { color: var(--amber); font-weight: 600; }
+
+/* Rich GFM prose elements */
+.prose h1 { font-size: 1.38em; font-weight: 640; color: var(--ink); margin: 18px 0 8px; line-height: 1.3; }
+.prose h2 { font-size: 1.2em; font-weight: 620; color: var(--ink); margin: 16px 0 7px; line-height: 1.35; }
+.prose h3 { font-size: 1.06em; font-weight: 600; color: var(--ink); margin: 14px 0 6px; }
+.prose h4 { font-size: 0.98em; font-weight: 600; color: var(--body); margin: 12px 0 5px; }
+.prose em { font-style: italic; }
+.prose del { text-decoration: line-through; color: var(--dim); }
+.prose .mdRule { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.prose .orderedItem { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+.prose .orderedNum { color: var(--dim); font-variant-numeric: tabular-nums; flex: none; min-width: 1.5em; text-align: right; }
+.prose .taskItem { display: flex; align-items: baseline; gap: 8px; padding-left: 0; }
+.prose .taskItem::before { display: none; }
+.prose .taskBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--edge);
+  font-size: 10px;
+  line-height: 1;
+  flex: none;
+  color: var(--on-brand);
+}
+.prose .taskBox.checked { background: var(--green); border-color: var(--green); color: var(--bg); font-weight: 700; }
+.prose .table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--raise) 70%, transparent);
+  padding: 7px 11px;
+  border-bottom: 1px solid var(--edge);
+}
+
+/* @ Context mentions */
+.mentionToken { color: var(--green); }
+.mentionEmpty { padding: 10px 12px; font-size: 12.5px; color: var(--dim); text-align: center; }
+
+/* FIFO prompt queue strip above composer */
+.promptQueue {
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--side);
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+.queueHeader { gap: 7px; color: var(--dim); margin-bottom: 5px; font-size: 12px; }
+.queueHeader > .i { width: 14px; height: 14px; color: var(--violet); }
+.queueBtn { font-size: 11.5px; padding: 2px 8px; }
+.queueItems { display: flex; flex-direction: column; gap: 3px; max-height: 140px; overflow-y: auto; }
+.queueRow { gap: 6px; padding: 3px 4px; border-radius: 6px; background: var(--tile); }
+.queueIndex {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.queueText { padding: 3px 4px; font-size: 12.5px; color: var(--ink); text-align: left; justify-content: flex-start; }
+.queueRow .icon { padding: 4px; }
+.queueRow .icon svg { width: 13px; height: 13px; }
+.tools .queueAction {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 5px;
+  color: var(--body);
+  background: var(--raise);
+  border-radius: 14px;
+}
+.tools .queueAction svg { width: 13px; height: 13px; }
+
+/* Open conversation tab strip */
+.tabStrip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--side) 55%, var(--bg));
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  user-select: none;
+}
+.tabStrip::-webkit-scrollbar { display: none; }
+.tabItem {
+  display: inline-flex;
+  align-items: center;
+  max-width: 210px;
+  min-width: 78px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  flex: none;
+}
+.tabItem:hover { background: var(--hover-fill); color: var(--ink); }
+.tabItem.active {
+  background: var(--tile);
+  border-color: var(--edge);
+  color: var(--ink);
+}
+.tabButton {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 4px 6px 4px 9px;
+  font-size: 12px;
+  justify-content: flex-start;
+  border-radius: 7px 0 0 7px;
+}
+.tabButton:hover { background: transparent; }
+.tabButton .orbit { transform: scale(0.75); }
+.tabClose {
+  flex: none;
+  padding: 4px 6px;
+  border-radius: 0 7px 7px 0;
+  color: var(--faint);
+  opacity: 0.65;
+}
+.tabClose:hover { opacity: 1; color: var(--ink); background: transparent; }
+.tabClose svg { width: 12px; height: 12px; }
+.tabNew { flex: none; padding: 4px; margin-left: 2px; }
+.tabNew svg { width: 14px; height: 14px; }
+
+/* In-conversation Cmd/Ctrl+F search bar */
+.chatSearchBar {
+  position: sticky;
+  top: 8px;
+  z-index: 11;
+  align-self: flex-end;
+  margin: 8px 18px -44px auto;
+  padding: 5px 8px 5px 11px;
+  gap: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--pop);
+  box-shadow: 0 8px 24px var(--shadow);
+  max-width: min(360px, calc(100% - 28px));
+}
+.chatSearchBar > .i { width: 14px; height: 14px; color: var(--dim); }
+.chatSearchBar input { width: 170px; min-width: 80px; font-size: 13px; color: var(--ink); }
+.chatSearchBar .icon { padding: 4px; }
+.chatSearchBar .icon svg { width: 14px; height: 14px; }
+.chatSearchCount { font-size: 11.5px; color: var(--dim); white-space: nowrap; min-width: 36px; text-align: right; }
+mark.chatMatch {
+  background: color-mix(in srgb, var(--amber) 34%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+mark.chatMatch.current {
+  background: var(--amber);
+  color: var(--bg);
+}
+
+/* User turn hover rewind action */
+.userTurn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.userTurn .user { align-self: flex-end; }
+.userActions {
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.userTurn:hover .userActions,
+.userTurn:focus-within .userActions { opacity: 1; }
+.userActions button {
+  font-size: 11.5px;
+  color: var(--dim);
+  padding: 2px 7px;
+  gap: 5px;
+}
+.userActions button svg { width: 13px; height: 13px; }
+.rewindField {
+  width: 100%;
+  min-height: 96px;
+  max-height: 260px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 9px 11px;
+  margin: 8px 0 14px;
+  resize: vertical;
+  font-size: 13.5px;
+}
+
+/* Live subagent stream inspector */
+.subagentInspector { display: flex; flex-direction: column; gap: 10px; }
+.subagentMeta { flex-wrap: wrap; gap: 8px; }
+.subagentMeta .tag { display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; }
+.subagentMeta .tag svg { width: 13px; height: 13px; }
+.subagentModel { gap: 5px; font-size: 12px; color: var(--body); }
+.subagentTask { margin: 0; font-size: 12.5px; color: var(--dim); }
+.subagentLog {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  min-height: 110px;
+}
+.subagentControls { gap: 8px; margin-top: 2px; }
+.subagentControls input { margin-bottom: 0; flex: 1; }
+.subagentStop { color: var(--red); }
+
+/* Palette full-text search snippet */
+.searchSnippet { font-size: 12px; color: var(--dim); }
+.searchSnippet mark {
+  background: color-mix(in srgb, var(--violet) 28%, transparent);
+  color: var(--ink);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* Settings -> Updates diagnostics log */
+.diagnosticsActions { gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.diagnosticsLog {
+  margin: 10px 0 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 380px;
+}
+
+/* Gate macOS traffic-light insets strictly to macOS */
+:root[data-platform="other"] .withLights { padding-left: 17px; }
+:root[data-platform="other"] .gw-top { padding-left: 18px; }
+:root[data-platform="other"] .imageViewer header { margin-left: 24px; }

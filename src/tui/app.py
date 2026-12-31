@@ -13000,8 +13000,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _places_link(self, arg: str) -> None:
         from .places_store import PLACES_ORDER
 
-        place = next((place for place in PLACES_ORDER if place == (arg.strip().lower() or "inbox")), None)
-        if place is None:
+        wanted = arg.strip().lower()
+        place = next((place for place in PLACES_ORDER if place == wanted), None)
+        if wanted and place is None:
             self.transcript.add_notice("Use /places [inbox|signals|artifacts|board|bots].")
         else:
             self._open_places(place)
@@ -13037,10 +13038,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             callbacks.put(callback)
             self._wake_loop()
 
+        def ticket_board() -> str | None:
+            from .kanban_actions import KanbanClient
+
+            return KanbanClient(self.environ).ticket_board()
+
         # Only this alternate screen owns these callbacks. Closing drops the queue and fences off pending RPCs.
         reader = PlacesReader(home=home, profile=profile, principal=principal, connection_epoch=epoch,
                               session_id=self.sid, rpc_request=self.request_places if self.shared_gateway else None,
-                              preferences=prefs, preferences_path=prefs_path,
+                              preferences=prefs, preferences_path=prefs_path, ticket_board=ticket_board,
                               expected_inode=next((s.inspection.root_inode for s in previous.values()
                                                    if s.inspection.ok), None),
                               call_soon=soon, on_snapshot=lambda snap: soon(lambda: accept(snap)))
@@ -13110,6 +13116,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     bots_started = True
                 else:
                     self._places_bots.refresh()
+            elif snap.view == "signals":
+                hub.ticket_board_ok = bool(snap.signals and snap.signals.ticket_board)
             elif snap.view == "board":
                 if board_busy:
                     board_again = True
@@ -13133,7 +13141,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 def read_board() -> None:
                     try:
                         client = KanbanClient(self.environ)
-                        tickets, banner = client.list(client.board()), ""
+                        tickets, banner = client.list(client.board(), details=True), ""
                     except (KanbanError, *IO_ERRORS):
                         tickets, banner = [], "Kanban Board unavailable."
                     soon(lambda: finish(tickets, banner))
@@ -13197,6 +13205,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm)
+        hub.ticket_board_ok = False
         hub.resize(*self.size)
         self._show_pager(hub)
         self._places_reader, self._places_callbacks = reader, callbacks
@@ -13304,7 +13313,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         # A tool display row has no `text`: Hermes sends its name and a short argument preview.
                         (as_text(row.get("text", row.get("content")))
                          or ": ".join(filter(None, (as_text(row.get("name")), as_text(row.get("context"))))))[:8192],
-                    )[0], 0.0) for row in rows[:40] if isinstance(row, dict)))
+                    )[0], 0.0) for row in rows[-40:] if isinstance(row, dict)))
                 else:
                     show((), error="malformed transcript response")
 
@@ -13356,10 +13365,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         if target.source == "suggestion"
                         else "Mute this signal rule here? Underlying reports stay readable.")
             if key == "p" and target.structured_diagnosis and not self._places_promotion:
-                from .kanban_actions import KanbanClient
-
-                if not KanbanClient(self.environ).fenced:
-                    return "Create a triage ticket on the ztd board from this verified signal?"
+                if snap.signals is not None and snap.signals.ticket_board:
+                    return f"Board {snap.signals.ticket_board}: create a triage ticket from this verified signal?"
         return None
 
     @staticmethod
@@ -13479,6 +13486,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         body = self._places_draft_text(target, snap)
         key = "places-" + sha256(durable_card_key(target).encode()).hexdigest()
         client = KanbanClient(self.environ)
+        board = snap.signals.ticket_board if snap.signals else None
+        if not board:
+            return
         self._places_promotion = True
 
         def promote() -> None:
@@ -13489,10 +13499,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     snap.inspection.resolved_root, profile=snap.fence.profile, principal=snap.fence.principal,
                     connection_epoch=snap.fence.connection_epoch, expected_inode=snap.inspection.root_inode,
                 )
-                if not verdict.ok or client.board_info("ztd").is_archived:
-                    raise KanbanError("Canonical scope or ztd board is unavailable.")
-                result = client.create_triage_worktree_ticket(board="ztd", title=title, body=body, idempotency_key=key)
-                notice = f"Kanban triage ticket: ztd:{sanitize_inline(result.get('task_id'))}."
+                if not verdict.ok or client.ticket_board() != board:
+                    raise KanbanError(f"Canonical scope or {board} board is unavailable or no longer current.")
+                result = client.create_triage_worktree_ticket(
+                    board=board, title=title, body=body, idempotency_key=key, require_worktree=False)
+                notice = f"Kanban triage ticket: {board}:{sanitize_inline(result.get('task_id'))}."
             except (KanbanError, *IO_ERRORS) as error:
                 notice = f"Could not promote the signal: {sanitize_inline(error)}"
             self._places_promotion_receipt.put(notice)

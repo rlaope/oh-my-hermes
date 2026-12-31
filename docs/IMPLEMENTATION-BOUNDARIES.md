@@ -342,6 +342,16 @@ check-then-use window remains under the per-user temp root.
   their nodes. A new graph by itself proves no work ran. In an interactive
   local session, the foreground controller uses the same replan and
   verification logic. Optional natural requests remain foreground-only.
+- **Native goal question recovery**. A local operator may explicitly enroll
+  one existing native goal's local DM wake subscription with
+  `omh goal question-watch enable --confirm`. The profile-local record binds
+  the board, task creation and recipient metadata. The existing no-model
+  goals job may then reconcile a claimed `needs_input` question once after
+  its normal 30-minute grace interval, using the existing delivery ledger
+  and Hermes cursor compare-and-swap. Disable removes enrollment. No new
+  job, timer, subscription, task adoption, answer or mutation authority.
+  Hermes retains native goal scheduling and controls. See the operator
+  procedure in [the integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#recover-a-question-from-one-native-goal).
 - **Desktop pane run events**: after an `omh_dag` call that wrote a DAG
   run's stored record (a new define, a node handed out, a settle of any
   outcome, a woken park, a repair, an extend, the first cancel, an export),
@@ -431,7 +441,7 @@ check-then-use window remains under the per-user temp root.
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries. All Hub actions require explicit `y`
   confirmation (`m` live `inbox.read`, `n` new empty chat, `s` composer staging
-  without sending, `p` guarded `ztd` triage promotion reusing
+  without sending, `p` guarded current-board triage promotion reusing
   `src/tui/kanban_actions.py`). Read
   [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md#places-hub) before changing
   Places Hub RPCs, projections, or actions.

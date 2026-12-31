@@ -120,6 +120,9 @@ const PORT = Number(arg("port", process.env.OMHER_MOCK_PORT || 5308));
 const TOKENS = new Set(arg("token", "") ? [arg("token", "")] : ["e2e", "dev"]);
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const DEMO = argv.includes("--demo");
+const CODEGRAPH_FIXTURE = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "codegraph-sample.json"), "utf8"),
+);
 
 const now = () => Date.now() / 1000;
 const BOOT = now();
@@ -3395,6 +3398,10 @@ const OPS = {
   "panel.worktrees": (p) => ({
     worktrees: (PANEL_TREES[needBot(p).name] ?? []).map(({ ago, ...w }) => ({ ...w, last: now() - ago })),
   }),
+  "files.codegraph": (p) => {
+    if (p.bot) needBot(p);
+    return structuredClone(CODEGRAPH_FIXTURE);
+  },
   "panel.diff": (p) => {
     const b = needBot(p);
     const w = (PANEL_TREES[b.name] ?? []).find((t) => t.path === p.path);

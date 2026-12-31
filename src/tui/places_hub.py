@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
 
-from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by, inert_lines
+from .bot_board import (
+    MESSAGE_CHARS_READ, MESSAGE_ROWS_READ, BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by,
+    inert_lines,
+)
 from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
@@ -21,16 +25,18 @@ from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sa
 from .session_picker import pointer
 from .style import Line, Span
 from .theme import DEFAULT_THEME, Theme
-from .width import line_width, truncate, truncate_line, wrap_line
+from .width import line_width, truncate, truncate_line, wrap, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
+# Tab names under 58 columns, sized so five tabs fit in 40.
+_SHORT_TABS = {"inbox": "Inb", "signals": "Sig", "artifacts": "Art", "board": "Brd", "bots": "Bot"}
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
     "m": "Only an unread, finished run on a live gateway can be marked read.",
     "n": "A new chat opens from an Inbox run, once Chat is idle.",
-    "p": "Only an active, verified signal can become a ticket, one at a time.",
+    "p": "A ticket needs an active, verified signal and a usable current board, one at a time.",
     "s": "This row has nothing to stage.",
     "u": "Only a signal can be muted or unmuted.",
 }
@@ -63,6 +69,7 @@ class _Pane:
     banner: str = "Reading…"
     notice: str = ""
     loading: bool = False
+    help: bool = False
 
     @property
     def selected(self) -> _Item | None:
@@ -80,23 +87,45 @@ class _Pane:
             self.detail_top = 0
             self.new_below = False
             self.detail = False
-        elif (len(current.messages) > len(old.messages) and current.messages[:len(old.messages)] == old.messages
-              or len(current.text) > len(old.text) and current.text.startswith(old.text)):
+        elif ((old.messages and len(current.messages) > len(old.messages)
+               and current.messages[:len(old.messages)] == old.messages)
+              or (old.text and len(current.text) > len(old.text) and current.text.startswith(old.text))):
             self.new_below = True
+        if current is not None and current.messages and (old is None or old.id != current.id or not old.messages):
+            self.detail_top = 10**6  # a transcript opens on its newest message; drawing clamps this
+
+
+def _age(at: float) -> str:
+    if not at:  # No delivery timestamp from the host.
+        return ""
+    seconds = max(0, int(time.time() - at))
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
 
 
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
-    return _Item(entry.id, entry.job_name or entry.job_id, state, glyph, entry.preview,
+    # Runs of one job differ by when they landed and what they said first.
+    said = next((line.strip(" #*->`|") for line in entry.preview.splitlines() if line.strip(" #*->`|=_")), "")
+    title = " · ".join(filter(None, (entry.job_name or entry.job_id, _age(entry.delivered_at), said)))
+    return _Item(entry.id, title, state, glyph, entry.preview,
                  f"Session: {entry.session_id} · {entry.source}", entry)
 
 
 def _artifact_item(entry: ArtifactEntry) -> _Item:
-    state = "Oversized" if entry.oversized else "Preview clipped" if entry.preview_truncated else "Read-only"
+    state = "Oversized" if entry.oversized else "Preview clipped" if entry.preview_truncated else ""
     size = f" · {entry.size_bytes:,} bytes" if entry.size_bytes is not None else ""
     meta = f"{entry.kind.replace('_', ' ')} · {entry.content_type}{size} · {entry.source}"
     text = "\n\n".join(filter(None, (entry.reference_path, entry.preview_text)))
-    return _Item(entry.id, entry.title, state, "!" if entry.oversized else "·", text, meta, entry)
+    # The tool's name says nothing: name the file, else what the output starts with.
+    said = next((line.strip(" #*->`|") for line in entry.preview_text.splitlines() if line.strip(" #*->`|=_{}[],")), "")
+    name = "/".join(entry.reference_path.replace("\\", "/").rstrip("/").split("/")[-2:]) if entry.reference_path else said
+    age = ""
+    if entry.created_at:
+        age = time.strftime("%m-%d %H:%M", time.localtime(entry.created_at))
+    title = " · ".join(filter(None, (name or entry.title, age)))
+    return _Item(entry.id, title, state, "!" if entry.oversized else "·", text, meta, entry)
 
 
 _URGENT_FIRST = "✗!◆○●·"
@@ -201,9 +230,11 @@ class PlacesHub(Pager):
         self._panes: dict[PlaceName, _Pane] = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
         self._bot_panes: dict[BoardView, _Pane] = {self.bot_view: _Pane()}
         self._scope_ok = True
+        self.ticket_board_ok = True  # the owner reads the board off the UI thread; the footer only shows its answer
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
         self._said = ""  # what the last key or answer came to, until the next key
+        self._pointer_x = 0  # column of the last mouse report
         self._dimensions: tuple[int, int] | None = None
         self._scope: tuple[str, str, str] | None = None
         self._generation = -1
@@ -282,7 +313,7 @@ class PlacesHub(Pager):
             if inbox is None:
                 self._replace(())
             else:
-                pane.notice = f"{inbox.unread_count} unread · In-place continuation unavailable in TUI"
+                pane.notice = f"{inbox.unread_count} unread"
                 if inbox.read_only_fallback:
                     pane.notice = f"Read-only; mark-read unavailable · {pane.notice}"
                 old = {row.id: row for row in pane.items}
@@ -390,6 +421,24 @@ class PlacesHub(Pager):
             self.disarm()
             return True
         pane = self._pane
+        if pane.help:
+            # Never move or confirm against a row hidden behind the shortcut list.
+            if char in ("?", "h") or event.name in (ESCAPE, LEFT):
+                pane.help = False
+                self.clear_selection()
+            return True
+        if self._confirmation is not None:
+            action, item, _ = self._confirmation
+            self.disarm()
+            if char == "y":
+                if self._still_selected(item) and self.on_confirm is not None:
+                    self.on_confirm(action, item.target if item else None)
+                return True
+            self.say("Cancelled")
+            # A key that moves still moves; every other key only cancels.
+            if not (list_nav_step(event) or event.name in (PAGE_UP, PAGE_DOWN, HOME, END)
+                    or (char and char in "12345[]jkgG b")):
+                return True
         if char and char in "12345[]":
             self.disarm()
             index = PLACES_ORDER.index(self.place)
@@ -397,11 +446,6 @@ class PlacesHub(Pager):
                               if char in "[]" else PLACES_ORDER[int(char) - 1])
         elif pane.loading and event.name not in (ESCAPE, LEFT) and char not in ("h", "r"):
             return True
-        elif self._confirmation is not None:
-            action, item, _ = self._confirmation
-            self.disarm()
-            if char == "y" and self._still_selected(item) and self.on_confirm is not None:
-                self.on_confirm(action, item.target if item else None)
         elif event.name in (ESCAPE, LEFT) or char == "h":
             if self.place == "bots" and self.bot_view.session:
                 self._show_bots(BoardView(self.bot_view.profile))
@@ -416,12 +460,18 @@ class PlacesHub(Pager):
             row = pane.selected
             if row is not None:
                 self.clear_selection()
-                if row.next_view is not None and pane.detail:
+                split = self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+                if row.next_view is not None and (pane.detail or split):
                     self._show_bots(row.next_view)
                 else:
                     pane.detail = True
+                    if row.messages:
+                        pane.detail_top = 10**6
                     if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
                         self.on_inbox_detail(row.target)
+        elif char == "?":
+            self.clear_selection()
+            pane.help = True
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -462,20 +512,26 @@ class PlacesHub(Pager):
     def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
         if event.pressed:
             self.disarm()
+        self._pointer_x = event.x
         return super().handle_mouse(event, rows, now)
 
     def _scroll(self, step: int, rows: int) -> None:
-        # Pager delegates wheel input here; keep it in the pane with keyboard focus.
+        # Pager delegates wheel input here. Split view scrolls the pane under the pointer.
         pane = self._pane
-        if pane.loading:
+        if pane.loading or pane.help:
             return
         self.disarm()
-        if pane.detail:
+        detail = pane.detail
+        cols = self._dimensions[0] if self._dimensions else 0
+        if cols >= SPLIT_COLS:
+            detail = self._pointer_x > cols * 37 // 100
+        if detail:
             pane.detail_top = max(0, pane.detail_top + step)
         elif pane.items:
             index = min(max(pane.index + step, 0), len(pane.items) - 1)
             if index != pane.index:
-                pane.index, pane.detail_top, pane.new_below = index, 0, False
+                # The detail now shows a row nobody opened, so focus returns to the list.
+                pane.index, pane.detail_top, pane.new_below, pane.detail = index, 0, False, False
 
     def _room(self, rows: int) -> int:
         return max(1, max_height(rows) - self.FOOTER_ROWS - 1)
@@ -486,13 +542,23 @@ class PlacesHub(Pager):
         pane = self._pane
         tabs: list[Span] = []
         for number, name in enumerate(PLACES_ORDER, 1):
-            label = name.title() if cols >= 56 or name == self.place else ""
-            tabs.append(Span(f"[{number}]{' ' + label if label else ''}  ",
+            if cols >= 58:
+                label = f"[{number}] {name.title()}  "
+            else:
+                label = f"[{number}]{name.title() if name == self.place else _SHORT_TABS[name]} "
+            tabs.append(Span(label,
                              theme.menu_current if name == self.place else theme.menu))
         header = [tuple(tabs), (Span("─" * cols, theme.rule),)]
         if pane.loading:
             return header + [(Span("Reading…", theme.muted),)], ""
         room = self._room(rows)
+        if pane.help:
+            keys = ["q close", "Esc/h back", "1-5 [ ] change place", "j/k g/G PgUp/PgDn move", "Enter/l open", "r refresh",
+                    *self._action_keys(), "y confirm", "? close this"]
+            listed = [wrap_line((Span(key, theme.text),), cols)[0] for key in keys]
+            if len(listed) > room:  # a short screen gets them side by side
+                listed = [(Span(line, theme.text),) for line in wrap(" · ".join(keys), cols)][:room]
+            return header + listed, ""
         split = cols >= SPLIT_COLS
         left = cols * 37 // 100 if split else cols
         master = self._master(left, room, theme) if split or not pane.detail else []
@@ -516,7 +582,10 @@ class PlacesHub(Pager):
         for index, item in enumerate(pane.items[pane.top:pane.top + visible], pane.top):
             current = index == pane.index
             status = {"○": theme.running, "✗": theme.error, "!": theme.warn, "◆": theme.hint}.get(item.glyph, theme.muted)
-            lead.append(truncate_line((pointer(current, theme), Span(f"{item.glyph} ", status),
+            # One pane is focused and says so; the other keeps a dim mark of where it was.
+            away = pane.detail and self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+            mark = Span("› ", theme.muted) if current and away else pointer(current, theme)
+            lead.append(truncate_line((mark, Span(f"{item.glyph} ", status),
                                        Span(sanitize_inline(item.title), theme.menu_current if current else theme.text),
                                        Span(f"  {sanitize_inline(item.state)}", theme.muted)), cols))
         return [truncate_line(row, cols) for row in lead]
@@ -526,14 +595,19 @@ class PlacesHub(Pager):
         row = pane.selected
         if row is None:
             return []
-        title = truncate_line((Span(f" {sanitize_inline(row.title)}", theme.heading),), cols)
+        focused = pane.detail and self._dimensions is not None and self._dimensions[0] >= SPLIT_COLS
+        head = Span("❯" if focused else " ", theme.menu_current)
+        title = truncate_line((head, Span(sanitize_inline(row.title), theme.heading)), cols)
         body = inert_lines(row.meta, cols, theme.muted) if row.meta else []
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
         body.extend(inert_lines(row.text, cols, theme.text) if row.text else [])
+        if len(row.messages) >= MESSAGE_ROWS_READ:
+            body.append((Span(f"Only the last {MESSAGE_ROWS_READ} messages are shown.", theme.muted),))
         for message in row.messages:
             role = sanitize_inline(message.role)
-            body += [(), (Span(role, theme.label),), *inert_lines(message.text, cols, theme.text)]
+            cut = "…" if len(message.text) >= MESSAGE_CHARS_READ else ""
+            body += [(), (Span(role, theme.label),), *inert_lines(message.text + cut, cols, theme.text)]
         if row.detail_error:
             body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
         if not row.text and not row.messages and not row.detail_error and row.next_view is None:
@@ -558,13 +632,16 @@ class PlacesHub(Pager):
             if target.dismissed:
                 return ("u restore", "s stage")
             act = ("d/u dismiss/mute",) if target.status == "active" else ()
-            return (*act, "s stage", *(("p ticket",) if act and target.structured_diagnosis else ()))
+            ticket = act and target.structured_diagnosis and self.ticket_board_ok
+            return (*act, "s stage", *(("p ticket",) if ticket else ()))
         if isinstance(target, InboxEntry):
             return (*(("m read",) if self._can_mark_read(target) else ()), "n new chat", "s stage")
         return ("s stage",) if isinstance(target, ArtifactEntry) else ()
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
         pane = self._pane
+        if pane.help:
+            return [(), (Span(" ? / Esc back · q close", theme.status),)]
         if self._confirmation is not None:
             hint = " [y/Esc]"
             notice = sanitize_inline(self._confirmation[2])
@@ -585,9 +662,10 @@ class PlacesHub(Pager):
         step, move = ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
         # What acts on this row comes before what works everywhere; a key that does not fit goes whole, last first.
         named = ["q close", "1–5 place", step, *self._action_keys(), "r refresh", move]
-        while self._dimensions is not None and len(named) > 1 and len(" · ".join(named)) + 1 > self._dimensions[0]:
-            named.pop()
-        keys = " · ".join(named)
+        while self._dimensions is not None and len(named) > 1 and len(" · ".join((*named, "? more"))) + 1 > self._dimensions[0]:
+            # The place numbers are on the tabs, so their hint goes before a key that acts on the row.
+            named.remove("1–5 place") if "1–5 place" in named else named.pop()
+        keys = " · ".join((*named, "? more"))
         if self._dimensions is not None and not self.fits(*self._dimensions):
             return [(), (Span("q close", theme.status),)]
         return [(Span(f" {notice}", style),), (Span(f" {keys}", theme.status),)]

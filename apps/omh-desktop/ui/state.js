@@ -24,6 +24,8 @@ export function conversation(data = {}) {
       { interruption: interruptedPrompt(null, data.inflight) }),
     decisions: [],
     files: [],
+    queue: [],
+    queuePaused: false,
     catalog: null,
     catalogRequest: null,
     pasting: false,
@@ -270,7 +272,10 @@ export function observe(c, event, p) {
       if (complete) {
         tool.missing = false
         if (p.images?.length) tool.images = imageList(p.images)
-        tool.text = textOf(p.result ?? p.error ?? p.result_text ?? p.summary ?? "")
+        const output = p.result !== undefined && p.result !== null && p.result !== ""
+          ? p.result
+          : (p.error ?? p.result_text ?? p.summary ?? p.result ?? "")
+        tool.text = textOf(output)
         tool.status = p.error ? "error" : p.status
         tool.duration = p.duration_s
       }

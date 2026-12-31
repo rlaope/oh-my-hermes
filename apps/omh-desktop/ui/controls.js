@@ -7,6 +7,7 @@ import { versionsPage } from "./updates.js"
 import { btn, esc, icon, mini } from "./art.js"
 import { details, mark } from "./render.js"
 import { memoryPage } from "./memory.js"
+import { routingPage } from "./routing.js"
 import { keys } from "./shortcuts.js"
 import { activeRoute, contextControl, familyFor, preferredVariant } from "./modelContext.js"
 import { levelName, modelLabel } from "./modelLabel.js"
@@ -138,7 +139,7 @@ export function settingsPage(s) {
     (!s.offline ? tab("routing", "route", "Model routing") : "") +
     (!s.offline ? tab("providerUsage", "usage", "Usage") : "") +
     tab("versions", "refresh", "Updates") + "</div>" +
-    (s.page === "providerUsage" ? providerUsagePage(s) : s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
+    (s.page === "routing" ? routingPage(s) : s.page === "providerUsage" ? providerUsagePage(s) : s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
       nameSetting(s) +
@@ -150,6 +151,8 @@ export function settingsPage(s) {
       '<h3>Conversation</h3>' +
       switchRow("compactUpdates", "chat", "Compact progress updates",
         "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
+      switchRow("showTabBar", "stack", "Show open conversation tabs",
+        "Display a tab bar above the chat when multiple conversations are open.", s.showTabBar !== false) +
       browserSettings(s) +
       '<h3>Connection</h3>' +
       details({ profile: s.profile, project: c.info.project === "none" ? "No project" : c.info.project || (c.id ? "Session" : "Not selected"),

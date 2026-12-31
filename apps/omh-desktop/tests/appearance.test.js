@@ -10,10 +10,10 @@ const source = name => readFileSync(new URL("../ui/" + name, import.meta.url), "
 const key = "omh.desktop.appearance.v1"
 const photo = "data:image/jpeg;base64,/9j/2Q=="
 
-function setup({ initial, mac = true, respond, storage } = {}) {
+function setup({ initial, mac = true, respond, storage, ownerDocument } = {}) {
   const saved = new Map([[key, JSON.stringify(initial)]])
   const css = new Map(), calls = [], warnings = []
-  const root = { dataset: {}, style: {
+  const root = { ownerDocument, dataset: {}, style: {
     setProperty: (k,v) => css.set(k,v), removeProperty: k => css.delete(k),
   } }
   const system = { matches: false, addEventListener(name, cb) { this[name] = cb } }
@@ -84,6 +84,111 @@ test("follow system and match theme are independent and a manual choice stops fo
   await app.change("reset")
   assert.deepEqual(app.stored(), appearanceValues({}))
   assert.equal(app.calls.at(-1)[1].variant, "classic")
+})
+
+function animatedAppearance(initial) {
+  const transitions = []
+  const motion = Object.assign(new EventTarget(), { matches: false })
+  const doc = Object.assign(new EventTarget(), {
+    hidden: false,
+    defaultView: { matchMedia: () => motion },
+    startViewTransition(update) {
+      let resolve, reject, finish, applied
+      const ready = new Promise((yes, no) => { resolve = yes; reject = no })
+      const finished = new Promise(done => { finish = done })
+      const updateCallbackDone = new Promise(done => { applied = done })
+      const transition = {
+        ready, finished, updateCallbackDone, finish, skipped: false,
+        snapshot() { update(); applied(); resolve() },
+        skipTransition() { this.skipped = true; reject(Error("Skipped")); finish() },
+      }
+      transitions.push(transition)
+      return transition
+    },
+  })
+  return { ...setup({initial, ownerDocument:doc}), doc, motion, transitions }
+}
+
+test("only a changed palette shades the view, with the selected card as its origin", async () => {
+  const app = animatedAppearance({theme:"light", icon:"match"})
+  await app.change("theme", "light")
+  await app.change("background", "dots")
+  await app.change("theme", "unknown")
+  assert.equal(app.transitions.length, 0)
+  const card = { getBoundingClientRect: () => ({left:200, top:180, width:150, height:60}) }
+  const changed = app.change("theme", "amethyst", card)
+  const [transition] = app.transitions
+  assert.equal(app.css.get("--shade-origin"), "275px 210px")
+  assert.equal(app.root.dataset.palette, "light")
+  assert.equal(app.stored().theme, "amethyst")
+  assert.equal(app.state.resolvedIcon, "amethyst")
+  transition.snapshot()
+  await changed
+  assert.equal(app.root.dataset.palette, "amethyst")
+  assert.equal(app.root.dataset.wall, "dots")
+  transition.finish()
+  await settle()
+  assert.equal(app.css.has("--shade-origin"), false)
+  assert.equal(app.root.dataset.shading, undefined)
+  const css = source("appearance.css")
+  assert.match(css, /::view-transition-new\(root\)[^{]*\{\s*mask-image: radial-gradient\(circle farthest-corner at var\(--shade-origin,/)
+  assert.match(css, /::view-transition\s*\{ pointer-events: none/)
+})
+
+test("late callbacks from interrupted transitions leave the newest palette in charge", async () => {
+  const app = animatedAppearance()
+  const first = app.change("theme", "light")
+  const last = app.change("theme", "rose")
+  const [early, late] = app.transitions
+  assert.ok(early.skipped)
+  early.snapshot()
+  await first
+  assert.equal(app.redraws(), 0)
+  assert.equal(app.root.dataset.shading, "")
+  late.snapshot()
+  await last
+  assert.equal(app.redraws(), 1)
+  assert.equal(app.root.dataset.palette, "rose")
+  assert.equal(app.stored().theme, "rose")
+  const reset = app.change("reset")
+  assert.ok(late.skipped)
+  app.transitions[2].snapshot()
+  app.transitions[2].finish()
+  await reset
+  assert.equal(app.root.dataset.palette, "dark")
+})
+
+test("system changes settle immediately when hidden or reduced motion interrupts a snapshot", async () => {
+  for (const reason of ["hidden", "reduced"]) {
+    const app = animatedAppearance({theme:"system"})
+    app.system.matches = true
+    app.system.change()
+    assert.equal(app.css.has("--shade-origin"), false)
+    if (reason === "hidden") {
+      app.doc.hidden = true
+      app.doc.dispatchEvent(new Event("visibilitychange"))
+    } else {
+      app.motion.matches = true
+      app.motion.dispatchEvent(new Event("change"))
+    }
+    assert.ok(app.transitions[0].skipped)
+    assert.equal(app.root.dataset.palette, "light")
+    assert.equal(app.root.dataset.shading, undefined)
+    await app.change("theme", "graphite")
+    app.transitions[0].snapshot()
+    assert.equal(app.transitions.length, 1)
+    assert.equal(app.root.dataset.palette, "graphite")
+    assert.equal(app.redraws(), 2)
+  }
+})
+
+test("a WebView refusing a snapshot still paints the saved palette", async () => {
+  const app = animatedAppearance()
+  app.doc.startViewTransition = () => { throw Error("Unavailable") }
+  await app.change("theme", "light")
+  assert.equal(app.root.dataset.palette, "light")
+  assert.equal(app.stored().theme, "light")
+  assert.equal(app.root.dataset.shading, undefined)
 })
 
 test("fast Dock selections coalesce and a native failure restores the last working icon", async () => {

@@ -1357,7 +1357,8 @@ def _contains_unsupported_yaml_node_syntax(line: str) -> bool:
     """
     if not ("?" in line or "&" in line or "*" in line or "!" in line):
         return False
-    if re.match(r"^\s*(?:\?|[&*!])", line) or re.search(r":\s*[&*!]", line):
+    # `:` takes a value only before a space, or right after a quoted key; `- cua:*` is plain text.
+    if re.match(r"^\s*(?:\?|[&*!])", line) or re.search(r"""(?::\s+|["']:)[&*!]""", line):
         return True
     depth = 0  # open `[` / `{`; the caller has blanked quoted text
     for index, char in enumerate(line):

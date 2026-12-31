@@ -53,3 +53,33 @@ test("the Live Ops show_component directive mounts a card and updates it in plac
   expect(reads.length).toBeGreaterThanOrEqual(2);
   expect(reads.every((read) => read.bot === "kami" && read.key === key)).toBe(true);
 });
+
+test("a missing local card explains where to view it without showing its key", async ({ page }) => {
+  await mock("mock.reset");
+  await usePlatform(page);
+  const replies: Array<() => void> = [];
+  await page.routeWebSocket((url) => url.port === MOCK, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op !== "genui.component") return server.send(raw);
+      replies.push(() => ws.send(JSON.stringify({ id: msg.id, ok: true, result: { card: null } })));
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.answer", { bot: "kami", text: directive });
+  await page.getByTestId("composer").fill("Show the missing card");
+  await page.getByTestId("composer").press("Enter");
+  await expect.poll(() => replies.length).toBeGreaterThan(0);
+  const loading = page.locator('p[aria-busy="true"]').filter({ hasText: "Loading…" });
+  const unavailable = page.getByText("Open this conversation in Hermes Desktop to view the GenUI card.");
+  await expect(loading).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+  for (const reply of replies) reply();
+  await expect(unavailable).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await expect(page.getByTestId("bot-kami")).toContainText("GenUI");
+  await expect(page.getByTestId("bot-kami")).not.toHaveAccessibleName(new RegExp(key));
+  await expect(page.getByText(directive, { exact: true })).toHaveCount(0);
+});

@@ -243,6 +243,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_memory_sqlite_index/v2",
     "omh_memory_unknown_action/v1",
     "omh_memory_write_journal_entry/v1",
+    "omh_native_question_watch/v1",
     "omh_observation_event/v1",
     "omh_persistent/v1",
     "omh_persistent_objective/v1",

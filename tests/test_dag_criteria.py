@@ -214,8 +214,8 @@ class DefineTests(unittest.TestCase):
         self.assertEqual(stored["criteria"], CRITERIA)
         self.assertEqual(defined["criteria"], {
             "total": 2, "met": 0, "unmet": [], "unobserved": [],
-            "items": [{**item, "status": "unchecked"} for item in CRITERIA]})
-        self.assertTrue(defined["status_line"].endswith("0/2 criteria met"), defined["status_line"])
+            "items": [{**item, "status": "unchecked", "evidence": "unobserved"} for item in CRITERIA]})
+        self.assertTrue(defined["status_line"].endswith("0/2 criteria met (0 observed, 0 reported)"), defined["status_line"])
 
     def test_malformed_criteria_are_refused_and_nothing_is_recorded(self) -> None:
         many = [{"id": f"c{index}", "text": "x"} for index in range(dag_run.MAX_CRITERIA + 1)]
@@ -447,7 +447,7 @@ class SettleTests(unittest.TestCase):
         self.assertNotIn("curl", json.dumps(stored))  # no evidence text, no handoff content
         self.assertEqual(done["criteria"]["met"], 2)
         self.assertIn("2/2 criteria met", done["status_line"])
-        self.assertIn("Goal criteria: 2/2 criteria met.", done["say"])
+        self.assertIn("report the goal met on a helper's word. Goal criteria: 2/2 criteria met (0 observed, 2 reported).", done["say"])
         self.assertEqual(status["criteria"], done["criteria"])  # status after compaction shows the same
 
     def test_failed_and_blocked_record_what_the_handoff_marks_and_never_need_one(self) -> None:
@@ -485,9 +485,9 @@ class SettleTests(unittest.TestCase):
         self.assertEqual((blocked["criteria"]["total"], blocked["criteria"]["met"], blocked["criteria"]["unmet"],
                           blocked["criteria"]["unobserved"]), (total, total - 1, [], ["staging"]))
         self.assertEqual(blocked["criteria"]["items"][-1],
-                         {"id": "staging", "text": "It works on staging", "status": "unobserved"})
+                         {"id": "staging", "text": "It works on staging", "status": "unobserved", "evidence": "unobserved"})
         self.assertIn(f"{total - 1}/{total} criteria met", blocked["status_line"])
-        self.assertIn(f"Goal criteria: {total - 1}/{total} criteria met; could not be checked: staging.", blocked["say"])
+        self.assertIn(f"Goal criteria: {total - 1}/{total} criteria met (0 observed, {total - 1} reported); could not be checked: staging.", blocked["say"])
 
     def test_a_failed_producer_says_no_criteria_count_before_any_check(self) -> None:
         with homes(with_slots=True):
@@ -746,6 +746,9 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(accepted["verdict"], "verified", accepted)
 
 
+REPORTED = "reported · 2/2 criteria met (0 observed, 2 reported)"
+
+
 class ViewTests(unittest.TestCase):
     def test_the_count_stands_beside_the_verdict_wherever_it_is_drawn(self) -> None:
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
@@ -759,10 +762,10 @@ class ViewTests(unittest.TestCase):
             done = call(action="settle", run="feat", node="check", outcome="accepted")
             graph = build_delegation_graph(home.omh, home.hermes, PARENT)
         self.assertEqual(dag_block.moment({"name": "omh_dag", "result": json.dumps(done)}, set()),
-                         ("end · done · verified · 2/2 criteria met", "feat", []))
-        self.assertEqual(graph["dag_criteria"], "2/2 criteria met")
-        self.assertTrue(dag_run_summary(graph).endswith("· verified · 2/2 criteria met"), dag_run_summary(graph))
-        self.assertTrue(end_block(graph, lanes_of(graph)).splitlines()[1].endswith("verified · 2/2 criteria met"))
+                         (f"end · done · {REPORTED}", "feat", []))
+        self.assertEqual(f"{graph['dag_verdict']} · {graph['dag_criteria']}", REPORTED)
+        self.assertTrue(dag_run_summary(graph).endswith(f"· {REPORTED}"), dag_run_summary(graph))
+        self.assertTrue(end_block(graph, lanes_of(graph)).splitlines()[1].endswith(REPORTED))
 
 
 def _settle_path(record: dict, steps: list[tuple[str, str]], read=None) -> None:
@@ -929,7 +932,7 @@ class ViewAgreementTests(unittest.TestCase):
         self.assertEqual(dag_run.goal_verdict(record, derived),
                          ("inconclusive", ["handoff_not_checked:check", "criteria_unobserved:api,docs"]))
         self.assertIn("0/2 criteria met", result["status_line"])
-        self.assertIn("Goal criteria: 0/2 criteria met; not checked yet: api, docs.", result["say"])
+        self.assertIn("Goal criteria: 0/2 criteria met (0 observed, 0 reported); not checked yet: api, docs.", result["say"])
         self.assertEqual([item["status"] for item in result["criteria"]["items"]], ["unchecked", "unchecked"])
 
     def test_a_superseded_check_counts_for_nothing(self) -> None:
@@ -1073,7 +1076,9 @@ def _settled_digest(home, settled: dict) -> str:
 # 48acf3751b456d69f27a299415f02279057d66ef7db1bb9b63c2ecae343f83f6.
 # Re-pinned for the remote_backend observation in settle replies and records (#3754).
 MAIN_NO_CRITERIA_FILE_SHA = "a03f2255da3675df115925f47f3e21717cd6e3487a9b92e546751bf47f8618db"
-MAIN_CRITERIA_SHELL_SHA = "c00c48c138f01872cc3be2519cfc52afdc95586a8b072e25037b996f4cf150cd"
+# Re-pinned for the counts that always show, the `evidence` of every criterion and the say of a goal met on a helper's
+# word; undoing those three reproduces c00c48c138f01872cc3be2519cfc52afdc95586a8b072e25037b996f4cf150cd.
+MAIN_CRITERIA_SHELL_SHA = "a96649dc71f3f94777a19ec0a58bd6e33a5bca01f74b76aa45099aedda16996c"
 
 
 class FencedEscalateTests(unittest.TestCase):

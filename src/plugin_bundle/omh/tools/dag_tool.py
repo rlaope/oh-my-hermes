@@ -2307,12 +2307,13 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
         payload["extend_rounds_left"] = left
         rounds = f"{left} round{'' if left == 1 else 's'} left"
         if verdict == "verified":
+            met = "met" if dag_run.shown_verdict(verdict, criteria) == verdict else "met on a helper's word"
             say = say or (
                 "Every node is accepted. Check each one against its SCOPE and the goal criteria: when work is "
-                f"missing, extend the run ({rounds}); otherwise report the goal met."
+                f"missing, extend the run ({rounds}); otherwise report the goal {met}."
                 if left else
                 "Every node is accepted and the extend rounds are spent. Check each one against its SCOPE and the "
-                "goal criteria, then report the goal met or what is still open.")
+                f"goal criteria, then report the goal {met} or what is still open.")
         elif reasons == ["no_producers"]:
             say = say or (
                 "Every node is accepted. The run has no declared producers or verification node: "
@@ -2398,7 +2399,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
 
 
 def _criteria_say(view: Mapping[str, Any]) -> str:
-    """``Goal criteria: 2/4 criteria met; not met: c2; could not be checked: c3; not checked yet: c4.``, in plain
+    """``Goal criteria: <criteria_count>; not met: c2; could not be checked: c3; not checked yet: c4.``, in plain
     words: for a done run, and for a run whose failed or blocked check read some of them."""
     unchecked = [item["id"] for item in view["items"] if item["status"] == "unchecked"]
     parts = [f"Goal criteria: {dag_run.criteria_count(view)}"]

@@ -99,10 +99,10 @@ test.beforeEach(mockResetHook(mock));
 
 // ---- the tab and the list ----
 
-test("Plans is the sixth tab; the header holds the model control and the panel button; the panel is 460px, up to 560px beyond a 480px chat", async ({ page }) => {
+test("Plans is the seventh tab; the header holds the model control and the panel button; the panel is 460px, up to 560px beyond a 480px chat", async ({ page }) => {
   await openRuns(page);
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
-  expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Details", "Terminal", "Schedule", "Worktrees", "Diff", "Plans", "oh-my-her"]);
+  expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Details", "Terminal", "Schedule", "Worktrees", "Diff", "Code graph", "Plans", "oh-my-her"]);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("panel-tab-runs")).not.toHaveAttribute("title");
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);

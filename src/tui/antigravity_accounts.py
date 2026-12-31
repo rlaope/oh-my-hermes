@@ -54,7 +54,7 @@ def names() -> list[str]:
 
 
 _PRIVATE = 'Refusing unsafe Antigravity storage. Use private directories (0700) and an unlinked login file (0600).'
-_ISOLATION = 'Could not verify Antigravity account isolation. No named account opened. Use the tested Linux agy 1.6.5.'
+_ISOLATION = 'Could not verify Antigravity account isolation. No named account opened. Use Linux agy 1.6.5 or 1.6.6.'
 _STORAGE = b'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set'
 
 
@@ -120,30 +120,31 @@ def _call(wire: Wire, cancel: Callable[[], bool], method: str, **params: object)
     raise AgentError('Timed out waiting for agy. Check the account before trying again.')
 
 
-def _hello(wire: Wire, cancel: Callable[[], bool]) -> Frame:
+def _hello(wire: Wire, cancel: Callable[[], bool]) -> tuple[Frame, str]:
     result = _call(wire, cancel, 'initialize', protocolVersion=1, clientCapabilities={},
                    clientInfo={'name': 'omh', 'version': __version__}).get('result')
     if not isinstance(result, dict) or result.get('protocolVersion') != 1:
         raise AgentError(_ISOLATION)
-    require_isolated_agent(result)
-    return result
+    return result, require_isolated_agent(result)
 
 
-def verify(wire: Wire, empty: Path, cancel: Callable[[], bool]) -> None:
+def verify(wire: Wire, empty: Path, cancel: Callable[[], bool]) -> str:
     """An empty keyring alone would also refuse the chat. Require positive evidence from the disposable worker."""
-    _hello(wire, cancel)
+    _, version = _hello(wire, cancel)
     error = _call(wire, cancel, 'session/new', cwd=str(empty), mcpServers=[]).get('error')
     if not isinstance(error, dict) or error.get('code') != -32000 or not (empty / 'profile/antigravity-cli').is_dir():
         raise AgentError(_ISOLATION)
     # With --process-per-session it is the worker, not the parent, that selects storage.
     for path in empty.glob('check.log.*'):
         if path.name.removeprefix('check.log.').isdigit() and _STORAGE in (_read_regular(path, 256 * 1024) or b''):
-            return
+            return version
     raise AgentError(_ISOLATION)
 
 
-def manage(wire: Wire, signing_in: bool, cancel: Callable[[], bool]) -> None:
-    hello = _hello(wire, cancel)
+def manage(wire: Wire, signing_in: bool, cancel: Callable[[], bool], checked_version: str) -> None:
+    hello, version = _hello(wire, cancel)
+    if version != checked_version:
+        raise AgentError('The agy version changed after the isolation check. No account action sent.')
     if signing_in:
         methods = hello.get('authMethods')
         if not isinstance(methods, list) or not any(isinstance(m, dict) and m.get('id') == 'oauth-personal' for m in methods):
