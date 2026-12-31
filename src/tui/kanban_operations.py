@@ -31,6 +31,12 @@ from .kanban_guards import (
     PreconditionPin,
     TypedReceipt,
 )
+from .kanban_lifecycle import (
+    OUTCOME_PARTIAL,
+    OUTCOME_STALE_CONFLICT,
+    OUTCOME_UNKNOWN,
+    classify_write_outcome,
+)
 from .kanban_view import KanbanView, SubpageHandler
 from .keys import (
     CHAR,
@@ -407,6 +413,76 @@ class BulkTarget:
         )
 
 
+class StaleSelectionError(ValueError):
+    """Raised when a frozen target pin changed before write confirmation."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        board: str,
+        task_id: str,
+        conflict_code: str = "stale_pin",
+    ) -> None:
+        super().__init__(message)
+        self.board = board
+        self.task_id = task_id
+        self.conflict_code = conflict_code
+        self.outcome_kind = OUTCOME_STALE_CONFLICT
+        self.allow_reconfirm_after_refresh = True
+        self.auto_retry_allowed = False
+
+
+def format_operation_outcome_message(outcome_kind: str, label: str, detail: str = "") -> str:
+    """Format a distinct plain-language outcome message for stale-conflict, unknown, or partial."""
+    kind = classify_write_outcome(outcome_kind)
+    cleaned = detail.strip()
+    detail_note = f" ({cleaned})" if cleaned else ""
+    if kind == OUTCOME_STALE_CONFLICT:
+        return (
+            f"Stale conflict for {label}{detail_note} — nothing was committed. "
+            "Refresh read-only and confirm again."
+        )
+    if kind == OUTCOME_UNKNOWN:
+        return (
+            f"Write outcome unknown for {label}{detail_note}. "
+            "Keep this receipt and check state first; never auto-retry a second write."
+        )
+    if kind == OUTCOME_PARTIAL:
+        return (
+            f"Partial write for {label}{detail_note}. "
+            "Keep this receipt and check state first; never auto-retry a second write."
+        )
+    return cleaned or f"{label}: {kind}"
+
+
+def _format_target_scope(board: str, target_ids: tuple[str, ...], selection_source: str) -> str:
+    """Describe pinned board and target ticket IDs before choosing an operation."""
+    if target_ids:
+        shown = ", ".join(target_ids[:4])
+        if len(target_ids) > 4:
+            shown = f"{shown} (+{len(target_ids) - 4} more)"
+        if selection_source == "focus":
+            return f"board {board} · focus (0 marked): {shown}"
+        return f"board {board} · marked ({len(target_ids)}): {shown}"
+    return f"board {board} · targets: none (0 marked)"
+
+
+def _classify_bulk_outcome(receipts: Sequence[TargetReceipt]) -> str:
+    if not receipts:
+        return "none"
+    kinds = {r.outcome_kind for r in receipts}
+    if kinds == {"applied"}:
+        return "applied"
+    if OUTCOME_PARTIAL in kinds or ("applied" in kinds and len(kinds) > 1):
+        return OUTCOME_PARTIAL
+    if OUTCOME_UNKNOWN in kinds:
+        return OUTCOME_UNKNOWN
+    if OUTCOME_STALE_CONFLICT in kinds:
+        return OUTCOME_STALE_CONFLICT
+    return receipts[0].outcome_kind
+
+
 @dataclass(frozen=True)
 class TargetReceipt:
     board: str
@@ -419,6 +495,31 @@ class TargetReceipt:
     db_committed: bool | None = None
     comment_written: bool | None = None
     worker_signal: Any = None
+
+    @property
+    def outcome_kind(self) -> str:
+        return classify_write_outcome(self.outcome)
+
+    @property
+    def keep_receipt(self) -> bool:
+        return self.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL)
+
+    @property
+    def allow_reconfirm_after_refresh(self) -> bool:
+        return self.outcome_kind == OUTCOME_STALE_CONFLICT
+
+    @property
+    def auto_retry_allowed(self) -> bool:
+        return False
+
+    def plain_message(self) -> str:
+        if self.outcome_kind in (OUTCOME_STALE_CONFLICT, OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+            label = f"{self.action} on {self.task_id}"
+            detail = self.message
+            if self.conflict_code and self.conflict_code not in detail:
+                detail = f"{self.conflict_code}: {detail}" if detail else self.conflict_code
+            return format_operation_outcome_message(self.outcome_kind, label, detail)
+        return self.message
 
     @classmethod
     def from_typed_receipt(cls, receipt: TypedReceipt) -> TargetReceipt:
@@ -444,6 +545,44 @@ class BulkResult:
     receipts: tuple[TargetReceipt, ...]
     counts: Mapping[str, int]
     refresh_required: bool = False
+    outcome_kind: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.outcome_kind:
+            object.__setattr__(self, "outcome_kind", _classify_bulk_outcome(self.receipts))
+
+    @property
+    def outcome_counts(self) -> dict[str, int]:
+        grouped: dict[str, int] = {}
+        for rec in self.receipts:
+            kind = rec.outcome_kind
+            grouped[kind] = grouped.get(kind, 0) + 1
+        return grouped
+
+    @property
+    def keep_receipt(self) -> bool:
+        return self.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL) or any(
+            r.keep_receipt for r in self.receipts
+        )
+
+    @property
+    def allow_reconfirm_after_refresh(self) -> bool:
+        return self.outcome_kind == OUTCOME_STALE_CONFLICT and not self.keep_receipt
+
+    @property
+    def auto_retry_allowed(self) -> bool:
+        return False
+
+    def plain_message(self) -> str:
+        if self.outcome_kind in (OUTCOME_STALE_CONFLICT, OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+            parts = [f"{k}:{v}" for k, v in self.outcome_counts.items() if v]
+            detail = ", ".join(parts)
+            return format_operation_outcome_message(
+                self.outcome_kind,
+                f"bulk {self.action} on {self.board}",
+                detail,
+            )
+        return self.summary_line()
 
     def summary_line(self) -> str:
         parts = [f"{k}:{v}" for k, v in self.counts.items() if v]
@@ -453,12 +592,37 @@ class BulkResult:
 @dataclass(frozen=True)
 class OperationReceipt:
     ok: bool
-    outcome: str  # applied | refused | conflict | partial | unknown | unsupported | invalid_argument | cancelled | handoff
+    outcome: str  # applied | refused | conflict | stale-conflict | partial | unknown | unsupported | invalid_argument | cancelled | handoff
     operation: str
     board: str
     message: str
     data: Mapping[str, Any] = field(default_factory=dict)
     refresh_required: bool = False
+
+    @property
+    def outcome_kind(self) -> str:
+        return classify_write_outcome(self.outcome)
+
+    @property
+    def keep_receipt(self) -> bool:
+        return self.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL)
+
+    @property
+    def allow_reconfirm_after_refresh(self) -> bool:
+        return self.outcome_kind == OUTCOME_STALE_CONFLICT
+
+    @property
+    def auto_retry_allowed(self) -> bool:
+        return False
+
+    def plain_message(self) -> str:
+        if self.outcome_kind in (OUTCOME_STALE_CONFLICT, OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+            return format_operation_outcome_message(
+                self.outcome_kind,
+                f"{self.operation} on {self.board}",
+                self.message,
+            )
+        return self.message
 
 
 @dataclass(frozen=True)
@@ -466,14 +630,26 @@ class AsyncOperationState:
     op_id: str
     operation: str
     board: str
-    status: str  # pending | running | completed | failed | unknown
+    status: str  # pending | running | completed | failed | stale-conflict | partial | unknown
     message: str
     refresh_required: bool = False
     receipt: OperationReceipt | None = None
+    outcome_kind: str = ""
+    keep_receipt: bool = False
+    allow_reconfirm_after_refresh: bool = False
+    auto_retry_allowed: bool = False
+
+    @property
+    def is_stale_conflict(self) -> bool:
+        return self.outcome_kind == OUTCOME_STALE_CONFLICT or self.status == OUTCOME_STALE_CONFLICT
 
     @property
     def is_unknown(self) -> bool:
-        return self.status == "unknown"
+        return self.outcome_kind == OUTCOME_UNKNOWN or self.status == OUTCOME_UNKNOWN
+
+    @property
+    def is_partial(self) -> bool:
+        return self.outcome_kind == OUTCOME_PARTIAL or self.status == OUTCOME_PARTIAL
 
 
 @dataclass(frozen=True)
@@ -495,6 +671,9 @@ class OperationPreview:
     summary: str
     consequences: tuple[str, ...] = ()
     targets: tuple[BulkTarget, ...] = ()
+    target_ids: tuple[str, ...] = ()
+    selection_source: str = "marked"  # marked | focus | none
+    scope_line: str = ""
     run_id: int | None = None
     handoff_command: str = ""
     default_cancel: bool = True
@@ -723,7 +902,16 @@ class KanbanOperationsService:
                 or (old.expected_claim and old.expected_claim != pin.expected_claim
                     and not (old.expected_claim == "claimed" and (pin.expected_claim or "").startswith("run:")))
             ):
-                raise ValueError(f"{target.task_id} changed. Refresh and reopen operations.")
+                raise StaleSelectionError(
+                    format_operation_outcome_message(
+                        OUTCOME_STALE_CONFLICT,
+                        f"{target.task_id} on {board}",
+                        "ticket changed before confirmation",
+                    ),
+                    board=board,
+                    task_id=target.task_id,
+                    conflict_code="stale_pin",
+                )
             claim = pin.expected_claim or ""
             run_id = int(claim[4:]) if claim.startswith("run:") and claim[4:].isdigit() else None
             pinned.append(replace(target, pin=pin, status=pin.expected_status, run_id=run_id))
@@ -780,6 +968,7 @@ class KanbanOperationsService:
         }
         refresh_required = False
 
+        # Single guarded attempt per target: never auto-retry on stale-conflict, unknown, or partial.
         for target in frozen_targets:
             args = self._bulk_cli_args(action, target.task_id, value)
             if args is None:
@@ -802,9 +991,9 @@ class KanbanOperationsService:
                 )
                 rec = TargetReceipt.from_typed_receipt(typed)
             receipts_list.append(rec)
-            bucket = "conflict" if rec.outcome in ("conflict", "not_found") else rec.outcome
+            bucket = "conflict" if rec.outcome_kind == OUTCOME_STALE_CONFLICT else rec.outcome
             counts[bucket] = counts.get(bucket, 0) + 1
-            if rec.outcome in ("unknown", "conflict", "not_found", "partial"):
+            if rec.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_STALE_CONFLICT, OUTCOME_PARTIAL):
                 refresh_required = True
 
         return BulkResult(
@@ -904,35 +1093,89 @@ class KanbanOperationsService:
                 op_id=op_id,
                 operation=operation,
                 board=board,
-                status="unknown",
-                message="Async operation state is unknown; refresh before retrying (never auto-retried).",
+                status=OUTCOME_UNKNOWN,
+                message=format_operation_outcome_message(
+                    OUTCOME_UNKNOWN,
+                    f"{operation} on {board}",
+                    "async result missing",
+                ),
                 refresh_required=True,
+                receipt=None,
+                outcome_kind=OUTCOME_UNKNOWN,
+                keep_receipt=True,
+                allow_reconfirm_after_refresh=False,
+                auto_retry_allowed=False,
             )
-        if receipt.outcome == "unknown":
+        op_receipt = _typed_to_op_receipt(receipt) if isinstance(receipt, TypedReceipt) else receipt
+        kind = classify_write_outcome(op_receipt.outcome)
+        if kind == OUTCOME_STALE_CONFLICT:
             return AsyncOperationState(
                 op_id=op_id,
                 operation=operation,
                 board=board,
-                status="unknown",
-                message=receipt.message or "Async operation outcome unknown; refresh before retrying.",
+                status=OUTCOME_STALE_CONFLICT,
+                message=op_receipt.plain_message(),
                 refresh_required=True,
+                receipt=op_receipt,
+                outcome_kind=OUTCOME_STALE_CONFLICT,
+                keep_receipt=False,
+                allow_reconfirm_after_refresh=True,
+                auto_retry_allowed=False,
             )
-        if receipt.ok:
+        if kind == OUTCOME_UNKNOWN:
+            return AsyncOperationState(
+                op_id=op_id,
+                operation=operation,
+                board=board,
+                status=OUTCOME_UNKNOWN,
+                message=op_receipt.plain_message(),
+                refresh_required=True,
+                receipt=op_receipt,
+                outcome_kind=OUTCOME_UNKNOWN,
+                keep_receipt=True,
+                allow_reconfirm_after_refresh=False,
+                auto_retry_allowed=False,
+            )
+        if kind == OUTCOME_PARTIAL:
+            return AsyncOperationState(
+                op_id=op_id,
+                operation=operation,
+                board=board,
+                status=OUTCOME_PARTIAL,
+                message=op_receipt.plain_message(),
+                refresh_required=True,
+                receipt=op_receipt,
+                outcome_kind=OUTCOME_PARTIAL,
+                keep_receipt=True,
+                allow_reconfirm_after_refresh=False,
+                auto_retry_allowed=False,
+            )
+        if op_receipt.ok:
             return AsyncOperationState(
                 op_id=op_id,
                 operation=operation,
                 board=board,
                 status="completed",
-                message=receipt.message,
+                message=op_receipt.message,
                 refresh_required=False,
+                receipt=op_receipt,
+                outcome_kind=kind,
+                keep_receipt=False,
+                allow_reconfirm_after_refresh=False,
+                auto_retry_allowed=False,
             )
         return AsyncOperationState(
             op_id=op_id,
             operation=operation,
             board=board,
             status="failed",
-            message=receipt.message,
-            refresh_required=bool(getattr(receipt, "refresh_required", False)),
+            message=op_receipt.message,
+            refresh_required=bool(op_receipt.refresh_required),
+            receipt=op_receipt,
+            outcome_kind=kind,
+            keep_receipt=False,
+            allow_reconfirm_after_refresh=False,
+            auto_retry_allowed=False,
         )
 
     # --- Effect-free native handoffs & unsupported/system-owned refusals ---
@@ -1005,7 +1248,31 @@ class KanbanOperationsService:
         targets: Sequence[BulkTarget] = (),
         run_id: int | None = None,
         task_id: str = "",
+        focus_target: BulkTarget | None = None,
+        selection_source: str = "",
     ) -> OperationPreview:
+        if targets:
+            effective_targets = tuple(targets)
+            source = selection_source or "marked"
+            target_ids = tuple(t.task_id for t in effective_targets)
+        elif focus_target is not None:
+            effective_targets = (focus_target,)
+            source = selection_source or "focus"
+            target_ids = (focus_target.task_id,)
+        elif task_id:
+            effective_targets = ()
+            source = selection_source or "focus"
+            target_ids = (task_id,)
+        else:
+            effective_targets = ()
+            source = "none"
+            target_ids = ()
+        effective_task_id = task_id or (target_ids[0] if target_ids else "")
+        effective_run_id = (
+            run_id if run_id is not None else (effective_targets[0].run_id if effective_targets else None)
+        )
+        scope_line = _format_target_scope(board, target_ids, source)
+
         spec = OPERATIONS_BY_KEY.get(operation)
         if spec is None:
             return OperationPreview(
@@ -1014,6 +1281,10 @@ class KanbanOperationsService:
                 board=board,
                 disposition="unsupported",
                 summary=f"Unknown operation {operation!r}.",
+                consequences=(f"Scope: {scope_line}",),
+                target_ids=target_ids,
+                selection_source=source,
+                scope_line=scope_line,
                 blocked_reason=f"Unknown operation {operation!r}.",
             )
         if spec.disposition in ("system_owned", "unsupported"):
@@ -1023,16 +1294,28 @@ class KanbanOperationsService:
                 board=board,
                 disposition=spec.disposition,
                 summary=spec.description,
+                consequences=(f"Scope: {scope_line}",),
+                target_ids=target_ids,
+                selection_source=source,
+                scope_line=scope_line,
                 blocked_reason=spec.limitation or f"{spec.label} is {spec.disposition}.",
             )
         if spec.disposition == "supported_native_handoff":
-            task_ids = tuple(t.task_id for t in targets)
-            handoff = self.build_handoff(spec.key, board, task_id=task_id, task_ids=task_ids, copy=False)
-            consequences = ["Non-executing native handoff only; copying never runs a command."]
+            handoff = self.build_handoff(
+                spec.key,
+                board,
+                task_id=effective_task_id,
+                task_ids=target_ids,
+                copy=False,
+            )
+            consequences = [
+                f"Scope: {scope_line}",
+                "Non-executing native handoff only; copying never runs a command.",
+            ]
             if spec.requires_typed_confirm:
-                consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in targets[:3])
-                if len(targets) > 3:
-                    consequences.append(f"+{len(targets) - 3} more frozen targets")
+                consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in effective_targets[:3])
+                if len(effective_targets) > 3:
+                    consequences.append(f"+{len(effective_targets) - 3} more frozen targets")
             return OperationPreview(
                 operation=spec.key,
                 label=spec.label,
@@ -1040,25 +1323,31 @@ class KanbanOperationsService:
                 disposition=spec.disposition,
                 summary=spec.description,
                 consequences=tuple(consequences),
-                targets=tuple(targets) if spec.requires_typed_confirm else (),
+                targets=effective_targets if spec.requires_typed_confirm else (),
+                target_ids=target_ids,
+                selection_source=source,
+                scope_line=scope_line,
                 handoff_command=handoff.command,
                 blocked_reason="" if handoff.command else handoff.reason,
                 default_cancel=True,
                 requires_typed_confirm=spec.requires_typed_confirm,
-                expected_confirm_text=f"{board}/{len(targets)}" if spec.requires_typed_confirm else "",
+                expected_confirm_text=f"{board}/{len(effective_targets)}" if spec.requires_typed_confirm else "",
             )
-        consequences: list[str] = [f"Pinned board: {board} (global kanban/current unchanged)"]
-        consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in targets[:3])
-        if len(targets) > 3:
-            consequences.append(f"+{len(targets) - 3} more pinned targets")
+        consequences: list[str] = [
+            f"Scope: {scope_line}",
+            f"Pinned board: {board} (global kanban/current unchanged)",
+        ]
+        consequences.extend(f"Target: {t.task_id} · {t.status or 'unknown'}" for t in effective_targets[:3])
+        if len(effective_targets) > 3:
+            consequences.append(f"+{len(effective_targets) - 3} more pinned targets")
         if spec.key == "worker_reclaim":
-            consequences.append(f"Pinned run ID: {run_id if run_id is not None else 'claimed'}")
+            consequences.append(f"Pinned run ID: {effective_run_id if effective_run_id is not None else 'claimed'}")
             consequences.append("Commits DB reclaim first, then signals live worker PID if still running.")
         elif spec.key == "worker_reassign":
-            consequences.append(f"Pinned run ID: {run_id if run_id is not None else 'claimed'}")
+            consequences.append(f"Pinned run ID: {effective_run_id if effective_run_id is not None else 'claimed'}")
             consequences.append("Reclaims pinned run and reassigns to target profile.")
         elif spec.category == "bulk":
-            consequences.append(f"Frozen target count: {len(targets)} (new matches excluded).")
+            consequences.append(f"Frozen target count: {len(effective_targets)} (new matches excluded).")
         return OperationPreview(
             operation=spec.key,
             label=spec.label,
@@ -1066,11 +1355,14 @@ class KanbanOperationsService:
             disposition=spec.disposition,
             summary=spec.description,
             consequences=tuple(consequences),
-            targets=tuple(targets),
-            run_id=run_id,
+            targets=effective_targets,
+            target_ids=target_ids,
+            selection_source=source,
+            scope_line=scope_line,
+            run_id=effective_run_id,
             default_cancel=True,
             requires_typed_confirm=spec.requires_typed_confirm,
-            expected_confirm_text=f"{board}/{len(targets)}" if spec.requires_typed_confirm else "",
+            expected_confirm_text=f"{board}/{len(effective_targets)}" if spec.requires_typed_confirm else "",
         )
 
 
@@ -1085,12 +1377,22 @@ class KanbanOperationsSubpage(SubpageHandler):
         board: str,
         *,
         selection: Sequence[BulkTarget] = (),
+        focus_target: BulkTarget | None = None,
+        selection_source: str = "",
         wake: Callable[[], None] | None = None,
         catalog: Sequence[OperationSpec] = OPERATIONS_CATALOG,
     ) -> None:
         self.service = service
         self.board = board
-        self.frozen_selection: tuple[BulkTarget, ...] = tuple(selection)
+        if selection:
+            self.frozen_selection: tuple[BulkTarget, ...] = tuple(selection)
+            self.selection_source = selection_source or "marked"
+        elif focus_target is not None:
+            self.frozen_selection = (focus_target,)
+            self.selection_source = selection_source or "focus"
+        else:
+            self.frozen_selection = ()
+            self.selection_source = "none"
         self.pinned_selection: tuple[BulkTarget, ...] = ()
         self.wake = wake or (lambda: None)
         self.catalog = tuple(catalog)
@@ -1109,7 +1411,31 @@ class KanbanOperationsSubpage(SubpageHandler):
         self.last_handoff: HandoffResult | None = None
         self.last_bulk_result: BulkResult | None = None
         self.last_receipt: OperationReceipt | TypedReceipt | None = None
+        self.last_async_state: AsyncOperationState | None = None
+        self.last_outcome_kind: str = ""
+        self._op_seq = 0
         self._results: SimpleQueue[tuple[str, Any]] = SimpleQueue()
+
+    def scope_summary(self) -> str:
+        """Describe pinned board and target ticket IDs before choosing an operation."""
+        target_ids = tuple(t.task_id for t in self.frozen_selection)
+        return _format_target_scope(self.board, target_ids, self.selection_source)
+
+    def operation_preview(self, spec: OperationSpec | None = None) -> OperationPreview | None:
+        """Build a live OperationPreview for the highlighted (or given) operation before choosing."""
+        active = spec if spec is not None else (self.catalog[self.menu_index] if self.catalog else None)
+        if active is None:
+            return None
+        run_id = self.frozen_selection[0].run_id if self.frozen_selection else None
+        task_id = self.frozen_selection[0].task_id if self.frozen_selection else ""
+        return self.service.preview_operation(
+            active.key,
+            self.board,
+            targets=self.frozen_selection,
+            run_id=run_id,
+            task_id=task_id,
+            selection_source=self.selection_source,
+        )
 
     def poll(self) -> bool:
         try:
@@ -1122,16 +1448,26 @@ class KanbanOperationsSubpage(SubpageHandler):
             self.pinned_selection = value
             self._open_guarded_confirmation()
         elif kind == "bulk":
+            self.pinned_selection = ()
             self.last_bulk_result = value
-            self.result_status = "ok" if not value.refresh_required else "warn"
+            self.last_outcome_kind = value.outcome_kind
+            self.result_status = "ok" if (not value.refresh_required and value.outcome_kind == "applied") else "warn"
             lines = [value.summary_line()]
+            if value.outcome_kind in (OUTCOME_STALE_CONFLICT, OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+                lines.append(value.plain_message())
             for rec in value.receipts:
-                lines.append(f"  {rec.task_id}: {rec.outcome} — {rec.message}")
+                lines.append(f"  {rec.task_id}: {rec.outcome_kind} — {rec.plain_message()}")
             self.result_lines = lines
         elif kind == "receipt":
+            self.pinned_selection = ()
             self.last_receipt = value
+            self._op_seq += 1
+            self.last_async_state = self.service.resolve_async_outcome(
+                f"op-{self._op_seq}", value.operation, value.board, value
+            )
+            self.last_outcome_kind = value.outcome_kind
             self.result_status = "ok" if value.ok else "warn"
-            lines = [f"{value.operation}: {value.outcome} — {value.message}"]
+            lines = [f"{value.operation}: {value.outcome_kind} — {value.plain_message()}"]
             if value.data:
                 for k, v in list(value.data.items())[:12]:
                     lines.append(f"  {k}: {v}")
@@ -1142,18 +1478,37 @@ class KanbanOperationsSubpage(SubpageHandler):
         self.pending = True
         queue = self._results
         wake = self.wake
+        op_name = self.active_spec.key if self.active_spec else "operation"
 
         def worker() -> None:
             try:
                 res = fn()
+            except StaleSelectionError as exc:
+                res = OperationReceipt(
+                    ok=False,
+                    outcome=OUTCOME_STALE_CONFLICT,
+                    operation=op_name,
+                    board=exc.board,
+                    message=str(exc),
+                    data={"task_id": exc.task_id, "conflict_code": exc.conflict_code},
+                    refresh_required=True,
+                )
+                kind_out = "receipt"
             except (*IO_ERRORS, ValueError, TypeError, KeyError) as exc:
                 res = OperationReceipt(
                     ok=False,
-                    outcome="refused" if kind == "pins" else "unknown",
-                    operation=self.active_spec.key if self.active_spec else "operation",
+                    outcome="refused" if kind == "pins" else OUTCOME_UNKNOWN,
+                    operation=op_name,
                     board=self.board,
-                    message=(f"Nothing was submitted: {exc}" if kind == "pins"
-                             else f"Operation failed ({exc}); refresh before retrying."),
+                    message=(
+                        f"Nothing was submitted: {exc}"
+                        if kind == "pins"
+                        else format_operation_outcome_message(
+                            OUTCOME_UNKNOWN,
+                            f"{op_name} on {self.board}",
+                            str(exc),
+                        )
+                    ),
                     refresh_required=True,
                 )
                 kind_out = "receipt"
@@ -1173,22 +1528,20 @@ class KanbanOperationsSubpage(SubpageHandler):
         self.input_composer = None
         self.confirm_composer = None
         self.confirm_mismatch = False
-        run_id = self.frozen_selection[0].run_id if self.frozen_selection else None
         task_id = self.frozen_selection[0].task_id if self.frozen_selection else ""
-        preview = self.service.preview_operation(
-            spec.key,
-            self.board,
-            targets=self.frozen_selection,
-            run_id=run_id,
-            task_id=task_id,
-        )
+        preview = self.operation_preview(spec)
+        assert preview is not None
         self.active_preview = preview
         self.confirm_index = 0  # Always default to Cancel!
 
         if preview.blocked_reason:
             self.mode = "result"
             self.result_status = "warn"
-            self.result_lines = [f"{spec.label} ({spec.disposition})", f"Refused: {preview.blocked_reason}"]
+            self.result_lines = [
+                f"{spec.label} ({spec.disposition})",
+                f"Scope: {preview.scope_line}",
+                f"Refused: {preview.blocked_reason}",
+            ]
             return
 
         if spec.disposition == "supported_native_handoff":
@@ -1196,7 +1549,10 @@ class KanbanOperationsSubpage(SubpageHandler):
                 if not self.frozen_selection:
                     self.mode = "result"
                     self.result_status = "warn"
-                    self.result_lines = ["Select targets first before preparing archive handoff."]
+                    self.result_lines = [
+                        f"Scope: {preview.scope_line}",
+                        "Select targets first before preparing archive handoff.",
+                    ]
                     return
                 self.mode = "confirm"
                 return
@@ -1214,7 +1570,10 @@ class KanbanOperationsSubpage(SubpageHandler):
         if not self.frozen_selection or (spec.category == "worker_recovery" and len(self.frozen_selection) != 1):
             self.mode = "result"
             self.result_status = "warn"
-            self.result_lines = ["Select targets first (exactly one for worker recovery)."]
+            self.result_lines = [
+                f"Scope: {preview.scope_line}",
+                "Select targets first (exactly one for worker recovery).",
+            ]
             return
         if self.service.fenced:
             self.mode = "result"
@@ -1229,7 +1588,12 @@ class KanbanOperationsSubpage(SubpageHandler):
             return
         target = self.pinned_selection[0]
         self.active_preview = self.service.preview_operation(
-            spec.key, self.board, targets=self.pinned_selection, run_id=target.run_id, task_id=target.task_id,
+            spec.key,
+            self.board,
+            targets=self.pinned_selection,
+            run_id=target.run_id,
+            task_id=target.task_id,
+            selection_source=self.selection_source,
         )
         if spec.category == "worker_recovery" and target.pin.expected_claim == "none":
             self.result_status = "warn"
@@ -1271,6 +1635,7 @@ class KanbanOperationsSubpage(SubpageHandler):
             return
         value = self.input_composer.expanded().strip() if self.input_composer else ""
         targets = self.pinned_selection
+        self.pinned_selection = ()
         if spec.category == "bulk":
             action = spec.key.removeprefix("bulk_").replace("set_model", "set-model")
             self._run_async("bulk", lambda: self.service.execute_bulk(action, targets, value=value))
@@ -1407,16 +1772,28 @@ class KanbanOperationsSubpage(SubpageHandler):
         self.poll()
         if room < 1:
             return []
-        head = truncate_line(
-            (Span(clean_text(f"  Operations · {self.board} (frozen:{len(self.frozen_selection)})"), theme.heading),),
-            cols,
-        )
+        scope_summary = self.scope_summary()
+        head_text = f"  Operations · {self.board}" if room >= 3 else f"  Operations · {scope_summary}"
+        head = truncate_line((Span(clean_text(head_text), theme.heading),), cols)
+        scope_row = truncate_line((Span(clean_text(f"  Scope: {scope_summary}"), theme.hint),), cols)
         if self.pending:
             return [head, (Span("    Running operation…", theme.hint),)][-room:]
 
         if self.mode == "menu":
             lines = [head]
-            cap = max(1, room - 1)
+            if room >= 3:
+                lines.append(scope_row)
+            if room >= 5:
+                preview = self.operation_preview()
+                if preview is not None:
+                    preview_text = (
+                        f"  Blocked: {preview.blocked_reason}"
+                        if preview.blocked_reason
+                        else f"  Preview: {preview.summary}"
+                    )
+                    preview_style = theme.warn if preview.blocked_reason else theme.hint
+                    lines.append(truncate_line((Span(clean_text(preview_text), preview_style),), cols))
+            cap = max(1, room - len(lines))
             start = max(0, min(self.menu_index, max(0, len(self.catalog) - cap)))
             for i in range(start, min(len(self.catalog), start + cap)):
                 spec = self.catalog[i]
@@ -1430,19 +1807,29 @@ class KanbanOperationsSubpage(SubpageHandler):
             text, at = self.confirm_composer.text, self.confirm_composer.caret
             expected = self.active_preview.expected_confirm_text
             prompt = f"{'Mismatch. Type' if self.confirm_mismatch else 'Type'} {expected} to archive."
-            return [
-                head,
-                truncate_line((Span(clean_text(prompt), theme.warn if self.confirm_mismatch else theme.text),), cols),
-                truncate_line((Span(clean_text(f"  > {text[:at]}▏{text[at:]}"), theme.text),), cols),
-            ][-room:]
+            typed_lines = [head]
+            if room >= 4:
+                typed_lines.append(scope_row)
+            typed_lines.extend(
+                [
+                    truncate_line((Span(clean_text(prompt), theme.warn if self.confirm_mismatch else theme.text),), cols),
+                    truncate_line((Span(clean_text(f"  > {text[:at]}▏{text[at:]}"), theme.text),), cols),
+                ]
+            )
+            return typed_lines[-room:]
 
         if self.mode == "input" and self.input_composer is not None:
             text, at = self.input_composer.text, self.input_composer.caret
-            return [
-                head,
-                truncate_line((Span(clean_text(f"  {self.input_prompt}:"), theme.text),), cols),
-                truncate_line((Span(clean_text(f"  > {text[:at]}▏{text[at:]}"), theme.text),), cols),
-            ][:room]
+            input_lines = [head]
+            if room >= 4:
+                input_lines.append(scope_row)
+            input_lines.extend(
+                [
+                    truncate_line((Span(clean_text(f"  {self.input_prompt}:"), theme.text),), cols),
+                    truncate_line((Span(clean_text(f"  > {text[:at]}▏{text[at:]}"), theme.text),), cols),
+                ]
+            )
+            return input_lines[:room]
 
         if self.mode == "confirm" and self.active_preview is not None:
             p = self.active_preview
@@ -1468,6 +1855,7 @@ class KanbanOperationsSubpage(SubpageHandler):
             h = self.last_handoff
             lines = [
                 head,
+                *([] if room < 6 else [scope_row]),
                 truncate_line((Span(clean_text(f"  Native handoff (non-executing): {h.operation}"), theme.heading),), cols),
                 truncate_line((Span(clean_text(f"  {h.reason}"), theme.hint),), cols),
                 truncate_line((Span(clean_text(f"  $ {h.command}"), theme.text),), cols),
@@ -1488,6 +1876,7 @@ class KanbanOperationsSubpage(SubpageHandler):
 
 
 def _typed_to_op_receipt(receipt: TypedReceipt) -> OperationReceipt:
+    kind = classify_write_outcome(receipt)
     return OperationReceipt(
         ok=receipt.ok,
         outcome=receipt.outcome,
@@ -1499,8 +1888,9 @@ def _typed_to_op_receipt(receipt: TypedReceipt) -> OperationReceipt:
             "conflict_code": receipt.conflict_code,
             "db_committed": receipt.db_committed,
             "worker_signal": receipt.worker_signal,
+            "outcome_kind": kind,
         },
-        refresh_required=receipt.outcome in ("unknown", "conflict", "not_found", "partial"),
+        refresh_required=kind in (OUTCOME_STALE_CONFLICT, OUTCOME_UNKNOWN, OUTCOME_PARTIAL),
     )
 
 
@@ -1510,13 +1900,38 @@ def open_operations_subpage(
     *,
     board: str | None = None,
     selection: Sequence[BulkTarget] = (),
+    focus_target: BulkTarget | None = None,
+    selection_source: str = "",
 ) -> KanbanOperationsSubpage:
     """Open the Kanban operations subpage on ``view`` without mutating global board state."""
     target_board = board or view.board or "default"
+    resolved_selection = tuple(selection)
+    resolved_focus = focus_target
+    resolved_source = selection_source
+    current_ticket = view.current() if hasattr(view, "current") else None
+    has_marks = bool(getattr(view, "marked", None))
+    if resolved_selection:
+        if not resolved_source:
+            if (
+                not has_marks
+                and len(resolved_selection) == 1
+                and current_ticket is not None
+                and current_ticket.ref.id == resolved_selection[0].task_id
+            ):
+                resolved_source = "focus"
+            else:
+                resolved_source = "marked"
+    else:
+        if resolved_focus is None and current_ticket is not None:
+            resolved_focus = BulkTarget.from_ticket(current_ticket)
+        if not resolved_source:
+            resolved_source = "focus" if resolved_focus is not None else "none"
     handler = KanbanOperationsSubpage(
         service,
         target_board,
-        selection=selection,
+        selection=resolved_selection,
+        focus_target=resolved_focus,
+        selection_source=resolved_source,
         wake=view.wake,
     )
     view.open_subpage(handler, back_page=view.page if view.page != "subpage" else "list")
