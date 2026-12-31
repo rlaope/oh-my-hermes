@@ -529,3 +529,137 @@ aside.workbenchAside {
   font-size: 12px;
 }
 .cronPreview ul { margin: 4px 0 0; padding-left: 16px; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
+
+/* Localhost docked live preview host & inspector */
+.previewHost {
+  position: fixed;
+  z-index: 5;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+}
+.previewHost.blocked { pointer-events: none; }
+.wbPreviewFrame {
+  position: absolute;
+  border: 0;
+  background: #ffffff;
+  transform-origin: top left;
+}
+.wbBody:has(.wbPreview.active) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wbPreview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+.wbPrevBar { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.wbPrevNav { gap: 4px; }
+.wbPrevNav input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 11.5px/1.35 ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.wbPrevNav input:focus { border-color: var(--violet); outline: none; }
+.wbPrevTools { gap: 4px; flex-wrap: wrap; }
+.wbPrevTools .soft { padding: 3px 7px; font-size: 11px; }
+.wbPrevTools .soft.sel { background: color-mix(in srgb, var(--violet) 22%, var(--raise)); color: var(--ink); }
+.wbVpGroup { gap: 2px; background: var(--bg); border-radius: 6px; padding: 2px; }
+.wbVpGroup .soft { padding: 2px 6px; font-size: 10.5px; }
+.wbPreviewSlot {
+  flex: 1 1 200px;
+  min-height: 150px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wbSlotHint { font-size: 11.5px; }
+.wbPrevSubTabs { gap: 2px; border-top: 1px solid var(--line); padding-top: 6px; flex: none; }
+.wbPrevPane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 230px;
+  min-height: 0;
+  flex: 0 1 auto;
+}
+.wbPrevSubBar { gap: 6px; flex: none; }
+.wbPrevChips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.wbPrevChip { padding: 4px 8px; font-size: 11.5px; gap: 5px; }
+.wbPrevErr {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  background: color-mix(in srgb, var(--red) 12%, var(--bg));
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.wbElemHead { gap: 6px; font-size: 11.5px; }
+.wbElemHead code { color: var(--violet); }
+.wbElemText { margin: 0; font-size: 11.5px; color: var(--dim); }
+.wbElemStyles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font: 11px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.wbElemStyles b { color: var(--dim); font-weight: 500; }
+.wbElemActions { gap: 4px; flex-wrap: wrap; }
+.wbElemActions .primary, .wbElemActions .soft { padding: 4px 8px; font-size: 11.5px; }
+.wbPrevLogList, .wbActLog {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: auto;
+  min-height: 0;
+  max-height: 155px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.wbPrevLogRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font: 11px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.wbPrevLogRow.error { background: color-mix(in srgb, var(--red) 13%, transparent); }
+.wbPrevLogRow.warn { background: color-mix(in srgb, var(--amber, #d97706) 13%, transparent); }
+.wbPrevLogText { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.wbCtrlForm { display: flex; flex-direction: column; gap: 5px; flex: none; }
+.wbCtrlForm input {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 11.5px/1.35 ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.wbCtrlBtns { gap: 4px; flex-wrap: wrap; }
+.wbCtrlBtns .soft, .wbCtrlBtns .primary { padding: 3px 7px; font-size: 11px; }
+.wbSnapHead { gap: 6px; flex: none; }
+.wbSnapRow { gap: 4px; padding: 2px 4px; border-radius: 5px; }
+.wbSnapRow:hover { background: var(--hover); }
+.wbSnapSel { text-align: left; font-size: 11px; padding: 2px 4px; color: var(--ink); }

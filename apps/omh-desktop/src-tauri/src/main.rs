@@ -7,6 +7,7 @@ mod dictation;
 mod links;
 #[cfg(target_os = "macos")]
 mod menu;
+mod preview;
 mod runtime;
 mod setup;
 mod updates;
@@ -570,6 +571,7 @@ fn main() {
         .manage(Client::default())
         .manage(attachments::Selections::default())
         .manage(window_state::WindowState::default())
+        .manage(preview::PreviewState::default())
         .setup(|app| {
             window_state::restore(app);
             Ok(())
@@ -585,6 +587,9 @@ fn main() {
             appearance::desktop_transparency,
             wallpaper::desktop_wallpaper,
             links::desktop_open_link,
+            preview::desktop_preview_start,
+            preview::desktop_preview_stop,
+            preview::desktop_preview_status,
             send,
             select_paths,
             desktop_close_window,
@@ -607,6 +612,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 window_state::flush(app);
+                app.state::<preview::PreviewState>().shutdown();
                 app.state::<attachments::Selections>().cleanup();
                 app.state::<Client>().shutdown();
             }
