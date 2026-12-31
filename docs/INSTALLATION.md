@@ -2329,7 +2329,7 @@ is unavailable in the TUI under stock Hermes; the actions available inside
 Places (`m` to mark an eligible live Inbox run read, `n` to start a new empty
 chat when idle, with a notice naming the Inbox run, `s` to stage a reference into the composer
 without sending, `p` to promote an active verified signal with a structured
-diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally
+diagnosis to a triage ticket on the current Kanban board, `d` to dismiss an active signal locally
 until it happens again, and `u` to mute an active signal's profile rule locally
 while keeping underlying reports readable, persisted off the render thread under
 `<OMH_HOME>/tui/places-preferences/<profile>.json`) each require an explicit

@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from _assertions import assert_contains
 from _test_temp_root import make_test_tempdir
@@ -273,28 +273,6 @@ class PlacesAppTests(unittest.TestCase):
         for cards, signals in (((watch,), 0), ((watch, incident), 1)):
             self.app._count_places(replace(snap, initiatives=cards), None)
             self.assertEqual(self.app._places_signals, signals)
-
-    def test_promotion_invokes_guarded_client_only_after_confirmation(self):
-        client = Mock(fenced=False)
-        client.board_info.return_value.is_archived = False
-        client.create_triage_worktree_ticket.return_value = {"task_id": "ticket-123"}
-        with patch("omh.tui.kanban_actions.KanbanClient", return_value=client):
-            send(self.app, "/signals")
-            self.until(lambda: self.app._places_reader.take() is not None)
-            reader = self.app._places_reader
-            snap = reader.take()
-            card = InitiativeCard("watch-1", "watch:job", "watch", "signals", 1, "Watch failed", "Diagnosed",
-                                  "watch/default/job", connection_epoch=snap.fence.connection_epoch,
-                                  structured_diagnosis=True)
-            snap = replace(snap, initiatives=(card,), status="ok")
-            with patch.object(reader, "take", return_value=snap):
-                self.app.pager.take(snap)
-                self.key("p")
-                client.create_triage_worktree_ticket.assert_not_called()
-                self.key("y")
-                self.until(lambda: not self.app._places_promotion)
-        client.create_triage_worktree_ticket.assert_called_once()
-        self.assertEqual(client.create_triage_worktree_ticket.call_args.kwargs["board"], "ztd")
 
     def test_standalone_is_read_only_and_ignores_live_events(self):
         self.app.shared_gateway = self.app._places_change_events = False

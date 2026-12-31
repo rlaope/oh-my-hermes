@@ -161,7 +161,7 @@ class PlacesHubTests(unittest.TestCase):
             hub.handle_key(Key(ESCAPE), rows)
 
     def test_confirmation_question_wraps_whole_at_the_smallest_size(self) -> None:
-        prompt = "Create a triage ticket on the ztd board from this verified signal?"
+        prompt = "Board team: create a triage ticket from this verified signal?"
         hub = PlacesHub(prepare_action=lambda key, target: prompt, on_confirm=lambda key, target: None)
         hub.take(snapshot(inbox=inbox(RUN)))
         draw(hub, 40, 10)
