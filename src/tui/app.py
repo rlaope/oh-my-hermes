@@ -13341,7 +13341,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         # A tool display row has no `text`: Hermes sends its name and a short argument preview.
                         (as_text(row.get("text", row.get("content")))
                          or ": ".join(filter(None, (as_text(row.get("name")), as_text(row.get("context"))))))[:8192],
-                    )[0], 0.0) for row in rows[:40] if isinstance(row, dict)))
+                    )[0], 0.0) for row in rows[-40:] if isinstance(row, dict)))
                 else:
                     show((), error="malformed transcript response")
 

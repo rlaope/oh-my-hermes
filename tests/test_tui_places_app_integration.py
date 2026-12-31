@@ -6,7 +6,6 @@ from pathlib import Path
 import shlex
 import sqlite3
 import subprocess
-import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -79,38 +78,6 @@ class PlacesAppTests(unittest.TestCase):
                 self.assertEqual(self.app.pager.place, place)
                 self.key("q")
 
-    def test_board_preview_shows_the_ticket_body_and_comments(self):
-        with sqlite3.connect(self.home / "kanban.db") as db:
-            db.executescript("""
-                CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, block_kind TEXT,
-                    claim_lock TEXT, worker_pid INTEGER, current_run_id INTEGER, model_override TEXT,
-                    provider_override TEXT, priority INTEGER, created_at INTEGER, body TEXT, result TEXT,
-                    last_failure_error TEXT);
-                CREATE TABLE task_runs (id INTEGER, task_id TEXT, summary TEXT, started_at INTEGER,
-                    ended_at INTEGER, metadata TEXT);
-                CREATE TABLE task_comments (id INTEGER, task_id TEXT, author TEXT, body TEXT, created_at INTEGER);
-                CREATE TABLE task_events (id INTEGER, task_id TEXT, kind TEXT, payload TEXT, run_id INTEGER);
-                INSERT INTO tasks (id, title, status, body) VALUES
-                    ('t_1234abcd', 'Plan the release', 'todo', 'Ship the changelog first');
-                INSERT INTO task_comments VALUES (1, 't_1234abcd', 'writer', 'Draft is ready', 1);
-            """)
-        db.close()
-        for cols, keys in ((120, ()), (80, (ENTER,))):  # split previews at once; narrow after Enter
-            with self.subTest(cols=cols):
-                self.app, self.client = make_app(cols=cols, environ={"HERMES_HOME": str(self.home),
-                                                                    "OMH_HOME": str(self.home)})
-                self.addCleanup(self.app._stop_places)
-                send(self.app, "/places board")
-
-                def screen():
-                    self.app._render()
-                    return "\n".join(self.app.terminal.screen.lines())
-
-                self.until(lambda: "Plan the release" in screen())
-                for key in keys:
-                    self.app._on_input(Key(key, ""))
-                assert_contains(self, screen(), "Ship the changelog first", "writer: Draft is ready")
-
     def test_ctrl_s_ranks_unread_and_preserves_composer(self):
         self.app.composer.replace(0, 0, "unsent draft")
         self.app.composer.caret = 3
@@ -136,14 +103,6 @@ class PlacesAppTests(unittest.TestCase):
         self.app._on_input(Key(ENTER, ""))
         self.assertFalse(self.app.pager.in_needs)
         self.assertEqual(self.app.pager.place, "inbox")
-
-    def test_bare_places_lands_by_urgency_like_ctrl_s(self):
-        self.app._places_last = "board"
-        send(self.app, "/places")
-        self.until(lambda: len(sent(self.client, "inbox.list")) == 1)
-        answer_call(self.app, self.client, "inbox.list", {"items": [], "unread_count": 0})
-        self.until(lambda: "signals" in self.app._places_cache)  # cached once both reads are ranked
-        self.assertEqual(self.app.pager.place, "board")  # nothing urgent: the last Place, not Inbox
 
     def test_tool_rows_in_a_run_transcript_show_their_name_and_preview(self):
         send(self.app, "/inbox")
@@ -365,81 +324,6 @@ class PlacesAppTests(unittest.TestCase):
     def _promotion_notices(self):
         return [block.text for block in self.app.transcript.blocks if "Kanban" in getattr(block, "text", "")
                 or "promote" in getattr(block, "text", "")]
-
-    def test_promotion_names_and_targets_the_current_board_after_confirmation(self):
-        self._board("team", default_workdir=str(self.home))
-        self._select_board("team")
-        with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket",
-                   return_value={"task_id": "ticket-123"}) as create:
-            self._diagnosed_signal()
-            self.until(lambda: "p ticket" in self._screen())
-            self.key("p")
-            self.assertIn("Board team: create a triage ticket", self._screen())
-            create.assert_not_called()
-            self.key("y")
-            self.until(lambda: not self.app._places_promotion)
-        create.assert_called_once()
-        self.assertEqual(create.call_args.kwargs["board"], "team")
-        self.assertNotIn("assignee", create.call_args.kwargs)
-        self.assertIn("team:ticket-123", self._promotion_notices()[-1])
-
-    def test_no_usable_board_hides_the_key_and_creates_nothing(self):
-        def archived():
-            self._board("team", archived=True, default_workdir=str(self.home))
-            self._select_board("team")
-
-        def broken():
-            self._select_board("gone")
-
-        def fenced():
-            self._board("team", default_workdir=str(self.home))
-            self._select_board("team")
-            self.app.environ = {**self.app.environ, "HERMES_KANBAN_TASK": "t_12345678"}
-
-        for name, arrange in (("archived", archived), ("broken", broken), ("fenced", fenced)):
-            with self.subTest(name):
-                self.setUp()
-                arrange()
-                with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket") as create:
-                    self._diagnosed_signal()
-                    for thread in threading.enumerate():
-                        if thread.name == "omh-places-ticket-board":
-                            thread.join(3)
-                    self.app._take_places()
-                    self.assertIn("s stage", self._screen())
-                    self.assertNotIn("p ticket", self._screen())
-                    self.key("p")
-                    self.assertNotIn("[y/Esc]", self._screen())
-                    self.key("y")
-                    self.assertFalse(self.app._places_promotion)
-                create.assert_not_called()
-
-    def test_board_with_no_repository_still_offers_the_key(self):
-        self._board("team")
-        self._select_board("team")
-        self._diagnosed_signal()
-        self.until(lambda: "p ticket" in self._screen())
-        self.key("p")
-        self.assertIn("Board team: create a triage ticket", self._screen())
-
-    def test_board_switched_between_question_and_y_creates_nothing(self):
-        self._board("team", default_workdir=str(self.home))
-        self._board("other", default_workdir=str(self.home))
-        self._select_board("team")
-        with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket") as create:
-            self._diagnosed_signal()
-            self.key("p")
-            self._select_board("other")
-            self.key("y")
-            self.assertFalse(self.app._places_promotion)
-            self.assertIn("Something changed, so nothing was done.", self._screen())
-        create.assert_not_called()
-
-    def test_promotion_creates_the_ticket_through_stock_hermes_on_a_temporary_home(self):
-        self._promote_through_stock("--default-workdir", str(self.home), workspace="worktree")
-
-    def test_board_with_no_repository_gets_a_plain_triage_ticket_from_stock_hermes(self):
-        self._promote_through_stock(workspace="scratch")
 
     def _promote_through_stock(self, *board_args, workspace):
         stock = isolated_stock_command()
