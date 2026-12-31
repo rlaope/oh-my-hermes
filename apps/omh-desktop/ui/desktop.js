@@ -1837,9 +1837,11 @@ function palette(onlyCommands = false) {
     return item("session:" + i, "chat", alias || title(t), meta)
   }).join("")
   const commandsList = catalogFor(s).list.map(({ name, description, skill }) => item("insert:" + name, skill ? "spark" : "term", "/" + name, description)).join("")
+  // Rows stay on screen while the list refreshes, so an index must keep naming the same chat.
+  const sessionIds = s.sessions.map(t => t.id)
   const searchSlot = '<div id="paletteSearchResults"></div>'
   if (s.offline) {
-    const opened = finder("Search local history", [["Conversations", sessions]], { palette: true, searchResults: [] })
+    const opened = finder("Search local history", [["Conversations", sessions]], { palette: true, searchResults: [], sessionIds })
     opened.content += searchSlot
     render()
     $("#query")?.focus()
@@ -1849,7 +1851,7 @@ function palette(onlyCommands = false) {
     ["Actions", actions],
     ["Conversations", onlyCommands ? "" : sessions],
     ["Commands", commandsList],
-  ], { palette: !onlyCommands, searchResults: [] })
+  ], { palette: !onlyCommands, searchResults: [], sessionIds })
   if (!onlyCommands) {
     opened.content += searchSlot
     render()
@@ -2491,8 +2493,20 @@ async function act(element) {
       return
     }
     case "session":
-    case "sessionTab":
-      return activate(s.sessions[idx], key === "sessionTab")
+    case "sessionTab": {
+      const id = m?.sessionIds?.[idx]
+      const row = id ? s.sessions.find(row => row.id === id) : s.sessions[idx]
+      if (id && !row) {
+        const query = $("#query")?.value || ""
+        palette()
+        const input = $("#query")
+        if (input) input.value = query
+        filter()
+        searchPaletteMessages(query)
+        return notify("That conversation is no longer in the list.")
+      }
+      return activate(row, key === "sessionTab")
+    }
     case "reloadSession":
       return recover()
     case "refresh":
