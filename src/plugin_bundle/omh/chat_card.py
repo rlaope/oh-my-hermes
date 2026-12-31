@@ -106,7 +106,21 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
         return any(_passes(argv, inside, until) is False for argv in checks)
 
 
-def change(home: Path, board: Any, task: str, title: str, body: str, *, can_return: Callable[[Any], bool]) -> str:
+def resume_triage(conn: Any, task: str, *, person_bound: bool) -> bool:
+    """Resume one card on a person's revision or bound answer, never on an automatic sweep."""
+    from hermes_cli import kanban_db
+
+    if (specify := getattr(kanban_db, "specify_triage_task", None)) is not None:
+        return specify(conn, task)  # stable Hermes
+    from hermes_cli.kanban_triage.promote import specify_triage_task
+
+    # Hermes parks repeated questions until a person intervenes. Its own
+    # promotion records the recovery and still gates on unfinished parents.
+    return specify_triage_task(conn, task, allow_loop_parked=person_bound)
+
+
+def change(home: Path, board: Any, task: str, title: str, body: str, *, can_return: Callable[[Any], bool],
+           can_release: Callable[[Any], bool]) -> str:
     """Put the person's new wish on a card and let it run again, or say why not."""
     from hermes_cli import kanban_db, kanban_db_connect
     from hermes_cli.profiles import current_profile_name, profile_exists
@@ -142,6 +156,19 @@ def change(home: Path, board: Any, task: str, title: str, body: str, *, can_retu
             # A slow check can outlive the subscription. The edit event renews activity in this same transaction.
             if not can_return(conn):
                 return missing
+            current = kanban_db.get_task(conn, task)
+            if current is None or current.status == "archived":
+                return gone
+            # A worker may have blocked again during the check. Older writers can
+            # also leave a parked card in ready/review until Hermes reconciles it.
+            is_parked = getattr(kanban_db, "is_loop_parked", None)
+            person_bound = False
+            if is_parked is not None and is_parked(conn, task):
+                if current.status != "triage" or card.status != "triage":
+                    return "Hermes put this card on hold. Check it with kanban_show before requesting a revision."
+                if not can_release(conn):
+                    return f"This card is held. Ask the person to send '{task}: <change>' before revising it."
+                person_bound = True
             kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
             if not conn.execute("UPDATE tasks SET title = ?, body = ?, last_failure_error = NULL "  # with that error Hermes holds it back
                                 "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
@@ -155,10 +182,14 @@ def change(home: Path, board: Any, task: str, title: str, body: str, *, can_retu
                 if stopped := alone or time.monotonic() > until:
                     kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
             time.sleep(0 if stopped else 0.05)
-        steps = {"blocked": kanban_db.unblock_task, "scheduled": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
+        steps = {"blocked": kanban_db.unblock_task, "scheduled": kanban_db.unblock_task, "triage": resume_triage,
                  "review": kanban_db.reopen_review_task, "done": _reopen}
         while step := steps.pop(kanban_db.get_task(conn, task).status, None):  # a reviewer's question goes back to review first
-            step(conn, task)
+            if step is resume_triage:
+                if not step(conn, task, person_bound=person_bound):
+                    return "The card was edited but could not leave triage. Check its current status with kanban_show."
+            else:
+                step(conn, task)
         with kanban_db.write_txn(conn):  # else an earlier link to a pull request holds it back for a day
             kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
