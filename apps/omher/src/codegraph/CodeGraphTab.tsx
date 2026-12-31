@@ -17,6 +17,7 @@ import {
   formatAddToChatSnippet,
   formatAskAboutSnippet,
   layoutCodeGraph,
+  pickInitialNode,
   type CodeGraphFilter,
 } from "./layoutCodeGraph";
 import { CodeGraphCanvas } from "./CodeGraphCanvas";
@@ -30,13 +31,13 @@ export interface CodeGraphTabProps {
   onOpenDiff?: (path: string) => void;
 }
 
-const CLUSTER_COLORS = [
-  "var(--sp-1)",
-  "var(--sp-2)",
-  "var(--sp-3)",
-  "var(--sp-4)",
-  "var(--sp-5)",
-  "var(--sp-0)",
+const RAIL_TONES = [
+  "var(--accent)",
+  "var(--link)",
+  "var(--ok)",
+  "var(--a1)",
+  "var(--warn)",
+  "var(--a3)",
 ];
 
 function focusComposer() {
@@ -56,6 +57,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CodeGraphFilter>("all");
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [railOpen, setRailOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [traceMode, setTraceMode] = useState(false);
@@ -103,20 +105,14 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
       try {
         const res = await getStore().actions.filesCodegraph({
           ...target,
-          max_nodes: 180,
+          max_nodes: 560,
           include_cochange: true,
           force,
         });
         setData(res);
         setSelectedPath((prev) => {
           if (prev && res.nodes.some((n) => n.path === prev)) return prev;
-          // Prefer a changed file with dependents/co-change, else highest imported_by hub
-          const changed = res.nodes.find((n) => n.changed && (n.imported_by_count > 0 || n.cochange.length > 0));
-          if (changed) return changed.path;
-          const hub = [...res.nodes].sort(
-            (a, b) => b.imported_by_count - a.imported_by_count || b.rank - a.rank,
-          )[0];
-          return hub?.path ?? null;
+          return pickInitialNode(res.nodes);
         });
       } catch (e) {
         setError(e instanceof Error && e.message ? e.message : t("cg.errorGeneric"));
@@ -185,13 +181,9 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
 
   const handleOpenFile = useCallback(
     (path: string) => {
-      if (onOpenDiff && selectedNode?.changed) {
-        onOpenDiff(path);
-        return;
-      }
       if (onOpenDiff) onOpenDiff(path);
     },
-    [onOpenDiff, selectedNode?.changed],
+    [onOpenDiff],
   );
 
   const groupIndexMap = useMemo(() => {
@@ -218,8 +210,22 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
 
   return (
     <div ref={hostRef as RefObject<HTMLDivElement | null>} className={`cg-root${wide ? " wide" : " compact"}`} data-testid="panel-codegraph">
-      {/* Top toolbar */}
+      {/* Slim top toolbar */}
       <div className="cg-toolbar" data-testid="cg-toolbar">
+        {wide && (
+          <button
+            type="button"
+            className={`cg-icon-btn${railOpen ? " on" : ""}`}
+            onClick={() => setRailOpen((v) => !v)}
+            title={t("cg.toggleRail")}
+            aria-label={t("cg.toggleRail")}
+            aria-pressed={railOpen}
+            data-testid="cg-toggle-rail"
+          >
+            ☰
+          </button>
+        )}
+
         <div className="cg-segs" role="group" aria-label={t("cg.filterAria")}>
           <button
             type="button"
@@ -269,6 +275,17 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
           data-testid="cg-search"
         />
 
+        {selectedGroup && (
+          <button
+            type="button"
+            className="cg-chip-clear subtle"
+            onClick={() => setSelectedGroup(null)}
+            data-testid="cg-clear-group"
+          >
+            {selectedGroup} ×
+          </button>
+        )}
+
         {traceMode && selectedNode && (
           <button
             type="button"
@@ -314,7 +331,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
         </button>
       </div>
 
-      {/* Main body: 3-column when wide/maximised, stacked when docked */}
+      {/* Main workspace body */}
       {loading && !data ? (
         <div className="cg-empty-wrap">
           <div className="cg-loading" role="status">
@@ -337,13 +354,13 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
         </div>
       ) : data ? (
         <div className="cg-body">
-          {/* Left Groups Rail (wide / maximised view) */}
-          {wide && (
+          {/* Collapsible Left Modules Rail (wide / maximised view) */}
+          {wide && railOpen && (
             <aside className="cg-rail" data-testid="cg-groups-rail" aria-label={t("cg.groupsAria")}>
               <div className="cg-rail-head">
                 <span>{t("cg.groupsTitle")}</span>
                 <span className="cg-rail-count">
-                  {t("cg.filesCount", { n: data.stats.total_files })}
+                  {t("cg.filesCount", { n: data.stats.total_files.toLocaleString() })}
                 </span>
               </div>
               <div className="cg-rail-list">
@@ -359,7 +376,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
                 </button>
                 {data.groups.map((g) => {
                   const idx = groupIndexMap.get(g.name) ?? 0;
-                  const tone = CLUSTER_COLORS[idx % CLUSTER_COLORS.length];
+                  const tone = RAIL_TONES[idx % RAIL_TONES.length];
                   return (
                     <button
                       key={g.name}
@@ -378,7 +395,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
             </aside>
           )}
 
-          {/* Center live SVG canvas */}
+          {/* Center 60fps Canvas 2D constellation stage */}
           <div className="cg-stage">
             <CodeGraphCanvas
               layout={layout}
@@ -387,6 +404,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
               selectedPath={selectedPath}
               activePaths={activePaths}
               traceMode={traceMode}
+              query={query}
               onSelect={setSelectedPath}
               focusRequest={focusReq}
             />
@@ -399,6 +417,7 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
             canDraft={Boolean(resolvedDraftKey)}
             traceActive={traceMode}
             onSelectPath={selectAndCenter}
+            onSelectGroup={(g) => setSelectedGroup((cur) => (cur === g ? null : g))}
             onAddToChat={handleAddToChat}
             onAskAbout={handleAskAbout}
             onToggleTrace={() => setTraceMode((v) => !v)}
@@ -408,19 +427,19 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
         </div>
       ) : null}
 
-      {/* Bottom stats bar */}
+      {/* Compact bottom telemetry strip */}
       {data && (
         <div className="cg-foot" data-testid="cg-stats-bar">
           <span>
             {t("cg.statsShown", {
-              shown: visiblePaths.size,
-              total: data.stats.total_files,
+              shown: visiblePaths.size.toLocaleString(),
+              total: data.stats.total_files.toLocaleString(),
             })}
           </span>
           <span className="cg-foot-sep">·</span>
-          <span>{t("cg.statsEdges", { n: data.stats.total_edges })}</span>
+          <span>{t("cg.statsEdges", { n: data.stats.total_edges.toLocaleString() })}</span>
           <span className="cg-foot-sep">·</span>
-          <span>{t("cg.statsSymbols", { n: data.stats.symbol_count })}</span>
+          <span>{t("cg.statsSymbols", { n: data.stats.symbol_count.toLocaleString() })}</span>
           <span className="cg-foot-spacer" />
           <span className="cg-foot-hint">{t("cg.staticHintTag")}</span>
         </div>

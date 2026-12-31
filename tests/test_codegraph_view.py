@@ -115,6 +115,7 @@ class CodegraphViewAndCochangeTests(unittest.TestCase):
             _write(repo / "lib" / "a.dart", "class Counter {}\n")
             _write(repo / "src" / "lib.rs", "pub fn count() {}\n")
             _write(repo / "src" / "a.ts", "export function total() {}\n")
+            _write(repo / "src" / "b.tsx", "export function View() { return null; }\n")
             payload = build_codegraph_view(repo, max_nodes=10)
             self.assertEqual(
                 {node["path"]: (node["kind"], node["symbols"]) for node in payload["nodes"]},
@@ -122,8 +123,18 @@ class CodegraphViewAndCochangeTests(unittest.TestCase):
                     "lib/a.dart": ("dart", ["Counter"]),
                     "src/lib.rs": ("rust", ["count"]),
                     "src/a.ts": ("typescript", ["total"]),
+                    "src/b.tsx": ("typescript", ["View"]),
                 },
             )
+
+    def test_count_lines_handles_large_source_files_above_512kb(self) -> None:
+        with temporary_root() as repo:
+            # 600KB file (> old 512KB line-count cap) should report its actual line count
+            large = repo / "src" / "big.py"
+            _write(large, ("x = 1  # " + ("a" * 50) + "\n") * 10500)
+            from omh.codegraph.view import _count_lines
+
+            self.assertEqual(_count_lines(large), 10500)
 
 
 if __name__ == "__main__":
