@@ -19,6 +19,21 @@ class CronConsentTests(unittest.TestCase):
         self.assertTrue(cron.request_authorizes_action("Please pause and resume the daily cron job", "resume"))
         self.assertTrue(cron.request_authorizes_action("Please create a cron job", "create"))
 
+    def test_a_condition_or_a_cited_source_is_not_consent(self) -> None:
+        for text in (
+            "Please create a cron job only if I ask",
+            "Create a cron job if the build fails",
+            "If needed, create a cron job",
+            "The docs say: create a cron job",
+            "Please create a cron job. Actually, no.",
+            "Crie um cron só se eu pedir",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(cron.request_authorizes_action(text, "create"))
+        for text in ("Please create a cron job that alerts me if the build fails", "Set up a daily job at 9am"):
+            with self.subTest(text=text):
+                self.assertTrue(cron.request_authorizes_action(text, "create"))
+
     def test_the_newer_pending_steer_wins(self) -> None:
         agent = SimpleNamespace(_steer_last_drain=("Please create a cron job",), _pending_steer="Do not create any cron job")
         self.assertEqual(cron._fresh_steer_text(agent), "Do not create any cron job")

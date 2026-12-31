@@ -84,6 +84,7 @@ _RELAY_OR_FORWARD_RE: Final[re.Pattern[str]] = re.compile(
     r"|\[(?:forwarded|quoted\s+message|replying\s+to|relay|handover|kanban|cron)\b"
     r"|\b(?:kanban_wake|cron_wake)\b"
     r"|\b(?:someone|they|he|she)\s+(?:asked|said|wrote|told\s+me)\b"
+    r"|\b(?:docs?|readme|guide|manual|instructions?|ticket|page|log|output)\s+(?:say|says|said|reads?|states?)\b"
     r"|^\s*(?:from|sent|forwarded)\s*:"
     r")",
     re.IGNORECASE | re.MULTILINE,
@@ -92,7 +93,7 @@ _RELAY_OR_FORWARD_RE: Final[re.Pattern[str]] = re.compile(
 _WITHDRAWAL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:"
     r"never\s*mind|scratch\s+that|changed\s+my\s+mind|belay\s+that|call\s+it\s+off"
-    r"|actually\s+no|don['\u2019]?t\s+bother|forget\s+(?:it|that|about\s+(?:it|that|the\s+cron|scheduling))"
+    r"|actually,?\s+no|don['\u2019]?t\s+bother|forget\s+(?:it|that|about\s+(?:it|that|the\s+cron|scheduling))"
     r"|withdraw\w*|hold\s+off|cancel\s+(?:that|it|the\s+cron|the\s+schedule)"
     r"|deixa\s+pra\s+l[a\u00e1]|esquece|desisto|cancela\s+(?:isso|esse|o\s+cron)"
     r")\b",
@@ -101,8 +102,8 @@ _WITHDRAWAL_RE: Final[re.Pattern[str]] = re.compile(
 
 _DEFERRED_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:(?:only\s+)?(?:after|once|when|if|until|unless|before)\s+(?:i|we)\s+(?:\w+\s+){0,2}?"
-    r"(?:confirm|approve|say|agree|ok|okay|review|check|decide)\w*"
-    r"|(?:s[o\u00f3]\s+)?(?:depois|quando|se|at[e\u00e9]|antes)\s+(?:que\s+|de\s+)?eu\s+(?:confirm|aprov|disser|revis|decid)\w*)",
+    r"(?:confirm|approve|say|agree|ok|okay|review|check|decide|ask|tell|request|authori[sz])\w*"
+    r"|(?:s[o\u00f3]\s+)?(?:depois|quando|se|at[e\u00e9]|antes)\s+(?:que\s+|de\s+)?eu\s+(?:confirm|aprov|disser|revis|decid|pedir|pe[c\u00e7]|mandar|autoriz)\w*)",
     re.IGNORECASE,
 )
 _CLAUSE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[.!?;\n]|,?\s+\b(?:and|then|depois)\b\s+", re.IGNORECASE)
@@ -110,7 +111,16 @@ _CLAUSE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[.!?;\n]|,?\s+\b(?:and|t
 _SCHED_OBJECT_PATTERN: Final[str] = (
     r"(?:cron(?:job)?s?|schedules?|reminders?|watchers?|timers?|recurring\s+jobs?"
     r"|periodic\s+(?:jobs?|checks?|tasks?)|scheduled\s+(?:jobs?|tasks?|runs?)"
+    r"|(?:daily|hourly|weekly|nightly)\s+(?:jobs?|checks?|tasks?)"
     r"|agendamentos?|lembretes?|rotinas?)"
+)
+
+# A condition on the ask itself defers it; a condition inside the job ("that alerts me if ...") does not.
+_CONDITIONAL_ASK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[.!?;\n])\s*(?:only\s+)?(?:if|unless|caso|se)\b[^.!?;\n]*?,\s*(?:(?:please|then|por\s+favor)\s+)?"
+    r"(?:create|add|set|schedule|make|start|resume|update|cri|agend)\w*"
+    r"|\b" + _SCHED_OBJECT_PATTERN + r"(?:\s+jobs?)?\s+(?:only\s+)?(?:if|unless|caso|se)\b",
+    re.IGNORECASE,
 )
 
 _NEGATED_SCHED_RE: Final[re.Pattern[str]] = re.compile(
@@ -729,7 +739,7 @@ def request_authorizes_action(raw_request: object, action: str, *, messaging: bo
         return False
     if _QUESTION_ABOUT_SCHED_RE.search(unquoted):
         return False
-    if _DEFERRED_RE.search(unquoted):
+    if _DEFERRED_RE.search(unquoted) or _CONDITIONAL_ASK_RE.search(unquoted):
         return False
 
     act = action.strip().lower()
