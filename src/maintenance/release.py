@@ -53,7 +53,11 @@ from ..plugin_bundle.omh.tools.capability_tool import (
 )
 from ..parity import build_parity_matrix
 from ..quality.chat_card_coverage import build_chat_card_coverage_demo
-from ..quality.common_request_coverage import build_common_request_coverage_demo, common_request_coverage_errors
+from ..quality.common_request_coverage import (
+    build_common_request_coverage_demo,
+    common_request_coverage_errors,
+    common_request_coverage_text,
+)
 from ..quality.context_brief_coverage import build_context_brief_coverage_demo
 from ..quality.grounded_score import build_grounded_score_demo
 from ..quality.hermes_ux_quality import build_hermes_ux_quality_demo, hermes_ux_quality_errors
@@ -827,6 +831,11 @@ def _product_readiness_report_from_evidence(
     router_fast_path_gate_errors = router_fast_path_errors(router_fast_path)
     common_request_summary = _report_summary(common_request_coverage)
     common_request_gate_errors = common_request_coverage_errors(common_request_coverage)
+    coverage_text, target_text = common_request_coverage_text(
+        common_request_summary.get("passing_count"),
+        common_request_summary.get("case_count"),
+        common_request_coverage.get("target_percent"),
+    )
     hermes_ux_summary = _report_summary(hermes_ux)
     hermes_ux_errors = hermes_ux_quality_errors(hermes_ux)
     plugin_compat_errors = compat_matrix_drift()
@@ -979,8 +988,7 @@ def _product_readiness_report_from_evidence(
             (
                 f"{common_request_summary.get('passing_count', 0)}/"
                 f"{common_request_summary.get('case_count', 0)} common request cases; "
-                f"coverage {common_request_summary.get('coverage_percent', 0)}%; "
-                f"target {common_request_coverage.get('target_percent', 0)}%; "
+                f"coverage {coverage_text}; target {target_text}; "
                 f"generic ack {common_request_summary.get('generic_ack_count', 0)}; "
                 f"popular plugin families {common_request_summary.get('popular_plugin_covered_family_count', 0)}/"
                 f"{common_request_summary.get('popular_plugin_family_count', 0)} "

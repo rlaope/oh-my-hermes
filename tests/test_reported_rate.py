@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 import _load_local_omh  # noqa: F401
 
+from omh.quality import reported_rate as reported_rate_module  # noqa: E402
 from omh.quality.common_request_coverage import _family_summary, build_common_request_coverage_demo  # noqa: E402
 from omh.quality.hermes_ux_quality import build_hermes_ux_quality_demo  # noqa: E402
 from omh.quality.reported_rate import (  # noqa: E402
@@ -83,6 +85,16 @@ class ReportedRateContractTests(unittest.TestCase):
                 self.assertIs(meets_target(rate, target), met)
                 self.assertEqual(rate.to_payload()["percent"], shown)
                 self.assertEqual(reported_rate_shape_errors(rate.to_payload()), ())
+
+    def test_an_extreme_target_is_bounded_before_the_exact_comparison(self) -> None:
+        # Fraction("1e999999999") would expand the whole power of ten.
+        self.assertEqual(reported_rate_module.exact_target("1e999999999"), math.inf)
+        rate = reported_rate(
+            numerator=5, denominator=5, numerator_of=("passing_case",), denominator_of="demo cases"
+        )
+        for target in (math.inf, math.nan):
+            with self.subTest(target=target):
+                self.assertFalse(meets_target(rate, target))
 
     def test_family_rollup_misses_a_target_it_only_reaches_by_rounding(self) -> None:
         for passing, total, met in ((113, 119, False), (19, 20, True)):

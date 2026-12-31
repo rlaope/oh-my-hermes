@@ -5,7 +5,11 @@ from typing import Callable, Mapping, Sequence
 from ..ingress import CHAT_SOURCES
 from ._report_values import _mapping_rows, _nested, _string_items
 from .chat_card_coverage import build_chat_card_coverage_demo
-from .common_request_coverage import build_common_request_coverage_demo, common_request_coverage_errors
+from .common_request_coverage import (
+    build_common_request_coverage_demo,
+    common_request_coverage_errors,
+    common_request_coverage_text,
+)
 from .context_brief_coverage import build_context_brief_coverage_demo
 from .grounded_score import build_grounded_score_demo
 from .localized_chat_copy import build_localized_chat_copy_demo, localized_chat_copy_errors
@@ -69,6 +73,11 @@ def build_hermes_ux_quality_demo(
     localized_summary = _nested(localized_copy, "summary")
     fast_path_summary = _nested(fast_paths, "summary")
     common_request_summary = _nested(common_requests, "summary")
+    coverage_text, target_text = common_request_coverage_text(
+        common_request_summary.get("passing_count"),
+        common_request_summary.get("case_count"),
+        common_requests.get("target_percent"),
+    )
 
     gates = [
         _grounded_gate(grounded, grounded_summary),
@@ -126,7 +135,7 @@ def build_hermes_ux_quality_demo(
             errors=common_request_coverage_errors(common_requests),
             summary=(
                 f"{common_request_summary.get('passing_count', 0)}/{common_request_summary.get('case_count', 0)} common request cases; "
-                f"coverage {common_request_summary.get('coverage_percent', 0)}%; target {common_requests.get('target_percent', 0)}%; "
+                f"coverage {coverage_text}; target {target_text}; "
                 f"generic ack {common_request_summary.get('generic_ack_count', 0)}"
             ),
             user_value="OMH covers a broad curated set of ordinary Hermes-agent asks instead of only a few demo prompts.",
@@ -211,6 +220,11 @@ def build_hermes_ux_quality_demo(
 def format_hermes_ux_quality_summary(payload: Mapping[str, object]) -> str:
     summary = _nested(payload, "summary")
     gates = _mapping_rows(payload.get("gates"))
+    coverage_text, _ = common_request_coverage_text(
+        summary.get("common_request_passing_count"),
+        summary.get("common_request_cases"),
+        summary.get("common_request_target_percent"),
+    )
     lines = [
         "OMH Hermes UX quality",
         f"Source: {payload.get('source', 'unknown')}",
@@ -226,7 +240,7 @@ def format_hermes_ux_quality_summary(payload: Mapping[str, object]) -> str:
             f"localized {summary.get('localized_chat_copy_passing_count', 0)}/{summary.get('localized_chat_copy_cases', 0)}; "
             f"fast paths {summary.get('router_fast_path_passing_count', 0)}/{summary.get('router_fast_path_cases', 0)}; "
             f"common requests {summary.get('common_request_passing_count', 0)}/{summary.get('common_request_cases', 0)} "
-            f"({summary.get('common_request_coverage_percent', 0)}%)"
+            f"({coverage_text})"
         ),
         "",
         "What users feel:",

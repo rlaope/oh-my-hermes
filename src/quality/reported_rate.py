@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+import math
 
 REPORTED_RATE_SCHEMA_VERSION = "omh_reported_rate/v1"
 
@@ -103,6 +104,16 @@ def reported_rate(
     )
 
 
+def exact_target(target_percent: float) -> Fraction | float:
+    """Return a target as the decimal it was written as, so 64.1 is 641/10.
+
+    `float()` runs first because `Fraction("1e999999999")` would expand the
+    whole power. A non-finite target stays a float, which still compares.
+    """
+    target = float(target_percent)
+    return Fraction(str(target)) if math.isfinite(target) else target
+
+
 def meets_target(rate: ReportedRate, target_percent: float) -> bool:
     """Return whether a rate clears a target, with an unmeasured rate failing.
 
@@ -114,7 +125,7 @@ def meets_target(rate: ReportedRate, target_percent: float) -> bool:
     """
     if not rate.denominator:
         return False
-    return rate.numerator * 100 >= Fraction(str(target_percent)) * rate.denominator
+    return rate.numerator * 100 >= exact_target(target_percent) * rate.denominator
 
 
 def format_reported_rate(rate: ReportedRate) -> str:
@@ -174,6 +185,7 @@ __all__ = [
     "OBSERVATIONS_BASIS",
     "REPORTED_RATE_SCHEMA_VERSION",
     "ReportedRate",
+    "exact_target",
     "format_reported_rate",
     "meets_target",
     "reported_rate",
