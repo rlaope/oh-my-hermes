@@ -33,8 +33,6 @@ SIZE_NOTICE = "Places needs at least 40 × 10."
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
 _MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 STATE_COLS = 14  # columns a state keeps beside a long title
-_MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
-_MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 # Tab names under 58 columns, sized so five tabs fit in 40.
 _SHORT_TABS = {"inbox": "Inb", "signals": "Sig", "artifacts": "Art", "board": "Brd", "bots": "Bot"}
 _EMPTY = {
@@ -140,20 +138,6 @@ def _plain(text: str) -> str:
     return _MD_MARKS.sub("", text)
 
 
-def _age(at: float) -> str:
-    seconds = max(0, int(time.time() - at))
-    if seconds < 3600:
-        return f"{seconds // 60}m ago"
-    return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
-
-
-def _session_title(row: SessionRow) -> str:
-    if row.title:
-        return row.title
-    when = time.strftime(" · %m-%d %H:%M", time.localtime(row.last_activity)) if row.last_activity else ""
-    return f"Untitled session{when}"
-
-
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
     # Runs of one job differ by when they landed and what they said first.
@@ -212,27 +196,6 @@ def _artifact_item(entry: ArtifactEntry) -> _Item:
 
 _URGENT_FIRST = "✗!◆○●·"
 _NEEDS_KEYS = ("q close", "Enter open", "j/k move", "1–5 place", "r refresh")
-
-
-def _card_glyph(card: InitiativeCard) -> str:
-    if card.status == "resolved":
-        return "●"
-    if card.urgency == UrgencyTier.FAILURE_OR_WATCH:
-        return "✗" if card.source in ("cron_incident", "cron_execution") else "!"
-    return "!" if card.urgency == UrgencyTier.WAITING_OR_REVIEW else "·"
-
-
-def _watch_glyph(health: str) -> str:
-    return {"needs_action": "!", "retrying_transient": "○", "healthy_quiet": "●"}.get(health, "·")
-
-
-def _execution_glyph(status: str, error: str, delivery: str) -> str:
-    if error or status in _FAILURE_EXECUTION_STATUSES or delivery.strip().lower() in _FAILED_DELIVERY_OUTCOMES:
-        return "✗"
-    return {"claimed": "○", "running": "○", "completed": "●"}.get(status, "·")
-
-
-_URGENT_FIRST = "✗!◆○●·"
 
 
 def _card_glyph(card: InitiativeCard) -> str:
