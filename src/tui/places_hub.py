@@ -29,6 +29,8 @@ _EMPTY = {
     "board": "No tickets. Add one with /kanban.",
     "bots": "No bots found. r reads again.",
 }
+# Tab names under 58 columns, sized so five tabs fit in 40.
+_SHORT_TABS = {"inbox": "Inb", "signals": "Sig", "artifacts": "Art", "board": "Brd", "bots": "Bot"}
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
@@ -460,8 +462,11 @@ class PlacesHub(Pager):
         pane = self._pane
         tabs: list[Span] = []
         for number, name in enumerate(PLACES_ORDER, 1):
-            label = name.title() if cols >= 56 or name == self.place else ""
-            tabs.append(Span(f"[{number}]{' ' + label if label else ''}  ",
+            if cols >= 58:
+                label = f"[{number}] {name.title()}  "
+            else:
+                label = f"[{number}]{name.title() if name == self.place else _SHORT_TABS[name]} "
+            tabs.append(Span(label,
                              theme.menu_current if name == self.place else theme.menu))
         header = [tuple(tabs), (Span("─" * cols, theme.rule),)]
         if pane.loading:
