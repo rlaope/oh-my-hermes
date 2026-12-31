@@ -378,7 +378,7 @@ class AgentBoardIntegration(unittest.TestCase):
         self.assertIsNone(module.handler_identity(args, {"session_id": "session", "task_id": "host-task"}))
 
     def test_two_loaders_share_only_the_matching_prepare_once(self) -> None:
-        import sys
+        from _module_patch import patch_module_stubs
         from unittest.mock import patch
 
         from five_issue_cases.kanban import request, supplied_schemas
@@ -390,7 +390,7 @@ class AgentBoardIntegration(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(first.__package__ + "._memory_board", first.__file__)
         assert spec is not None and spec.loader is not None
         second = importlib.util.module_from_spec(spec)
-        self.enterContext(patch.dict(sys.modules, {spec.name: second}))
+        self.enterContext(patch_module_stubs({spec.name: second}))
         spec.loader.exec_module(second)
         self.assertIsNot(first, second)
         context = {"session_id": "two-loaders", "task_id": "host-task"}
