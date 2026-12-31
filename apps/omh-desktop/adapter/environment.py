@@ -373,3 +373,116 @@ def preview(root: Path, relative: str) -> dict:
     except UnicodeError:
         raise ValueError("This preview requires UTF-8 text.") from None
     return {"path": relative, "text": text, "truncated": len(data) > 65536}
+
+
+_GREP_MAX_FILES = 2_000
+_GREP_MAX_MATCHES = 100
+_GREP_BUDGET_S = 0.45
+_RULE_PROJECT_FILES = ("AGENTS.md", "CLAUDE.md", "CONTEXT.md", "REVIEW.md", "CONTRIBUTING.md")
+_RULE_PROFILE_FILES = ("AGENTS.md", "SOUL.md", "memories/USER.md", "memories/MEMORY.md")
+
+
+def grep(root: Path, query: str) -> dict:
+    """Bounded read-only substring search over visible UTF-8 workspace files."""
+    if root == Path(root.anchor) or root == Path.home():
+        raise ValueError("Choose a project folder before searching its files.")
+    needle = str(query or "").strip()
+    if len(needle) < 2 or len(needle) > 200 or "\x00" in needle:
+        return {"matches": [], "truncated": False}
+    needle_fold = needle.casefold()
+    import time
+
+    deadline = time.monotonic() + _GREP_BUDGET_S
+    matches = []
+    scanned = 0
+    truncated = False
+    stack = [root]
+    while stack:
+        if scanned >= _GREP_MAX_FILES or time.monotonic() >= deadline:
+            truncated = True
+            break
+        here = stack.pop()
+        if _is_link(here):
+            continue
+        dirs, candidates = [], []
+        try:
+            with os.scandir(here) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    with suppress(OSError):
+                        path = here / entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in _SKIP_DIRS and not _is_link(path):
+                                dirs.append(entry.name)
+                            continue
+                        if _visible_name(path) and path.suffix.lower() not in IMAGES:
+                            st = entry.stat(follow_symlinks=False)
+                            if (stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 262_144
+                                    and not _is_link(path)
+                                    and not (os.name == "posix" and st.st_nlink > 1)):
+                                candidates.append((path.relative_to(root).as_posix(), path))
+        except OSError:
+            continue
+        for relative, path in sorted(candidates):
+            if scanned >= _GREP_MAX_FILES or time.monotonic() >= deadline:
+                truncated = True
+                break
+            scanned += 1
+            try:
+                data = _read_regular_preview(path)
+            except ValueError:
+                continue
+            if b"\0" in data or _PRIVATE_KEY_HEADER.search(data):
+                continue
+            try:
+                text = data[:65536].decode("utf-8", errors="strict")
+            except UnicodeError:
+                continue
+            if needle_fold not in text.casefold():
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if needle_fold in line.casefold():
+                    matches.append({"path": relative, "line": lineno, "text": line.strip()[:220]})
+                    if len(matches) >= _GREP_MAX_MATCHES:
+                        return {"matches": matches, "truncated": True}
+        stack.extend(here / name for name in sorted(dirs, reverse=True))
+    return {"matches": matches, "truncated": truncated}
+
+
+def rules(root: Path | None, home: Path | None = None) -> dict:
+    """Discover and safely preview standard project and profile instruction files."""
+    docs = []
+    pairs = []
+    if root is not None and root != Path(root.anchor) and root != Path.home():
+        for name in _RULE_PROJECT_FILES:
+            pairs.append(("project", name, root, root / name))
+    if home is not None and home.is_absolute() and home.is_dir() and not _is_link(home):
+        for rel in _RULE_PROFILE_FILES:
+            pairs.append(("profile", Path(rel).name, home, home / rel))
+    for scope, name, base, path in pairs:
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_relative_to(base.resolve()) or not _visible(path):
+            continue
+        try:
+            data = _read_regular_preview(path)
+        except ValueError:
+            continue
+        if b"\0" in data or _PRIVATE_KEY_HEADER.search(data):
+            continue
+        try:
+            import codecs
+            text = codecs.getincrementaldecoder("utf-8")().decode(data[:65536], final=len(data) <= 65536)
+        except UnicodeError:
+            continue
+        docs.append({
+            "scope": scope,
+            "name": name,
+            "path": path.relative_to(base).as_posix(),
+            "text": text,
+            "truncated": len(data) > 65536,
+        })
+    return {"docs": docs}

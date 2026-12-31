@@ -26,6 +26,7 @@ export function conversation(data = {}) {
     files: [],
     queue: [],
     queuePaused: false,
+    artifactComments: [],
     catalog: null,
     catalogRequest: null,
     pasting: false,

@@ -21,6 +21,16 @@ import { highlightDraft, insertMention, mentionCandidates, mentionQuery } from "
 import { enqueuePrompt, MAX_QUEUE, popNextQueued, removeQueued, takeQueuedToDraft } from "./queue.js"
 import { formatSubagentTail, subagentActive, subagentId, subagentModalBody } from "./subagents.js"
 import { applyChatHighlights, clearChatHighlights } from "./searchBar.js"
+import { automationFormHtml, CRON_PRESETS, cronPreviewHtml } from "./cronBuilder.js"
+import {
+  collectArtifacts,
+  composeReviewFeedback,
+  formatLineCitation,
+  MAX_PANEL_WIDTH,
+  MIN_PANEL_WIDTH,
+  persistPanelWidth,
+  savedPanelWidth,
+} from "./workbenchPanel.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -90,6 +100,27 @@ const s = {
   folded: new Set(),
   ...preferences(),
   drawer: false,
+  workbenchTab: "overview",
+  workbenchWidth: savedPanelWidth(localStorage),
+  workbench: {
+    fileMode: "tree",
+    fileQuery: "",
+    files: [],
+    filesKey: "",
+    filesLoading: false,
+    filesError: "",
+    expandedDirs: new Set(),
+    grepMatches: [],
+    grepTruncated: false,
+    fileView: null,
+    lineSel: null,
+    artifactId: "",
+    commentDraft: null,
+    rulesDocs: [],
+    rulesKey: "",
+    rulesLoading: false,
+    ruleDocKey: "",
+  },
   modal: null,
   menu: "",
   models: null,
@@ -317,11 +348,15 @@ function render() {
     ".routingDetails",
     ".subagentLog",
     ".tabStrip",
+    ".wbBody",
+    ".wbCode",
+    ".wbArtBody",
+    ".wbRuleText",
   ].map((key) => {
     const node = $(key)
     return [key, node?.scrollTop || 0, node?.scrollLeft || 0]
   })
-  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt"].map((k) => [k, $("#" + k)?.value])
+  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt", "wbFileQuery", "wbCommentInput"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -425,6 +460,155 @@ function fit() {
   if (hint) el.setAttribute?.("aria-description", "Tab to insert, Escape to dismiss. " + hint)
   else el.removeAttribute?.("aria-description")
   syncDraftHighlight(el, composing ? "" : hint ? promptMarkup(hint) : highlightDraft(el.value, catalogFor(s)))
+}
+
+let wbGrepTimer = null
+
+function resetWorkbench() {
+  clearTimeout(wbGrepTimer)
+  const wb = s.workbench
+  wb.files = []
+  wb.filesKey = ""
+  wb.filesLoading = false
+  wb.filesError = ""
+  wb.grepMatches = []
+  wb.grepTruncated = false
+  wb.fileView = null
+  wb.lineSel = null
+  wb.artifactId = ""
+  wb.commentDraft = null
+  wb.rulesDocs = []
+  wb.rulesKey = ""
+  wb.rulesLoading = false
+  wb.ruleDocKey = ""
+}
+
+async function loadWorkbenchFiles(force = false) {
+  const c = s.c
+  const wb = s.workbench
+  if (!s.connected || s.offline) return
+  const target = c.id ? { session_id: c.id } : projectArgs(c)
+  const key = (s.profileKey || s.profile) + "::" + (c.id || target?.cwd || "")
+  if (!force && wb.filesKey === key && wb.files.length) return
+  if (!c.id && target?.project !== "folder") {
+    wb.files = []
+    wb.filesKey = key
+    wb.filesError = ""
+    render()
+    return
+  }
+  const epoch = s.epoch
+  wb.filesLoading = true
+  wb.filesError = ""
+  render()
+  try {
+    const res = await call(c, "workspace.files", { ...target, query: "" })
+    if (epoch !== s.epoch) return
+    wb.files = res.files || []
+    wb.filesKey = key
+  } catch (err) {
+    if (epoch !== s.epoch) return
+    wb.files = []
+    wb.filesError = err?.message || "Could not list workspace files."
+  } finally {
+    if (epoch === s.epoch) {
+      wb.filesLoading = false
+      render()
+    }
+  }
+}
+
+async function runWorkbenchGrep(query) {
+  const c = s.c
+  const wb = s.workbench
+  if (!s.connected || s.offline) return
+  const needle = String(query || "").trim()
+  if (needle.length < 2) {
+    wb.grepMatches = []
+    wb.grepTruncated = false
+    render()
+    return
+  }
+  const target = c.id ? { session_id: c.id } : projectArgs(c)
+  if (!c.id && target?.project !== "folder") return
+  const epoch = s.epoch
+  wb.filesLoading = true
+  wb.filesError = ""
+  render()
+  try {
+    const res = await call(c, "workspace.grep", { ...target, query: needle })
+    if (epoch !== s.epoch || wb.fileQuery.trim() !== needle) return
+    wb.grepMatches = res.matches || []
+    wb.grepTruncated = !!res.truncated
+  } catch (err) {
+    if (epoch !== s.epoch) return
+    wb.grepMatches = []
+    wb.filesError = err?.message || "Workspace search unavailable."
+  } finally {
+    if (epoch === s.epoch) {
+      wb.filesLoading = false
+      render()
+    }
+  }
+}
+
+async function openWorkbenchFile(path, highlightLine = 0) {
+  const c = s.c
+  const wb = s.workbench
+  const target = c.id ? { session_id: c.id } : projectArgs(c)
+  const epoch = s.epoch
+  wb.fileView = { path, loading: true }
+  wb.lineSel = highlightLine > 0 ? { path, start: highlightLine, end: highlightLine } : null
+  render()
+  try {
+    const res = await call(c, "workspace.preview", { ...target, path })
+    if (epoch !== s.epoch || wb.fileView?.path !== path) return
+    wb.fileView = { ...res, loading: false }
+  } catch (err) {
+    if (epoch !== s.epoch || wb.fileView?.path !== path) return
+    wb.fileView = { path, loading: false, error: err?.message || "Could not preview this file." }
+  }
+  render()
+}
+
+async function loadWorkbenchRules(force = false) {
+  const c = s.c
+  const wb = s.workbench
+  if (!s.connected || s.offline) return
+  const target = c.id ? { session_id: c.id } : projectArgs(c) || {}
+  const key = (s.profileKey || s.profile) + "::" + (c.id || target?.cwd || "")
+  if (!force && wb.rulesKey === key && wb.rulesDocs.length) return
+  const epoch = s.epoch
+  wb.rulesLoading = true
+  render()
+  try {
+    const res = await call(c, "workspace.rules", target)
+    if (epoch !== s.epoch) return
+    wb.rulesDocs = res.docs || []
+    wb.rulesKey = key
+  } catch {
+    if (epoch !== s.epoch) return
+    wb.rulesDocs = []
+  } finally {
+    if (epoch === s.epoch) {
+      wb.rulesLoading = false
+      render()
+    }
+  }
+}
+
+function appendToDraft(snippet) {
+  const c = s.c
+  const sep = c.draft && !/\s$/.test(c.draft) ? " " : ""
+  c.draft = (c.draft || "") + sep + snippet + " "
+  render()
+  const field = $("#draft")
+  if (field) {
+    field.focus({ preventScroll: true })
+    field.selectionStart = field.selectionEnd = field.value.length
+    fit()
+    syncDraftHighlight(field, c.draft)
+  }
 }
 
 function mentionSessionsList() {
@@ -787,6 +971,7 @@ async function resetProfile(profile, keep = []) {
   s.pick = null
   s.mentionPick = null
   s.chatSearch = { open: false, query: "", index: 0, total: 0 }
+  resetWorkbench()
   const chats = allChats(s)
   for (const chat of chats) clearTimeout(chat.activityTimer)
   const grants = chats.flatMap(c => c.files)
@@ -2002,7 +2187,7 @@ async function decide(c, index, element) {
     render()
   }
 }
-async function act(element) {
+async function act(element, shiftKey = false) {
   const raw = element.dataset.action
   const [key, idx] = raw.split(":")
   const c = s.c
@@ -2527,8 +2712,140 @@ async function act(element) {
       return palette(true)
     case "overview":
       s.drawer = !s.drawer
-      if (s.drawer) activity(c)
+      if (s.drawer) {
+        activity(c)
+        if (s.workbenchTab === "files") loadWorkbenchFiles()
+        else if (s.workbenchTab === "rules") loadWorkbenchRules()
+      }
       break
+    case "wbTab":
+      s.workbenchTab = ["overview", "files", "artifacts", "rules"].includes(idx) ? idx : "overview"
+      s.drawer = true
+      if (s.workbenchTab === "overview") activity(c)
+      else if (s.workbenchTab === "files") loadWorkbenchFiles()
+      else if (s.workbenchTab === "rules") loadWorkbenchRules()
+      break
+    case "wbFileMode":
+      s.workbench.fileMode = idx === "grep" ? "grep" : "tree"
+      s.workbench.filesError = ""
+      if (s.workbench.fileMode === "grep" && s.workbench.fileQuery.trim().length >= 2)
+        runWorkbenchGrep(s.workbench.fileQuery)
+      break
+    case "wbRefreshFiles":
+      s.workbench.fileView = null
+      if (s.workbench.fileMode === "grep") return runWorkbenchGrep(s.workbench.fileQuery)
+      return loadWorkbenchFiles(true)
+    case "wbDir": {
+      const dir = decodeURIComponent(idx || "")
+      if (s.workbench.expandedDirs.has(dir)) s.workbench.expandedDirs.delete(dir)
+      else s.workbench.expandedDirs.add(dir)
+      break
+    }
+    case "wbFile":
+      return openWorkbenchFile(decodeURIComponent(idx || ""))
+    case "wbCloseFile":
+      s.workbench.fileView = null
+      s.workbench.lineSel = null
+      break
+    case "wbLine": {
+      const line = Number(idx)
+      const path = s.workbench.fileView?.path
+      if (!path || !Number.isInteger(line) || line < 1) return
+      const prev = s.workbench.lineSel
+      if (shiftKey && prev && prev.path === path) s.workbench.lineSel = { path, start: prev.start, end: line }
+      else s.workbench.lineSel = { path, start: line, end: line }
+      break
+    }
+    case "wbCite": {
+      const path = s.workbench.fileView?.path
+      if (!path) return
+      const sel = s.workbench.lineSel?.path === path ? s.workbench.lineSel : null
+      appendToDraft(formatLineCitation(path, sel?.start || 0, sel?.end || 0))
+      notify("Added citation to draft.")
+      return
+    }
+    case "wbGrepHit": {
+      const hit = s.workbench.grepMatches?.[Number(idx)]
+      if (!hit) return
+      return openWorkbenchFile(hit.path, hit.line)
+    }
+    case "wbOpenArt":
+      s.workbench.artifactId = idx || ""
+      s.workbench.commentDraft = null
+      break
+    case "wbArtBack":
+      s.workbench.artifactId = ""
+      s.workbench.commentDraft = null
+      break
+    case "wbArtLine": {
+      const line = Number(idx)
+      if (!s.workbench.artifactId || !Number.isInteger(line) || line < 1) return
+      s.workbench.commentDraft = { artifactId: s.workbench.artifactId, line, text: "" }
+      render()
+      $("#wbCommentInput")?.focus({ preventScroll: true })
+      return
+    }
+    case "wbSaveComment": {
+      const draft = s.workbench.commentDraft
+      const text = ($("#wbCommentInput")?.value ?? draft?.text ?? "").trim()
+      if (!draft || !text) return
+      const art = collectArtifacts(c).find(a => a.id === draft.artifactId)
+      if (!art) return
+      if (!Array.isArray(c.artifactComments)) c.artifactComments = []
+      c.artifactComments.push({
+        id: "cm-" + Date.now() + "-" + c.artifactComments.length,
+        artifactId: art.id,
+        kind: art.kind,
+        title: art.title,
+        line: draft.line,
+        excerpt: art.lines[draft.line - 1] || "",
+        comment: text.slice(0, 600),
+      })
+      s.workbench.commentDraft = null
+      break
+    }
+    case "wbCancelComment":
+      s.workbench.commentDraft = null
+      break
+    case "wbDelComment":
+      c.artifactComments = (c.artifactComments || []).filter(cm => cm.id !== idx)
+      break
+    case "wbClearComments":
+      c.artifactComments = []
+      s.workbench.commentDraft = null
+      break
+    case "wbSendComments": {
+      const comments = c.artifactComments || []
+      if (!comments.length) return
+      const text = composeReviewFeedback(comments)
+      c.artifactComments = []
+      s.workbench.commentDraft = null
+      await submit(text, false, true)
+      return
+    }
+    case "wbApproveProceed":
+      await submit("Approved. Please proceed with the implementation.", false, true)
+      return
+    case "wbOpenRule":
+      s.workbench.ruleDocKey = decodeURIComponent(idx || "")
+      break
+    case "wbRuleBack":
+      s.workbench.ruleDocKey = ""
+      break
+    case "wbInsertSkill": {
+      const name = decodeURIComponent(idx || "").replace(/^\//, "")
+      if (name) appendToDraft("$" + name)
+      return
+    }
+    case "cronPreset": {
+      const preset = CRON_PRESETS[Number(idx)]
+      const input = $("#schedule")
+      if (!preset || !input) return
+      input.value = preset.expr
+      const previewEl = $("#cronPreview")
+      if (previewEl) previewEl.innerHTML = cronPreviewHtml(preset.expr)
+      return
+    }
     case "activityRefresh":
       return activity(c)
     case "automations":
@@ -2537,11 +2854,7 @@ async function act(element) {
     case "item":
       return modal(s.items[idx].name || "Details", details(s.items[idx]))
     case "addJob":
-      return modal(
-        "New automation",
-        '<label>Name<input id="jobName" type="text" maxlength="120"></label><label>Schedule<input id="schedule" type="text" placeholder="0 9 * * 1-5" maxlength="200"></label><label>Prompt<textarea id="jobPrompt" maxlength="8000"></textarea></label>' +
-          btn("createJob", "Review automation", "primary"),
-      )
+      return modal("New automation", automationFormHtml())
     case "createJob": {
       const name = $("#jobName").value.trim(),
         schedule = $("#schedule").value.trim(),
@@ -2738,7 +3051,7 @@ async function act(element) {
           ? m.url
           : key === "copy"
             ? c.messages[idx].text
-            : element.closest(".codeblock").querySelector("code").textContent
+            : element.closest(".codeblock, .richDiagram")?.querySelector("code")?.textContent || ""
       await navigator.clipboard.writeText(value)
       notify("Copied")
       break
@@ -2767,8 +3080,28 @@ app.addEventListener("click", (e) => {
     const target = el.dataset.action.replace("session:", "sessionTab:")
     return action(() => act({ dataset: { action: target } }))
   }
-  if (el) action(() => act(el))
+  if (el) action(() => act(el, e.shiftKey))
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
+})
+app.addEventListener("pointerdown", (e) => {
+  if (e.target?.id !== "workbenchGrip") return
+  const aside = $(".workbenchAside")
+  if (!aside) return
+  e.preventDefault()
+  const startX = e.clientX
+  const startW = s.workbenchWidth
+  const onMove = (moveEvent) => {
+    const next = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(startW + (startX - moveEvent.clientX))))
+    s.workbenchWidth = next
+    aside.style.width = next + "px"
+  }
+  const onUp = () => {
+    window.removeEventListener("pointermove", onMove)
+    window.removeEventListener("pointerup", onUp)
+    persistPanelWidth(s.workbenchWidth, localStorage)
+  }
+  window.addEventListener("pointermove", onMove)
+  window.addEventListener("pointerup", onUp)
 })
 app.addEventListener("change", (e) => {
   if (e.target.id === "usageAccount" && s.modal?.accountPanel) {
@@ -2821,6 +3154,20 @@ app.addEventListener("input", (e) => {
     s.chatSearch.query = e.target.value
     s.chatSearch.index = 0
     syncChatSearch()
+  } else if (e.target.id === "wbFileQuery") {
+    s.workbench.fileQuery = e.target.value
+    if (s.workbench.fileMode === "grep") {
+      clearTimeout(wbGrepTimer)
+      const q = e.target.value
+      wbGrepTimer = setTimeout(() => runWorkbenchGrep(q), 180)
+    } else {
+      render()
+    }
+  } else if (e.target.id === "wbCommentInput" && s.workbench.commentDraft) {
+    s.workbench.commentDraft.text = e.target.value
+  } else if (e.target.id === "schedule") {
+    const previewEl = $("#cronPreview")
+    if (previewEl) previewEl.innerHTML = cronPreviewHtml(e.target.value)
   } else if (e.target.matches("#query,#modelQuery")) {
     filter()
     if (s.modal?.files) searchWorkspace(e.target.value)
@@ -3007,6 +3354,11 @@ document.addEventListener("keydown", (e) => {
   if (e.target.id === "subagentSteerInput" && s.modal?.subagentInspect && key === "enter") {
     e.preventDefault()
     if (!e.repeat) $('[data-action="subagentSteer"]')?.click()
+    return
+  }
+  if (e.target.id === "wbCommentInput" && s.workbench.commentDraft && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="wbSaveComment"]')?.click()
     return
   }
   if (e.target.id === "draft" && navigateSuggestions(e, key)) return

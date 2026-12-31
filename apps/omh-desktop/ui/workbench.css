@@ -319,3 +319,213 @@ mark.chatMatch.current {
 }
 .memMore:hover { color: var(--ink); }
 .mobile { display: none; }
+
+/* Phase 2: Resizable docked Workbench Inspector, Files Tree, Artifacts Review, Rich Diagrams & Cron */
+aside.workbenchAside {
+  position: relative;
+  display: flex;
+  flex: none;
+  min-width: 260px;
+  max-width: 680px;
+  border-left: 1px solid var(--line);
+  background: var(--side);
+}
+.workbenchGrip {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 6;
+}
+.workbenchGrip:hover,
+.workbenchGrip:focus-visible { background: color-mix(in srgb, var(--violet) 45%, transparent); }
+.workbenchInner {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+}
+.wbTabs {
+  gap: 2px;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.wbTab {
+  flex: 1;
+  justify-content: center;
+  padding: 5px 6px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.wbTab:hover { color: var(--ink); background: var(--hover); }
+.wbTab.sel { color: var(--ink); background: var(--raise); font-weight: 550; }
+.wbBody { flex: 1; min-height: 0; overflow: auto; padding: 6px 8px 10px; }
+.wbFileTools { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.wbModeRow { gap: 4px; }
+.wbModeRow .soft { padding: 3px 8px; font-size: 11.5px; }
+.wbModeRow .soft.sel { background: color-mix(in srgb, var(--violet) 18%, var(--raise)); color: var(--ink); }
+.wbSearchBox {
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.wbSearchBox input { border: 0; background: transparent; color: var(--ink); font-size: 12px; width: 100%; outline: none; }
+.wbTree, .wbGrepList, .wbArtList, .wbRules { display: flex; flex-direction: column; gap: 1px; }
+.wbTreeRow .wbDir, .wbTreeRow .wbFile { padding: 4px 6px; font-size: 12px; gap: 5px; }
+.wbTreeRow .wbFile.sel { background: var(--raise); color: var(--ink); }
+.wbGrepRow { flex-direction: column; align-items: flex-start; padding: 6px 8px; gap: 2px; border-radius: 7px; }
+.wbGrepRow .mono { font-size: 11.5px; color: var(--violet); }
+.wbGrepRow small { font-size: 11.5px; color: var(--dim); }
+.wbViewer, .wbArtifacts { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; }
+.wbViewerBar { gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.wbCiteBtn { padding: 3px 8px; font-size: 11px; flex: none; }
+.wbCode, .wbArtBody, .wbRuleText {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font: 11.5px/1.55 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  padding: 6px 0;
+  user-select: text;
+}
+.wbRuleText { padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wbCodeLine, .wbArtLine { display: flex; align-items: flex-start; gap: 8px; padding: 0 8px 0 2px; }
+.wbCodeLine.sel { background: color-mix(in srgb, var(--violet) 18%, transparent); }
+.wbLineNum {
+  width: 34px;
+  flex: none;
+  text-align: right;
+  padding: 0 6px 0 2px;
+  color: var(--faint);
+  font: inherit;
+  user-select: none;
+}
+.wbLineNum:hover { color: var(--violet); }
+.wbCodeText, .wbArtText { white-space: pre; overflow-wrap: anywhere; min-width: 0; flex: 1; }
+.wbArtText { white-space: pre-wrap; }
+.wbArtLine.diffadd { background: color-mix(in srgb, var(--green) 14%, transparent); }
+.wbArtLine.diffrem { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.wbArtLine.diffHeader { color: var(--dim); }
+.wbInlineComment {
+  margin: 3px 8px 5px 38px;
+  padding: 5px 8px;
+  border-left: 2px solid var(--violet);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--violet) 12%, var(--side));
+  font: 12px/1.45 var(--font, system-ui, sans-serif);
+  color: var(--ink);
+  gap: 6px;
+}
+.wbCommentBox {
+  margin: 4px 8px 6px 38px;
+  padding: 8px;
+  border: 1px solid var(--violet);
+  border-radius: 8px;
+  background: var(--side);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wbCommentBox input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+}
+.wbReviewBar { gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); flex: none; }
+.wbEmpty, .wbHint, .wbTrunc { font-size: 12px; padding: 6px 4px; margin: 0; }
+.wbImgWrap { padding: 8px; text-align: center; }
+.wbImgWrap img { max-width: 100%; border-radius: 8px; }
+
+/* Rich Markdown: Mermaid SVG, A2UI charts, Math typography */
+.richDiagram {
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--side);
+  overflow: hidden;
+}
+.richHeader {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.diagramCanvas { padding: 12px; overflow: auto; }
+.mmdSvg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.mmdNode rect {
+  fill: var(--bg);
+  stroke: color-mix(in srgb, var(--violet) 55%, var(--line));
+  stroke-width: 1.4;
+}
+.mmdNode text { fill: var(--ink); font-size: 12px; font-weight: 500; }
+.mmdEdge { fill: none; stroke: var(--dim); stroke-width: 1.4; }
+.mmdArrowHead { fill: var(--dim); }
+.mmdLifeline { stroke: var(--line); stroke-dasharray: 4 4; stroke-width: 1.2; }
+.mmdEdgeLabel { fill: var(--dim); font-size: 10.5px; }
+.diagramSource { border-top: 1px solid var(--line); padding: 4px 10px; font-size: 11.5px; }
+.diagramSource summary { cursor: pointer; color: var(--dim); }
+.diagramSource pre { margin: 6px 0 4px; font-size: 11.5px; overflow: auto; }
+.a2uiBars { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.a2uiBarRow { display: grid; grid-template-columns: minmax(70px, 140px) 1fr auto; align-items: center; gap: 10px; font-size: 12px; }
+.a2uiTrack { height: 10px; border-radius: 99px; background: color-mix(in srgb, var(--line) 65%, transparent); overflow: hidden; }
+.a2uiTrack i { display: block; height: 100%; border-radius: inherit; background: var(--violet); }
+.a2uiVal { font-variant-numeric: tabular-nums; font-weight: 550; color: var(--ink); }
+.a2uiMetrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; padding: 12px; }
+.a2uiMetric {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.a2uiMetric small { font-size: 11px; color: var(--dim); }
+.a2uiMetric b { font-size: 16px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.a2uiMetric span { font-size: 11px; color: var(--dim); }
+.a2uiMetric.good span { color: var(--green); }
+.a2uiMetric.warn span { color: var(--amber); }
+.a2uiMetric.bad span { color: var(--red); }
+.mdMath { font-family: "STIX Two Math", "Cambria Math", Georgia, serif; font-size: 1.02em; padding: 0 1px; }
+.mdMathBlock {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--side) 75%, transparent);
+  text-align: center;
+  font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
+  font-size: 1.12em;
+  overflow-x: auto;
+}
+.mFrac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 3px; font-size: 0.9em; }
+.mNum { border-bottom: 1px solid currentColor; padding: 0 3px 1px; }
+.mDen { padding: 1px 3px 0; }
+.mRad { border-top: 1px solid currentColor; padding: 0 2px; }
+.mText { font-family: var(--font, system-ui, sans-serif); font-size: 0.92em; }
+
+/* Visual cron presets & upcoming runs */
+.cronPresets { gap: 5px; flex-wrap: wrap; margin: -4px 0 8px; }
+.cronPreset { padding: 3px 8px; font-size: 11.5px; }
+.cronPreview {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+}
+.cronPreview ul { margin: 4px 0 0; padding-left: 16px; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }

@@ -16,6 +16,7 @@ import { mentionMenu } from "./mentions.js"
 import { queueStrip } from "./queue.js"
 import { tabStrip } from "./tabStrip.js"
 import { chatSearchBar } from "./searchBar.js"
+import { workbenchPanel } from "./workbenchPanel.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -175,10 +176,7 @@ export function overview(s) {
           .join("") +
         "</div>"
       : ""
-  return (
-    '<aside class="scroll"><div class="overview"><div class="caption row">Overview' +
-    ic("overview", "x", "Close overview", "end") +
-    "</div>" +
+  const inner =
     commands
       .filter(([key]) => ["review", "files", "terminal", "commandHistory", "browser", "agentWork", "plugins"].includes(key))
       .map(([key, i, n]) => btn(key, icon(i) + n, "wide"))
@@ -190,9 +188,8 @@ export function overview(s) {
         btn("usage", icon("usage") + "Session usage", "wide") +
         btn("activityRefresh", icon("refresh") + "Refresh activity", "wide") +
         "</div>"
-      : "") +
-    "</div></aside>"
-  )
+      : "")
+  return workbenchPanel(s, inner)
 }
 
 function modelFeatures(model) {

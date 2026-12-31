@@ -16,6 +16,7 @@ import { fileReview, reviewRow } from "./fileReview.js"
 import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
+import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -55,10 +56,10 @@ export function mark(model, provider = "") {
 
 function renderInline(line, rich, plain) {
   const tokens =
-    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
+    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|(?<![\\\w$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
   let text = "", cursor = 0
   for (const match of line.matchAll(tokens)) {
-    const [raw, code, bold, strike, italic, label, url, shared, caption, bare] = match
+    const [raw, code, bold, strike, italic, math, label, url, shared, caption, bare] = match
     text += plain(line.slice(cursor, match.index))
     if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
     else if (bold) {
@@ -70,6 +71,8 @@ function renderInline(line, rich, plain) {
     } else if (italic) {
       const inner = renderInline(italic, rich, plain)
       text += rich ? "<em>" + inner + "</em>" : "*" + inner + "*"
+    } else if (math) {
+      text += rich && looksLikeMath(math) ? renderMath(math, false) : esc(raw)
     } else if (url) text += chatLink(url, label)
     else if (shared) text += chatLink(shared, caption)
     else {
@@ -117,6 +120,14 @@ function splitFences(source) {
   let fence = null
   for (const line of lines) {
     if (!fence) {
+      if (/^\$\$\s*$/.test(line)) {
+        if (prose.length) {
+          segments.push({ type: "prose", text: prose.join("\n") })
+          prose = []
+        }
+        fence = { marker: "$", len: 2, lang: "math", lines: [] }
+        continue
+      }
       const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
       if (open) {
         if (prose.length) {
@@ -127,6 +138,13 @@ function splitFences(source) {
         continue
       }
       prose.push(line)
+    } else if (fence.marker === "$") {
+      if (/^\$\$\s*$/.test(line)) {
+        segments.push({ type: "math", text: fence.lines.join("\n") })
+        fence = null
+        continue
+      }
+      fence.lines.push(line)
     } else {
       const close = line.match(/^(`{3,}|~{3,})\s*$/)
       if (close && close[1][0] === fence.marker && close[1].length >= fence.len) {
@@ -138,7 +156,13 @@ function splitFences(source) {
     }
   }
   if (prose.length) segments.push({ type: "prose", text: prose.join("\n") })
-  if (fence) segments.push({ type: "code", lang: fence.lang, text: fence.lines.join("\n"), open: true })
+  if (fence) {
+    segments.push(
+      fence.marker === "$"
+        ? { type: "math", text: fence.lines.join("\n"), open: true }
+        : { type: "code", lang: fence.lang, text: fence.lines.join("\n"), open: true },
+    )
+  }
   return segments
 }
 
@@ -157,8 +181,20 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
   const photos = [...images]
   return splitFences(String(text))
     .map((segment) => {
+      if (segment.type === "math") {
+        return renderMath(segment.text, true)
+      }
       if (segment.type === "code") {
         const lang = segment.lang
+        const lower = lang.toLowerCase()
+        if (!segment.open && lower === "mermaid") {
+          const diagram = renderMermaidBlock(segment.text)
+          if (diagram) return diagram
+        }
+        if (!segment.open && (lower === "a2ui" || lower === "chart")) {
+          const card = renderA2uiBlock(segment.text)
+          if (card) return card
+        }
         const norm = normalizeLanguage(lang)
         const cls = norm ? ' class="lang-' + norm + '"' : ""
         return (
@@ -214,6 +250,11 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
           out.push('<hr class="mdRule">')
           continue
         }
+        const inlineDisplayMath = line.match(/^\$\$(.+)\$\$\s*$/)
+        if (inlineDisplayMath) {
+          out.push(renderMath(inlineDisplayMath[1], true))
+          continue
+        }
         const task = line.match(/^\s*[-*+] \[([ xX])\] (.*)$/)
         if (task) {
           const done = task[1].toLowerCase() === "x"
@@ -251,12 +292,18 @@ function proseBoundary(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (!fence) {
-      const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
-      if (open) {
-        fence = { marker: open[1][0], len: open[1].length }
-      } else if (i > 0 && /^[^\s|`~]/.test(line)) {
-        cut = offset
+      if (/^\$\$\s*$/.test(line)) {
+        fence = { marker: "$", len: 2 }
+      } else {
+        const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
+        if (open) {
+          fence = { marker: open[1][0], len: open[1].length }
+        } else if (i > 0 && /^[^\s|`~$]/.test(line)) {
+          cut = offset
+        }
       }
+    } else if (fence.marker === "$") {
+      if (/^\$\$\s*$/.test(line)) fence = null
     } else {
       const close = line.match(/^(`{3,}|~{3,})\s*$/)
       if (close && close[1][0] === fence.marker && close[1].length >= fence.len) {

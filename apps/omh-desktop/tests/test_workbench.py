@@ -228,6 +228,26 @@ class TestWorkbenchAdapter(unittest.TestCase):
             self.assertEqual(len(kept), memory_history._KEEP)
             self.assertTrue(kept[0].endswith(memory_history.digest(b"fresh-entry")))
 
+    def test_workspace_grep_and_rules_respect_visibility_and_secret_boundaries(self):
+        (self.root / "AGENTS.md").write_text("# Repo Rules\nAlways test.\n", encoding="utf-8")
+        (self.root / "src").mkdir(exist_ok=True)
+        (self.root / "src" / "main.py").write_text("def handle_workbench():\n    return 'ok'\n", encoding="utf-8")
+        (self.root / "secrets.json").write_text('{"token": "handle_workbench"}', encoding="utf-8")
+        (self.root / ".env").write_text("SECRET=handle_workbench\n", encoding="utf-8")
+
+        created = self.conn.handle("session.create", {"project": "folder", "cwd": str(self.root)})
+        sid = created["session_id"]
+
+        grepped = self.conn.read("workspace.grep", {"session_id": sid, "query": "handle_workbench"})
+        paths = [m["path"] for m in grepped["matches"]]
+        self.assertEqual(paths, ["src/main.py"])
+        self.assertEqual(grepped["matches"][0]["line"], 1)
+
+        rules = self.conn.read("workspace.rules", {"session_id": sid})
+        doc_names = [(d["scope"], d["name"]) for d in rules["docs"]]
+        self.assertIn(("project", "AGENTS.md"), doc_names)
+        self.assertNotIn(("project", "secrets.json"), doc_names)
+
 
 if __name__ == "__main__":
     unittest.main()

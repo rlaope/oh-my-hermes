@@ -549,14 +549,15 @@ thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
 reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
-The overview groups session tool output, subagents and background jobs when returned.
-Review, Terminal activity and Browser activity show recorded tool calls.
-The file view previews bounded, visible images and UTF-8 files
-inside the selected folder, skips links and sensitive file types, and can insert a path
-into a draft. **Plugins** shows installed plugins. **Plugin shop** opens the official Hermes catalog on demand. Search, filter by category or choose **For OMH** to see matching integrations. The shop labels live, cached and bundled results. **Copy install** copies a command for review in your terminal. Only running that command installs a plugin. **Marketplace** opens the official site.
+The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with four tabs:
+- **Overview** groups session tool output, subagents and background jobs when returned, plus Review, Terminal activity, Browser activity, Plugins and the official Hermes Plugin shop (**Copy install** copies a command for review in your terminal; only running that command installs a plugin; **Marketplace** opens the official site).
+- **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
+- **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
+- **Rules** previews discovered project (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `REVIEW.md`, `CONTRIBUTING.md`) and profile instruction files alongside session skills for quick insertion.
 
-**Automations** lists Hermes
-jobs including paused ones and offers confirmed creation, pause and resume.
+Chat replies render fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
+
+**Automations** lists Hermes jobs including paused ones and offers confirmed creation (with quick cron presets and a live **Next 5 runs** local-time preview), pause and resume.
 
 ## Runtime boundary
 
