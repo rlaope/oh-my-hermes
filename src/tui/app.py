@@ -13374,7 +13374,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if home is None:
                 messages, session, problem = (), None, "its store is not on this machine"
             else:
-                messages, session, problem = read_messages(home, session_id)
+                messages, session, problem = read_messages(home, session_id, keep_lines=True)
             if session is None and not problem:
                 problem = "that chat is no longer stored"
 
