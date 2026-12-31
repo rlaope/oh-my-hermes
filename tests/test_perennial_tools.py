@@ -55,7 +55,7 @@ class PerennialToolTests(HostCase):
         self.offered()
         for name in ALWAYS:
             with self.subTest(name):
-                self.assertIsNone(self.before(name))
+                self.assertIsNone(self.before(name, {"name": "skill_view"} if name == "tool_call" else {}))
         for command in READS:
             with self.subTest(command):
                 self.assertIsNone(self.before("terminal", {"command": command}))
@@ -72,7 +72,12 @@ class PerennialToolTests(HostCase):
         self.offered()
         self.assertIsNone(self.before("tool_call", {"calls": [{"name": "hindsight_recall", "arguments": {"query": "x"}}]}))
         self.assertIsNone(self.before("tool_call", {"calls": [{"name": "terminal", "arguments": {"command": "git status"}}]}))
+        self.assertIsNone(self.before("tool_call", {"calls": '[{"name":"terminal","arguments":{"command":"git status"}}]'}))
         for payload in (
+            {},
+            {"calls": []},
+            {"calls": [{"name": "tool_call", "arguments": {"name": "send_message"}}]},
+            {"name": "terminal", "arguments": "not JSON"},
             {"calls": [{"name": "hindsight_retain", "arguments": {"content": "x"}}]},
             {"calls": [{"name": "send_message", "arguments": {"text": "hi"}}]},
             {"calls": [{"name": "terminal", "arguments": {"command": "rm -rf build"}}]},

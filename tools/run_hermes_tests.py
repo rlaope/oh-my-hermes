@@ -16,7 +16,7 @@ import sys
 import tempfile
 import zipfile
 
-MODULES = ("test_main_session", "test_handover_answer_binding", "test_handover_answer_clarification", "test_everyday_requests", "test_open_goals", "test_native_question_watch", "test_cron_repair", "test_stewardship", "test_stewardship_resilience", "test_outcome_card", "test_card_contract")
+MODULES = ("test_main_session", "test_main_session_in_chat", "test_main_session_pr_delivery_handoff", "test_perennial_tools", "test_desktop_reply_authorship", "test_handover_answer_binding", "test_handover_answer_clarification", "test_everyday_requests", "test_open_goals", "test_native_question_watch", "test_cron_repair", "test_stewardship", "test_stewardship_resilience", "test_outcome_card", "test_card_contract")
 CHILD = """
 import sys, unittest
 hermes, omh, tests, module = sys.argv[1:]
