@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -54,6 +55,30 @@ class ChatMediaTests(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
         return p
+
+    def test_small_preview_reads_its_size_and_rejects_mid_read_changes(self):
+        path = self.photo("small.png")
+        fdopen = os.fdopen
+        sizes = []
+
+        @contextmanager
+        def reader(*args):
+            with fdopen(*args) as stream:
+                def read(size):
+                    sizes.append(size)
+                    data = stream.read(size)
+                    if len(sizes) == 2:
+                        with path.open("ab") as writer:
+                            writer.write(b"changed")
+                    return data
+
+                yield Mock(wraps=stream, read=read)
+
+        with patch("chat_media.os.fdopen", reader):
+            self.assertEqual(self.preview(path.name)["src"], URI)
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                self.preview(path.name)
+        self.assertEqual(sizes, [len(PNG) + 1, len(PNG) + 1])
 
     def test_display_name_is_separate_from_user_text_on_resume_and_documents(self):
         self.peer.call.return_value = {"status": "started"}

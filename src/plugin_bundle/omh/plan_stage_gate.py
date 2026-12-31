@@ -22,7 +22,9 @@ somewhere to ask the person a question, which is what the owner asked for.
 What it reads, and what it refuses to read
 ------------------------------------------
 One record: this session's `omh_todo/v1` plan, through `read_omh_todo`. Two
-fields of it decide everything, and neither is anybody's prose.
+fields of it decide everything, and neither is anybody's prose. The plan's age
+and its ticked items are not among them: neither is the person's answer, so an
+unaccepted plan asks a day later and with every item done.
 
 * `plan_stage == "awaiting_acceptance"` -- a closed-vocabulary field the
   planning writer stamps at declaration time (`todo_store`). Not the plan's
@@ -39,11 +41,6 @@ fields of it decide everything, and neither is anybody's prose.
   is never hidden from its owner. A gate that stops a turn needs the
   opposite default, and reading the renderer's answer as ownership is the
   defect this gate shipped with (see the call site).
-* `status == "established"` -- the projection's own verdict that the record
-  is fresh and still has open work. Reused rather than re-derived, because
-  staleness and "is there work left" are questions the HUD, the turn-end
-  directive and `omh runtime todo show` already answer, and a second copy of
-  those rules is how two readers come to disagree about the same plan.
 
 Unknown never accuses
 ---------------------
@@ -51,11 +48,10 @@ The discipline PR #1738 landed for the unarmed-wait directive, applied to a
 stronger action. Every path out of the narrow positive case returns None, and
 the list is the point rather than an accident of control flow: no record, a
 record this session does not own -- including a home-wide one belonging to
-nobody -- a stale record, a finished plan, a record this build cannot
-classify, an unreadable home, a call with no session id, and a tool that is
-not an edit. A wrong escalation stops a person's work
-and costs trust; a missed one leaves them exactly where the prose rule already
-left them.
+nobody -- a record this build cannot classify, an unreadable home, a call with
+no session id, and a tool that is not an edit. A wrong escalation stops a
+person's work and costs trust; a missed one leaves them exactly where the prose
+rule already left them.
 
 `accepted` and absent are both silence, and they are different states on
 purpose. `accepted` is the person's recorded go-ahead. Absent is every plan
@@ -166,7 +162,7 @@ def plan_stage_edit_directive(
     The conjunction, in the order it is cheapest to refuse: this call is one
     of the host's two file-mutating tools, the host named a session, a person
     could answer a prompt raised here, and this session's OWN plan record is
-    established and stamped `awaiting_acceptance`. Anything else is None.
+    stamped `awaiting_acceptance`. Anything else is None.
 
     The session test is now an ordering choice rather than a correctness
     one -- the ownership test below refuses an unnamed call anyway, since a
@@ -190,20 +186,13 @@ def plan_stage_edit_directive(
         return None
     if not isinstance(todo, dict):
         return None
-    # Ownership FIRST, and as its own test rather than folded into the one
-    # below, because the two answer different questions and only one of them
-    # was ever being asked here. An earlier version of this gate read
-    # `established` alone and claimed it excluded "a record belonging to
-    # another session". It does not. The renderer's identity rule reads an
-    # unanswerable case as BELONGING, on purpose -- a real plan must never be
-    # hidden from its owner on missing evidence
-    # (`_todo_belongs_to_another_session`) -- so a stamped HOME-WIDE record
-    # projects as `established` for every session id that asks. That record
-    # is not hypothetical: the chat writer produces it whenever the host
-    # names no session, on the same call that carries the stamp
+    # Ownership FIRST. A stamped HOME-WIDE record projects for every session
+    # id that asks, because the renderer reads an unanswerable case as
+    # BELONGING (`_todo_belongs_to_another_session`). That record is not
+    # hypothetical: the chat writer produces it whenever the host names no
+    # session, on the same call that carries the stamp
     # (`tools/todo_tool.py`, `host_session_id`). Measured before the fix, one
-    # such record armed this gate for three unrelated session ids and stayed
-    # silent only for the empty one a test happened to pin.
+    # such record armed this gate for three unrelated session ids.
     #
     # A gate that stops a person's turn needs the opposite default from a
     # renderer: never escalate on a plan it cannot attribute. `own_record` is
@@ -217,12 +206,6 @@ def plan_stage_edit_directive(
     # really does own. A stamped record with no owner is unattributable by
     # construction, and refusing it loses nothing.
     if not todo.get("own_record"):
-        return None
-    # Freshness and open work, which is what `established` actually answers:
-    # it excludes `absent` (no record), `stale` (too old) and `all_done` (a
-    # finished plan), so those three refusals are one test rather than three
-    # re-derivations of rules the HUD owns.
-    if str(todo.get("status", "")) != "established":
         return None
     if str(todo.get("plan_stage", "")) != PLAN_STAGE_AWAITING_ACCEPTANCE:
         return None

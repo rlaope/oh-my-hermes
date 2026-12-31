@@ -53,6 +53,16 @@ class TaskTests(unittest.TestCase):
     def prompts(self):
         return [r for method, r in self.calls if method == "prompt.submit"]
 
+    def test_stored_id_change_keeps_the_live_task_pump_attached(self):
+        previous = self.tasks.sessions["live"].controller
+        self.tasks.open("live", "compacted", [])
+        replacement = self.tasks.sessions["live"].controller
+        self.assertIsNot(replacement, previous)
+        self.assertEqual(replacement.stored, "compacted")
+        with patch.object(replacement, "tick") as tick:
+            self.tasks.tick()
+            tick.assert_called_once_with()
+
     def test_authoritative_todos_ignore_partial_updates_stale_revisions_and_foreign_events(self):
         items = [{"id": "1", "content": "Read", "status": "completed"},
                  {"id": "2", "content": "Build", "status": "in_progress", "parent": "1"}]
@@ -373,6 +383,22 @@ class TaskTests(unittest.TestCase):
         result = self.run_command("/persistent status t_abcd default")
         self.assertEqual(result["background"][0]["status"], "completed")
         self.assertFalse(self.prompts())
+
+    def test_error_and_interrupt_clear_busy_and_ticket_for_resume(self):
+        for event_name, payload in (
+            ("error", {"session_id": "live"}),
+            ("session.interrupted", {"session_id": "live"}),
+            ("error", {}),
+        ):
+            with self.subTest(event=event_name, scoped=bool(payload)):
+                self.run_command("/persistent start recover after failure")
+                self.event("message.start")
+                self.tasks.event(event_name, payload)
+                self.assertEqual(self.view()["persistent"]["status"], "paused")
+                resumed = self.run_command("/persistent resume")
+                self.assertTrue(resumed["submitted"])
+                self.event("message.start")
+                self.event("message.complete", status="complete", text="Persistent: done")
 
 
 if __name__ == "__main__":

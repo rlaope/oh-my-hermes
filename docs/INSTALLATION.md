@@ -19,7 +19,7 @@ Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
 include SHA256 checksums. The Windows installer is unsigned. See the
 [desktop guide](../apps/omh-desktop/DESKTOP.md) for setup and feature availability.
 
-**Mac builds through 0.1.25** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.26** use ad hoc signing without Apple notarization.
 macOS may block the app from opening. The release workflow requires Developer ID
 signing and Apple notarization by default for subsequent Mac releases.
 
@@ -616,7 +616,7 @@ contents and tool results can reach Google. **Esc** goes back before it starts.
 
 **Choose a separate login (optional, Linux)**
 
-With `agy` 1.6.5, type `/antigravity work` in Hermes or run
+With `agy` 1.6.5 or 1.6.6, type `/antigravity work` in Hermes or run
 `omh --antigravity --agy-account work`. Pick a short name starting with a
 lowercase letter, up to 32 lowercase letters, digits or hyphens. `main` is
 the usual CLI login; `accounts` and `context` are commands.
@@ -664,10 +664,15 @@ the usual CLI login; `accounts` and `context` are commands.
 
 **In an Antigravity chat**
 
-- `/model` and `/effort` list the choices this agent offers. Use the arrows
-  and Enter to select. `/usage` shows context use, not quota. `agy usage`
+- Press **Tab** at an empty prompt or after a partial command like `/mo`.
+  Type to filter local commands and those offered by this agent. Use ↑/↓
+  and Enter to insert one for editing. Press Enter again to run it.
+- While drafting, **Ctrl+G** opens the model list and **Ctrl+T** opens the
+  thinking levels. Search by name or ID. Enter selects; Esc goes back.
+  Neither sends your draft. `/model` and `/effort` also open these lists.
+  If you type while the agent works, press Enter after it says Ready to send.
+- `/help` lists commands. `/usage` shows context use, not quota. `agy usage`
   in another terminal reports quota for `main`, not a named folder.
-  `/help` lists commands.
 - `/omh plan a release` recommends workflows locally. Enter on a suggestion
   fills the composer; edit it and press Enter again to send. `/dag plan a
   release` previews a dependency plan locally. Neither runs Hermes workers or
@@ -2306,7 +2311,8 @@ switch Places, `j` / `k` or `↑` / `↓` (plus `Space` / `b`, `PageUp` /
 refresh, and `q` (or `Esc` at the top level) to return to Chat. A terminal
 under 100 columns shows a single-pane list or detail view; 100 columns or wider
 shows a split master/detail view; below `40 × 10` it refuses to open (or
-returns to Chat on resize) with a muted size notice. `Ctrl+S` lands on the most
+returns to Chat on resize) with a muted size notice. `Ctrl+S` and a bare
+`/places` land on the most
 urgent active failure/watch signal, then a waiting/review signal, then an
 unread Inbox run, otherwise the last visited Place or Bots on first open. When
 any count is positive, the info line shows one quiet chip (`watch`, `signal`,
@@ -2324,14 +2330,16 @@ is unavailable in the TUI under stock Hermes; the actions available inside
 Places (`m` to mark an eligible live Inbox run read, `n` to start a new empty
 chat when idle, with a notice naming the Inbox run, `s` to stage a reference into the composer
 without sending, `p` to promote an active verified signal with a structured
-diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally
+diagnosis to a triage ticket on the current Kanban board, `d` to dismiss an active signal locally
 until it happens again, and `u` to mute an active signal's profile rule locally
 while keeping underlying reports readable, persisted off the render thread under
 `<OMH_HOME>/tui/places-preferences/<profile>.json`) each require an explicit
 `y` confirmation and disarm on `Esc`, resize, focus loss, selection change,
 Place switch, or a refresh that changed the item. A muted rule that hides
 something stays as one `Muted:` row at the end of Signals; `u` there takes the
-mute back. TUIs open side by side share these choices. The footer lists the
+mute back. On a `Dismissed:` row, `u` restores that occurrence. TUIs open
+side by side share these choices. Press `?` to open the shortcut list and
+`?` or Esc to return to the selected row. The footer lists the
 keys that act on the selected row, and says why when one cannot.
 
 The standalone bot board (`/bots` or `/watches`; `Space b` / `Space w` in Vim
@@ -5252,7 +5260,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
   branch or a tag, worktrees and submodules), `gh pr merge` and `gh pr checkout`
   in the project's folder, and adding, removing or syncing packages with
   npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and
-  `sh -c`. Reading a project and running its tests stay in the chat. It misses what
+  `sh -c`. Reading a project and running its tests stay in the chat. So do
+  `git push` and `omh_status`, so you can deliver a branch a worker finished and
+  read whether the PR delivery grant is on; Hermes' approvals apply. It misses what
   a script or another program writes: `python fix.py`, `python - <<EOF`, `make`, a
   formatter, `find -delete`, `xargs`, a download, a path held in a variable, and
   whatever comes after the first 50,000 characters of a command. This
@@ -5261,10 +5271,18 @@ chats, but not Hermes' own terminal chat (`hermes`).
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
   report, another bot, or a message that only mentions the bot or quotes something,
   or on Slack only forwards something, with or without a file, sends and changes
-  nothing, whatever the channel's history above it says: no screen,
-  no browser, no shell. The chat is not offered those tools then, and a call is
+  nothing, whatever the channel's history above it says: no screen and
+  no browser. The chat is not offered those tools then, and a call is
   refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
   what you type in the app or the terminal goes on as usual.
+- **The terminal, tool search, Hindsight's reads and the skill list stay on every
+  turn**, and the lookup limit does not count them. On a turn nobody started the
+  terminal runs only a short list of local reads in the foreground, such as `ls`,
+  `cat`, `rg` and `git status`. Anything it cannot read as one of those does not
+  run, and `hindsight_retain` is refused. `tool_call` holds the tool it names to
+  the same rules.
+- A reply you write with Reply or quote in Hermes' Desktop app counts as yours.
+  The quoted lines never do.
   What a forwarded message says about its own end counts for nothing. Words Hermes
   puts below a forward in the same message are not seen as yours; send them again.
   Other platforms do not mark a forwarded message, so there it reads as your own
@@ -5278,14 +5296,24 @@ chats, but not Hermes' own terminal chat (`hermes`).
   `kanban.max_spawn` is `0`, no profile may take the card, or the chat has no board
   tools. Then every turn has all its tools, also one that a bot, a mail, a worker's
   report or a forwarded message started, as in Hermes without OMH.
+- Ask for DAG or subagent work by name (`delegate_task`, `omh_dag`, `dag-ulw`,
+  "use subagents") and that run stays in this chat, with its plan and its edits.
+  Only your own message does that: not a question about these tools, a bot, a
+  schedule or board news. It holds while children or DAG nodes are still out,
+  then ends, and your next request is a task again. "Send it to the board" ends
+  it early. It counts for that chat only. Before the chat edits or delegates in a
+  folder where a running card works, it names the card IDs and waits for your
+  go-ahead. A reply about another card does not authorize the edit. A child
+  result can continue the work only if its delegation ID belongs to this run.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,
-  unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
-  ran itself. The rest is on the card.
+  unchecked or were decided for you. The line below it is OMH's own: `✓ OMH` for a
+  check OMH ran itself, `✗ OMH` for one it saw fail, and `⚠ OMH: no passing result`
+  when it has neither, as after a worker that ran without OMH. The rest is on the card.
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
@@ -5492,9 +5520,10 @@ native `completed` is still a declaration, and a `cancelled` item shows as
 skipped. `omh_todo` then carries only what `todo_list` cannot: `plan_stage`
 on a planning run, the completion dossier, an item's `blocked_reason` and
 the plan's `deferred_reason`; on a plan `todo_list` holds, `todo_list`
-alone sets item states. A planning checklist awaiting acceptance and a
-`code-story` plan stay with `omh_todo` while open, and an accepted plan until
-it goes stale; a native write replaces none of them, `omh_todo action=clear`
+alone sets item states. A planning checklist awaiting acceptance stays with
+`omh_todo` until you accept it or it is replaced or cleared, a `code-story`
+plan while open, and an accepted plan until it goes stale; a native write
+replaces none of them, `omh_todo action=clear`
 is how a session leaves one for unrelated work (a recorded `deferred_reason`
 only pauses it), and the session's next turn is told once when a `todo_list`
 write was not mirrored and the plan is still held and not deferred. Hermes

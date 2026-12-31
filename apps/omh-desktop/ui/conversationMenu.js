@@ -68,6 +68,7 @@ export function conversationTarget(s, session) {
 const symbols = {
   pin: "M14 3l7 7-3 1-4 5-1 4-9-9 4-1 5-4zM8.5 15.5 3 21",
   archive: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
+  trash: "M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6",
   unread: "M12 5H3v14h18v-8M3 6l9 7 4-3M21 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
   id: "M10 3 6 21M18 3l-4 18M4 9h17M3 15h17",
 }
@@ -113,7 +114,8 @@ export function menuOptions(s, row, live) {
       (fork ? item("fork", "branch", "Fork conversation…") : "") +
       item("copy", "copy", "Copy", true) +
       item("share", "share", "Share…") +
-      (local && !archived && !busy ? line + item("archive", "archive", "Archive") : ""),
+      (local && !archived && !busy ? line + item("archive", "archive", "Archive") : "") +
+      (local && !busy ? item("delete", "trash", "Delete conversation…") : ""),
     copy: back("Copy") + item("transcript", "chat", "Copy conversation") +
       item("title", "pencil", "Copy title") + (local ? item("id", "id", "Copy session ID") : ""),
   }
@@ -149,7 +151,7 @@ export function requestFork(s, session, { title, ref, confirmAction, activate, c
   })
 }
 
-export function conversationMenu(s, { title, ref, render, notify, action, share, fork, blocked }) {
+export function conversationMenu(s, { title, ref, render, notify, action, share, fork, renameSession, deleteSession, blocked }) {
   let dialog, dismiss, sync
 
   function changeArchive(row, key) {
@@ -220,9 +222,9 @@ export function conversationMenu(s, { title, ref, render, notify, action, share,
       const options = menuOptions(s, row, ref(s, row))
       if (next === "rename" || next === "section") {
         const rename = next === "rename"
-        el.innerHTML = `<form><label>${rename ? "Sidebar name" : "New section"}
+        el.innerHTML = `<form><label>${rename ? (renameSession ? "Conversation title" : "Sidebar name") : "New section"}
           <input type="text" autocomplete="off" maxlength="${rename ? 160 : 48}" required></label>
-          <small>${rename ? "Only on this device. Hermes keeps the original title." : "Organize chats without changing their working folders."}</small>
+          <small>${rename ? (renameSession ? "Updates the title in Hermes when supported, or keeps a local sidebar label." : "Only on this device. Hermes keeps the original title.") : "Organize chats without changing their working folders."}</small>
           <div class="row">${rename && prefs.alias ? '<button type="button" data-item="reset">Reset</button>' : ""}
           <button type="button" class="end" data-item="back">Cancel</button>
           <button type="submit" class="primary">${rename ? "Save" : "Move"}</button></div></form>`
@@ -267,6 +269,10 @@ export function conversationMenu(s, { title, ref, render, notify, action, share,
       })
       if (!local) return
       if (key === "fork") return canFork ? action(() => fork(selected)) : notify("Wait for this conversation to finish.")
+      if (key === "delete") {
+        if (busy) return notify("Finish the active work before deleting.")
+        return deleteSession ? action(() => deleteSession(selected)) : undefined
+      }
       if (key === "archive" && busy) return notify("Finish the active work before archiving.")
       if (key === "read" || key === "unread") {
         const id = live?.stored || selected.id
@@ -276,6 +282,7 @@ export function conversationMenu(s, { title, ref, render, notify, action, share,
       } else if (key === "pin" || key === "unpin") update({ pinned:key === "pin" })
       else if (key === "restore" || key === "archive") changeArchive(selected, key)
       else if (key === "alias" || key === "reset") {
+        if (key === "alias" && renameSession) return action(() => renameSession(selected, value))
         const original = live?.title || title(selected)
         update({ alias:value === clean(original, 160) ? "" : value })
       } else if (key === "newSection" || key === "remove" || key.startsWith("move:")) {

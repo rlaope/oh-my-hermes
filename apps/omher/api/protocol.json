@@ -3105,6 +3105,31 @@
       },
       "result": "BackupSet"
     },
+    "files.codegraph": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "force": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "include_cochange": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "max_nodes": {
+          "optional": true,
+          "type": "number"
+        }
+      },
+      "result": "CodeGraphResult"
+    },
     "files.read": {
       "params": {
         "bot": {

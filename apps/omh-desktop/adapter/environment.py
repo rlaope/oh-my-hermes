@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -20,6 +21,23 @@ from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
 from omh.tui.gateway import gateway_spawn
 from omh.tui.gateway_contract import plain_word
+
+_REPARSE_POINT = 0x0400
+_SECRET_FILES = frozenset({
+    "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
+})
+_PRIVATE_KEY_HEADER = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _is_link(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT)
 
 
 def workspace(value: object) -> Path:
@@ -83,7 +101,7 @@ def project_directory(env, params, *, create=False) -> Path:
         # Only create one at session admission, never on discovery or file queries.
         root = _workspaces(env)
         try:
-            if not root.is_absolute() or root.is_symlink() or root.parent.is_symlink():
+            if not root.is_absolute() or _is_link(root) or _is_link(root.parent):
                 raise ValueError("The workspace storage directory must be an absolute, unlinked path.")
             root.mkdir(parents=True, mode=0o700, exist_ok=True)
             return Path(tempfile.mkdtemp(prefix="chat-", dir=root)).resolve()
@@ -126,7 +144,7 @@ def _hermes_version(source: Path) -> str:
     # Current builds stamp their display version. The source tree's pyproject
     # may still name an older release. Never launch Hermes during discovery.
     stamp = source / "install-stamp.json"
-    if not stamp.is_symlink():
+    if not _is_link(stamp):
         with suppress(ValueError, RecursionError):
             data = json.loads((read_bounded_text(stamp) or "{}").removeprefix("\ufeff"))
             if isinstance(data, dict):
@@ -144,7 +162,10 @@ def _hermes_version(source: Path) -> str:
 def _model(home):
     try:
         from omh.tui.bot_board import _configured_model
-        with (home / "config.yaml").open(encoding="utf-8") as config:
+        path = home / "config.yaml"
+        if not path.is_file():
+            return "", ""
+        with path.open(encoding="utf-8") as config:
             data = config.read(1024 * 1024)
         if data.lstrip().startswith("{"):
             # JSON is a valid YAML configuration used by generated profiles.
@@ -178,7 +199,7 @@ class Environment:
         self.profile = "default"
         for name, home in homes:
             if home != root and (
-                home.is_symlink() or home.parent.is_symlink() or name == "default"
+                _is_link(home) or _is_link(home.parent) or name == "default"
                 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)
             ):
                 continue
@@ -193,9 +214,12 @@ class Environment:
             }
         if not explicit_home:
             with suppress(OSError, UnicodeError):
-                active = (root / "active_profile").read_text(encoding="utf-8-sig").strip()
-                if active in self.profiles:
-                    self.profile = active
+                marker = root / "active_profile"
+                if marker.is_file() and marker.stat().st_size <= 4096:
+                    with marker.open(encoding="utf-8-sig") as stream:
+                        active = stream.read(4096).strip()
+                    if active in self.profiles:
+                        self.profile = active
 
     def describe(self):
         version = ""
@@ -240,35 +264,93 @@ class Environment:
         return env, gateway_spawn(env), result
 
 
+_SCAN_LIMIT = 20_000
+_SKIP_DIRS = {"node_modules", "target", "__pycache__", "venv", "vendor"}
+
+
 def files(root: Path, query: str) -> dict:
-    found = []
-    inspected = 0
     if root == Path(root.anchor) or root == Path.home():
         raise ValueError("Choose a project folder before browsing its files.")
-    for folder, dirs, names in os.walk(root, followlinks=False):
-        here = Path(folder)
-        dirs[:] = sorted(name for name in dirs if not name.startswith(".")
-                         and name not in {"node_modules", "target", "__pycache__", "venv", "vendor"}
-                         and not (here / name).is_symlink())
-        inspected += len(names) + 1
-        for name in sorted(names):
-            path = here / name
-            relative = path.relative_to(root).as_posix()
-            if query.casefold() not in relative.casefold() or not _visible(path):
-                continue
-            with suppress(OSError):
-                found.append({"path": relative, "size": path.stat().st_size})
+    found = []
+    needle = query.casefold()
+    remaining = _SCAN_LIMIT
+    stack = [root]
+    while stack:
+        here = stack.pop()
+        if _is_link(here):
+            continue
+        dirs, matches = [], []
+        # os.walk materializes the entire directory before yielding. Count
+        # entries as they arrive so one large directory cannot bypass the cap.
+        try:
+            with os.scandir(here) as entries:
+                for entry in entries:
+                    remaining -= 1
+                    if remaining < 0:
+                        break
+                    if entry.name.startswith("."):
+                        continue
+                    with suppress(OSError):
+                        path = here / entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name not in _SKIP_DIRS and not _is_link(path):
+                                dirs.append(entry.name)
+                            continue
+                        relative = path.relative_to(root).as_posix()
+                        if needle in relative.casefold() and _visible_name(path):
+                            st = entry.stat(follow_symlinks=False)
+                            if (stat.S_ISREG(st.st_mode)
+                                    and not _is_link(path)
+                                    and not (os.name == "posix" and st.st_nlink > 1)):
+                                matches.append((relative, st.st_size))
+        except OSError:
+            continue
+        for relative, size in sorted(matches):
+            found.append({"path": relative, "size": size})
             if len(found) >= 200:
                 return {"files": found, "truncated": True}
-        if inspected > 20000:
+        if remaining < 0:
             return {"files": found, "truncated": True}
+        stack.extend(here / name for name in sorted(dirs, reverse=True))
     return {"files": found, "truncated": False}
 
 
+def _visible_name(path):
+    return (not path.name.startswith(".")
+            and path.name.lower() not in _SECRET_FILES
+            and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".keystore"})
+
+
 def _visible(path):
-    return (not path.name.startswith(".") and path.name not in {"id_rsa", "id_ed25519"}
-            and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".keystore"}
-            and not path.is_symlink() and path.is_file())
+    if not _visible_name(path) or _is_link(path):
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if os.name == "posix" and st.st_nlink > 1:
+        return False
+    return True
+
+
+def _read_regular_preview(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        raise ValueError("Select a regular file inside the active project.") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or (os.name == "posix" and st.st_nlink > 1):
+            raise ValueError("Select a regular file inside the active project.")
+        with os.fdopen(fd, "rb") as source:
+            fd = -1
+            return source.read(65537)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def preview(root: Path, relative: str) -> dict:
@@ -280,10 +362,11 @@ def preview(root: Path, relative: str) -> dict:
         raise ValueError("Select a regular file inside the active project.")
     if path.suffix.lower() in IMAGES:
         return {"path": relative, **local_image(root, path)}
-    with path.open("rb") as source:
-        data = source.read(65537)
+    data = _read_regular_preview(path)
     if b"\0" in data:
         raise ValueError("Binary files cannot be previewed.")
+    if _PRIVATE_KEY_HEADER.search(data):
+        raise ValueError("Select a regular file inside the active project.")
     try:
         import codecs
         text = codecs.getincrementaldecoder("utf-8")().decode(data[:65536], final=len(data) <= 65536)

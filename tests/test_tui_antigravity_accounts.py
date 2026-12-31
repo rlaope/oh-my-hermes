@@ -54,7 +54,7 @@ class AccountTests(unittest.TestCase):
         for page in ('INSTALLATION.md', 'OMH-TUI-BOUNDARY.md'):
             text = ' '.join((docs / page).read_text(encoding='utf-8').split())
             with self.subTest(page=page):
-                for term in ('--agy-account', '/antigravity accounts', '.omh-antigravity', '1.6.5', 'keyring'):
+                for term in ('--agy-account', '/antigravity accounts', '.omh-antigravity', '1.6.5', '1.6.6', 'keyring'):
                     self.assertIn(term, text, f'{term} missing in {page}')
 
     def test_an_inline_choice_and_its_return_command_are_scoped_to_one_account(self):
@@ -131,6 +131,8 @@ for line in sys.stdin:
     reply = {'jsonrpc': '2.0', 'id': request['id']}
     if method == 'initialize':
         version = 'unknown' if (root / 'changed').exists() and not checking else '1.6.5'
+        if (root / 'versions').exists():
+            version = (root / 'versions').read_text().split()[0 if checking else 1]
         reply['result'] = {'protocolVersion': 1, 'agentInfo': {'name': 'Antigravity ACP Server', 'version': version},
                            'authMethods': [{'id': 'oauth-personal'}], 'agentCapabilities': {'auth': {'logout': {}}}}
     elif checking:
@@ -269,6 +271,36 @@ class VisitTests(unittest.TestCase):
         self.assertEqual(self.log.read_text().splitlines(), ['probe initialize', 'probe session/new',
                                                             'work initialize', 'work session/new'])
         self.assertFalse((self.home / '.gemini').exists())
+
+    def test_166_checks_file_storage_before_chat_and_both_account_actions(self):
+        (self.home / 'versions').write_text('1.6.6 1.6.6')
+        self.assertFalse(self.visit(b'l', b'\r', b'\x03'))
+        self.assertTrue(self.visit(b'n'))
+        self.assertFalse(self.visit(b'o', b'\r', b'\x03'))
+        self.assertEqual(self.log.read_text().splitlines(), [
+            line for method in ('authenticate', 'session/new', 'logout')
+            for line in ('probe initialize', 'probe session/new', 'work initialize', 'work ' + method)
+        ])
+
+    def test_switch_between_two_supported_versions_stops_before_chat_or_account_action(self):
+        login = self.existing()
+        for pair in ('1.6.5 1.6.6', '1.6.6 1.6.5'):
+            (self.home / 'versions').write_text(pair)
+            for name, keys in (('work', (b'n',)), ('work', (b'o', b'\r')), ('new', (b'l', b'\r'))):
+                with self.subTest(pair=pair, name=name, keys=keys):
+                    with self.assertRaisesRegex(AgentError, 'isolation'):
+                        self.visit(*keys, name=name)
+                    self.assertEqual(self.log.read_text().splitlines(), ['probe initialize', 'probe session/new',
+                                                                        name + ' initialize'])
+                    self.assertTrue(login.is_file())
+                    self.log.unlink()
+
+    def test_untested_version_stops_before_a_named_folder_is_created(self):
+        (self.home / 'versions').write_text('1.6.7 1.6.7')
+        with self.assertRaisesRegex(AgentError, 'isolation'):
+            self.visit(b'l', b'\r')
+        self.assertEqual(self.log.read_text().splitlines(), ['probe initialize'])
+        self.assertFalse(self.store.exists())
 
     def test_a_different_agent_after_the_check_never_gets_a_session_or_login_request(self):
         self.existing()

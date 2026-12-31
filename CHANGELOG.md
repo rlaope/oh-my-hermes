@@ -4,14 +4,25 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher can show the OMH version even without a default plugin record.**
+  Settings checks the installer's local package when the default Hermes profile
+  has no plugin manifest. If the version is unclear, Settings explains how to
+  check it in a terminal. (#4317)
+
 - **Use Google's Antigravity agent in the OMH terminal.** If you're signed in to
   its `agy` CLI, type `/antigravity` in a chat or run `omh --antigravity`.
   `/hermes` brings you back to the same Hermes chat, and `/hermes context` or
   `/antigravity context` quotes the other chat's recent messages in a draft for
   you to edit and send. To open a Hermes chat with Antigravity from the shell,
-  add `--resume <id>`. Google's agent keeps its own login, models, tools and
-  permissions. On Linux with `agy` 1.6.5, `/antigravity work` or
+  add `--resume <id>`. Press Tab to find and insert commands, or Ctrl+G and
+  Ctrl+T to choose a model and thinking level without losing your draft.
+  Google's agent keeps its own login, models, tools and
+  permissions. On Linux with `agy` 1.6.5 or 1.6.6, `/antigravity work` or
   `--agy-account work` selects a separate file-based login for this visit.
+
+- **See when a GenUI card is loading.** Chat shows a translated message if it
+  cannot display a card. Bot previews and screen readers now say GenUI
+  without spelling out the card key. (#4328)
 
 ## 7.0.3 - 2026-12-30
 

@@ -107,6 +107,31 @@ class ProviderConsentTest(unittest.TestCase):
                 self.assertEqual(read_delegation_route(self.hermes_home)["provider"], provider)
                 self.assertEqual(self.call(action="clear")["status"], "cleared")
 
+    def test_excluding_either_block_spelling_refuses_both_explicit_routes(self) -> None:
+        # The session also names this block. It must not add back an excluded destination.
+        text = SESSION_CONFIG.replace("anthropic", "custom:relay") + (
+            "providers:\n  relay:\n    base_url: https://relay.example/v1\n"
+        )
+        self.config.write_text(text, encoding="utf-8")
+        for excluded in ("relay", "custom:relay"):
+            self.write_routing("providers.json", {
+                "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
+                "excluded_providers": [excluded],
+            })
+            for provider in ("relay", "custom:relay"):
+                with self.subTest(excluded=excluded, provider=provider):
+                    result = self.call(action="set", provider=provider, model="vendor/child-model")
+                    self.assertEqual(result.get("reason"), "provider_not_configured", result)
+                    self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_a_native_login_does_not_authorize_a_custom_destination(self) -> None:
+        write_json_fixture(
+            self.hermes_home / "auth.json", {"providers": {"openai-codex": {"tokens": {"access_token": "x"}}}},
+        )
+        result = self.call(action="set", provider="custom:openai-codex", model="vendor/child-model")
+        self.assertEqual(result.get("reason"), "provider_not_configured", result)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), SESSION_CONFIG)
+
     def test_a_category_head_routed_to_an_unconfigured_provider_is_refused(self) -> None:
         self.write_routing("model-chains.json", {
             "schema_version": "mixture_chain_overrides/v1",

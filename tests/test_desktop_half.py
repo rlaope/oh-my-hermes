@@ -3508,6 +3508,7 @@ const mainOf = async () => {
       goal: said(tree, 'omh-pane-page-goal'),
       verdict: classed(tree, 'omh-pane-page-verdict').flatMap(node => text(node)),
       criteria: classed(tree, 'omh-pane-page-crit').map(node => text(node)),
+      criteriaCount: classed(tree, 'omh-pane-criteria').flatMap(node => said(node, 'omh-pane-summary-meta')),
       cards: classed(tree, 'omh-pane-dv-card').map(node => ({ lane: node.props['data-lane'], state: node.props['data-state'], picked: node.props['aria-pressed'] === true, text: text(node) })),
       work: classed(tree, 'omh-pane-page-work').map(node => node.props['data-node']),
       notes: said(tree, 'omh-pane-page-note'),
@@ -4019,9 +4020,10 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(main["verdict"], ["Verdict", "unverified", "criteria unmet: docs", "verification open: v"])
         self.assertEqual(
             main["criteria"],
-            [["✓", "api", "The export API returns CSV", "met"], ["✕", "docs", "The docs name it", "unmet"],
+            [["✓", "api", "The export API returns CSV", "met (reported)"], ["✕", "docs", "The docs name it", "unmet"],
              ["○", "perf", "It answers in a second", "not judged"]],
         )
+        self.assertEqual(main["criteriaCount"], ["1 of 3 criteria met (0 observed, 1 reported)"])
         # The pane's cards, by the backend's states as `_DAG_VIEW` reads them; the superseded node is not one.
         self.assertEqual([(card["lane"], card["state"]) for card in main["cards"]],
                          [("a", "waiting"), ("c", "done"), ("b", "waiting"), ("v", "waiting")])

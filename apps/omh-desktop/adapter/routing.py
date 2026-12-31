@@ -142,8 +142,9 @@ def _save(store, profile, data, params, preset=None):
             raise ValueError("Select an OMH model from this profile.")
         if effort not in (option["efforts"] or [""]):
             raise ValueError("Choose a supported effort for this model.")
-        active = picker.chain_from_entries(row["effective"])[0]
-        if model == active[0]:
+        effective = picker.chain_from_entries(row["effective"])
+        active = effective[0] if effective else None
+        if active is not None and model == active[0] and active in previous:
             # Provider matching can put a fallback first. Editing its effort
             # must never promote it or drop the saved preference ahead of it.
             position = previous.index(active)
@@ -151,7 +152,7 @@ def _save(store, profile, data, params, preset=None):
         else:
             # Preserve OMH's picker semantics when changing the preferred model.
             position = 0
-            tail = previous[1:] if previous[0][0] == model else tuple(item for item in previous[1:] if item[0] != model)
+            tail = previous[1:] if previous and previous[0][0] == model else tuple(item for item in previous[1:] if item[0] != model)
             chain = ((model, effort),) + tail
         if chain == previous:
             return data

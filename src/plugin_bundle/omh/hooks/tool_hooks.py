@@ -417,6 +417,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         omh_home=omh_home,
         hermes_home=hermes_home,
         task_id=kwargs.get("task_id"),
+        unattended=main_session.unwritten(kwargs.get("turn_id")),
     )
     if delivery is not None:
         _record_delivery_refusal(kwargs.get("tool_name"), tool_input, delivery, session_id, omh_home, hermes_home)
@@ -460,7 +461,8 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     # are empty and the predicate would answer "attended" for every session. So
     # the reader takes the recorded answer instead of asking again, and this
     # is the one place that answer is produced (#1687).
-    escalation_allowed = escalation_can_reach_a_person(session_id, omh_home=omh_home)
+    escalation_allowed = not main_session.unwritten(kwargs.get("turn_id")) and escalation_can_reach_a_person(
+        session_id, omh_home=omh_home)
     repeat_directive = repeat_call_directive(
         tool_name=kwargs.get("tool_name"),
         args_digest=args_digest,

@@ -230,6 +230,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "files.tree": { send: "never", key: HERE, why: "workspace files are scoped to local roots on this computer" },
   "files.search": { send: "never", key: HERE, why: "workspace file search is scoped to local roots on this computer" },
   "files.read": { send: "never", key: HERE, why: "workspace file read is scoped to local roots on this computer" },
+  "files.codegraph": { send: "never", key: HERE, why: "workspace code graph is scoped to local roots on this computer" },
   // rule 93: the ship row writes in a worktree of the computer the bot runs on (the server's, there), like panel.diff
   // reads it; the message, title and body are the person's typing
   "panel.ship_state": ok("path is a worktree the server listed in panel.worktrees"),

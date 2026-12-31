@@ -57,9 +57,25 @@ export function wingPose(elapsed, reduced = false) {
 function stars() {
   let seed = 62
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  return Array.from({ length: 1040 }, (_, i) => [
-    rnd() * 2 - 1, rnd(), rnd() * TAU, rnd(), rnd(), i % 4,
-  ])
+  return Array.from({ length: 1040 }, (_, i) => {
+    const u = rnd() * 2 - 1, v = rnd(), phase = rnd() * TAU, a = rnd(), b = rnd()
+    const wave = i % 4 !== 3
+    const z = Math.abs(u)
+    const first = z * 8 + v * 1.5, second = z * 12
+    return {
+      wave, bright: b > 0.84,
+      char: !wave && a > 0.73 ? "·+*:⠄⠂"[Math.floor(6 * b)] : "",
+      x: u * (wave ? 394 : 350),
+      y: wave ? (a - 0.5) * (18 + z * 64) : (v - 0.5) * 182,
+      size: wave ? 0.72 + 1.1 * v : 0.9 + b * 1.32,
+      alpha: (1 - u * u) * (wave ? Math.min(1, z * 7) * (0.08 + 0.52 * b)
+        : Math.sin(Math.PI * v) * (0.1 + 0.65 * a)),
+      height: 0.35 + z,
+      sin: Math.sin(phase), cos: Math.cos(phase),
+      sin1: Math.sin(first), cos1: Math.cos(first),
+      sin2: Math.sin(second), cos2: Math.cos(second),
+    }
+  })
 }
 
 const sky = stars()
@@ -68,26 +84,30 @@ function drawIdle(g, t, opacity) {
   g.font = "10px monospace"
   g.textAlign = "start"
   g.textBaseline = "alphabetic"
-  for (const [u, v, p, a, b, k] of sky) {
-    let x, y, o, size
-    if (k < 3) {
-      x = u * 394
-      const z = Math.abs(u)
-      y = (Math.sin(z * 8 + 0.55 * Math.sin(t) + v * 1.5) * 19 +
-        Math.sin(z * 12 - 0.76 * Math.sin(t)) * 15 - 9) * (0.35 + z) +
-        (a - 0.5) * (18 + z * 64) + Math.sin(p + t) * 4
-      o = (1 - z * z) * Math.min(1, z * 7) * (0.08 + 0.52 * b) * (0.56 + 0.4 * Math.cos(t + p))
-      size = 0.72 + 1.1 * v
+  // Each wave shares one time offset. Expand sin(star phase + offset)
+  // so the frame needs only three sine/cosine pairs for the whole sky.
+  const sin = Math.sin(t), cos = Math.cos(t)
+  const sin1 = Math.sin(0.55 * sin), cos1 = Math.cos(0.55 * sin)
+  const sin2 = Math.sin(-0.76 * sin), cos2 = Math.cos(-0.76 * sin)
+  let color
+  for (const s of sky) {
+    const drift = s.sin * cos + s.cos * sin
+    let x = s.x, y = s.y, glow
+    if (s.wave) {
+      const first = s.sin1 * cos1 + s.cos1 * sin1
+      const second = s.sin2 * cos2 + s.cos2 * sin2
+      y += (first * 19 + second * 15 - 9) * s.height + drift * 4
+      glow = 0.56 + 0.4 * (s.cos * cos - s.sin * sin)
     } else {
-      x = u * 350 + Math.sin(p + t) * 5
-      y = (v - 0.5) * 182 + 5 * Math.sin(p + t)
-      o = (1 - u * u) * Math.sin(Math.PI * v) * (0.1 + 0.65 * a) * (0.62 + 0.33 * Math.sin(p + t))
-      size = 0.9 + b * 1.32
+      x += drift * 5
+      y += drift * 5
+      glow = 0.62 + 0.33 * drift
     }
-    g.globalAlpha = opacity * o
-    g.fillStyle = pigments[b > 0.84 ? 3 : x > 0 ? 1 : 0]
-    if (k === 3 && a > 0.73) g.fillText("·+*:⠄⠂"[Math.floor(6 * b)], x, y)
-    else g.fillRect(x, y, size, size)
+    g.globalAlpha = opacity * s.alpha * glow
+    const ink = pigments[s.bright ? 3 : x > 0 ? 1 : 0]
+    if (ink !== color) g.fillStyle = color = ink
+    if (s.char) g.fillText(s.char, x, y)
+    else g.fillRect(x, y, s.size, s.size)
   }
   g.globalAlpha = 1
 }
@@ -143,9 +163,9 @@ export function animateBrand() {
   const start = performance.now() - (opened || motion.matches ? 3000 : 0)
   opened = true
   logo.style.setProperty("--elapsed", (start - performance.now()) + "ms")
-  let frame, last = -100
+  let frame, last = -100, blurred = false
   function tick(now) {
-    if (document.hidden) return
+    if (document.hidden || blurred) return
     const elapsed = (now - start) / 1000
     if (now - last >= (elapsed < 2.1 ? 15 : 32)) {
       last = now
@@ -158,12 +178,18 @@ export function animateBrand() {
     last = -100
     tick(performance.now())
   }
+  const onBlur = () => { blurred = true; cancelAnimationFrame(frame) }
+  const onFocus = () => { blurred = false; sync() }
   running = { canvas, start, stop() {
     cancelAnimationFrame(frame)
     motion.removeEventListener("change", sync)
     document.removeEventListener("visibilitychange", sync)
+    window.removeEventListener?.("blur", onBlur)
+    window.removeEventListener?.("focus", onFocus)
   } }
   motion.addEventListener("change", sync)
   document.addEventListener("visibilitychange", sync)
+  window.addEventListener?.("blur", onBlur)
+  window.addEventListener?.("focus", onFocus)
   sync()
 }

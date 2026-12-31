@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 import os
 from pathlib import Path
 import re
+import shlex
 
 from .dag_shared_git import (
     _GIT_READ_ONLY, _KEYWORDS, _MAX_SHELL_DEPTH, _OPERATOR_RUN, _REDIRECT, _SHELLS, _STASH_READ_ONLY, _basename, _may_run_heredoc,
@@ -23,7 +24,7 @@ _TAKES = frozenset({"rm", "rmdir", "unlink", "mv"})  # each path it names goes a
 _LAST = frozenset({"mv", "cp", "ln", "install", "rsync", "touch", "mkdir", "truncate", "chmod", "chown"})  # it writes to the one named last
 _IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i.*|--in-place.*", re.DOTALL), "perl": re.compile(r"-[pnlaw0]*i.*", re.DOTALL)}
 _IN_PLACE["gsed"] = _IN_PLACE["sed"]
-_GIT = frozenset({"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push", "rebase", "reset",
+_GIT = frozenset({"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "rebase", "reset",
                   "restore", "revert", "rm", "stash", "switch"}) - _GIT_READ_ONLY
 _GIT_PARTS = {"worktree": frozenset({"add", "move", "remove", "prune", "repair"}),
               "submodule": frozenset({"add", "init", "deinit", "update", "sync", "set-url", "set-branch", "absorbgitdirs"})}
@@ -47,11 +48,80 @@ _REMOTE = re.compile(r"[\w.@-]{2,}:")
 _HEADER = re.compile(r"\*\*\*\s*(Update|Add|Delete|Move)\s+File:(.*)", re.DOTALL)
 
 
+# The terminal on a turn no person started: a short list of commands that read, so what it cannot parse does not run.
+_SHELL = re.compile(
+    r"""(?P<word>'[^']*'|"(?:[^"$`\\]|\\[^$`\n])*")|(?P<sink>(?<!\S)(?:[12]?>[ \t]*/dev/null|2>&1)(?![^\s;|&]))"""
+    r"""|(?P<cut>&&|\|\|?|;)|(?P<bad>(?<![^\s|;&])[*?\[]|[&<>()`$\\{}#\n\r'"])|(?P<plain>.)""", re.DOTALL)
+_LOOKERS = frozenset("basename cat cd cmp cut diff dirname du echo head jq ls nl pwd readlink realpath stat tail tr wc which".split())
+_GIT_LOOKS = frozenset("blame cat-file describe diff grep log ls-files ls-tree merge-base rev-list rev-parse shortlog show status".split())
+_GIT_BRANCH_FLAGS = frozenset("-a --all -r --remotes -v -vv --verbose --show-current --merged --no-merged --no-color".split())
+
+
+def reads_only(command: object) -> bool:
+    """Whether every part of `command` is a known local read; pipes and `&&` join parts, nothing may be written or substituted. A word may not
+    start with a glob, which could expand to a file named like a flag."""
+    if not isinstance(command, str):
+        return False
+    parts = [""]
+    for piece in _SHELL.finditer(command.strip()):
+        if piece.lastgroup == "bad":
+            return False
+        if piece.lastgroup == "cut":
+            parts.append("")
+        else:
+            parts[-1] += " " if piece.lastgroup == "sink" else piece.group()
+    try:
+        return all(_looks(shlex.split(part)) for part in parts)
+    except ValueError:
+        return False
+
+
+def _git_writes(rest: list[str]) -> bool:
+    return any(len(word) > 2 and "--output".startswith(word.partition("=")[0]) for word in rest)
+
+
+def _looks(words: list[str]) -> bool:
+    if words[:1] == ["rtk"]:  # an output filter that rewrites the command before it runs
+        words = ["cat" if words[1:2] == ["read"] else "".join(words[1:2]), *words[2:]]
+    if not words:
+        return False
+    head, rest = words[0], words[1:]
+    if head in _LOOKERS:
+        return True
+    if head in ("rg", "grep", "egrep", "fgrep"):  # `rtk grep` runs rg
+        return not any(word.startswith(("--pre", "--hostname-bin")) for word in rest)
+    if head == "find":
+        return not {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"} & set(rest)
+    if head == "sort":
+        return not any(word.startswith(("--o", "--co")) or re.match(r"-[^-]*o", word) for word in rest)
+    if head == "sed":
+        return rest[:1] == ["-n"] and bool(re.fullmatch(r"\d+(,\d+)?p", "".join(rest[1:2]))) and not any(w.startswith("-") for w in rest[2:])
+    if head != "git":
+        return False
+    while rest[:1] in (["-C"], ["--no-pager"], ["--no-optional-locks"]):
+        rest = rest[2:] if rest[0] == "-C" else rest[1:]
+    verb, rest = "".join(rest[:1]), rest[1:]
+    if verb in _GIT_LOOKS:  # git reads a shortened long option as the whole one
+        return not _git_writes(rest) and not (verb == "grep" and any(word.startswith("--op") or re.match(r"-[^-]*O", word) for word in rest))
+    if verb == "branch":
+        return set(rest) <= _GIT_BRANCH_FLAGS
+    if verb == "remote":
+        return rest in ([], ["-v"]) or rest[:1] == ["get-url"]
+    return verb in ("worktree", "stash") and rest[:1] == ["list"] and not _git_writes(rest[1:])
+
+
 def changed_project(command: object, cwd: str | Path | None, *not_projects: Path) -> Path | None:
     """The git repository whose files `command`, run in `cwd`, changes; None when none is seen to."""
     if not isinstance(command, str) or not command.strip():
         return None
     return project_of(_written(command, str(cwd) if cwd else None, 0), *not_projects)
+
+
+def written(command: object, cwd: str | Path | None) -> list[str]:
+    """Every path `command`, run in `cwd`, is seen to change."""
+    if not isinstance(command, str) or not command.strip():
+        return []
+    return _written(command, str(cwd) if cwd else None, 0)
 
 
 def project_of(paths: Iterable[str], *not_projects: Path) -> Path | None:
@@ -152,7 +222,7 @@ def _run(words: list[str], cwd: str | None, depth: int, found: list[str | None])
     elif name in _TAKES | _LAST | {"tee"} or name in _IN_PLACE and any(map(_IN_PLACE[name].fullmatch, args)):
         found += [_place(path, cwd) for path in paths] if name in _TAKES else []
         if name not in _TAKES - _LAST:
-            into = paths if name == "tee" else (_target(args) if name in ("cp", "mv", "ln", "install") else []) or paths[-1:]
+            into = (_target(args) if name in ("cp", "mv", "ln", "install") else []) or _operands(name, args, paths)
             found += [end for path in into for end in _through(_place(path, cwd))]
     elif name == "patch":
         found.append(cwd)
@@ -167,6 +237,24 @@ def _run(words: list[str], cwd: str | None, depth: int, found: list[str | None])
             word.partition("=")[0] in _ELSEWHERE for word in args):
         found.append(cwd)
     return cwd
+
+
+def _operands(name: str, args: list[str], paths: list[str]) -> list[str]:
+    """What a writer changes among its operands: all of them for most, the destination for a copy."""
+    if name in ("tee", "touch", "mkdir", "truncate"):
+        flags = {"tee": (), "touch": ("-t", "-r", "-d"), "mkdir": ("-m",), "truncate": ("-s", "-r")}[name]
+        return [word for before, word in zip(["", *args], args) if before not in flags and not word.startswith("-")]
+    if name in ("chmod", "chown"):
+        moded = any(word.startswith("--reference") for word in args) or name == "chmod" and any(
+            re.fullmatch(r"-[rwxXstugo]+(?:,[augo]*[+=-][rwxXstugo]*)*", word) for word in args
+        )  # `chmod -x f` carries its mode among the flags
+        return paths if moded else paths[1:]
+    if name in _IN_PLACE:
+        named = [word for before, word in zip(["", *args], args)
+                 if not re.fullmatch(r"-[a-zA-Z]*[ef]|--(?:expression|file)", before) and word and not word.startswith("-")]
+        script = any(re.fullmatch(r"-[a-zA-Z]*[ef].*|--(?:expression|file)(?:=.*)?", word) for word in args)
+        return named if script else named[1:]
+    return paths[-1:]
 
 
 def _target(args: list[str]) -> list[str]:

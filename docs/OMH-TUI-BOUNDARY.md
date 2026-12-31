@@ -40,9 +40,11 @@ Neither choice writes a global MCP entry or installs skills.
 
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
-`session/cancel`. No queued draft is sent on completion. The model and
-thinking selectors use `session/set_config_option` with the agent's options,
-never alter approval mode, and show the confirmed settings. `/omh <task>`
+`session/cancel`. No queued draft is sent on completion. Tab searches local
+and advertised commands and inserts a choice without running it. Ctrl+G
+(model) and Ctrl+T (thinking level) preserve the draft. They filter labels
+and IDs locally and use `session/set_config_option` with the original agent
+value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
 not Hermes DAG execution. `/usage`, `/session` and `/help` are local too.
 
@@ -74,8 +76,8 @@ is outside the OMH installation and survives removal of OMH.
 
 The storage switch is undocumented. After the person's choice, before each
 named action, OMH starts a disposable `agy` with an empty home and working
-directory, no desktop bus and no MCP servers. It requires the tested 1.6.5
-agent, an authentication refusal from `session/new` and a positive file-storage
+directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5 or
+1.6.6, an authentication refusal from `session/new` and a positive file-storage
 diagnostic in that temporary worker's log. Only the check requests diagnostic
 logging. The real connection must report the same agent and version before
 any session or account request. A missing signal stops the visit; this is a
@@ -977,7 +979,7 @@ alternate screen while Chat remains home. It provides five Places (`[1] Inbox`,
 `40 × 10` cells (refusing to open or returning to Chat with a muted notice when
 smaller), uses a single pane below 100 columns and split master/detail at 100
 columns or wider, and preserves the composer draft, caret, attachments, queue,
-and approvals across navigation. `Ctrl+S` ranks active
+and approvals across navigation. `Ctrl+S` and a bare `/places` rank active
 failure/watch signals, then waiting/review signals, then unread Inbox runs,
 falling back to the last Place or `bots` on first open; `places_chip`
 (`src/tui/watch_pulse.py`) renders one quiet info-line chip only when watch,
@@ -1056,14 +1058,19 @@ counts as a watch only, not as a signal too.
   notice names the Inbox run (keeping any unsent draft); `s` stages an inert reference in the
   composer without sending (confirming before replacing a live draft and
   keeping the replaced draft in history); `p` promotes an active verified
-  signal with a structured diagnosis to a `ztd` Kanban triage worktree ticket
+  signal with a structured diagnosis to a Kanban triage ticket on the
+  current board (named in the question; refused when no board is usable; a
+  worktree ticket where the board has a repository, plain where it has none)
   via the existing guarded `KanbanClient` with a `durable_card_key`-derived
   idempotency key (refused when fenced); `d` dismisses this
   occurrence of an active signal locally, so a later one of the same incident,
   job or run shows again; and `u` mutes an active signal's profile-scoped rule
   locally while keeping underlying reports readable. Each muted rule that hides
   something is one `Muted:` row at the end of Signals, where `u` takes the mute
-  back. Places adds
+  back. A `Dismissed:` row offers `u` to restore that occurrence, leaving newer
+  dismissals alone. The Signals worker reads the board for the prompt and the
+  promotion worker rechecks it before creating a ticket. The shortcut list
+  (`?`) blocks actions on hidden rows until closed with `?` or Esc. Places adds
   zero Hermes-core edits, zero lifecycle-hook edits (`kanban_lifecycle.py`,
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries.

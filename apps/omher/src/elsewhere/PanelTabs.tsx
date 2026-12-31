@@ -32,7 +32,7 @@ import "./panel.css";
 import "./diffPr.css";
 import { guardedButton } from "../ui/actionButton";
 
-export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
+export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "codegraph" | "runs" | "needs" | "her";
 
 const TAB_KEY: Record<PanelTab, Key> = {
   details: "pn.details",
@@ -42,6 +42,7 @@ const TAB_KEY: Record<PanelTab, Key> = {
   diff: "pn.diff",
   pr: "prp.tab",
   files: "files.tab",
+  codegraph: "cg.tab",
   runs: "plans.tab",
   needs: "nd.tab",
   her: "her.name",
@@ -123,6 +124,17 @@ export const TAB_ICON: Record<PanelTab, ReactElement> = {
   files: (
     <svg viewBox="0 0 24 24" {...I}>
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+  ),
+  // code graph: a central module node connected to importing/imported file nodes
+  codegraph: (
+    <svg viewBox="0 0 24 24" {...I}>
+      <circle cx="12" cy="12" r="2.75" />
+      <circle cx="5" cy="6" r="2" />
+      <circle cx="19" cy="6" r="2" />
+      <circle cx="5.5" cy="18.5" r="2" />
+      <circle cx="18.5" cy="18.5" r="2" />
+      <path d="M6.7 7.4 10 10.2M17.3 7.4 14 10.2M7.1 17 10.1 14M16.9 17 13.9 14" />
     </svg>
   ),
   // three nodes with edges: one on the left feeding two on the right

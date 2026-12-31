@@ -34,6 +34,17 @@ def _home(profile):
     return home
 
 
+_REPARSE_POINT = 0x0400
+
+
+def _is_link(path):
+    try:
+        meta = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(meta.st_mode) or bool(getattr(meta, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
 def _regular(path, *, dir_fd=None):
     info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -43,7 +54,7 @@ def _regular(path, *, dir_fd=None):
 
 def _read(home, relative, limit):
     """Only fixed relative paths. Pin directories before opening the final component."""
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     with ExitStack() as stack:
         path = home / relative
         name, folder = path, None
@@ -54,7 +65,7 @@ def _read(home, relative, limit):
                 folder = os.open("memories", flags | os.O_DIRECTORY, dir_fd=folder)
                 stack.callback(os.close, folder)
             name = path.name
-        elif path.parent.is_symlink():
+        elif _is_link(home) or _is_link(path.parent) or _is_link(path):
             raise OSError("Linked document folder.")
         before = _regular(name, dir_fd=folder)
         with os.fdopen(os.open(name, flags, dir_fd=folder), "rb") as stream:
@@ -70,7 +81,7 @@ def _files(home):
     for name, relative in _DOCUMENTS.items():
         path = home / relative
         try:
-            if not path.parent.is_symlink():
+            if not _is_link(home) and not _is_link(path.parent) and not _is_link(path):
                 _regular(path)
                 files.append(name)
         except OSError:
@@ -183,11 +194,17 @@ def _usage_rows(home, profile):
             status = f" OR cost_status = '{kind}'" if "cost_status" in columns else ""
             return f"SUM(CASE WHEN {field} > 0{status} THEN {field} END)"
 
+        def total(col):
+            return f"COALESCE(SUM({col}), 0)" if col in columns else "0"
+
+        provider_col = "billing_provider" if "billing_provider" in columns else "''"
+        first_col = "MIN(first_seen)" if "first_seen" in columns else "NULL"
+        last_col = "MAX(last_seen)" if "last_seen" in columns else "NULL"
         rows = db.execute(f"""
-            SELECT model, billing_provider, SUM(api_call_count), SUM(input_tokens), SUM(output_tokens),
-                   SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(reasoning_tokens),
-                   {cost('actual')}, {cost('estimated')}, MIN(first_seen), MAX(last_seen)
-            FROM session_model_usage GROUP BY model, billing_provider
+            SELECT model, {provider_col}, {total('api_call_count')}, {total('input_tokens')}, {total('output_tokens')},
+                   {total('cache_read_tokens')}, {total('cache_write_tokens')}, {total('reasoning_tokens')},
+                   {cost('actual')}, {cost('estimated')}, {first_col}, {last_col}
+            FROM session_model_usage GROUP BY model, {provider_col}
         """)
         return [
             {

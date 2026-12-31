@@ -18,7 +18,6 @@ import threading
 import zlib
 
 from gateway_monitor import GatewayMonitor, MONITOR_READS as LOCAL_READS
-from gateway_projection import project
 from gateway_reader import READ_FIELDS
 
 
@@ -80,16 +79,25 @@ class _Reader:
         self.process = _ssh(alias)
         self.startup = _reader_command()[1]
 
-    def close(self):
-        proc = self.process
-        if proc.poll() is None:
+    def interrupt(self):
+        if self.process.poll() is None:
             with suppress(OSError):
-                proc.kill()
-        proc.wait()
-        proc.stdin.close()
-        proc.stdout.close()
+                self.process.kill()
+
+    def close(self):
+        self.interrupt()
+        proc = self.process
+        with suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+        # A stalled exchange may still have buffered input after interruption.
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                with suppress(OSError, ValueError):
+                    pipe.close()
 
     def read(self, method, params):
+        from gateway_projection import project
+
         fields = READ_FIELDS[method]
         data = {k: params[k] for k in fields if k in params}
         if any(v is not None and not isinstance(v, bool) and not (
@@ -131,21 +139,36 @@ class MachineMonitor:
     def __init__(self, environment):
         self.local = GatewayMonitor(environment)
         self.reader = None
+        self.stopping = threading.Event()
+
+    def stop(self):
+        # The archive worker owns close and wait. On adapter EOF interrupt a
+        # stalled exchange before joining that worker, including a racing open.
+        self.stopping.set()
+        reader = self.reader
+        if reader:
+            reader.interrupt()
 
     def close(self):
-        if self.reader:
-            self.reader.close()
-            self.reader = None
-        self.local.read("gateway.close", {})
+        reader, self.reader = self.reader, None
+        try:
+            if reader:
+                reader.close()
+        finally:
+            self.local.read("gateway.close", {})
 
     def read(self, method, params):
         if method == "gateway.close":
             self.close()
             return {}
+        if self.stopping.is_set():
+            raise ValueError("The desktop adapter is closing.")
         if method == "gateway.machine.open":
             self.close()
             try:
                 self.reader = _Reader(params.get("alias"))
+                if self.stopping.is_set():
+                    raise ValueError("The desktop adapter is closing.")
                 first = self.reader.read("gateway.snapshot", {})
                 return {"machine": self.reader.token, "snapshot": first}
             except (OSError, LookupError, ValueError) as error:

@@ -75,7 +75,7 @@ class PhoneBridgeGuardTests(unittest.TestCase):
 
         self.bridge.ops = {op: spy(op) for op in self.bridge.ops}
         others = sorted(set(self.bridge.ops) - self.bridge.PHONE_OPS)
-        for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "bots.delete",
+        for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "files.codegraph", "bots.delete",
                       "computer.grant", "device.declare", "runs.node_session_sub", "automations.add", "automations.resume", "rooms.create", "folder.open",
                       "apps.list", "apps.login", "apps.remove", "mcp.reload", "accounts.set_active", "machines.set", "cloud.connect",
                       "peers.attach", "peers.detach", "fallback.set", "secure.hold", "connections.status", "chat.speed", "omh.delegated_fast", "genui.component",

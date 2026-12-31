@@ -6,9 +6,6 @@ from pathlib import Path
 import secrets
 import time
 
-from gateway_archive import GatewayArchive
-from gateway_profiles import GatewayProfiles
-
 
 MONITOR_READS = frozenset({
     "gateway.snapshot", "gateway.status", "gateway.history", "gateway.document", "gateway.usage", "gateway.close",
@@ -36,6 +33,9 @@ class GatewayMonitor:
             return
         sources = self.environment().profiles
         if self._sources != sources:
+            from gateway_archive import GatewayArchive
+            from gateway_profiles import GatewayProfiles
+
             self._sources = sources
             self._archive = GatewayArchive({key: Path(row["home"]) for key, row in sources.items()})
             self._profiles = GatewayProfiles(sources)

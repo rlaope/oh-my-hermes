@@ -30,11 +30,15 @@ class AgentError(RuntimeError):
     """Public diagnostic. Do not forward the child's stderr or arbitrary RPC error data."""
 
 
-def require_isolated_agent(result: Frame) -> None:
+def require_isolated_agent(result: Frame) -> str:
     """The file-storage switch is undocumented. Check both the disposable and the actual agent."""
     info = result.get("agentInfo")
-    if not isinstance(info, dict) or info.get("name") != "Antigravity ACP Server" or info.get("version") != "1.6.5":
-        raise AgentError("Account isolation is only verified for the Linux Antigravity CLI 1.6.5.")
+    if not isinstance(info, dict) or info.get("name") != "Antigravity ACP Server":
+        raise AgentError("Account isolation requires the Antigravity ACP Server.")
+    version = info.get("version")
+    if version not in ("1.6.5", "1.6.6"):
+        raise AgentError("Account isolation is only verified for Linux agy 1.6.5 and 1.6.6.")
+    return version
 
 
 def valid_session_id(value: object) -> bool:
@@ -103,9 +107,10 @@ class Permission:
 
 class Session:
     def __init__(self, send: Callable[[Frame], None], paths: OmhPaths, resume: str | None, tools: bool,
-                 *, named_account: str | None = None) -> None:
+                 *, named_account: str | None = None, checked_version: str | None = None) -> None:
         self.send = send
         self.named_account = named_account
+        self.checked_version = checked_version
         self.resume = resume
         self.servers = [_bridge(paths)] if tools else []
         self.transcript = Transcript()
@@ -218,8 +223,8 @@ class Session:
         if method == "initialize":
             if result.get("protocolVersion") != 1:
                 raise AgentError("This terminal requires ACP protocol version 1.")
-            if self.named_account:
-                require_isolated_agent(result)
+            if self.named_account and require_isolated_agent(result) != self.checked_version:
+                raise AgentError("The agy version changed after the isolation check. No chat opened.")
             params = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
             if self.resume:
                 caps = result.get("agentCapabilities")

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -80,6 +81,36 @@ class GatewayMachinesTest(unittest.TestCase):
             process.kill.assert_called_once()
             process.stdout.readline.assert_called_with(machines._LIMIT + 1)
 
+    def test_shutdown_reaps_a_silent_reader_before_the_exchange_timeout(self):
+        # Use a local child that never consumes the startup payload or replies.
+        process = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(15)"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(process.wait, 3)
+        self.addCleanup(process.kill)
+        started = threading.Event()
+        errors = []
+
+        def open_reader():
+            try:
+                self.monitor.read("gateway.machine.open", {"alias": "local-test"})
+            except ValueError as error:
+                errors.append(str(error))
+
+        def launch(alias):
+            started.set()
+            return process
+
+        with patch.object(machines, "_ssh", launch):
+            thread = threading.Thread(target=open_reader, daemon=True)
+            thread.start()
+            self.assertTrue(started.wait(3))
+            self.monitor.stop()
+            thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNotNone(process.poll())
+        self.assertEqual(len(errors), 1)
+        self.assertIsNone(self.monitor.reader)
+
     def test_actual_reader_protocol_in_an_isolated_home(self):
         # Exercise exactly the isolated Python program OpenSSH runs, including
         # its in-memory modules. Use the test interpreter's installed OMH.
@@ -123,3 +154,16 @@ class GatewayMachinesTest(unittest.TestCase):
                 self.assertEqual(self.monitor.read("gateway.snapshot", {})["bots"], [])
                 with self.assertRaises(ValueError):
                     self.monitor.read("gateway.snapshot", {"machine": other["machine"]})
+
+    def test_reader_close_suppresses_broken_pipe_and_clears_monitor_reader(self):
+        from unittest.mock import Mock
+        import gateway_machines
+        broken_proc = Mock()
+        broken_proc.poll.return_value = 0
+        broken_proc.stdin.close.side_effect = BrokenPipeError("broken")
+        broken_proc.stdout.close.side_effect = OSError("closed")
+        reader = object.__new__(gateway_machines._Reader)
+        reader.process = broken_proc
+        self.monitor.reader = reader
+        self.monitor.close()
+        self.assertIsNone(self.monitor.reader)

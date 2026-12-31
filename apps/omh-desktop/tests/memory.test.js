@@ -295,3 +295,16 @@ test("Late proposals never replace a new view, and stale approval requires a fre
   assert.match(memoryPage(s), /New item/)
   assert.doesNotMatch(memoryPage(s), /memoryConfirm/)
 })
+
+test("Entries split cleanly on Windows CRLF separators", async () => {
+  const s = state()
+  const act = driver(s, (method) => {
+    if (method === "memory.get") return localData()
+    if (method === "memory.file") return { state: "ready", text: "First note\r\n§\r\nSecond note", usage: { entries: 2, chars: 21 } }
+    throw Error(method)
+  })
+  await act("memoryRefresh")
+  await act("memoryFile", "MEMORY.md")
+  const html = memoryPage(s)
+  assert.match(html, /01.*First note.*02.*Second note/s)
+})

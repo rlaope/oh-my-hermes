@@ -589,7 +589,7 @@ GUARDED_READ_OPS = frozenset({
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get", "clarify.limit",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
-    "agents.catalog", "files.tree", "files.search", "files.read",
+    "agents.catalog", "files.tree", "files.search", "files.read", "files.codegraph",
     "panel.session_terminal", "panel.session_worktrees", "panel.session_diff",
     "panel.diff_ext", "panel.git_log", "panel.session_diff_ext", "panel.session_git_log",
     "panel.pr_view", "panel.pr_check_log", "panel.pr_threads",
@@ -3840,16 +3840,42 @@ def _component_json(path: Path) -> dict:
     return data
 
 
-def _omh_update_source(site: Path, version: str) -> str:
-    """Only a matching managed release or the npm/Bun launcher's versioned wheel cache."""
+def _omh_package_matches(site: Path, version: str) -> bool:
     if not site.is_absolute() or not (site / "omh" / "__init__.py").is_file():
-        return "unknown"
+        return False
     metadata = site / f"oh_my_hermes-{version}.dist-info" / "METADATA"
     if not stat.S_ISREG(metadata.lstat().st_mode):
-        return "unknown"
+        return False
     with metadata.open("rb") as stream:
         headers = stream.read(16384).decode("utf-8", errors="replace").replace("\r\n", "\n").partition("\n\n")[0].splitlines()
-    if "Name: oh-my-hermes" not in headers or f"Version: {version}" not in headers:
+    return "Name: oh-my-hermes" in headers and f"Version: {version}" in headers
+
+
+def _standalone_omh_version() -> str | None:
+    """Inspect only the installer's active package. No command lookup, imports or feed access."""
+    explicit = os.environ.get("OMH_VENV_DIR")
+    data = os.environ.get("XDG_DATA_HOME") or (os.environ.get("LOCALAPPDATA") if os.name == "nt" else None)
+    base = Path(data) if data else Path.home() / ".local" / "share"
+    legacy = Path(explicit) if explicit else base / "omh" / "venv"
+    if not legacy.is_absolute():
+        return None
+    current = legacy.parent / "current"
+    # A broken generation pointer must not resurrect the old package.
+    venv = current / "venv" if os.path.lexists(current) else legacy
+    if not (venv / "pyvenv.cfg").is_file():
+        return None
+    versions = set()
+    for site in _venv_site_packages(venv):
+        for dist in site.glob("oh_my_hermes-*.dist-info"):
+            version = dist.name.removeprefix("oh_my_hermes-").removesuffix(".dist-info")
+            if _COMPONENT_RELEASE.fullmatch(version) and _safe_real_dir(dist) and _omh_package_matches(site, version):
+                versions.add(version)
+    return versions.pop() if len(versions) == 1 else None
+
+
+def _omh_update_source(site: Path, version: str) -> str:
+    """Only a matching managed release or the npm/Bun launcher's versioned wheel cache."""
+    if not _omh_package_matches(site, version):
         return "unknown"
     if site.name == "site":
         ready = _component_json(site.parent / "ready.json")
@@ -3874,8 +3900,9 @@ def _omh_update_source(site: Path, version: str) -> str:
 def _omh_update_install(home: Path) -> tuple[str | None, str, bool]:
     # The default profile's installed plugin pins the package it actually imports. Do not search PATH.
     path = home / "plugins" / "omh" / ".omh-plugin-manifest.json"
-    if not path.exists():
-        return None, "unknown", False
+    if not os.path.lexists(path):
+        version = _standalone_omh_version()
+        return version, "standalone" if version else "unknown", False
     manifest = _component_json(path)
     version = manifest.get("version")
     if (manifest.get("schema_version") != "plugin_distribution/v1" or manifest.get("package") != "oh-my-hermes"
@@ -3940,7 +3967,7 @@ def component_update(home: Path, component: str, mode: str) -> dict:
     result.update(installed=installed, source=source)
     if off:
         return {**result, "status": "disabled"}
-    if source in ("unknown", "bundled"):
+    if source not in ("installer", "npm", "source"):
         return result
     if mode == "inspect":
         return {**result, "status": "unchecked"}
@@ -21300,6 +21327,7 @@ class Bridge:
             "runs.cli": self.op_runs_cli, "runs.prs": self.op_runs_prs, "runs.node_session": self.op_runs_node_session, "cli.title": self.op_cli_title,
             "agents.catalog": self.op_agents_catalog,
             "files.tree": self.op_files_tree, "files.search": self.op_files_search, "files.read": self.op_files_read,
+            "files.codegraph": self.op_files_codegraph,
             "panel.session_terminal": self.op_panel_session_terminal, "panel.session_worktrees": self.op_panel_session_worktrees,
             "panel.session_diff": self.op_panel_session_diff,
             "panel.diff_ext": self.op_panel_diff_ext, "panel.git_log": self.op_panel_git_log,
@@ -28473,6 +28501,31 @@ class Bridge:
         return await asyncio.to_thread(
             files_read_entry, root, rel, offset, length, self.omher_home, self.home
         )
+
+    async def op_files_codegraph(self, p) -> dict:
+        root = await asyncio.to_thread(self._files_resolve_root, p)
+        max_nodes = p.get("max_nodes", 180)
+        if not isinstance(max_nodes, int) or isinstance(max_nodes, bool) or max_nodes < 10 or max_nodes > 400:
+            raise BridgeError("bad_request", "invalid max_nodes")
+        include_cochange = p.get("include_cochange", True)
+        if not isinstance(include_cochange, bool):
+            raise BridgeError("bad_request", "include_cochange must be boolean")
+        force = p.get("force") is True
+        try:
+            from omh.codegraph.view import build_codegraph_view
+        except ImportError as exc:
+            raise BridgeError("unavailable", f"omh codegraph is not available: {exc}") from exc
+        try:
+            return await asyncio.to_thread(
+                build_codegraph_view,
+                root,
+                max_nodes=max_nodes,
+                include_cochange=include_cochange,
+                force=force,
+                use_cache=not self.read_only,
+            )
+        except (OSError, ValueError) as exc:
+            raise BridgeError("internal", f"codegraph scan failed: {exc}") from exc
 
 
     async def op_runs_session_list(self, p) -> dict:

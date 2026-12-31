@@ -28,11 +28,11 @@ test("opening Details starts as a floating Overview window without shrinking cha
   for (const id of ["overview-plugins", "overview-details"]) await expect(page.getByTestId(id)).toBeVisible();
   // Floating Overview does not push the chat column
   expect(Math.round((await page.locator("main.main").boundingBox())!.width)).toBe(mainBefore);
-  // Clicking Details morphs into the docked sidebar with the 7-tab header
+  // Clicking Details morphs into the docked sidebar with the 8-tab header
   await page.getByTestId("overview-details").click();
   await expect(panel).toHaveAttribute("data-mode", "sidebar");
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
-  await expect(tabs).toHaveCount(7);
+  await expect(tabs).toHaveCount(8);
   await expect(page.getByTestId("panel-tab-details")).not.toHaveAttribute("title");
   expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
     "Details",
@@ -40,6 +40,7 @@ test("opening Details starts as a floating Overview window without shrinking cha
     "Schedule",
     "Worktrees",
     "Diff",
+    "Code graph",
     "Plans",
     "oh-my-her",
   ]);

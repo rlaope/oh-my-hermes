@@ -651,6 +651,13 @@ is the wrong yardstick on that corpus (every arm tends to tie); read the
 paired token delta and, where the host records them, tool-call and turn
 counts, because a counter for an "over-doing" trait shows up there first.
 
+For each calibration sentence, name the trait it targets and its
+[behaviour template](../benchmarks/live-model-tools/v1/BEHAVIOUR.md).
+Record a measured effect in `MODEL_OPTI.md` only after matched served runs,
+including the paired counter, uncertainty, correctness and exclusions. A tie
+on the existing ten templates alone cannot justify a sentence. Recheck an
+inconclusive result before changing the block or freeing its constraint slot.
+
 ### The measurement recipe (2026-09-05, GPT-6 Astra)
 
 The run that first exercised the family arm is the template. Each step is

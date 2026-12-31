@@ -5,13 +5,13 @@ import { dagBusy, mark } from "./render.js"
 const back = () => btn("dagPick:back", icon("left") + "Back to DAG", "soft")
 
 function commands(node, rows) {
-  const details = [...rows].reverse().map(row => {
+  const details = [...rows].reverse().map((row, index) => {
     const code = Number.isInteger(row.exit) ? "Exit " + row.exit : "Exit unknown"
     const failed = row.receipt === "failed" || row.passed === false || (Number.isInteger(row.exit) && row.exit !== 0)
     const passed = !failed && (row.receipt === "passed" || row.passed === true)
     const result = row.receipt ? "Receipt · " + row.receipt + " · " + code :
       row.passed === false ? "Check failed · " + code : row.passed ? "Passed · " + code : code
-    return '<details class="dagCommand"' + (failed ? " open" : "") + '><summary><span class="' +
+    return '<details class="dagCommand" data-row="dagcmd-' + index + '"' + (failed ? " data-default-open open" : "") + '><summary><span class="' +
       (failed ? "dagError" : passed ? "green" : "dim") + '">' +
       icon(failed ? "x" : passed ? "verified" : "term") + esc(result) + '</span><code>' + esc(row.command) +
       '</code></summary><small class="dim">' + esc(row.tool) + '</small><pre>' +

@@ -67,7 +67,7 @@ _MODEL_LABELS = {
 # ("unknown") when the value is unmeasured, matching the sentinel word used
 # elsewhere in OMH's status renderers (e.g. `src/coding/status_board.py`).
 _ELAPSED_UNITS: dict[str, str] = {"en": "s", "ko": "초", "ja": "秒", "zh": "秒"}
-# The closing line of a conversation whose newest dag-ulw run is finished: its goal verdict (`dag_run.goal_verdict`),
+# The closing line of a conversation whose newest dag-ulw run is finished: its goal verdict (`dag_run.shown_verdict`),
 # the English word in every language, as `unknown` is.
 _GOAL_LABELS: dict[str, str] = {
     "en": "Goal check (DAG {run}): {verdict}", "ko": "목표 검증 (DAG {run}): {verdict}",
@@ -184,8 +184,8 @@ def _rows(
         connection.close()
 
 
-def _dag_goal(omh_home: Path, hermes_home: Path, session_id: str) -> dict[str, Any] | None:
-    """The conversation's newest dag-ulw run with its goal verdict once it is finished, else None. Read-only.
+def _dag_goal(omh_home: Path, hermes_home: Path, session_id: str) -> tuple[dict[str, Any], str] | None:
+    """The conversation's newest dag-ulw run with its goal verdict once it is finished, and what a person reads of it; else None. Read-only.
 
     The verdict is the record's own (`dag_run.goal_verdict`): the outcomes
     the parent settled and the handoff reads, never the model's words.
@@ -200,13 +200,14 @@ def _dag_goal(omh_home: Path, hermes_home: Path, session_id: str) -> dict[str, A
     if state not in dag_run.FINISHED_STATES:
         return None
     verdict, reasons = dag_run.goal_verdict(record, derived)
+    view = dag_run.criteria_view(record, derived)
     goal = {"run": record["run"], "name": record["name"], "state": state, "verdict": verdict, "reasons": reasons,
             "claim_boundary": dag_run.VERDICT_CLAIM_BOUNDARY}
     children = [child for segment in segments for child in (read_ledger(omh_home, segment) or {}).get("children", [])]
     usage = closing_usage(hermes_home, record, children)
     if usage is not None:
         goal["usage"] = usage
-    return goal
+    return goal, " · ".join([dag_run.shown_verdict(verdict, view), *([dag_run.criteria_count(view)] if view else [])])
 
 
 def _number(value: Any) -> float:
@@ -329,12 +330,13 @@ def omh_run_summary_handler(args: dict[str, Any], **kwargs) -> str:
         model_scope = "session_bound" if models else "unknown"
         if models:
             lines.append(f"{labels['session_bound']}: {', '.join(models)}")
-    goal = _dag_goal(runtime_paths.plugin_home(args.get("omh_home")), home, session_id)
-    if goal is not None:
+    found = _dag_goal(runtime_paths.plugin_home(args.get("omh_home")), home, session_id)
+    if found is not None:
+        goal, shown = found
         payload["dag_goal"] = goal
         if "usage" in goal:
             lines.append(_DAG_USAGE_LABELS[language].format(run=goal["name"], figures=run_usage_text(goal["usage"])))
-        lines.append(_GOAL_LABELS[language].format(run=goal["name"], verdict=goal["verdict"]))
+        lines.append(_GOAL_LABELS[language].format(run=goal["name"], verdict=shown))
     payload.update(
         {
             "status": "observed",

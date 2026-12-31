@@ -8,11 +8,14 @@ import { filePrompt } from "./uploads.js"
 import { draftFiles } from "./media.js"
 import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
-import { routingPage } from "./routing.js"
 import { projectArgs, projectFolders } from "./project.js"
 import { keys } from "./shortcuts.js"
 import { recoveryBar } from "./turnRecovery.js"
 import { sidebar, title, projectLabels } from "./sidebar.js"
+import { mentionMenu } from "./mentions.js"
+import { queueStrip } from "./queue.js"
+import { tabStrip } from "./tabStrip.js"
+import { chatSearchBar } from "./searchBar.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -264,6 +267,7 @@ function menu(s) {
       "</div>"
     )
   if (s.menu === "slash") return suggestionMenu(s.pick)
+  if (s.menu === "mention") return mentionMenu(s.mentionPick)
   return ""
 }
 
@@ -307,6 +311,7 @@ function composer(s, home) {
     decision(c) +
     (s.restoring ? "" : recoveryBar(c)) +
     persistent(c) +
+    queueStrip(c) +
     (showLocation ? '<div class="draftComposer">' + draftLocation(s) : "") +
     (s.snow === false
       ? '<div class="composer">'
@@ -314,11 +319,12 @@ function composer(s, home) {
     draftFiles(c) +
     (c.files.length && c.running ? '<div class="fileNotice">Attachments can be sent when this turn finishes.</div>' : "") +
     '<div class="draftEditor"><div class="draftHighlight" aria-hidden="true"></div>' +
-    '<textarea id="draft" aria-autocomplete="list" aria-controls="invocations" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
+    '<textarea id="draft" aria-autocomplete="list" aria-controls="' + (s.menu === "mention" ? "mentions" : "invocations") +
+    '" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
     (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
-      ? "Ask Hermes anything, / for commands, $ for skills"
+      ? "Ask Hermes anything, / for commands, $ for skills, @ for files"
       : c.running
-        ? "Steer this turn"
+        ? "Steer this turn, or ⌘/Ctrl+Enter to queue"
         : "Reply to Hermes…") +
     '">' +
     esc(c.draft) +
@@ -327,6 +333,9 @@ function composer(s, home) {
     modelButton(c) +
     '<span class="space"></span>' +
     approvalControl(c) +
+    (c.running && !c.files.length
+      ? btn("queuePrompt", icon("clock") + "Queue", "queueAction", "Queue follow-up for after this turn", !!(s.restoring || s.updating || c.pending || !c.draft.trim()))
+      : "") +
     (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
     (c.id ? ic("usage", "usage", "Session usage", "usageControl") : "") +
     dictationControls(s) +
@@ -410,12 +419,12 @@ export function body(s, includeSidebar = true) {
         brand() +
         "<h3>Choose a conversation from the sidebar</h3><p>Connect to Hermes to continue a session.</p></div>"
       : s.page
-        ? s.page === "routing" ? routingPage(s) :
-            s.page === "shop" ? shopPage(s) :
-            ["memory", "general", "appearance", "agentWork", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : integrations(s)
+        ? s.page === "shop" ? shopPage(s) :
+            ["memory", "general", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
-          : '<div class="content scroll"><div class="threadCanvas">' +
+          : chatSearchBar(s.chatSearch) +
+            '<div class="content scroll"><div class="threadCanvas">' +
             transcript(c, catalogFor(s), s.compactUpdates) +
             "</div></div>" +
             taskView(c, s.snow !== false && !s.restoring && !s.offline) +
@@ -424,6 +433,7 @@ export function body(s, includeSidebar = true) {
     (!includeSidebar || s.collapsed ? "" : sidebar(s)) +
     "<main>" +
     topbar(s) +
+    tabStrip(s) +
     '<div class="deck"><div class="stage">' +
     (!s.page && !s.offline ? wallLayer(home) : "") +
     stage +

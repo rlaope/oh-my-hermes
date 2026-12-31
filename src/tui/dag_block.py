@@ -48,8 +48,6 @@ DAG_TOOL = "omh_dag"
 END = "end"  # the title an end moment opens with
 END_STATES = ("done", "stopped", "cancelled")
 SAVED_PREFIX = "Saved DAG snapshot"
-# The goal verdicts an end title adds (`dag_run.VERDICTS`, held equal by tests/test_dag_transcript.py).
-VERDICTS = ("verified", "unverified", "inconclusive", "verify_failed")
 INDENT = "  "
 
 
@@ -199,24 +197,32 @@ def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str
     # The end is the settle (or cancel) that ended the run; a later status or ready reading it says nothing new.
     if action in ("settle", "cancel") and state in END_STATES and (run, len(nodes)) not in ended:
         ended.add((run, len(nodes)))
-        # The goal verdict the result carries (`dag_run.goal_verdict`): `end · done · unverified`, and for a run with
-        # goal criteria how many are met: `end · done · verified · 3/3 criteria met`.
-        verdict = result.get("verdict") if result.get("verdict") in VERDICTS else ""
-        return " · ".join([END, str(state), *([verdict] if verdict else []), *_criteria_count(result)]), run, []
+        return " · ".join([END, str(state), *_goal_words(result)]), run, []
     return None
 
 
-def _criteria_count(result: Mapping[str, Any]) -> list[str]:
-    """``["2/3 criteria met"]`` from a result's ``criteria`` (`dag_run.criteria_view`), else ``[]``."""
-    view = result.get("criteria")
-    if not isinstance(view, Mapping):
-        return []
-    met, total = view.get("met"), view.get("total")
-    if isinstance(met, bool) or isinstance(total, bool) or not isinstance(met, int) or not isinstance(total, int):
-        return []
-    from ..plugin_bundle.omh.dag_run import criteria_count
+def _goal_words(result: Mapping[str, Any]) -> list[str]:
+    """The goal verdict a result carries, as a person reads it, and for a run with criteria their count: ``unverified``,
+    or ``reported`` and ``3/3 criteria met (1 observed, 2 reported)``."""
+    from ..plugin_bundle.omh.dag_run import VERDICTS, criteria_count, shown_verdict
 
-    return [criteria_count(view)]
+    view, verdict = result.get("criteria"), result.get("verdict")
+    if view is not None and not (
+        isinstance(view, Mapping)
+        and type(view.get("met")) is type(view.get("total")) is int
+        and isinstance(view.get("items"), list)
+        and len(view["items"]) == view["total"] > 0
+        and all(isinstance(item, Mapping) for item in view["items"])
+        and sum(item.get("status") == "met" for item in view["items"]) == view["met"]
+    ):
+        # A damaged summary cannot establish that every criterion passed.
+        view = None
+        if verdict == "verified":
+            verdict = "unverified"
+    words = [shown_verdict(verdict, view)] if verdict in VERDICTS else []
+    if view:
+        words.append(criteria_count(view))
+    return words
 
 
 def read_graph(omh_home: str | None, hermes_home: str | None, session: str) -> Mapping[str, Any] | None:

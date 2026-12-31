@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -70,16 +71,17 @@ def _download(url: str, path: Path, limit: int) -> None:
         raise DesktopInstallError("Desktop release download failed. Check your connection and retry. The release may not be published yet.") from exc
 
 
-def _checksum(archive: Path, expected: str | None) -> None:
+def _checksum(archive: Path, expected: str | None, *, sidecar_base: Path | None = None) -> None:
     if expected is None:
-        sidecar = archive.with_name(archive.name + ".sha256")
+        base = sidecar_base or archive
+        sidecar = base.with_name(base.name + ".sha256")
         if not sidecar.is_file() or sidecar.is_symlink() or sidecar.stat().st_size > 4096:
             raise DesktopInstallError("Provide --sha256 or a matching .zip.sha256 file.")
         lines = sidecar.read_text(encoding="ascii").strip().splitlines()
         if len(lines) != 1:
             raise DesktopInstallError("Expected one SHA256 checksum.")
         fields = lines[0].split()
-        if len(fields) > 2 or not fields or (len(fields) == 2 and fields[1].lstrip("*") != archive.name):
+        if len(fields) > 2 or not fields or (len(fields) == 2 and fields[1].lstrip("*") != base.name):
             raise DesktopInstallError("The checksum must name the selected archive.")
         expected = fields[0]
     if not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
@@ -90,6 +92,43 @@ def _checksum(archive: Path, expected: str | None) -> None:
         raise DesktopInstallError("Desktop archive checksum does not match. Existing Desktop was not changed.")
 
 
+def _stage_archive(source: Path, staged: Path) -> Path:
+    with source.open("rb") as src, staged.open("xb") as dst:
+        total = 0
+        while block := src.read(min(1024 * 1024, MAX_ARCHIVE - total + 1)):
+            total += len(block)
+            if total > MAX_ARCHIVE:
+                raise DesktopInstallError("Desktop archive is too large.")
+            dst.write(block)
+    return staged
+
+
+def _has_linked_parent(path: Path, stop_at: Path) -> bool:
+    cur = path
+    while True:
+        if cur.is_symlink():
+            return True
+        if cur == stop_at or cur == cur.parent:
+            return False
+        cur = cur.parent
+
+
+def _check_link_in_bundle(path: Path, app_resolved: Path, message: str) -> None:
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise DesktopInstallError(message) from exc
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise DesktopInstallError(message) from exc
+    if not resolved.is_relative_to(app_resolved):
+        raise DesktopInstallError(message)
+
+
 def _unpack(archive: Path, destination: Path) -> Path:
     with zipfile.ZipFile(archive) as bundle:
         entries = bundle.infolist()
@@ -97,6 +136,7 @@ def _unpack(archive: Path, destination: Path) -> Path:
             raise DesktopInstallError("Desktop archive is too large.")
         names: set[str] = set()
         links = []
+        extracted = 0
         for entry in entries:
             name = PurePosixPath(entry.filename)
             if name.parts and name.parts[0] == "__MACOSX":
@@ -116,7 +156,15 @@ def _unpack(archive: Path, destination: Path) -> Path:
             mode = entry.external_attr >> 16
             target = destination.joinpath(*name.parts)
             if stat.S_ISLNK(mode):
-                links.append((target, bundle.read(entry).decode("utf-8")))
+                with bundle.open(entry) as stream:
+                    raw = stream.read(4097)
+                if len(raw) > 4096:
+                    raise DesktopInstallError("Desktop archive contains an invalid link.")
+                try:
+                    link_target = raw.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise DesktopInstallError("Desktop archive contains an invalid link.") from exc
+                links.append((target, link_target))
                 continue
             if mode and stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
                 raise DesktopInstallError("Desktop archive contains a special file.")
@@ -125,13 +173,19 @@ def _unpack(archive: Path, destination: Path) -> Path:
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(entry) as source, target.open("xb") as out:
-                    shutil.copyfileobj(source, out)
+                    while block := source.read(min(1024 * 1024, MAX_EXPANDED - extracted + 1)):
+                        extracted += len(block)
+                        if extracted > MAX_EXPANDED:
+                            raise DesktopInstallError("Desktop archive is too large.")
+                        out.write(block)
                 target.chmod(0o755 if mode & 0o111 else 0o644)
         app = destination / APP_NAME
+        app_resolved = app.resolve()
         for target, link in links:
-            if Path(link).is_absolute() or not (target.parent / link).resolve().is_relative_to(app.resolve()):
-                raise DesktopInstallError("Desktop archive links outside its app bundle.")
             target.parent.mkdir(parents=True, exist_ok=True)
+            if _has_linked_parent(target.parent, app) or Path(link).is_absolute():
+                raise DesktopInstallError("Desktop archive links outside its app bundle.")
+            _check_link_in_bundle(target.parent / link, app_resolved, "Desktop archive links outside its app bundle.")
             target.symlink_to(link)
         return app
 
@@ -168,11 +222,12 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
 
 def _validate(app: Path) -> dict:
     result = _metadata(app)
+    app_resolved = app.resolve()
     for root, dirs, files in os.walk(app, followlinks=False):
         for name in dirs + files:
             item = Path(root) / name
-            if item.is_symlink() and not item.resolve().is_relative_to(app.resolve()):
-                raise DesktopInstallError("Desktop bundle links outside itself.")
+            if item.is_symlink():
+                _check_link_in_bundle(item, app_resolved, "Desktop bundle links outside itself.")
             if not item.is_symlink() and not (item.is_dir() or item.is_file()):
                 raise DesktopInstallError("Desktop bundle contains a special file.")
     if _run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)]).returncode:
@@ -217,7 +272,10 @@ class _Transaction:
 
     def __exit__(self, exc_type, exc, traceback):
         if not self.preserve:
-            shutil.rmtree(self.path)
+            if exc_type is not None:
+                shutil.rmtree(self.path, ignore_errors=True)
+            else:
+                shutil.rmtree(self.path)
 
 
 def _version_key(version: str) -> tuple:
@@ -262,8 +320,12 @@ def install(source: Path | None = None, sha256: str | None = None, *, allow_runn
                 candidate = stage / APP_NAME
                 shutil.copytree(source, candidate, symlinks=True)
             elif source.is_file() and source.suffix == ".zip" and source.stat().st_size <= MAX_ARCHIVE:
-                _checksum(source, sha256)
-                candidate = _unpack(source, stage / "unpacked")
+                if source.parent == stage:
+                    staged_zip = source
+                else:
+                    staged_zip = _stage_archive(source, stage / "staged.zip")
+                _checksum(staged_zip, sha256, sidecar_base=source)
+                candidate = _unpack(staged_zip, stage / "unpacked")
             else:
                 raise DesktopInstallError("Choose Oh-My-Hermes.app or a desktop release .zip.")
             candidate_info = _validate(candidate)

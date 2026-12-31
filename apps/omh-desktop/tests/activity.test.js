@@ -42,7 +42,7 @@ test("the interim frame settles a held Markdown fence before a tool without dupl
   observe(c, "message.complete", { text: "Finished" })
   assert.equal(c.messages[0].text, text)
   assert.equal(c.messages[0].streaming, false)
-  assert.equal((transcript(c).match(/work\(\)/g) || []).length, 1)
+  assert.equal((transcript(c).replace(/<[^>]+>/g, "").match(/work\(\)/g) || []).length, 1)
   assert.deepEqual(c.messages.map(row => row.role), ["assistant", "tool", "assistant"])
 })
 
@@ -320,4 +320,12 @@ test("an empty first status probe is distinct from a refused DAG operation", () 
   assert.doesNotMatch(render("status"), />Blocked</)
   assert.match(render("settle"), />Blocked</)
   assert.match(render("status","named-run"), />Blocked</)
+})
+
+test("empty string tool result falls back to error text", () => {
+  const c = start()
+  observe(c, "tool.start", { name: "terminal", tool_id: "t1", args: { command: "rm -rf /" } })
+  observe(c, "tool.complete", { name: "terminal", tool_id: "t1", result: "", error: "Permission denied" })
+  assert.equal(c.messages[0].text, "Permission denied")
+  assert.equal(c.messages[0].status, "error")
 })

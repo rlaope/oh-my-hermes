@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
-from bridge import Bridge, Connection, Environment
+from bridge import Bridge, Connection, Environment, _Reads
 from environment import _workspaces
 import protocol
 from omh.tui.gateway import Event, GatewayCallError, GatewayTimeout, GatewayUnavailable, ServerRequest
@@ -83,6 +86,52 @@ class TestBridge(unittest.TestCase):
 
     def call(self, method, **params):
         return self.conn.handle(method, params)
+
+    def test_discovery_leaves_session_and_archive_engines_unloaded(self):
+        # An isolated process observes the same cold import graph as the native app.
+        script = """
+import json, runpy, sys
+ns = runpy.run_path(sys.argv[1], run_name="__main__")
+print(json.dumps(sorted(sys.modules)))
+tasks = ns["Tasks"](None, None, {})
+snapshot = tasks.open("live", "stored", [])
+print(json.dumps([snapshot["persistent"], sorted(sys.modules)]))
+tasks.close()
+"""
+        script_path = Path(__file__).resolve().parents[1] / "adapter/bridge.py"
+        env = dict(os.environ, HOME=str(self.root), HERMES_HOME=str(self.root),
+                   OMH_HOME=str(self.root / "omh"))
+        child = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(script_path)],
+                               input='{"id":1,"method":"environment"}\n', capture_output=True,
+                               env=env, text=True, check=True, timeout=20)
+        reply, modules, (goal, opened) = map(json.loads, child.stdout.splitlines())
+        self.assertEqual(reply["result"]["profile"], "default")
+        deferred = {"gateway_archive", "gateway_profiles", "offline", "task_persistent", "timeline",
+                    "omh.tui.model_picker"}
+        self.assertEqual(deferred.intersection(modules), set())
+        self.assertIsNone(goal)
+        self.assertNotIn("omh.plugin_bundle.omh.persistent_evidence", opened)
+        self.assertNotIn("omh.plugin_bundle.omh.persistent", opened)
+
+    def test_profile_discovery_never_opens_non_files(self):
+        root = self.root / ".hermes"
+        root.mkdir()
+        for name in ("config.yaml", "active_profile"):
+            path = root / name
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(path)
+            else:
+                path.mkdir()
+        # Guard the open itself so a regression fails rather than hanging on a FIFO.
+        original = Path.open
+        def guarded(path, *args, **kwargs):
+            if path.parent == root and path.name in {"config.yaml", "active_profile"}:
+                self.fail(f"Discovery opened {path.name}")
+            return original(path, *args, **kwargs)
+        with patch.object(Path, "open", guarded):
+            env = Environment({"HOME": str(self.root)})
+        self.assertEqual(env.profile, "default")
+        self.assertFalse(env.profiles["default"]["configured"])
 
     def test_profile_discovery_and_path_validation(self):
         root = self.root / ".hermes"
@@ -598,6 +647,76 @@ class TestBridge(unittest.TestCase):
         self.call("prompt.btw", session_id=sid, text="explain")
         self.assertEqual(self.peer.calls[-1], ("prompt.btw", {"session_id": sid, "text": "explain"}))
 
+    def test_gateway_wakes_the_adapter_once_per_batch_and_on_exit(self):
+        from omh.tui.gateway import GatewayExited, Response
+
+        client = protocol.DesktopClient(None)
+        client.wake = Mock()
+        client._deliver(Response(1, {}, None))
+        client.wake.assert_not_called()
+        events = [Event("message.delta", "live", {"text": str(i)}) for i in range(100)]
+        for event in events:
+            client._deliver(event)
+        client.wake.assert_called_once_with()
+        self.assertEqual(client.poll(), events)
+        client._deliver(GatewayExited(0))
+        self.assertEqual(client.wake.call_count, 2)
+        self.assertEqual(client.poll(), [GatewayExited(0)])
+
+    def test_workspace_scan_stops_inside_an_oversized_directory(self):
+        for i in range(6):
+            (self.root / f"visible{i}").write_text("text")
+        with patch("environment._SCAN_LIMIT", 3):
+            result = self.call("workspace.files", project="folder", cwd=str(self.root))
+        self.assertTrue(result["truncated"])
+        self.assertEqual(len(result["files"]), 3)
+
+    def test_reads_release_capacity_and_never_run_for_a_detached_profile(self):
+        lane = _Reads(1, 2)
+        gate = threading.Event()
+        self.addCleanup(lane.pool.shutdown)
+        self.addCleanup(gate.set)
+        lane.submit(gate.wait, 5)
+        lane.submit(gate.wait, 5)
+        with self.assertRaisesRegex(ValueError, "pending reads"):
+            lane.submit(gate.wait, 5)
+        gate.set()
+        lane.pool.submit(lambda: None).result(timeout=3)
+        done = threading.Event()
+        lane.submit(done.set)
+        self.assertTrue(done.wait(3))
+        bridge = Bridge(lambda *args: None)
+        stale = Mock()
+        with self.assertRaisesRegex(ValueError, "disconnected"):
+            bridge.read(stale, "session.list", {})
+        stale.read.assert_not_called()
+        bridge.connection = stale
+        stale.read.side_effect = lambda *_: bridge.close()
+        with self.assertRaisesRegex(ValueError, "disconnected"):
+            bridge.read(stale, "session.list", {})
+
+    def test_projection_failure_does_not_lose_the_rest_of_a_gateway_batch(self):
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.peer.inbound = [
+            Event("session.title", sid, {"title": "unavailable"}),
+            Event("message.complete", sid, {"text": "Final reply"}),
+        ]
+        with patch("protocol.session_label", side_effect=ValueError("Bad title")):
+            self.conn.poll()
+        self.assertEqual([kind for kind, _ in self.events], ["error", "message.complete"])
+        self.assertEqual(self.events[-1][1]["text"], "Final reply")
+
+    def test_failed_connection_initialization_drops_the_attached_client(self):
+        env = Mock(profile="default")
+        env.connect.return_value = (self.conn.env, object(), dict(self.conn.details))
+        client = Mock(capabilities={})
+        client.start.return_value = Event("gateway.ready", None, {})
+        bridge = Bridge(lambda *args: None, environment=lambda: env, client=lambda _: client)
+        with patch("bridge.PromptHints.mode", side_effect=OSError("Unavailable")), self.assertRaises(OSError):
+            bridge.handle("connect", {})
+        client.close.assert_called_once_with()
+        self.assertIsNone(bridge.connection)
+
     def test_workspace_rejects_private_files_and_escapes(self):
         (self.root / ".env").write_text("private")
         (self.root / "main.txt").write_text("hello")
@@ -707,6 +826,51 @@ class TestBridge(unittest.TestCase):
                                ("cron.manage", {"action": "remove"}), ("config.set", {"key": "yolo"})):
             with self.assertRaises(ValueError):
                 client.call(method, params)
+
+    def test_workspace_preview_blocks_secret_files_private_keys_and_hardlinks(self):
+        import os
+        choice = {"project": "folder", "cwd": str(self.root)}
+        (self.root / "credentials.json").write_text('{"token":"x"}', encoding="utf-8")
+        (self.root / "pem.txt").write_text("-----BEGIN RSA PRIVATE KEY-----\nabc\n", encoding="utf-8")
+        outside = self.root.parent / "outside-secret.txt"
+        outside.write_text("secret", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        hardlink = self.root / "linked.txt"
+        if os.name == "posix":
+            os.link(outside, hardlink)
+        for name in ("credentials.json", "pem.txt", *(["linked.txt"] if os.name == "posix" else [])):
+            with self.assertRaises(ValueError, msg=name):
+                self.call("workspace.preview", path=name, **choice)
+
+    def test_concurrent_pending_and_info_reads_do_not_race_with_mutations(self):
+        import threading
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        errors = []
+
+        def mutate():
+            try:
+                for i in range(100):
+                    with self.conn._lock:
+                        self.conn.pending[f"r{i}"] = {"session_id": sid, "request_id": f"r{i}"}
+                        self.conn.sessions[sid]["info"]["running"] = bool(i % 2)
+                        self.conn.pending.pop(f"r{i}", None)
+            except Exception as exc:
+                errors.append(exc)
+
+        def read_loop():
+            try:
+                for _ in range(100):
+                    self.conn.read("approval.pending", {"session_id": sid})
+                    self.conn.read("session.info", {"session_id": sid})
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=mutate), threading.Thread(target=read_loop)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

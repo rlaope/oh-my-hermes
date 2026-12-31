@@ -16,7 +16,11 @@ import { trackCompression } from "./conversationFold.js"
 import { createModelCache } from "./modelCache.js"
 import { draftVariant, modelFamilies, preferredVariant, routeOf, sameRoute } from "./modelContext.js"
 import { windowPicker } from "./windowPicker.js"
-import { builtins, catalogFor, commandCatalog, highlight, insertSuggestion, invocation, suggestions } from "./invocations.js"
+import { builtins, catalogFor, commandCatalog, insertSuggestion, invocation, suggestions } from "./invocations.js"
+import { highlightDraft, insertMention, mentionCandidates, mentionQuery } from "./mentions.js"
+import { enqueuePrompt, MAX_QUEUE, popNextQueued, removeQueued, takeQueuedToDraft } from "./queue.js"
+import { formatSubagentTail, subagentActive, subagentId, subagentModalBody } from "./subagents.js"
+import { applyChatHighlights, clearChatHighlights } from "./searchBar.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -32,7 +36,7 @@ import { $, btn, ic, esc, icon, spin } from "./art.js"
 import { animateBrand } from "./flight.js"
 import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
-import { details, markdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
+import { details, streamMarkdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { refreshClocks } from "./activityClock.js"
 import { reactToReply } from "./replyActions.js"
@@ -45,7 +49,7 @@ import { gallery, imageList } from "./media.js"
 import { mountMedia, rememberMedia, photoAction } from "./mediaPreview.js"
 import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
-import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
+import { activeChat, adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
 
 import { preferences, setPreference, chooseSource } from "./preferences.js"
@@ -79,6 +83,8 @@ const s = {
   catalog: builtins,
   catalogRequest: null,
   pick: null,
+  mentionPick: null,
+  chatSearch: { open: false, query: "", index: 0, total: 0 },
   collapsed: false,
   groupBy: "status",
   folded: new Set(),
@@ -100,9 +106,33 @@ let paintedNav = ""
 let painted,
   timer,
   refreshTimer,
+  subagentPollTimer,
+  mentionFetchTimer,
+  searchPaletteTimer,
   loading = false,
   composing = false,
-  paintAfterComposition = false
+  paintAfterComposition = false,
+  paintAfterSelection = false
+const mentionFilesCache = new Map()
+if (typeof document !== "undefined" && document.documentElement?.dataset) {
+  document.documentElement.dataset.platform = s.setupAvailable ? "macos" : "other"
+}
+
+function hasActiveSelection() {
+  const sel = globalThis.window?.getSelection?.()
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) return false
+  const node = sel.anchorNode
+  const el = node?.nodeType === 1 ? node : node?.parentElement
+  return !!el?.closest?.(".threadCanvas, .dialog")
+}
+
+function renderSoft() {
+  if (hasActiveSelection()) {
+    paintAfterSelection = true
+    return
+  }
+  render()
+}
 
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
@@ -145,6 +175,8 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
+  clearTimeout(subagentPollTimer)
+  clearTimeout(searchPaletteTimer)
   if (s.modal?.naming && s.modal.first && !s.displayName) {
     try { saveName(s.profileKey, "", localStorage) } catch (error) { notify(error.message) }
   }
@@ -153,6 +185,8 @@ function close() {
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
   const focus = { grouping: "grouping", models: "models", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
   s.menu = ""
+  s.pick = null
+  s.mentionPick = null
   s.modal = null
   render()
   if (returnToUsage) $('[data-action="accountUsage"]')?.focus({ preventScroll:true })
@@ -191,6 +225,7 @@ function dialog() {
     ic("close", "x", "Close", "end") +
     "</div>" +
     (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.attention ? attentionPanel(s) :
+      m.subagentInspect ? subagentModalBody(m, s.c) :
       m.timeline ? persistentDetails(s.c.tasks.persistent) :
       m.historyItems ? commandHistory(m.historyItems, m.historyQuery) :
       m.tools ? m.content + toolInspector(s.c, m.tools) : m.content) +
@@ -198,12 +233,21 @@ function dialog() {
   )
 }
 
+let saveFailed = false
+function saveTabs() {
+  if (s.restoring || s.offline || !s.connected) return
+  const failed = rememberTabs(s, localStorage) === false
+  if (failed && !saveFailed)
+    notify("Desktop could not save tabs and drafts. Copy unsent text before quitting.", 8500)
+  saveFailed = failed
+}
+
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
   if (painted && painted !== s.c) clearPrompt(painted)
   if (s.promptHints === false) clearPrompt(s.c)
-  rememberTabs(s, localStorage)
+  saveTabs()
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
   if (composing) {
@@ -271,8 +315,13 @@ function render() {
     "#shopResults",
     ".routingCategories",
     ".routingDetails",
-  ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
-  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName"].map((k) => [k, $("#" + k)?.value])
+    ".subagentLog",
+    ".tabStrip",
+  ].map((key) => {
+    const node = $(key)
+    return [key, node?.scrollTop || 0, node?.scrollLeft || 0]
+  })
+  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -365,6 +414,7 @@ function render() {
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
   mountMedia(s.connected ? s.c : null, s.modal?.image)
   if ($("#query") || $("#modelQuery")) filter()
+  if (s.chatSearch?.open && !s.page) syncChatSearch()
 }
 function fit() {
   const el = $("#draft")
@@ -374,16 +424,78 @@ function fit() {
   const hint = !composing && !el.value && activePrompt(s)
   if (hint) el.setAttribute?.("aria-description", "Tab to insert, Escape to dismiss. " + hint)
   else el.removeAttribute?.("aria-description")
-  syncDraftHighlight(el, composing ? "" : hint ? promptMarkup(hint) : highlight(el.value, catalogFor(s)))
+  syncDraftHighlight(el, composing ? "" : hint ? promptMarkup(hint) : highlightDraft(el.value, catalogFor(s)))
+}
+
+function mentionSessionsList() {
+  const shelf = conversationShelf(s)
+  return (s.sessions || []).map(row => ({
+    ...row,
+    alias: shelf.get(row.id).alias || "",
+  }))
+}
+
+function mentionCacheKey(c) {
+  const folder = c.id ? (c.info?.cwd || c.id) : projectArgs(c)?.cwd || ""
+  return (s.profileKey || s.profile) + "::" + folder
+}
+
+function refreshMentionMenu(el, mq, files, loading = false) {
+  const items = mentionCandidates(mq.query, files, mentionSessionsList(), s.c.stored || s.c.id || "")
+  s.mentionPick = { ...mq, items, index: 0, loading }
+  s.menu = "mention"
+  const popup = $("#popup")
+  if (popup) popup.innerHTML = menu(s)
+  if (items.length) el?.setAttribute?.("aria-activedescendant", "mention-0")
+  else el?.removeAttribute?.("aria-activedescendant")
 }
 
 function pickCommand(el) {
   const end = el.selectionEnd ?? el.value.length
-  s.pick = !composing && (el.selectionStart ?? end) === end ? suggestions(el.value, end, catalogFor(s)) : null
-  s.menu = s.pick ? "slash" : ""
-  $("#popup").innerHTML = menu(s)
-  if (s.pick) el.setAttribute?.("aria-activedescendant", "invocation-0")
-  else el.removeAttribute?.("aria-activedescendant")
+  const collapsed = !composing && (el.selectionStart ?? end) === end
+  const next = collapsed ? suggestions(el.value, end, catalogFor(s)) : null
+  if (next) {
+    s.pick = next
+    s.mentionPick = null
+    s.menu = "slash"
+    $("#popup").innerHTML = menu(s)
+    el.setAttribute?.("aria-activedescendant", "invocation-0")
+    return
+  }
+  const mq = collapsed && s.connected && !s.offline ? mentionQuery(el.value, end) : null
+  if (mq) {
+    s.pick = null
+    const c = s.c
+    const hasWorkspace = !!(c.id || projectArgs(c)?.project === "folder")
+    const cacheKey = mentionCacheKey(c)
+    const cached = mentionFilesCache.get(cacheKey)
+    const fresh = cached && Date.now() - cached.at < 30000
+    const initialFiles = fresh ? cached.files : (cached?.files || [])
+    refreshMentionMenu(el, mq, initialFiles, hasWorkspace && !fresh)
+    if (hasWorkspace && !fresh) {
+      clearTimeout(mentionFetchTimer)
+      const epoch = s.epoch
+      mentionFetchTimer = setTimeout(() => action(async () => {
+        if (epoch !== s.epoch || !valid(c) || s.menu !== "mention") return
+        const res = await call(c, "workspace.files", { ...fileTarget(c), query: "" }).catch(() => null)
+        if (epoch !== s.epoch || !valid(c) || !res) return
+        const files = res.files || []
+        mentionFilesCache.set(cacheKey, { files, at: Date.now() })
+        const draftEl = $("#draft") || el
+        if (s.menu === "mention" && draftEl) {
+          const latest = mentionQuery(draftEl.value, draftEl.selectionEnd ?? draftEl.value.length)
+          if (latest) refreshMentionMenu(draftEl, latest, files, false)
+        }
+      }), 140)
+    }
+    return
+  }
+  if (!s.pick && !s.mentionPick && !s.menu) return
+  s.pick = null
+  s.mentionPick = null
+  s.menu = ""
+  $("#popup").innerHTML = ""
+  el.removeAttribute?.("aria-activedescendant")
 }
 
 function acceptSuggestion(index) {
@@ -393,8 +505,36 @@ function acceptSuggestion(index) {
   edit(value, caret)
 }
 
+function acceptMention(index) {
+  const result = insertMention(s.mentionPick, index)
+  if (!result || s.c.draft !== s.mentionPick?.text) return
+  s.mentionPick = null
+  edit(result.value, result.caret)
+}
+
 function navigateSuggestions(event, key) {
-  if (s.menu !== "slash" || !s.pick || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false
+  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false
+  if (s.menu === "mention" && s.mentionPick?.items?.length) {
+    const { items, index } = s.mentionPick
+    if (["arrowup", "arrowdown"].includes(key)) {
+      event.preventDefault()
+      $("#mention-" + index)?.setAttribute("aria-selected", "false")
+      s.mentionPick.index = (index + (key === "arrowdown" ? 1 : -1) + items.length) % items.length
+      const id = "mention-" + s.mentionPick.index
+      event.target.setAttribute?.("aria-activedescendant", id)
+      const option = $("#" + id)
+      option?.setAttribute("aria-selected", "true")
+      option?.scrollIntoView({ block: "nearest" })
+      return true
+    }
+    if (key === "tab" || key === "enter") {
+      event.preventDefault()
+      if (!event.repeat) acceptMention(index)
+      return true
+    }
+    return false
+  }
+  if (s.menu !== "slash" || !s.pick) return false
   const { items, index, text, start, end, prefix } = s.pick
   if (["arrowup", "arrowdown"].includes(key)) {
     event.preventDefault()
@@ -499,9 +639,12 @@ function laterRefresh() {
   }, 900)
 }
 async function discover() {
-  s.busy = "Finding Hermes"
-  s.error = ""
-  render()
+  // The initial render already shows discovery while native listeners attach.
+  if (s.busy !== "Finding Hermes" || s.error) {
+    s.busy = "Finding Hermes"
+    s.error = ""
+    render()
+  }
   s.missingRuntime = false
   try {
     s.env = await rpc("environment")
@@ -587,9 +730,15 @@ async function connect(offline = false) {
     if (offline || s.connected || !["starting", "offline", "timeout"].includes(error?.code)) throw error
     const epoch = s.epoch
     s.error = "Waiting for the local Hermes gateway. Desktop will retry automatically."
-    launchTimer = setTimeout(() => {
-      if (s.epoch === epoch && !s.connected && !s.modal) action(() => connect())
-    }, retryDelay(++launchAttempt))
+    const scheduleLaunchRetry = () => {
+      clearTimeout(launchTimer)
+      launchTimer = setTimeout(() => {
+        if (s.epoch !== epoch || s.connected) return
+        if (s.modal) return scheduleLaunchRetry()
+        action(() => connect())
+      }, retryDelay(++launchAttempt))
+    }
+    scheduleLaunchRetry()
   } finally {
     loading = false
     s.busy = ""
@@ -610,15 +759,22 @@ async function leave() {
 }
 async function resetProfile(profile, keep = []) {
   if (s.connected) {
-    if (s.open.some((c) => c.running || c.pending || c.decisions.length))
+    if (loading || allChats(s).some(activeChat))
       throw Error("Finish the active turns and decisions before switching profiles.")
+    const epoch = s.epoch
     await leave()
+    if (epoch !== s.epoch || loading || allChats(s).some(activeChat))
+      throw Error("The current work changed. Review the profile switch again.")
   }
   s.epoch++
   s.billing = null
   modelCache.clear()
+  mentionFilesCache.clear()
   clearTimeout(retryTimer)
   clearTimeout(launchTimer)
+  clearTimeout(subagentPollTimer)
+  clearTimeout(mentionFetchTimer)
+  clearTimeout(searchPaletteTimer)
   s.restoring = false
   s.connected = false
   s.memory = null
@@ -628,7 +784,12 @@ async function resetProfile(profile, keep = []) {
   s.error = ""
   s.modal = null
   s.menu = ""
-  const grants = allChats(s).flatMap(c => c.files)
+  s.pick = null
+  s.mentionPick = null
+  s.chatSearch = { open: false, query: "", index: 0, total: 0 }
+  const chats = allChats(s)
+  for (const chat of chats) clearTimeout(chat.activityTimer)
+  const grants = chats.flatMap(c => c.files)
   s.tabs = []
   s.closedTabs = []
   s.open = []
@@ -703,6 +864,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
       s.open.push(next)
       if (!readOnly) context(next)
     } else if (next.id && !next.readOnly) {
+      if (!next.catalog && !next.catalogRequest) loadCatalog(next)
       action(async () => {
         next.tasks = await call(next, "tasks.get")
         if (valid(next)) render()
@@ -710,6 +872,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
     }
     if (closing >= 0) releaseFiles(s, removeTab(s, closing))
     else showChat(s, next, append)
+    s.chatSearch = { open: false, query: "", index: 0, total: 0 }
     markRead()
     if (s.drawer) activity(s.c)
   } finally {
@@ -729,21 +892,84 @@ const sidebarBlocked = () => !s.connected || s.restoring || s.updating || s.rest
 const forkConversation = (session, source) => requestFork(s, session, {
   title, ref, confirmAction, activate, call, laterRefresh, notify, blocked: sidebarBlocked,
 }, source)
+async function renameSession(selected, newTitle) {
+  const epoch = s.epoch
+  const cleanTitle = String(newTitle || "").trim().slice(0, 160)
+  if (!cleanTitle || !selected?.id) return
+  try {
+    await rpc("session.title", { session_id: selected.id, title: cleanTitle })
+    if (epoch !== s.epoch) return
+    selected.title = cleanTitle
+    const live = ref(s, selected)
+    if (live) live.title = cleanTitle
+    conversationShelf(s).set(selected.id, { alias: "" })
+    render()
+    notify("Conversation renamed")
+    laterRefresh()
+  } catch {
+    if (epoch !== s.epoch) return
+    const saved = conversationShelf(s).set(selected.id, { alias: cleanTitle })
+    render()
+    notify(saved ? "Saved as local sidebar name" : "This sidebar change will last until you close the app.")
+  }
+}
+
+function deleteSession(selected) {
+  if (!selected?.id || s.offline) return
+  const shelf = conversationShelf(s)
+  const label = shelf.get(selected.id).alias || ref(s, selected)?.title || title(selected)
+  const epoch = s.epoch
+  return confirmAction(
+    "Delete this conversation?",
+    'Permanently delete "' + label + '" from Hermes? This cannot be undone.',
+    "Delete",
+    async () => {
+      if (epoch !== s.epoch) return
+      await rpc("session.delete", { session_id: selected.id, confirmed: true })
+      if (epoch !== s.epoch) return
+      const matching = s.open.filter(chat => chat.stored === selected.id || chat.id === selected.id)
+      const grants = matching.flatMap(chat => chat.files || [])
+      s.open = s.open.filter(chat => !matching.includes(chat))
+      s.tabs = s.tabs.filter(chat => !matching.includes(chat))
+      s.closedTabs = s.closedTabs.filter(chat => !matching.includes(chat))
+      if (!s.tabs.length) {
+        s.c = newChat(s, false)
+        s.tabs = [s.c]
+      } else if (!s.tabs.includes(s.c)) {
+        s.c = s.tabs[0]
+      }
+      s.sessions = s.sessions.filter(row => row.id !== selected.id)
+      shelf.set(selected.id, { alias: "", archived: false, pinned: false, section: "" })
+      s.inbox?.read(selected.id)
+      releaseFiles(s, grants)
+      render()
+      notify("Conversation deleted")
+      laterRefresh()
+    },
+  )
+}
+
 const rowMenu = conversationMenu(s, {
   title, ref, render, notify, action, blocked: sidebarBlocked,
   share: (session, copyOnly) => shareConversation(s, session, { modal, render, rpc, notify, copyOnly }),
   fork: forkConversation,
+  renameSession,
+  deleteSession,
 })
 
+function closeWindow() {
+  const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
+  if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
+    return confirmAction("Close the window?", s.saveDrafts && !saveFailed
+      ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
+      : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
+  return quit()
+}
+
 function closeTab(index = s.tabs.indexOf(s.c)) {
-  if (!s.connected || s.tabs.length <= 1) {
-    const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
-    if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
-      return confirmAction("Close the window?", s.saveDrafts
-        ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
-        : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
-    return quit()
-  }
+  // A pending tab switch owns the indices passed to moveTo until leave settles.
+  if (loading && s.connected) return
+  if (!s.connected || s.tabs.length <= 1) return closeWindow()
   if (s.tabs[index] !== s.c) {
     releaseFiles(s, removeTab(s, index))
     return render()
@@ -798,9 +1024,17 @@ function suspend() {
   s.busy = ""
   s.models = null
   s.pick = null
+  s.mentionPick = null
   s.listing = null
+  clearTimeout(subagentPollTimer)
+  clearTimeout(mentionFetchTimer)
+  clearTimeout(searchPaletteTimer)
   for (const c of allChats(s)) {
     c.pending = false
+    delete c.submittedDraft
+    c.pasting = false
+    clearTimeout(c.activityTimer)
+    c.activityTimer = null
     if (c.decisions.length) c.restoreDecisions = true
     c.decisions = []
   }
@@ -836,7 +1070,8 @@ function recover(restart = false) {
       if (!profile || (profile.home || profile.name) !== s.profileKey)
         throw Error("The selected profile has moved. Reopen the app to choose a profile.")
       s.env = env
-      const connected = await rpc(s.offline ? "offline" : "connect", { profile: s.profile })
+      const connected = s.offline ? await rpc("offline", { profile: s.profile }) :
+        await rpc("connect", { profile: s.profile, recovering: true })
       if (!current()) return
       s.connection = connected
       s.defaults = { model: connected.model, provider: connected.provider }
@@ -910,7 +1145,7 @@ async function probe(force = false) {
     }
     if (epoch === s.epoch && !s.listing) {
       syncSessions([...rows, ...s.sessions.filter(r => !byId.has(r.id))])
-      render()
+      renderSoft()
     }
   } catch {
     if (epoch === s.epoch) onDisconnect()
@@ -927,7 +1162,7 @@ const queuePaint = paintQueue(render, c => {
   const scroll = $(".content")
   if (!block || !row?.streaming || !scroll) return false
   const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
-  block.innerHTML = markdown(row.text, "", [], c)
+  streamMarkdown(block, row.text, c)
   if (follow) scroll.scrollTop = scroll.scrollHeight
   return true
 })
@@ -938,7 +1173,13 @@ function event(name, p) {
     return notify(p.message || p.text || "Hermes reported an error.")
   if (name === "skills.changed") {
     loadCatalog()
-    for (const chat of s.open) if (chat.id && !chat.readOnly) loadCatalog(chat)
+    // Invalidate old lookups too. Only the visible composer needs a fresh
+    // per-session catalog. Other chats refresh when activated.
+    for (const chat of s.open) {
+      chat.catalog = null
+      chat.catalogRequest = null
+    }
+    if (s.c.id && !s.c.readOnly && !s.c.gap) loadCatalog(s.c)
     return
   }
   if (name === "sessions.changed") return laterRefresh()
@@ -951,14 +1192,31 @@ function event(name, p) {
     return render()
   }
   if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
-  if (name === "session.replay_gap") return onDisconnect()
+  if (name === "session.replay_gap") {
+    observe(c, name, p)
+    render()
+    const epoch = s.epoch
+    Promise.all([call(c, "session.history"), call(c, "session.info")])
+      .then(([snapshot, info]) => {
+        if (epoch !== s.epoch || !s.open.includes(c)) return
+        c.messages = conversation({ history: snapshot.history }).messages
+        c.info = { ...c.info, ...info }
+        c.running = !!info.running
+        c.gap = false
+        render()
+      })
+      .catch(() => {
+        if (epoch === s.epoch) onDisconnect()
+      })
+    return
+  }
   if (name.startsWith("subagent.") || name.startsWith("process.")) {
     if (name === "subagent.start" && s.followAgents && valid(c) && !s.page && !s.modal && !s.menu)
       s.drawer = true
     if (s.drawer && valid(c) && !c.activityTimer)
       c.activityTimer = setTimeout(() => {
         c.activityTimer = null
-        if (valid(c)) activity(c)
+        if (s.drawer && valid(c)) activity(c)
       }, 650)
     if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
@@ -970,7 +1228,22 @@ function event(name, p) {
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
     s.inbox.complete(c.stored, visibleChat() === c.stored)
   if (name === "message.complete" || name === "error") {
-    rememberTabs(s, localStorage)
+    const failed = name === "error" || !!p.error || ["interrupted", "cancelled", "canceled"].includes(p.status)
+    if (failed && c.queue?.length) {
+      c.queuePaused = true
+    } else if (!failed && c.queue?.length && !c.queuePaused && !c.decisions.length && !c.gap && !s.restoring &&
+        !c.pending && valid(c) && !s.page && !s.modal && c.tasks.persistent?.status !== "running") {
+      const next = popNextQueued(c)
+      if (next) {
+        const queuedEpoch = s.epoch
+        setTimeout(() => {
+          if (queuedEpoch === s.epoch && valid(c) && !c.running && !c.pending && !c.gap && !s.page && !s.modal) {
+            action(() => submit(next.text, false, true))
+          }
+        }, 40)
+      }
+    }
+    saveTabs()
     laterRefresh()
     const epoch = s.epoch
     call(c, "session.info")
@@ -978,7 +1251,7 @@ function event(name, p) {
         if (epoch !== s.epoch) return
         trackCompression(c, info.usage)
         c.info = { ...c.info, ...info }
-        if (valid(c)) render()
+        if (valid(c)) renderSoft()
       })
       .catch(() => {})
     if (s.drawer && valid(c)) activity(c)
@@ -986,9 +1259,21 @@ function event(name, p) {
   queuePaint(name === "message.delta" ? c : null)
 }
 
+const activityReads = new WeakMap()
 async function activity(c) {
-  if (!c.id || c.readOnly) return
+  if (!c.id || c.readOnly || !s.drawer || !valid(c)) return
+  const epoch = s.epoch, handle = c.id
+  const active = activityReads.get(c)
+  if (active?.epoch === epoch && active.handle === handle) {
+    active.again = true
+    return
+  }
+  const read = { epoch, handle, again: false }
+  activityReads.set(c, read)
   const [agents, jobs] = await Promise.allSettled([call(c, "subagent.list"), call(c, "process.list")])
+  if (activityReads.get(c) !== read) return
+  activityReads.delete(c)
+  if (epoch !== s.epoch || handle !== c.id || !valid(c) || !s.drawer) return
   for (const [key, res] of Object.entries({ agents, jobs })) {
     if (res.status !== "fulfilled") continue
     const list = res.value
@@ -997,7 +1282,8 @@ async function activity(c) {
     )
     if (rows) c[key] = rows
   }
-  if (valid(c)) render()
+  render()
+  if (read.again) void activity(c)
 }
 async function backToChat() {
   const c = s.c
@@ -1146,7 +1432,7 @@ async function applyRoute(c, choice, confirm = false, thenEffort = "", applied) 
   return !result.deferred
 }
 
-async function submit(override, confirmed = false) {
+async function submit(override, confirmed = false, showUser = false) {
   const c = s.c
   const epoch = s.epoch
   const raw = override ?? (c.draft.trim() || (c.files.length ? filePrompt : ""))
@@ -1159,7 +1445,7 @@ async function submit(override, confirmed = false) {
     if (pending) {
       c.pending = true
       try { await pending.catch(() => {}) } finally { c.pending = false }
-      if (!valid(c) || (!override && raw !== c.draft.trim())) return render()
+      if (epoch !== s.epoch || !valid(c) || (!override && raw !== c.draft.trim())) return render()
     }
   }
   const armed = c.tasks.persistent?.status === "armed"
@@ -1195,9 +1481,11 @@ async function submit(override, confirmed = false) {
       : slash || steering
         ? { text }
         : { text, attachments }
-  if (method === "prompt.submit" && !override && s.displayName && c.nameSent !== s.displayName)
+  if (method === "prompt.submit" && (!override || showUser) && s.displayName && c.nameSent !== s.displayName)
     params.display_name = s.displayName
   s.menu = ""
+  s.pick = null
+  s.mentionPick = null
   c.pending = true
   const entry = {
     role: "user", history: false,
@@ -1206,7 +1494,7 @@ async function submit(override, confirmed = false) {
     documents: override ? [] : attachments.filter(path => !imagePath(path)).map(base),
   }
   const visible =
-    !override && !btw && (!slash || resolved.skill || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
+    (!override || showUser) && !btw && (!slash || resolved.skill || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
   let ticket
   render()
   try {
@@ -1240,6 +1528,9 @@ async function submit(override, confirmed = false) {
       if (epoch !== s.epoch || !valid(c)) return
       trackCompression(c, sample?.usage || sample)
     }
+    // Only the submitted value belongs to the pending turn. Edits while
+    // awaiting its receipt remain an independently recoverable draft.
+    if (!override || confirmed) c.submittedDraft = draft
     if (visible) c.messages.push(entry)
     if (!c.running && visible && text !== "/dag status")
       ticket = beginPrompt(c, raw, !!attachments.length)
@@ -1318,6 +1609,7 @@ async function submit(override, confirmed = false) {
   } finally {
     if (epoch === s.epoch) {
       c.pending = false
+      delete c.submittedDraft
       render()
       if (!s.modal) $("#draft")?.focus()
     }
@@ -1372,6 +1664,162 @@ function finder(label, groups, options = {}) {
     { wide: true, ...options },
   )
 }
+function highlightSnippet(text, query) {
+  const safe = esc(text)
+  const q = String(query || "").trim()
+  if (!q) return safe
+  const lower = text.toLowerCase()
+  const idx = lower.indexOf(q.toLowerCase())
+  if (idx < 0) return safe
+  return esc(text.slice(0, idx)) + "<mark>" + esc(text.slice(idx, idx + q.length)) + "</mark>" + esc(text.slice(idx + q.length))
+}
+
+function searchPaletteMessages(value) {
+  clearTimeout(searchPaletteTimer)
+  const dialog = s.modal
+  if (!dialog?.palette) return
+  const query = value.trim()
+  const box = $("#paletteSearchResults")
+  if (!box) return
+  if (query.length < 2 && /^[\x00-\x7f]*$/.test(query)) {
+    dialog.searchResults = []
+    dialog.searchQuery = ""
+    box.innerHTML = ""
+    return
+  }
+  const epoch = s.epoch
+  searchPaletteTimer = setTimeout(() => action(async () => {
+    if (epoch !== s.epoch || dialog !== s.modal) return
+    const res = await rpc("session.search", { query, limit: 12 }).catch(() => null)
+    if (epoch !== s.epoch || dialog !== s.modal || $("#query")?.value.trim() !== query) return
+    const matches = res?.results || []
+    dialog.searchResults = matches
+    dialog.searchQuery = query
+    const host = $("#paletteSearchResults")
+    if (!host) return
+    host.innerHTML = matches.length
+      ? '<div class="section">' + caption("Messages") + matches.map((row, i) =>
+          btn(
+            "searchResult:" + i,
+            icon("search") +
+              '<span class="space clip">' +
+              esc(row.title) +
+              '<small class="clip searchSnippet">' + highlightSnippet(row.snippet || "", query) + "</small></span>",
+            "wide listitem",
+          ),
+        ).join("") + "</div>"
+      : ""
+  }), 220)
+}
+
+function openChatSearch(initial = "") {
+  if (!s.connected || s.page) return
+  s.chatSearch = { open: true, query: initial, index: 0, total: 0 }
+  s.menu = ""
+  render()
+  const input = $("#chatSearchInput")
+  input?.focus()
+  input?.select?.()
+  syncChatSearch()
+}
+
+function syncChatSearch() {
+  const countEl = $(".chatSearchCount")
+  if (!s.chatSearch?.open) return
+  const result = applyChatHighlights($(".threadCanvas"), s.chatSearch.query, s.chatSearch.index)
+  s.chatSearch.total = result.total
+  s.chatSearch.index = result.index
+  if (countEl) {
+    countEl.textContent = s.chatSearch.query ? (result.total ? (result.index + 1) + " / " + result.total : "0 / 0") : ""
+  }
+}
+
+function closeChatSearch() {
+  clearChatHighlights($(".threadCanvas"))
+  s.chatSearch = { open: false, query: "", index: 0, total: 0 }
+  render()
+  $("#draft")?.focus()
+}
+
+function queueDraft() {
+  const c = s.c
+  if (!valid(c) || !c.running || c.pending || c.readOnly || c.gap || c.files.length) return
+  const text = c.draft.trim()
+  if (!text) return
+  if (text.startsWith("/")) return notify("Slash commands cannot be queued while a turn is running.")
+  if (!enqueuePrompt(c, text)) return notify("You can queue up to " + MAX_QUEUE + " follow-up prompts.")
+  c.draft = ""
+  c.queuePaused = false
+  s.menu = ""
+  s.pick = null
+  s.mentionPick = null
+  updateDraft(c)
+  render()
+  $("#draft")?.focus()
+}
+
+async function refreshSubagentTail(m) {
+  const c = s.c
+  const epoch = s.epoch
+  if (!m?.subagentInspect || !m.subagentId || !valid(c)) return
+  try {
+    const data = await call(c, "subagent.tail", { subagent_id: m.subagentId })
+    if (epoch !== s.epoch || s.modal !== m || !valid(c)) return
+    m.subagentTail = formatSubagentTail(data)
+    m.subagentError = ""
+    if (typeof data?.status === "string" && data.status) {
+      m.subagent = { ...m.subagent, status: data.status }
+      m.subagentLive = subagentActive(m.subagent)
+    }
+    if (data?.found === false) m.subagentLive = false
+  } catch (error) {
+    if (epoch !== s.epoch || s.modal !== m) return
+    m.subagentError = error?.message || String(error)
+  } finally {
+    if (epoch === s.epoch && s.modal === m) {
+      m.subagentLoading = false
+      render()
+      clearTimeout(subagentPollTimer)
+      if (m.subagentLive && valid(c)) {
+        subagentPollTimer = setTimeout(() => action(() => refreshSubagentTail(m)), 1500)
+      }
+    }
+  }
+}
+
+function openSubagentModal(agent) {
+  const id = subagentId(agent)
+  if (!id || !s.c.id || s.c.readOnly) {
+    return modal(agent.name || agent.title || "Subagent", details(agent), { wide: true })
+  }
+  const m = modal(agent.name || agent.title || id, "", {
+    wide: true,
+    subagentInspect: true,
+    subagent: agent,
+    subagentId: id,
+    subagentLive: subagentActive(agent),
+    subagentLoading: true,
+    subagentTail: "",
+    subagentError: "",
+    subagentPending: false,
+  })
+  action(() => refreshSubagentTail(m))
+}
+
+function formatDiagnosticsText(info) {
+  const lines = [
+    "Oh-My-Hermes Desktop " + (info?.version || s.desktopVersion || ""),
+    "Platform: " + [info?.os, info?.arch].filter(Boolean).join(" / "),
+    "Profile: " + (s.profile || "default"),
+    "Adapter: " + (info?.adapterRunning ? "running" : "stopped"),
+    "OMH: " + (s.env?.version || "unknown") + " · Hermes: " + (s.env?.hermes_version || "unknown"),
+    "",
+    "--- Adapter log (" + (info?.logBytes || 0) + " bytes" + (info?.truncated ? ", last 32 KiB" : "") + ") ---",
+    info?.log?.trim() || "(empty)",
+  ]
+  return lines.join("\n")
+}
+
 function palette(onlyCommands = false) {
   const rows = commands.filter(([key]) => {
     if (key === "commandHistory" && s.page) return false
@@ -1389,12 +1837,24 @@ function palette(onlyCommands = false) {
     return item("session:" + i, "chat", alias || title(t), meta)
   }).join("")
   const commandsList = catalogFor(s).list.map(({ name, description, skill }) => item("insert:" + name, skill ? "spark" : "term", "/" + name, description)).join("")
-  if (s.offline) return finder("Search local history", [["Conversations", sessions]])
-  finder(onlyCommands ? "Find a command" : "Search conversations and actions", [
+  const searchSlot = '<div id="paletteSearchResults"></div>'
+  if (s.offline) {
+    const opened = finder("Search local history", [["Conversations", sessions]], { palette: true, searchResults: [] })
+    opened.content += searchSlot
+    render()
+    $("#query")?.focus()
+    return
+  }
+  const opened = finder(onlyCommands ? "Find a command" : "Search conversations and actions", [
     ["Actions", actions],
     ["Conversations", onlyCommands ? "" : sessions],
     ["Commands", commandsList],
-  ])
+  ], { palette: !onlyCommands, searchResults: [] })
+  if (!onlyCommands) {
+    opened.content += searchSlot
+    render()
+    $("#query")?.focus()
+  }
 }
 let opening = false
 async function openLink(raw, target) {
@@ -1589,7 +2049,7 @@ async function act(element) {
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
-  if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx)
+  if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx, element)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
     return shopAction(key, s, render, notify)
@@ -1692,11 +2152,171 @@ async function act(element) {
     case "linkTarget":
     case "promptHints":
     case "compactUpdates":
+    case "showTabBar":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
       render()
       $('[data-action="' + raw + '"]')?.focus({ preventScroll: true })
       return
+    case "showDiagnostics": {
+      const info = await window.__TAURI__.core.invoke("desktop_diagnostics")
+      const text = formatDiagnosticsText(info)
+      return modal(
+        "Diagnostics log",
+        '<pre class="diagnosticsLog scroll">' + esc(text) + '</pre><div class="row">' +
+          btn("copyDiagnostics", icon("copy") + "Copy diagnostics", "primary end") +
+          btn("close", "Close", "soft") + "</div>",
+        { wide: true, diagnosticsText: text },
+      )
+    }
+    case "copyDiagnostics": {
+      const text = m?.diagnosticsText || formatDiagnosticsText(await window.__TAURI__.core.invoke("desktop_diagnostics"))
+      await navigator.clipboard.writeText(text)
+      notify("Diagnostics copied")
+      if (m?.diagnosticsText) s.modal = m
+      return
+    }
+    case "searchResult": {
+      const hit = m?.searchResults?.[Number(idx)]
+      const q = m?.searchQuery || ""
+      if (!hit?.session_id) return close()
+      const existing = s.sessions.find(row => row.id === hit.session_id)
+      const target = existing || {
+        id: hit.session_id,
+        title: hit.title,
+        cwd: hit.cwd || "",
+        project: hit.project || "",
+        resumable: !s.offline,
+      }
+      await activate(target, false)
+      if (q && !s.page) openChatSearch(q)
+      return
+    }
+    case "chatSearchNext":
+    case "chatSearchPrev":
+      if (!s.chatSearch?.open) return
+      s.chatSearch.index += key === "chatSearchNext" ? 1 : -1
+      syncChatSearch()
+      return
+    case "chatSearchClose":
+      return closeChatSearch()
+    case "queuePrompt":
+      return queueDraft()
+    case "queueEdit": {
+      const text = takeQueuedToDraft(c, Number(idx))
+      if (text == null) return
+      const nextDraft = c.draft.trim() ? c.draft.trimEnd() + "\n" + text : text
+      return edit(nextDraft)
+    }
+    case "queueRemove":
+      removeQueued(c, Number(idx))
+      break
+    case "queueClear":
+      c.queue = []
+      c.queuePaused = false
+      break
+    case "queueSendNext":
+    case "queueSteer": {
+      const index = key === "queueSendNext" ? 0 : Number(idx)
+      const entry = removeQueued(c, index)
+      if (!entry) return
+      c.queuePaused = false
+      return submit(entry.text, false, true)
+    }
+    case "rewindTurn": {
+      const index = Number(idx)
+      const row = c.messages[index]
+      if (!c.id || c.readOnly || c.gap || c.running || c.pending || row?.role !== "user" || !Number.isSafeInteger(row.row_id))
+        return notify("Wait for the current turn to finish before rewinding.")
+      return modal(
+        "Rewind & edit turn",
+        '<p>Later messages after this turn will be removed in Hermes and replaced with your edited prompt.</p>' +
+          '<textarea id="rewindPrompt" class="rewindField" aria-label="Edited prompt">' + esc(row.text) + '</textarea>' +
+          '<div class="row">' + btn("close", "Cancel", "soft end") +
+          btn("confirmRewind", "Rewind & send", "primary") + "</div>",
+        { wide: true, rewind: { index, row_id: row.row_id, chat: c } },
+      )
+    }
+    case "confirmRewind": {
+      const req = m?.rewind
+      const edited = $("#rewindPrompt")?.value?.trim() || ""
+      if (!req || req.chat !== c || !valid(c) || c.running || c.pending) return close()
+      if (!edited) return $("#rewindPrompt")?.focus()
+      const epoch = s.epoch
+      c.pending = true
+      s.modal = null
+      render()
+      try {
+        const result = await call(c, "prompt.submit", {
+          text: edited,
+          truncate_before_row_id: req.row_id,
+          confirmed: true,
+        })
+        if (epoch !== s.epoch || !valid(c)) return
+        if (result.error || result.success === false)
+          throw Error(result.error?.message || result.message || "Hermes could not rewind this turn.")
+        c.messages = c.messages.slice(0, req.index)
+        c.messages.push({ role: "user", history: false, text: edited, images: [], documents: [] })
+        c.queue = []
+        c.queuePaused = false
+        c.running = true
+        notify("Conversation rewound")
+      } finally {
+        if (epoch === s.epoch) {
+          c.pending = false
+          render()
+          $("#draft")?.focus()
+        }
+      }
+      return
+    }
+    case "subagentRefresh":
+      if (m?.subagentInspect) {
+        s.modal = m
+        m.subagentLoading = true
+        render()
+        return refreshSubagentTail(m)
+      }
+      return
+    case "subagentSteer": {
+      if (!m?.subagentInspect || !m.subagentId || m.subagentPending) return
+      s.modal = m
+      const input = $("#subagentSteerInput")
+      const steerText = input?.value?.trim() || ""
+      if (!steerText) return input?.focus()
+      m.subagentPending = true
+      render()
+      try {
+        const res = await call(c, "subagent.steer", { subagent_id: m.subagentId, text: steerText })
+        if (s.modal === m) {
+          if (input) input.value = ""
+          notify(res?.status === "rejected" || res?.found === false ? "Subagent did not accept steering." : "Guidance sent to subagent")
+        }
+      } finally {
+        if (s.modal === m) {
+          m.subagentPending = false
+          await refreshSubagentTail(m)
+        }
+      }
+      return
+    }
+    case "subagentInterrupt": {
+      if (!m?.subagentInspect || !m.subagentId || m.subagentPending) return
+      const targetId = m.subagentId
+      const targetAgent = m.subagent
+      const epoch = s.epoch
+      return confirmAction(
+        "Interrupt this subagent?",
+        "Stop subagent " + (targetAgent?.name || targetAgent?.title || targetId) + "?",
+        "Interrupt",
+        async () => {
+          if (epoch !== s.epoch || !valid(c)) return
+          await call(c, "subagent.interrupt", { subagent_id: targetId, confirmed: true })
+          notify("Subagent interruption requested")
+          if (s.drawer && valid(c)) await activity(c)
+        },
+      )
+    }
     case "workChat": {
       if (s.offline || s.page !== "agentWork") return
       const work = agentWork(s).find(row => row.key === idx)
@@ -1956,6 +2576,7 @@ async function act(element) {
             )
             .join(""),
         )
+      if (key === "agents") return openSubagentModal(t)
       return modal(
         t.name || t.title || "Details",
         details(t) + (t.task_id && t.board ? btn("status:" + idx, "Refresh status", "soft") : ""),
@@ -2027,13 +2648,16 @@ async function act(element) {
       return edit("/" + raw.slice(7) + " ")
     case "complete":
       return acceptSuggestion(Number(idx))
+    case "mentionPick":
+      return acceptMention(Number(idx))
     case "add":
       s.menu = s.menu === "add" ? "" : "add"
       break
     case "attach": {
       close()
+      const epoch = s.epoch
       const paths = await pick(false)
-      if (valid(c)) filesAdded(paths)
+      if (epoch === s.epoch && valid(c)) filesAdded(paths)
       else releaseFiles(s, paths)
       return
     }
@@ -2131,8 +2755,12 @@ app.addEventListener("click", (e) => {
 })
 app.addEventListener("change", (e) => {
   if (e.target.id === "usageAccount" && s.modal?.accountPanel) {
-    s.billing.choice = s.billing.usage.accounts[Number(e.target.value)]
-    return render()
+    const accounts = s.billing?.usage?.accounts
+    if (accounts) {
+      s.billing.choice = accounts[Number(e.target.value)]
+      return render()
+    }
+    return
   }
   if (e.target.id === "contextWindow") return action(() => windows.choose(Number(e.target.value)))
   if (s.page !== "appearance") return
@@ -2155,7 +2783,7 @@ app.addEventListener("input", (e) => {
     clearPrompt(s.c)
     delete s.c.recall
     s.c.draft = e.target.value
-    if (s.saveDrafts) rememberTabs(s, localStorage)
+    if (s.saveDrafts) saveTabs()
     snowSpark(e.target)
     updateDraft(s.c)
     if (s.menu === "projects") { s.menu = ""; return render() }
@@ -2172,9 +2800,14 @@ app.addEventListener("input", (e) => {
     s.c.decisions[0].answerDraft = e.target.value
   } else if (e.target.closest(".interview")) {
     interviewInput(s.c.decisions[0], e.target)
+  } else if (e.target.id === "chatSearchInput" && s.chatSearch?.open) {
+    s.chatSearch.query = e.target.value
+    s.chatSearch.index = 0
+    syncChatSearch()
   } else if (e.target.matches("#query,#modelQuery")) {
     filter()
     if (s.modal?.files) searchWorkspace(e.target.value)
+    if (s.modal?.palette) searchPaletteMessages(e.target.value)
   }
 })
 app.addEventListener("paste", (e) => {
@@ -2187,17 +2820,20 @@ app.addEventListener("paste", (e) => {
   if (s.restoring || s.updating || c.readOnly || c.pending || c.pasting || s.page || s.modal) return
   if (c.files.filter(imagePath).length + files.length > 10) return notify("Attach up to 10 images per message.")
   if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
+  const epoch = s.epoch
   c.pasting = true
   clearPrompt(c)
   fit()
   action(async () => {
     try {
       const paths = await pastedImages(s, files)
-      if (valid(c)) filesAdded(paths)
+      if (epoch === s.epoch && valid(c)) filesAdded(paths)
       else releaseFiles(s, paths)
     } finally {
-      c.pasting = false
-      if (valid(c)) render()
+      if (epoch === s.epoch) {
+        c.pasting = false
+        if (valid(c)) render()
+      }
     }
   })
 })
@@ -2207,12 +2843,17 @@ app.addEventListener("compositionstart", (e) => {
   syncDraftHighlight($("#draft"), "")
   if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
 })
-app.addEventListener("compositionend", () => {
+app.addEventListener("compositionend", (e) => {
   composing = false
+  if (e?.target?.id === "draft" && typeof e.target.value === "string") {
+    s.c.draft = e.target.value
+  }
   fit()
+  const shownDecision = $(".decision")?.dataset.key ?? ""
+  const nextDecision = s.c.decisions[0]?.request_id != null ? String(s.c.decisions[0].request_id) : ""
   // A dialog request can arrive before the IME releases the composer. Flush
   // the deferred paint once, without losing the final input or dialog focus.
-  if (paintAfterComposition || $(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) {
+  if (paintAfterComposition || $(".micLive") || shownDecision !== nextDecision) {
     const opened = s.modal && !$(".dialog")
     render()
     if (opened) focusDialog()
@@ -2247,6 +2888,7 @@ document.addEventListener("keydown", (e) => {
   if (promptKey(s, e, edit, fit)) return
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
+    if (s.chatSearch?.open && !s.modal) return closeChatSearch()
     if (s.modal || s.menu) close()
     else if (s.page === "memory" && s.memory?.file)
       action(() => memoryAction(s, "memoryClose", "", { rpc, render, notify }))
@@ -2258,11 +2900,26 @@ document.addEventListener("keydown", (e) => {
     return
   }
   const shortcut = shortcutFor(e)
-  const find = shortcut === "findMemory" && !s.modal && $("#memoryFind")
-  if (find) {
+  if (shortcut === "findMemory" && !s.modal) {
+    const find = $("#memoryFind")
+    if (find) {
+      e.preventDefault()
+      find.focus()
+      find.select()
+      return
+    }
+    if (s.connected && !s.page) {
+      e.preventDefault()
+      openChatSearch()
+      return
+    }
+  }
+  if (e.target instanceof HTMLElement && e.target.id === "chatSearchInput" && key === "enter") {
     e.preventDefault()
-    find.focus()
-    find.select()
+    if (s.chatSearch?.open) {
+      s.chatSearch.index += e.shiftKey ? -1 : 1
+      syncChatSearch()
+    }
     return
   }
   if (shortcut && shortcutAllowed(s, shortcut)) {
@@ -2276,11 +2933,11 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault()
     return
   }
-  if (popup && e.target instanceof HTMLButtonElement && e.target.closest(popup)) {
+  if (popup && (e.target instanceof HTMLButtonElement || e.target instanceof HTMLSelectElement) && e.target.closest(popup)) {
     const options = Array.from(document.querySelectorAll(popup + " button," + popup + " select"))
       .filter(el => !el.disabled && !el.hidden)
     const index = options.indexOf(e.target)
-    if (key === "arrowdown" || key === "arrowup") {
+    if ((key === "arrowdown" || key === "arrowup") && e.target instanceof HTMLButtonElement) {
       e.preventDefault()
       options[(index + (key === "arrowdown" ? 1 : -1) + options.length) % options.length]?.focus()
       return
@@ -2291,7 +2948,7 @@ document.addEventListener("keydown", (e) => {
       return
     }
   }
-  if (command && key === "enter" && e.target instanceof HTMLElement && e.target.closest(".interview")) {
+  if (command && key === "enter" && e.target instanceof HTMLElement && e.target.closest?.(".interview")) {
     e.preventDefault()
     if (!e.repeat) action(() => decide(s.c, undefined, e.target))
     return
@@ -2330,6 +2987,11 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) $('[data-action="routeCreate"]')?.click()
     return
   }
+  if (e.target.id === "subagentSteerInput" && s.modal?.subagentInspect && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="subagentSteer"]')?.click()
+    return
+  }
   if (e.target.id === "draft" && navigateSuggestions(e, key)) return
   if (e.target.id === "draft" && !s.menu && !s.modal && !s.page && !dictating() &&
       (key === "arrowup" || key === "arrowdown")) {
@@ -2342,6 +3004,10 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
     e.preventDefault()
+    if (command && s.c.running && !s.c.files.length) {
+      if (!e.repeat) queueDraft()
+      return
+    }
     if (!e.repeat) action(() => submit())
     return
   }
@@ -2351,19 +3017,23 @@ document.addEventListener("keydown", (e) => {
       .closest(".dialog,.pop")
       .querySelector(".choice:not([hidden]),.listitem:not([hidden])")
     if (first instanceof HTMLButtonElement) first.click()
+    else if (first instanceof HTMLElement) {
+      const btnEl = first.querySelector("button.apply:not(:disabled), .routingLevels button:not(:disabled), button:not(:disabled)")
+      if (btnEl instanceof HTMLButtonElement) btnEl.click()
+    }
   }
   if (key === "tab" && s.modal) {
-    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button,.dialog summary")).filter(
-      (el) => el instanceof HTMLElement,
-    )
-    const shown = els.filter((el) => el.offsetParent)
-    if (e.shiftKey && e.target === shown[0]) {
-      e.preventDefault()
-      shown.at(-1)?.focus()
-    }
-    if (!e.shiftKey && e.target === shown.at(-1)) {
-      e.preventDefault()
-      shown[0]?.focus()
+    const els = Array.from(
+      document.querySelectorAll('.dialog input,.dialog textarea,.dialog select,.dialog button,.dialog summary,.dialog [tabindex="0"]'),
+    ).filter((el) => el instanceof HTMLElement && !el.disabled && el.offsetParent)
+    if (els.length) {
+      if (e.shiftKey && e.target === els[0]) {
+        e.preventDefault()
+        els.at(-1)?.focus()
+      } else if (!e.shiftKey && e.target === els.at(-1)) {
+        e.preventDefault()
+        els[0]?.focus()
+      }
     }
   }
 })
@@ -2373,7 +3043,7 @@ function checkForUpdates(refresh = false) {
 }
 function restartPrompt(gatewayOnly = false) {
   return requestRestart(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke,
-    remember: () => rememberTabs(s, localStorage), recover }, gatewayOnly)
+    remember: saveTabs, recover }, gatewayOnly)
 }
 function focusChanged() {
   probe()
@@ -2395,9 +3065,15 @@ window.setInterval?.(() => {
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
-  if (!document.hidden) expireUsage(s, render)
+  if (!document.hidden) expireUsage(s, renderSoft)
   if (!document.hidden && (s.updating || (s.page === "versions" && s.restoring)) && s.updateStarted) render()
 }, 1000)
+document.addEventListener("selectionchange", () => {
+  if (paintAfterSelection && !hasActiveSelection()) {
+    paintAfterSelection = false
+    render()
+  }
+})
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
 }, 30000)
@@ -2411,6 +3087,7 @@ action(async () => {
     document.documentElement.classList?.toggle("droppingFiles", ready)
   })
   await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
+  await window.__TAURI__.event.listen("desktop-close-requested", () => action(() => closeWindow()))
   await window.__TAURI__.event.listen("desktop-update", ({ payload }) => {
     if (!s.updating || !["hermes", "omh", "desktop"].includes(String(payload.target))) return
     if (payload.state === "running") {

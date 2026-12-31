@@ -88,6 +88,18 @@ def _profile_settings(change):
     }
 
 
+_CHILD_ENV_KEYS = (
+    "HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "LANG", "LC_CTYPE",
+    "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+    "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT", "OMH_HOME", "HERMES_DISABLE_LAZY_INSTALLS",
+    "PYTHONDONTWRITEBYTECODE", "PYTHONUTF8", "PYTHONIOENCODING",
+)
+
+
+def _child_env(env):
+    return {key: env[key] for key in _CHILD_ENV_KEYS if key in env}
+
+
 def _config(env, change):
     # Never import a project's modules or send arbitrary keys, config contents,
     # external provider data, stdout or process diagnostics to the webview.
@@ -99,7 +111,8 @@ def _config(env, change):
         child = subprocess.run(
             [str(python), "-I", "-B", str(Path(__file__).resolve())],
             input=json.dumps(change), text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=env, cwd=str(source), timeout=12, check=True,
+            env=_child_env(env), cwd=str(source), timeout=12, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         settings = json.loads(child.stdout)
         if not isinstance(settings, dict) or not isinstance(settings.get("values"), dict):
@@ -118,7 +131,7 @@ def _read_document(home, name):
     directory = home / "memories"
     path = directory / name
     with ExitStack() as stack:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
             base = os.open(home, flags | os.O_DIRECTORY)
             stack.callback(os.close, base)
@@ -401,5 +414,9 @@ def memory_request(env, method, params, info):
 
 
 if __name__ == "__main__":
+    from contextlib import redirect_stdout
     # Run as a fixed helper in the installed Hermes venv, not a general config RPC.
-    print(json.dumps(_profile_settings(json.load(sys.stdin))))
+    payload = json.load(sys.stdin)
+    with redirect_stdout(sys.stderr):
+        result = _profile_settings(payload)
+    print(json.dumps(result))

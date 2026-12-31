@@ -10,10 +10,14 @@ test("a new chat can send directly or opt into a folder before its first send", 
     handlers[name] = fn
   }
   const app = { addEventListener, innerHTML: "" }
-  const popup = {}
+  let menuHtml = "", menuWrites = 0
+  const popup = {
+    get innerHTML() { return menuHtml },
+    set innerHTML(value) { menuWrites++; menuHtml = value },
+  }
   const calls = []
   const released = []
-  let finishInstall
+  let finishInstall, holdActivity, resumeActivity, holdPrompt, resumePrompt
   let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
@@ -34,6 +38,8 @@ test("a new chat can send directly or opt into a folder before its first send", 
           return new Promise(resolve => { finishInstall = resolve })
         if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
         if (name === "desktop_close_window") return ++windowCloses
+        if (name === "desktop_diagnostics")
+          return { version: "0.1.25", os: "macos", arch: "aarch64", adapterRunning: true, log: "adapter ready\n", logBytes: 14, truncated: false }
         if (name === "select_paths") {
           if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
           return picks.shift()
@@ -45,6 +51,14 @@ test("a new chat can send directly or opt into a folder before its first send", 
         }
         const { id, method, params } = args.request
         calls.push(args.request)
+        if (method === "subagent.list" && holdActivity) {
+          holdActivity = false
+          await new Promise(resolve => { resumeActivity = resolve })
+        }
+        if (method === "prompt.submit" && holdPrompt) {
+          holdPrompt = false
+          await new Promise(resolve => { resumePrompt = resolve })
+        }
         const replies = {
           environment: { profile: profile.name, profiles: [profile], hermes: true, version: "7.0.2", cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
@@ -57,6 +71,8 @@ test("a new chat can send directly or opt into a folder before its first send", 
               {role:"assistant",content:"Resumed from Hermes"},
             ]},
           "commands.catalog": {commands: [{name:"/docs", description:"Find docs", skill:true}]},
+          "workspace.files": { files: [{ path: "src/app.js" }, { path: "README.md" }] },
+          "session.search": { query: params.query || "", results: [{ session_id: "s1", title: "Matched thread", snippet: "found target" }] },
           "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
             .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
           "model.options": { models: [model] },
@@ -365,6 +381,13 @@ test("a new chat can send directly or opt into a folder before its first send", 
   handlers.keydown({ key: "Tab", target: draft, preventDefault() {} })
   assert.equal(draftText(), "Review the output")
   assert.equal(paramsFor("prompt.submit").length, priorCalls)
+  const idleWrites = menuWrites
+  type("normal draft")
+  assert.equal(menuWrites, idleWrites)
+  type("$do")
+  assert.match(popup.innerHTML,/\$docs/)
+  type("plain text again")
+  assert.equal(popup.innerHTML, "")
   type("$do")
   assert.match(popup.innerHTML,/\$docs/)
   await enter()
@@ -387,7 +410,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await new Promise(resolve => setTimeout(resolve, 710))
   finishRestart()
   await new Promise(resolve => setTimeout(resolve, 790))
-  assert.equal(paramsFor("connect").length,2)
+  assert.deepEqual(paramsFor("connect"), [{ profile: "default" }, { profile: "default", recovering: true }])
   assert.equal(restarts,1)
   assert.ok(paramsFor("session.resume").some(p => p.session_id === "s1"))
   assert.doesNotMatch(app.innerHTML, /Reconnecting/)
@@ -408,7 +431,99 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Review changes"/)
   handlers.keydown({ key: "Escape" })
   assert.doesNotMatch(app.innerHTML, /role="dialog"/)
+  // Native close request respects active drafts and confirms before closing.
+  await handlers["desktop-close-requested"]()
+  assert.match(app.innerHTML, /Close the window\?/)
+  await click("close")
+  assert.equal(windowCloses, 1)
+  // compositionend preserves committed CJK draft even if a deferred render runs before input fires.
+  handlers.compositionstart({ target: draft })
+  draft.value = "최종 한글"
+  await click("review")
+  handlers.compositionend({ target: draft })
+  await click("close")
+  assert.equal(draftText(), "최종 한글")
   assert.equal(paramsFor("prompt.submit").length,4)
   assert.equal(paramsFor("slash").length,1)
   assert.equal(paramsFor("session.create").length,4)
+
+  const before = paramsFor("subagent.list").length
+  holdActivity = true
+  await command("overview")
+  for (let i = 0; i < 6; i++) await click("activityRefresh")
+  assert.equal(paramsFor("subagent.list").length, before + 1)
+  resumeActivity()
+  await settle()
+  assert.equal(paramsFor("subagent.list").length, before + 2)
+  await command("overview")
+
+  // A new draft typed during acknowledgement survives a restart, even when
+  // the separate preference for retaining interrupted submissions is off.
+  await click("settings")
+  await click("versions")
+  await click("toggleDrafts")
+  await click("backToChat")
+  const record = () => store.get("omh.desktop.reopen.v1.default")
+  holdPrompt = true
+  type("awaiting acknowledgement")
+  await enter()
+  assert.doesNotMatch(record(), /awaiting acknowledgement/)
+  type("edited during submission")
+  assert.match(record(), /edited during submission/)
+  resumePrompt()
+  await settle()
+  assert.equal(draftText(), "edited during submission")
+  assert.match(record(), /edited during submission/)
+  type("")
+
+  // Phase 1 workbench flows: @ mention, FIFO prompt queue auto-drain & error pause, Cmd+F search, diagnostics log
+  type("check @app")
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.match(popup.innerHTML, /src\/app\.js/)
+  await enter()
+  assert.equal(draftText(), "check @src/app.js ")
+  type("")
+
+  const beforeQueue = paramsFor("prompt.submit").length
+  incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-1" })
+  type("follow up one")
+  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.equal(draftText(), "")
+  assert.match(app.innerHTML, /Queued · 1/)
+  type("follow up two")
+  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.match(app.innerHTML, /Queued · 2/)
+  incoming("message.complete", { session_id: "new-s1", turn_id: "q-turn-1", text: "Done one" })
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(paramsFor("prompt.submit").length, beforeQueue + 1)
+  assert.equal(paramsFor("prompt.submit").at(-1).text, "follow up one")
+  incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-2" })
+  incoming("error", { session_id: "new-s1", turn_id: "q-turn-2", error: "Provider error" })
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(paramsFor("prompt.submit").length, beforeQueue + 1)
+  assert.match(app.innerHTML, /Queue paused/)
+  await click("queueRemove:0")
+  assert.doesNotMatch(app.innerHTML, /promptQueue/)
+
+  // Cmd+F opens in-conversation search bar and Escape closes it
+  handlers.keydown({ key: "f", code: "KeyF", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  assert.match(app.innerHTML, /id="chatSearchInput"/)
+  handlers.keydown({ key: "Escape", target: draft, preventDefault() {} })
+  await settle()
+  assert.doesNotMatch(app.innerHTML, /id="chatSearchInput"/)
+
+  // Settings -> Updates exposes Diagnostics modal
+  await click("settings")
+  await click("versions")
+  await click("showDiagnostics")
+  assert.match(app.innerHTML, /Diagnostics log/)
+  assert.match(app.innerHTML, /adapter ready/)
+  await click("close")
+
+  assert.equal(paramsFor("prompt.submit").length, 6)
+  assert.equal(paramsFor("slash").length, 1)
+  assert.equal(paramsFor("session.create").length, 4)
 })

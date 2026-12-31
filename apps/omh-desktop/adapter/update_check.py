@@ -31,22 +31,25 @@ OMH_STABLE_URL = "https://registry.npmjs.org/oh-my-hermes/latest"
 HERMES_URL = "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest"
 _VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,5}")
 _HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
-_CHANNEL_SCRIPT = '''import json,os,sys
+_CHANNEL_SCRIPT = '''from contextlib import redirect_stdout
+import json,os,sys
 from pathlib import Path
-source=Path(os.environ["HERMES_PYTHON_SRC_ROOT"])
-sys.path.insert(0,str(source))
-# Packaged launchers use a bare interpreter. Read the selected dependencies
-# without activating, repairing or switching the installation during a check.
-if (source / "pm/environments.py").is_file():
-    from pm import environments as pm
-    if hasattr(pm, "committed_venv"):
-        selected = pm.committed_venv(source)
-        if selected and pm.venv_python_version(selected) in (None, sys.version_info[:2]):
-            sys.path.insert(1, str(pm.site_packages(selected)))
-from hermes_cli.update_channel import read_channel_config,resolve_update_channel
-from hermes_cli.source_releases import source_repository,OFFICIAL_REPOSITORY
-print(json.dumps({"channel":resolve_update_channel(read_channel_config(),source),
-"official":source_repository(git_cmd=["git"],cwd=source).casefold()==OFFICIAL_REPOSITORY.casefold()}))
+with redirect_stdout(sys.stderr):
+    source=Path(os.environ["HERMES_PYTHON_SRC_ROOT"])
+    sys.path.insert(0,str(source))
+    # Packaged launchers use a bare interpreter. Read the selected dependencies
+    # without activating, repairing or switching the installation during a check.
+    if (source / "pm/environments.py").is_file():
+        from pm import environments as pm
+        if hasattr(pm, "committed_venv"):
+            selected = pm.committed_venv(source)
+            if selected and pm.venv_python_version(selected) in (None, sys.version_info[:2]):
+                sys.path.insert(1, str(pm.site_packages(selected)))
+    from hermes_cli.update_channel import read_channel_config,resolve_update_channel
+    from hermes_cli.source_releases import source_repository,OFFICIAL_REPOSITORY
+    payload={"channel":resolve_update_channel(read_channel_config(),source),
+    "official":source_repository(git_cmd=["git"],cwd=source).casefold()==OFFICIAL_REPOSITORY.casefold()}
+print(json.dumps(payload))
 '''
 
 
@@ -69,7 +72,7 @@ def _read(path):
 
 
 def _disabled(home):
-    if any(os.environ.get(key) == "0" for key in ("OMH_DESKTOP_UPDATE_CHECK", "OMH_TUI_UPDATE_CHECK")):
+    if any(os.environ.get(key) == "0" for key in ("OMH_DESKTOP_UPDATE_CHECK", "OMH_TUI_UPDATE_CHECK", "OMH_UPDATE_CHECK")):
         return True
     if _read(home / "tui/theme.json").get("update_check") == "off":
         return True
@@ -120,13 +123,15 @@ def _hermes_install(home):
 
 def _hermes_channel(home):
     source, python = _hermes_install(home)
-    allowed = ("HOME", "PATH", "SYSTEMROOT", "TMPDIR", "LANG", "USERPROFILE", "LOCALAPPDATA", "TEMP", "TMP")
+    allowed = ("HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "LANG", "USERPROFILE",
+               "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "COMSPEC", "PATHEXT", "TEMP", "TMP")
     child_env = {key: os.environ[key] for key in allowed if key in os.environ}
     child_env.update(HERMES_HOME=str(home), HERMES_PYTHON_SRC_ROOT=str(source), HERMES_DISABLE_LAZY_INSTALLS="1")
     child = subprocess.run(
         [str(python), "-I", "-B", "-X", "utf8", "-c", _CHANNEL_SCRIPT],
         cwd=source, env=child_env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if len(child.stdout) > 1024:
         raise ValueError("Invalid Hermes channel")

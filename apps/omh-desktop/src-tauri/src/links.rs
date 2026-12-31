@@ -7,7 +7,7 @@ use std::{
 };
 use tauri::{
     webview::{NewWindowResponse, PermissionResponse},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent,
+    AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent,
 };
 
 pub(crate) const PREVIEW: &str = "link-preview-";
@@ -37,14 +37,22 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
     }
-    if matches!(event, WindowEvent::Destroyed) {
-        for (label, preview) in window.webview_windows() {
-            if label.starts_with(PREVIEW) {
-                let _ = preview.destroy();
+    crate::window_state::on_window_event(window, event);
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            if crate::should_intercept_close(window.app_handle()) {
+                api.prevent_close();
+                let _ = window.emit("desktop-close-requested", ());
             }
         }
-    } else {
-        crate::attachments::on_window_event(window, event);
+        WindowEvent::Destroyed => {
+            for (label, preview) in window.webview_windows() {
+                if label.starts_with(PREVIEW) {
+                    let _ = preview.destroy();
+                }
+            }
+        }
+        _ => crate::attachments::on_window_event(window, event),
     }
 }
 
@@ -70,18 +78,35 @@ fn destination(url: &Url) -> Option<Destination> {
     }
     let public = match host.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
+            let [a, b, c, _] = ip.octets();
             !ip.is_loopback()
                 && !ip.is_private()
                 && !ip.is_link_local()
                 && !ip.is_multicast()
                 && !ip.is_broadcast()
-                && ip.octets()[0] != 0
+                && a != 0
+                && !(a == 100 && (b & 0xc0) == 64) // RFC 6598 CGNAT / Tailscale
+                && !(a == 192 && b == 0 && (c == 0 || c == 2)) // IETF protocol / TEST-NET-1
+                && !(a == 198 && (b == 18 || b == 19)) // Benchmarking
+                && !(a == 198 && b == 51 && c == 100) // TEST-NET-2
+                && !(a == 203 && b == 0 && c == 113) // TEST-NET-3
+                && a < 240 // Reserved / future use
         }
-        Ok(IpAddr::V6(ip)) => ip.segments()[0] & 0xe000 == 0x2000,
+        Ok(IpAddr::V6(ip)) => {
+            let seg = ip.segments();
+            (seg[0] & 0xe000 == 0x2000)
+                && seg[0] != 0x2002 // 6to4
+                && !(seg[0] == 0x2001 && seg[1] == 0x0000) // Teredo
+                && !(seg[0] == 0x2001 && seg[1] == 0x0db8) // Documentation
+        }
         Err(_) => {
             host.contains('.')
                 && !host.ends_with(".localhost")
                 && !host.ends_with(".local")
+                && !host.ends_with(".ts.net")
+                && !host.ends_with(".internal")
+                && !host.ends_with(".lan")
+                && !host.ends_with(".home.arpa")
                 && host.split('.').all(|part| !part.is_empty())
         }
     };
@@ -263,8 +288,18 @@ mod tests {
             "https://sub.localhost:8080",
             "https://printer.local",
             "https://10.1.1.1/a",
+            "http://100.64.0.1/",
+            "https://100.100.100.100/",
+            "http://198.18.0.1/",
+            "http://240.0.0.1/",
             "http://169.254.169.254/",
             "http://[::ffff:127.0.0.1]/",
+            "http://[2002:7f00:1::1]/",
+            "http://[2001:db8::1]/",
+            "https://box.tail123.ts.net/",
+            "https://service.internal/",
+            "http://router.lan/",
+            "http://printer.home.arpa/",
             "http://[::]/",
             "https://a.example\n/more",
             "https://a.example\\@x.example",

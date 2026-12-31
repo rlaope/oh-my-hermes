@@ -148,11 +148,11 @@ def collect(bundle, platform, output, commit, windows_install=None):
                 arch = subprocess.check_output(["dpkg-deb", "-f", source, "Architecture"], text=True).strip()
                 if arch != "amd64":
                     raise ValueError("Expected an amd64 Debian package")
-                subprocess.run(["dpkg-deb", "-x", source, root], check=True)
+                subprocess.run(["dpkg-deb", "-x", source, root], check=True, timeout=180)
                 check_linux(root)
             else:
                 source.chmod(source.stat().st_mode | 0o100)
-                subprocess.run([source, "--appimage-extract"], cwd=root, stdout=subprocess.DEVNULL, check=True)
+                subprocess.run([source, "--appimage-extract"], cwd=root, stdout=subprocess.DEVNULL, check=True, timeout=180)
                 check_linux(root / "squashfs-root")
         shutil.copy2(source, destination)
         record(destination, key, version, commit)
@@ -235,7 +235,10 @@ def main():
     elif args.action == "manifest":
         print(json.dumps(manifest(args.output, args.commit, require_notarized=args.require_notarized)))
     else:
-        guard(json.loads(args.current.read_text()), json.loads(args.candidate.read_text()))
+        guard(
+            json.loads(args.current.read_text(encoding="utf-8")),
+            json.loads(args.candidate.read_text(encoding="utf-8")),
+        )
 
 
 if __name__ == "__main__":
