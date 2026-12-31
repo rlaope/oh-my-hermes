@@ -257,8 +257,9 @@ def load_block_reasons_sqlite(db: sqlite3.Connection, task_ids: Sequence[str]) -
             batch = unique_ids[start : start + _SQLITE_IN_CHUNK]
             placeholders = ",".join("?" for _ in batch)
             rows = db.execute(
-                f"SELECT task_id, payload FROM task_events "
-                f"WHERE kind = 'blocked' AND task_id IN ({placeholders}) ORDER BY id DESC",
+                f"SELECT task_id, payload FROM task_events WHERE id IN ("
+                f"SELECT MAX(id) FROM task_events "
+                f"WHERE kind = 'blocked' AND task_id IN ({placeholders}) GROUP BY task_id)",
                 batch,
             ).fetchall()
             for row in rows:

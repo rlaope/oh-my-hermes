@@ -1406,6 +1406,7 @@ class KanbanOperationsSubpage(SubpageHandler):
         self.input_composer: Composer | None = None
         self.input_prompt = ""
         self.pending = False
+        self._writing = False
         self.result_lines: list[str] = []
         self.result_status = ""
         self.last_handoff: HandoffResult | None = None
@@ -1442,7 +1443,7 @@ class KanbanOperationsSubpage(SubpageHandler):
             kind, value = self._results.get_nowait()
         except Empty:
             return False
-        self.pending = False
+        self.pending = self._writing = False
         self.mode = "result"
         if kind == "pins":
             self.pinned_selection = value
@@ -1473,6 +1474,10 @@ class KanbanOperationsSubpage(SubpageHandler):
                     lines.append(f"  {k}: {v}")
             self.result_lines = lines
         return True
+
+    @property
+    def writing(self) -> bool:
+        return self._writing and self.pending
 
     def _run_async(self, kind: str, fn: Callable[[], Any]) -> None:
         self.pending = True
@@ -1636,6 +1641,7 @@ class KanbanOperationsSubpage(SubpageHandler):
         value = self.input_composer.expanded().strip() if self.input_composer else ""
         targets = self.pinned_selection
         self.pinned_selection = ()
+        self._writing = True
         if spec.category == "bulk":
             action = spec.key.removeprefix("bulk_").replace("set_model", "set-model")
             self._run_async("bulk", lambda: self.service.execute_bulk(action, targets, value=value))
@@ -1668,7 +1674,8 @@ class KanbanOperationsSubpage(SubpageHandler):
         step = step or (1 if char == "j" else -1 if char == "k" else 0)
 
         if self.pending:
-            return True
+            # A write keeps the page until its receipt lands; a read may be left.
+            return self._writing or not cancel
 
         if self.mode == "typed":
             assert self.confirm_composer is not None and self.active_preview is not None

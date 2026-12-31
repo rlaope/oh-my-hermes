@@ -3069,6 +3069,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.kanban_clickable: dict[int, Any] = {}
         self.kanban_focus: KanbanView | None = None
         self.kanban_suspended: KanbanView | None = None
+        # Drafts that lost the single resume slot, and unresolved write outcomes; both outlive a view.
+        self.kanban_parked: list[KanbanView] = []
+        self.kanban_blocked_actions: dict[tuple[Any, str], Any] = {}
         self.kanban_needs_you: int | None = None
         self.kanban_needs_known = False
         self.kanban_needs_board_present = False
@@ -4185,6 +4188,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.kanban_suspended is not None and self.kanban_suspended.take():
             self._sync_kanban_needs_from_view(self.kanban_suspended)
             self.dirty = True
+        for parked in self.kanban_parked:
+            if parked.take():
+                self.dirty = True
         self._take_update_check()
         self._take_proofread()
         self._watch_generation()
@@ -13693,6 +13699,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         ):
             self.kanban_suspended.stop_live_follow()
             self.kanban_suspended = None
+            self._refill_kanban_slot()
         self.kanban_focus = view
         self.escape_armed = None
         self.dirty = True
@@ -13706,6 +13713,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             and not current.activity
             and current.page == "list"
             and current.board == ref.board
+            and any(t.ref == ref for t in current._visible())
         ):
             current._keep_selection(Ticket(ref, "", ""))
             self.dirty = True
@@ -13714,6 +13722,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         selected = seed if seed is not None and seed.ref == ref else Ticket(ref, "", "")
         expanded = self._build_kanban_view(client, board=ref.board)
         expanded.selected = selected
+        expanded.expand_ref = ref
         self._activate_kanban_view(expanded)
 
     def _stage_kanban_ticket(self, ref: Any) -> None:
@@ -13765,6 +13774,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.kanban_suspended = previous if previous.has_active_draft else None
             else:
                 self.kanban_suspended = None
+            self._refill_kanban_slot()
             self.kanban_focus = resumed
             self.escape_armed = None
             self.dirty = True
@@ -13777,6 +13787,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             view.needs_you_count = None
             view.total_matching = 0
             view.board_total = 0
+            view.board, view._board_unloaded = "", True
             view._load_all_boards()
             self._activate_kanban_view(view)
             return
@@ -13830,7 +13841,13 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     (self.kanban_focus.board if self.kanban_focus is not None else "")
                     or (self.kanban_suspended.board if self.kanban_suspended is not None else "")
                 )
-            seed = Ticket(TicketRef(board_slug or "default", "t_00000000"), "", "")
+                if not board_slug:
+                    try:
+                        board_slug = client.board()
+                    except KanbanError as error:
+                        self.transcript.add_notice(str(error), NOTICE_WARN)
+                        return
+            seed = Ticket(TicketRef(board_slug, "t_00000000"), "", "")
             view = self._build_kanban_view(client, (seed,), board=board_slug)
             view.tickets.clear()
             view.needs_you_count = None
@@ -13872,6 +13889,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 board=board,
                 on_expand=on_expand,
                 on_stage_ticket=self._stage_kanban_ticket,
+                blocked_actions=self.kanban_blocked_actions,
             )
 
         from .kanban_guards import GuardedHermesClient, PreconditionPin
@@ -13957,6 +13975,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             on_operations=on_operations,
             on_expand=on_expand,
             on_stage_ticket=self._stage_kanban_ticket,
+            blocked_actions=self.kanban_blocked_actions,
         )
 
     def _kanban_available(self) -> bool:
@@ -14006,7 +14025,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if view.page == "form" and view.form is not None:
             return bool(view.form.text)
         if view.page == "subpage" and view._subpage is not None:
-            for attr in ("title_composer", "body_composer", "composer"):
+            for attr in ("title_composer", "body_composer", "composer", "_composer", "input_composer", "confirm_composer"):
                 field = getattr(view._subpage, attr, None)
                 if field is not None and getattr(field, "text", ""):
                     return True
@@ -14025,10 +14044,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     or not self._kanban_view_has_typed_draft(view)
                 )
             )
+            loser = view if keep_existing else self.kanban_suspended
             if not keep_existing:
-                if self.kanban_suspended is not None and self.kanban_suspended is not view:
-                    self.kanban_suspended.stop_live_follow()
                 self.kanban_suspended = view
+                if view in self.kanban_parked:
+                    self.kanban_parked.remove(view)
+            if loser is not None and loser is not self.kanban_suspended:
+                loser.stop_live_follow()
+                if (loser.writing or self._kanban_view_has_typed_draft(loser)) and loser not in self.kanban_parked:
+                    self.kanban_parked.append(loser)
+                    self.transcript.add_notice("Two Kanban drafts are kept: /kanban resume brings back each in turn.")
+
+    def _refill_kanban_slot(self) -> None:
+        if self.kanban_suspended is None and self.kanban_parked:
+            self.kanban_suspended = self.kanban_parked.pop()
 
     def _settle_kanban(self) -> None:
         view = self.kanban_focus

@@ -555,7 +555,7 @@ def evaluate_lifecycle_options(
 
     # 1. Reply & unblock (needs_you) / Wake (scheduled or blocked)
     if is_blocked and not claimed and ticket.needs_you:
-        options.append(_option(UNBLOCK, "triage", probe))
+        options.append(_option(UNBLOCK, "triage", probe, confirm=True))
     elif (is_scheduled or is_blocked) and not claimed:
         options.append(_option(WAKE, "timing", probe))
 
@@ -635,7 +635,7 @@ def evaluate_lifecycle_options(
             confirm=True,
         ))
     else:
-        options.append(_option(assign_action, "assignment", probe))
+        options.append(_option(assign_action, "assignment", probe, confirm=True))
         if ctx.assignee:
             options.append(_option(UNASSIGN, "assignment", probe, confirm=True))
 

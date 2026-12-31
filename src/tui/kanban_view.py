@@ -185,6 +185,7 @@ class KanbanView:
         on_operations: Callable[[KanbanView], None] | None = None,
         on_expand: Callable[[TicketRef], None] | None = None,
         on_stage_ticket: Callable[[TicketRef], None] | None = None,
+        blocked_actions: dict[tuple[TicketRef, str], tuple[str, TypedReceipt | None]] | None = None,
     ) -> None:
         self.activity = activity
         self.top = 0
@@ -224,6 +225,9 @@ class KanbanView:
         self.rendered_ticket_rows: dict[int, TicketRef] = {}
         self.index = self.first = self.action_index = 0
         self.page = "list"
+        self._reconfirm = False
+        self.expand_ref: TicketRef | None = None
+        self._board_unloaded = False
         self.details_top = 0
         self.detail_stack: list[TicketRef] = []
         self.tab_positions: dict[str, Ticket] = {}
@@ -258,7 +262,9 @@ class KanbanView:
         self._quick_action: tuple[str, ...] = ()
         self._draft_back = "actions"
         self._refreshing_action = False
-        self._blocked_actions: dict[tuple[TicketRef, str], tuple[str, TypedReceipt | None]] = {}
+        self._blocked_actions: dict[tuple[TicketRef, str], tuple[str, TypedReceipt | None]] = (
+            {} if blocked_actions is None else blocked_actions
+        )
         self._subpage: SubpageHandler | None = None
         self._subpage_back = "list"
         if not tickets:
@@ -275,7 +281,9 @@ class KanbanView:
 
     @property
     def writing(self) -> bool:
-        return self.pending in {"write", "queue_apply"}
+        return self.pending in {"write", "queue_apply"} or bool(
+            self.page == "subpage" and getattr(self._subpage, "writing", False)
+        )
 
     @property
     def has_active_draft(self) -> bool:
@@ -412,14 +420,18 @@ class KanbanView:
             self.page = "all_boards"
         self._work("all_boards", get_needs)
 
-    def _leave_all_boards(self) -> None:
+    def _leave_all_boards(self, *, load: bool = True) -> None:
         self.page = "list"
         self.index, self.first = self._all_before
         self.all_boards = None
         self.problem = ""
+        if load and self._board_unloaded:
+            self._board_unloaded = False
+            self._load()
 
     def _open_cross_board(self, ticket: Ticket) -> None:
-        self._leave_all_boards()
+        self._leave_all_boards(load=False)
+        self._board_unloaded = False
         changed = ticket.ref.board != self.board
         self._switch_board(ticket.ref.board, load=False)
         self._load_inspector_board = changed
@@ -698,7 +710,15 @@ class KanbanView:
                 self.tickets.extend(t for t in value.tickets if t.ref.id not in seen)
             else:
                 self.tickets = value.tickets
-                if self.page == "search":
+                if self.expand_ref is not None:
+                    ref, self.expand_ref = self.expand_ref, None
+                    if any(t.ref == ref for t in self._visible()):
+                        self._keep_selection(Ticket(ref, "", ""))
+                        self.selected = None
+                    else:
+                        # Outside this page: open it exactly, never act on an unrelated cursor row.
+                        self.open_inspector(ref)
+                elif self.page == "search":
                     self._keep_selection(None)
                 elif self.has_controls:
                     # A refreshed page is not proof of deletion: filters and sort order can hide the target.
@@ -734,6 +754,7 @@ class KanbanView:
                         self.problem = (option.disabled_reason if option else "") or "Action no longer available. Draft kept."
                     else:
                         self.action_option = option
+                        self._reconfirm = True
                         self.message = "Refreshed read-only. Review the draft and confirm again."
                         if self.page == "profiles":
                             self.profile_index = 0
@@ -820,6 +841,7 @@ class KanbanView:
         self.page, self.selected, self.top, self.action_index = page, ticket, 0, 0
         self.action_option = None
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         self._cached_action_options_key = None
         self._cached_action_options = None
@@ -848,7 +870,7 @@ class KanbanView:
             return
         self.action, self.action_option = option.action, option
         self._draft_back = back
-        self.confirming_action = False
+        self.confirming_action = self._reconfirm = False
         self.pending_submit_text = None
         if option.action.key in {ASSIGN.key, "reassign"}:
             self.profile_index = 0
@@ -884,12 +906,13 @@ class KanbanView:
         if (not text.strip() and not optional_empty) or len(text) > INPUT_LIMIT:
             self.problem = f"Enter {action.field.lower()} (1–{INPUT_LIMIT} characters)."
             return
-        if self.action_option is not None and self.action_option.confirm and not confirmed:
+        if (self._reconfirm or (self.action_option is not None and self.action_option.confirm)) and not confirmed:
             self.confirming_action = True
             self.pending_submit_text = text
             self.problem = ""
             return
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         if (executor := self.action_executor) is not None:
             pin = self.action_option.pin if self.action_option is not None else None
@@ -901,6 +924,7 @@ class KanbanView:
         self.page, self.form, self.action = "list", None, None
         self.action_option = None
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         self._cached_action_options_key = None
         self._cached_action_options = None
@@ -991,7 +1015,7 @@ class KanbanView:
                 self._step_inspector(1 if char == "J" else -1)
             elif self._is_inspector() and char in ("i", "w"):
                 self._ticket_hook(char)
-            elif cancel or not self._subpage.handle_key(event, rows):
+            elif not self._subpage.handle_key(Key(ESCAPE) if cancel else event, rows):
                 self.close_subpage()
             return True
 

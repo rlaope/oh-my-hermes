@@ -1848,6 +1848,10 @@ class TriageCaptureSubpage(SubpageHandler):
         self.last_result: CaptureResult | None = None
         self._submit_locked = False
 
+    @property
+    def writing(self) -> bool:
+        return self.queue_applying or self.triage_applying
+
     def current_preview(self) -> QueueAdmissionPreview:
         return self.mutator.preview_queue_admission(
             self.board,
