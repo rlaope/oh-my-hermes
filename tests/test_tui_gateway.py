@@ -170,12 +170,25 @@ class FixtureTests(unittest.TestCase):
 
 def booted_popen(argv: list[str], **kwargs: object) -> subprocess.Popen:
     """Return once the fake is running, so a slow interpreter start does not eat the client's short close waits."""
-    process = subprocess.Popen(argv, **kwargs)
     booted = Path(kwargs["env"]["HERMES_PYTHON_SRC_ROOT"]) / "tui_gateway" / BOOTED_FILE
-    deadline = time.monotonic() + READY_TIMEOUT
-    while not booted.exists() and process.poll() is None and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return process
+    process = subprocess.Popen(argv, **kwargs)
+    handed_off = False
+    try:
+        deadline = time.monotonic() + READY_TIMEOUT
+        while not booted.exists():
+            if process.poll() is not None:
+                raise AssertionError(f"fake gateway exited before boot ({process.returncode})")
+            if time.monotonic() >= deadline:
+                raise AssertionError("fake gateway did not boot before the startup deadline")
+            time.sleep(0.01)
+        handed_off = True
+        return process
+    finally:
+        # GatewayClient only owns the child once its popen callback returns.
+        if not handed_off:
+            with process:
+                if process.poll() is None:
+                    process.kill()
 
 
 class ReplayTestCase(unittest.TestCase):
@@ -234,6 +247,16 @@ class GatewayStartupTests(ReplayTestCase):
             client.start(ready_timeout=READY_TIMEOUT)
         self.assertIn("code 1", str(raised.exception))
         self.assertEqual(raised.exception.stderr_tail[-2:], crash)
+
+    def test_boot_failure_reaps_the_child_before_the_client_can_own_it(self) -> None:
+        root = self.enterContext(make_test_tempdir("omh-gateway-no-boot-"))
+        with patch.object(subprocess, "Popen") as spawn, patch(__name__ + ".READY_TIMEOUT", 0):
+            child = spawn.return_value
+            child.poll.return_value = None
+            with self.assertRaisesRegex(AssertionError, "did not boot"):
+                booted_popen(["fake"], env={"HERMES_PYTHON_SRC_ROOT": str(root)})
+            child.kill.assert_called_once_with()
+            child.__exit__.assert_called_once()
 
     def test_a_silent_gateway_is_unavailable_and_reaped_when_ready_never_comes(self) -> None:
         # No frames at all: the fake says nothing and exits only when its stdin closes.
