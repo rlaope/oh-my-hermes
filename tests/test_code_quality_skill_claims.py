@@ -36,6 +36,8 @@ class CodegraphLanguageCoverageTests(unittest.TestCase):
                 content = _text(skill).casefold()
                 for language in ("python", "typescript", "tsx", "javascript", "rust", "go", "dart"):
                     self.assertRegex(content, rf"\b{language}\b")
+                self.assertIn("c#", content)
+                self.assertIn("c/c++", content)
                 self.assertRegex(content, r"static[^.\n]{0,80}relative[^.\n]{0,80}import")
                 self.assertIn("re-export", content)
 

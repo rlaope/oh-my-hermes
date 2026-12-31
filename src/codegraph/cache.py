@@ -150,6 +150,8 @@ def cache_entry_matches(
                 and isinstance(item["line"], int)
             ):
                 return False
+            if item["kind"] == "using_alias" and (not isinstance(item.get("name"), str) or not item["name"]):
+                return False
             if "call_lines" in item:
                 lines = item["call_lines"]
                 if not isinstance(lines, list) or not all(isinstance(line, int) for line in lines):

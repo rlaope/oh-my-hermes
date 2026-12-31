@@ -180,6 +180,26 @@ class Service:
                         self.assertEqual(actual, expected)
                         self.assertEqual([call.kwargs["rel_path"] for call in scan.call_args_list], ["pkg/util.py"])
 
+    def test_a_damaged_csharp_alias_reparses_only_its_file(self) -> None:
+        with temporary_root(resolve=True) as repo:
+            _write(repo / "Cart.cs", "namespace Shop; class Cart {}")
+            _write(repo / "Page.cs", "using C = Shop.Cart; class Page { C cart; }")
+            expected = build_codegraph(repo, generated_at="fixed")
+            cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
+            for alias in (None, [], ""):
+                with self.subTest(alias=alias):
+                    payload = json.loads(cache_file.read_bytes())
+                    item = payload["entries"]["Page.cs"]["imports"][0]
+                    if alias is None:
+                        del item["name"]
+                    else:
+                        item["name"] = alias
+                    cache_file.write_text(json.dumps(payload), encoding="utf-8")
+                    with patch.object(scanner_module, "scan_csharp_file", wraps=scanner_module.scan_csharp_file) as scan:
+                        actual = build_codegraph(repo, generated_at="fixed")
+                    self.assertEqual(actual, expected)
+                    self.assertEqual([call.kwargs["rel_path"] for call in scan.call_args_list], ["Page.cs"])
+
     def test_invalid_definitions_or_call_lines_invalidate_a_hit(self) -> None:
         with temporary_root(resolve=True) as repo:
             _sample_repo(repo)
