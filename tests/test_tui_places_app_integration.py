@@ -432,7 +432,7 @@ class PlacesAppTests(unittest.TestCase):
         press_on(app, "d")
         press_on(app, "y")
         after_dismiss = screen_text(app)
-        self.assertNotIn("Backup disk full", after_dismiss)
+        self.assertIn("Dismissed: Unnamed cron job", after_dismiss)
         self.assertIn("Pending suggestion: Add weekly digest", after_dismiss)
         self.assertEqual(app._places_signals, 1)
 
@@ -471,7 +471,7 @@ class PlacesAppTests(unittest.TestCase):
         send(app2, "/signals")
         wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
         restarted_screen = screen_text(app2)
-        self.assertNotIn("Backup disk full", restarted_screen)
+        self.assertIn("Dismissed: Unnamed cron job", restarted_screen)
         assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "Unnamed cron job · ")
         self.assertEqual(app2._places_signals, 0)
         # `u` on the muted row takes the mute back, here and on disk; muting it again keeps the rest of this test.
