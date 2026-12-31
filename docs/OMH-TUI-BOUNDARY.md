@@ -979,7 +979,7 @@ alternate screen while Chat remains home. It provides five Places (`[1] Inbox`,
 `40 × 10` cells (refusing to open or returning to Chat with a muted notice when
 smaller), uses a single pane below 100 columns and split master/detail at 100
 columns or wider, and preserves the composer draft, caret, attachments, queue,
-and approvals across navigation. `Ctrl+S` ranks active
+and approvals across navigation. `Ctrl+S` and a bare `/places` rank active
 failure/watch signals, then waiting/review signals, then unread Inbox runs,
 falling back to the last Place or `bots` on first open; `places_chip`
 (`src/tui/watch_pulse.py`) renders one quiet info-line chip only when watch,
