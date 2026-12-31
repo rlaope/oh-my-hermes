@@ -352,7 +352,10 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     session_id = str(kwargs.get("session_id") or "")
     reply = changed if changed is not None else (stripped if stripped is not None else kwargs.get("response_text"))
     guard_outcome = (
-        claim_guard.check_final_reply(session_id=session_id, turn_id=kwargs.get("turn_id"), reply_text=reply)
+        claim_guard.check_final_reply(
+            session_id=session_id, turn_id=kwargs.get("turn_id"), reply_text=reply,
+            relayed=main_session.relays_result(kwargs.get("turn_id")),
+        )
         if isinstance(reply, str) and not silence_token(reply)
         else claim_guard.GuardOutcome()
     )

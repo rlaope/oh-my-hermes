@@ -562,6 +562,12 @@ def written(kwargs: Mapping[str, Any]) -> str | None:
     return "\n\n".join([own, *turn.below])
 
 
+def relays_result(turn_id: object) -> bool:
+    """Whether this turn tells about a finished card, whose check OMH states in a line of its own."""
+    turn = _turns.get(str(turn_id))
+    return turn is not None and turn.results > 0
+
+
 def _own(text: str) -> str:
     """The text without a line only OMH may write; when nothing else stands in it, that line's words."""
     kept = _OURS.sub(lambda found: found[0] if found[1] else "", text)

@@ -392,6 +392,36 @@ class ReceiptGateAndHookIntegrationTest(unittest.TestCase):
             else:
                 sys.modules[turn_truth.HERMES_TURN_AGENT_MODULE] = old
 
+    def test_relayed_card_skips_receipt_gap_but_keeps_false_denial_guard(self) -> None:
+        turn_truth.record_bound("s-relay", "t-relay-1", ["terminal"])
+        with mock.patch.dict(os.environ, {claim_guard.ENV_VAR: "on"}, clear=False):
+            # Relayed worker card: no receipt gap for worker's reported work, even without local receipts.
+            relayed = claim_guard.check_final_reply(
+                session_id="s-relay",
+                turn_id="t-relay-1",
+                reply_text="The worker fixed the bug and all tests passed.",
+                relayed=True,
+            )
+            self.assertEqual(relayed.receipt_gaps, ())
+            self.assertEqual(relayed.receipt_notice, "")
+            # False denials on a relayed turn are still caught.
+            relayed_denial = claim_guard.check_final_reply(
+                session_id="s-relay",
+                turn_id="t-relay-1",
+                reply_text="I don't have terminal available, and all tests passed.",
+                relayed=True,
+            )
+            self.assertTrue(relayed_denial.false_denials)
+            self.assertEqual(relayed_denial.receipt_gaps, ())
+            # Non-relayed turn still requires same-turn receipts.
+            normal = claim_guard.check_final_reply(
+                session_id="s-relay",
+                turn_id="t-relay-1",
+                reply_text="I fixed the bug and all tests passed.",
+                relayed=False,
+            )
+            self.assertTrue(normal.receipt_gaps)
+
     def test_plugin_bundle_import_and_broad_exception_hygiene(self) -> None:
         for rel in ("src/plugin_bundle/omh/turn_truth.py", "src/plugin_bundle/omh/claim_guard.py"):
             tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))

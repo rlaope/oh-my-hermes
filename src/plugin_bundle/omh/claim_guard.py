@@ -539,7 +539,7 @@ def _format_receipt_notice(gaps: tuple[ReceiptGapFinding, ...], truth: turn_trut
     return f'{RECEIPT_NOTICE_PREFIX} Claimed "{verbs}" without a matching same-turn receipt. Observed this turn: {summary}.'
 
 
-def evaluate_reply(reply_text: str, truth: turn_truth.TurnTruth) -> GuardOutcome:
+def evaluate_reply(reply_text: str, truth: turn_truth.TurnTruth, *, relayed: bool = False) -> GuardOutcome:
     """Run Proposal 1 and Proposal 7 detectors against ``truth`` honoring ``OMH_CLAIM_GUARD``."""
     mode = guard_mode()
     if mode == MODE_OFF:
@@ -548,7 +548,8 @@ def evaluate_reply(reply_text: str, truth: turn_truth.TurnTruth) -> GuardOutcome
         return GuardOutcome(mode=mode)
 
     false_denials = detect_false_denials(reply_text, truth)
-    receipt_gaps = detect_receipt_gaps(reply_text, truth)
+    # A relayed card claims the worker's work, which this turn holds no receipt for.
+    receipt_gaps = () if relayed else detect_receipt_gaps(reply_text, truth)
     fd_notice = _format_false_denial_notice(false_denials)
     rc_notice = _format_receipt_notice(receipt_gaps, truth)
     combined = "\n".join(part for part in (fd_notice, rc_notice) if part)
@@ -609,7 +610,7 @@ def pre_verify_nudge(*, session_id: object, reply_text: object, attempt: int = 0
     return "\n".join(lines)
 
 
-def check_final_reply(*, session_id: object, turn_id: object, reply_text: object) -> GuardOutcome:
+def check_final_reply(*, session_id: object, turn_id: object, reply_text: object, relayed: bool = False) -> GuardOutcome:
     """Evaluate the effective final reply in ``transform_llm_output`` (Proposal 1 + Proposal 7).
 
     In ``off`` mode or when ``(session_id, turn_id)`` has no ``TurnTruth``,
@@ -629,7 +630,7 @@ def check_final_reply(*, session_id: object, turn_id: object, reply_text: object
     if truth is None:
         return GuardOutcome(mode=mode)
 
-    outcome = evaluate_reply(reply_text, truth)
+    outcome = evaluate_reply(reply_text, truth, relayed=relayed)
     if not outcome.notice:
         return outcome
 
