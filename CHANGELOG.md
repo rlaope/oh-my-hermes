@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh codegraph` now reads C#.** Unity, Godot and .NET projects get their
+  types and methods and the links between files, found by the types and
+  extension methods each file uses, and `omh codegraph tests` finds their
+  `*Test.cs` and `*Tests.cs` files.
 - **`omh codegraph` now reads Dart.** Flutter projects get their classes,
   functions and links between files, including `package:` imports of packages
   in the same repository, and `omh codegraph tests` finds their `_test.dart`

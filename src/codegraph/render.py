@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..plugin_bundle.omh.codegraph_context import CODEGRAPH_CONTEXT_CHAR_LIMIT, HEADER, safe_module
+from .csharp import in_csharp_tests
 from .schema import (
     CLAIM_BOUNDARY,
     CODEGRAPH_CONTEXT_SCHEMA_VERSION,
@@ -41,7 +42,7 @@ def _is_test_record(record: dict[str, Any]) -> bool:
     if "test" in tags:
         return True
     parts = Path(str(record.get("path", ""))).parts
-    if any(part in TEST_PATH_SEGMENTS for part in parts[:-1]):
+    if any(part in TEST_PATH_SEGMENTS for part in parts[:-1]) or in_csharp_tests("/".join(parts)):
         return True
     return bool(parts) and (
         (parts[-1].startswith("test_") and parts[-1].endswith(".py"))
@@ -125,6 +126,7 @@ def render_summary_text(summary: dict[str, Any]) -> str:
         f"{stats.get('typescript_file_count', 0)} TypeScript, "
         f"{stats.get('javascript_file_count', 0)} JavaScript, {stats.get('rust_file_count', 0)} Rust, "
         f"{stats.get('go_file_count', 0)} Go, {stats.get('dart_file_count', 0)} Dart, "
+        f"{stats.get('csharp_file_count', 0)} C#, "
         f"{stats['parsed_file_count']} parsed, {stats['parse_error_count']} parse errors)",
         f"  Symbols: {stats['symbol_count']}",
         f"  Edges: {stats['edge_count']} ({stats['internal_import_edge_count']} internal imports)",

@@ -518,6 +518,11 @@ def _aliases_for(unit_ids: list[str]) -> dict[str, str]:
     return aliases
 
 
+# `Name` in the interface list, where a function is `name()`.
+_TYPE_KINDS = {"class", "struct", "interface", "enum", "record", "delegate", "union", "concept", "typedef",
+               "trait", "type"}
+
+
 def _collect_interfaces(
     graph: dict[str, Any],
     units: dict[str, dict[str, Any]],
@@ -538,13 +543,18 @@ def _collect_interfaces(
         for symbol in graph.get("symbols", [])
         if isinstance(symbol, dict) and str(symbol.get("path", "")) in unit_by_path
     ]
+
+    def depth_of(symbol: dict[str, Any]) -> int:
+        # C++ writes `Cart::total` where the others write `Cart.total`.
+        return len(str(symbol.get("qualified_name", "")).replace("::", ".").split("."))
+
     # A nested definition always sits under a top-level one, so the shortest
     # qualified name in a file is the top-level depth for that file -- which
     # holds however pyproject maps the file to a dotted module name.
     top_level_depth: dict[str, int] = {}
     for symbol in symbols:
         path = str(symbol["path"])
-        depth = len(str(symbol.get("qualified_name", "")).split("."))
+        depth = depth_of(symbol)
         top_level_depth[path] = min(depth, top_level_depth.get(path, depth))
 
     unit_by_qualified: dict[str, str] = {}
@@ -555,7 +565,7 @@ def _collect_interfaces(
         qualified = str(symbol.get("qualified_name", ""))
         if not name or name.startswith("_"):
             continue
-        if len(qualified.split(".")) != top_level_depth[path]:
+        if depth_of(symbol) != top_level_depth[path]:
             continue
         unit_by_qualified[qualified] = unit_by_path[path]
         public.append((unit_by_path[path], qualified, str(symbol.get("kind", "")), name, path))
@@ -580,9 +590,9 @@ def _collect_interfaces(
     candidates: dict[str, list[tuple[int, int, int, int, str, str]]] = {}
     for unit_id, qualified, kind, name, path in public:
         facade_rank = 0 if path.endswith("/__init__.py") else 1
-        kind_rank = 0 if kind == "class" else 1
+        kind_rank = 0 if kind in _TYPE_KINDS else 1
         error_rank = 1 if name.endswith(("Error", "Exception")) else 0
-        rendered = name if kind == "class" else f"{name}()"
+        rendered = name if kind in _TYPE_KINDS else f"{name}()"
         candidates.setdefault(unit_id, []).append(
             (-fan_in.get(qualified, 0), facade_rank, kind_rank, error_rank, name, rendered)
         )

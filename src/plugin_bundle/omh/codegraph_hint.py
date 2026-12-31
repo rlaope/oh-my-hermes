@@ -25,7 +25,7 @@ _EDIT = re.compile(
     r"|수정|변경|고쳐|고치|리팩터|리팩토|구현|바꿔|바꾸", re.IGNORECASE,
 )
 # Do not copy free-form cached text or embed directive-shaped paths.
-_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|tsx?|dart)")
+_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|tsx?|dart|cs)")
 _INLINE_PATH = re.compile(r"(?<!`)`((?:\./)?" + _PATH.pattern + r")`(?!`)")
 _MENTION = re.compile(r"(?<![\w@./:+\\-])(?:\./)?(" + _PATH.pattern + r")(?:을|를|에서|의|에|도|만|이|가|로|과|와|는|은)?(?![\w@/+\\-]|\.\w)")
 

@@ -752,7 +752,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Restoring those two bodies reproduces 0e234a3d...ca9b.
         # Only codegraph-refresh and codebase-uml add Dart, and the first names `omh codegraph status`.
         # Restoring those two bodies reproduces cc1cc7d3...d2ba.
-        self.assertEqual(_digest(legacy_hashes), '3b6d26977e5ead93e827cb7f5c3ea0c6ff2c6736ee5957f67580b8eae449eb41')
+        # Only codegraph-refresh and codebase-uml add C#. Restoring those two bodies reproduces 3b6d2697...eb41.
+        self.assertEqual(_digest(legacy_hashes), '7b2951701c796ca4effe0e416a93547b47acf48866fa5da9b6c0050fe1414ff3')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
