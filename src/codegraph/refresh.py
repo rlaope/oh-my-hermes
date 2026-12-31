@@ -26,8 +26,8 @@ from .schema import utc_now
 _INDEX = "overview.idx"
 _VERSION = "omh_codegraph_overview/v1"
 _STAMPS = ("size", "mtime_ns", "ctime_ns")
-# This language links by the names that other files declare, not by imports alone.
-_LINKED_BY_NAME = {"csharp"}
+# These languages link by the names that other files declare, not by imports alone.
+_LINKED_BY_NAME = {"csharp", "cpp"}
 _FILES = (CACHE_FILE_NAME, IMPACT_INDEX, SUMMARY_NAME)
 
 

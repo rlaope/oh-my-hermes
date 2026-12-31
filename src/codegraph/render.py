@@ -126,7 +126,7 @@ def render_summary_text(summary: dict[str, Any]) -> str:
         f"{stats.get('typescript_file_count', 0)} TypeScript, "
         f"{stats.get('javascript_file_count', 0)} JavaScript, {stats.get('rust_file_count', 0)} Rust, "
         f"{stats.get('go_file_count', 0)} Go, {stats.get('dart_file_count', 0)} Dart, "
-        f"{stats.get('csharp_file_count', 0)} C#, "
+        f"{stats.get('csharp_file_count', 0)} C#, {stats.get('cpp_file_count', 0)} C/C++, "
         f"{stats['parsed_file_count']} parsed, {stats['parse_error_count']} parse errors)",
         f"  Symbols: {stats['symbol_count']}",
         f"  Edges: {stats['edge_count']} ({stats['internal_import_edge_count']} internal imports)",
