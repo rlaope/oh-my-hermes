@@ -1154,6 +1154,7 @@ class RunTests(OutcomeCase):
         for body, start, left, status, on in ((CARD, 5, 1, "done", True), (KEEP, 8, 7, "blocked", True), (CARD, 5, 4, "blocked", True), (CARD, 5, 1, "done", False)):
             with self.subTest(body=body[-40:], left=left, on=on):
                 self.choose(f"free\n        card_review: {'on' if on else 'off'}")
+                self._opt_in_loop()  # choose rewrites the whole profile, including the goals setting
                 self.left(start)
                 tid = self.agreed(body=body)
                 self.crashes(tid, start, 10)
