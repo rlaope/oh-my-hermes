@@ -214,6 +214,7 @@ class PlacesHub(Pager):
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
         self._said = ""  # what the last key or answer came to, until the next key
+        self._pointer_x = 0  # column of the last mouse report
         self._dimensions: tuple[int, int] | None = None
         self._scope: tuple[str, str, str] | None = None
         self._generation = -1
@@ -473,20 +474,26 @@ class PlacesHub(Pager):
     def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
         if event.pressed:
             self.disarm()
+        self._pointer_x = event.x
         return super().handle_mouse(event, rows, now)
 
     def _scroll(self, step: int, rows: int) -> None:
-        # Pager delegates wheel input here; keep it in the pane with keyboard focus.
+        # Pager delegates wheel input here. Split view scrolls the pane under the pointer.
         pane = self._pane
         if pane.loading:
             return
         self.disarm()
-        if pane.detail:
+        detail = pane.detail
+        cols = self._dimensions[0] if self._dimensions else 0
+        if cols >= SPLIT_COLS:
+            detail = self._pointer_x > cols * 37 // 100
+        if detail:
             pane.detail_top = max(0, pane.detail_top + step)
         elif pane.items:
             index = min(max(pane.index + step, 0), len(pane.items) - 1)
             if index != pane.index:
-                pane.index, pane.detail_top, pane.new_below = index, 0, False
+                # The detail now shows a row nobody opened, so focus returns to the list.
+                pane.index, pane.detail_top, pane.new_below, pane.detail = index, 0, False, False
 
     def _room(self, rows: int) -> int:
         return max(1, max_height(rows) - self.FOOTER_ROWS - 1)
