@@ -14,7 +14,7 @@ if __name__ == "__main__":
     # -I intentionally removes cwd and the script directory.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_history import FILES, binding, digest, directory, locked, preserve, read_at
+from memory_history import FILES, binding, digest, directory, locked, preserve, read_at, same_folder
 
 
 def _current(home, name):
@@ -129,7 +129,7 @@ def _hermes(request):
 
         def check_pending():
             with directory(home, "pending", "memory") as current:
-                if not os.path.samestat(os.fstat(current), os.fstat(queue)):
+                if not same_folder(current, queue):
                     raise ValueError()
             if _record(queue, key)[2] != version or write_approval.get_pending(write_approval.MEMORY, key) != record:
                 raise ValueError()
@@ -144,7 +144,7 @@ def _hermes(request):
                 # lock to cover snapshot, Hermes' re-read + write and queue removal.
                 def check_target(path):
                     with directory(home, "memories") as current:
-                        if not os.path.samestat(os.fstat(current), os.fstat(folder)):
+                        if not same_folder(current, folder):
                             raise ValueError()
                     if path != home / "memories" / name or read_at(folder, name) != data:
                         raise ValueError()

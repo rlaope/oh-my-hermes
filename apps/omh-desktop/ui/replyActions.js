@@ -8,6 +8,22 @@ const exact = row => Number.isSafeInteger(row.row_id) && row.row_id > 0
 const local = c => c.id && !c.readOnly && !c.gap
 const last = (c, i) => i === c.messages.length - 1 && !c.running && !c.pending
 
+export function replyTelemetry(row) {
+  const t = row?.telemetry
+  if (!t || !Number.isFinite(t.elapsedMs) || t.elapsedMs <= 0) return ""
+  const sec = t.elapsedMs / 1000
+  const parts = [sec < 10 ? sec.toFixed(1) + "s" : Math.round(sec) + "s"]
+  if (Number.isFinite(t.ttftMs) && t.ttftMs > 0 && t.ttftMs <= t.elapsedMs) {
+    const ttft = t.ttftMs / 1000
+    parts.push("TTFT " + (ttft < 10 ? ttft.toFixed(1) + "s" : Math.round(ttft) + "s"))
+  }
+  if (Number.isFinite(t.outputTokens) && t.outputTokens > 0) {
+    const genSec = t.ttftMs > 0 && t.elapsedMs > t.ttftMs ? (t.elapsedMs - t.ttftMs) / 1000 : sec
+    if (genSec > 0.05) parts.push(Math.round(t.outputTokens / genSec) + " tok/s")
+  }
+  return '<span class="replyTelemetry" title="Observed turn timing">' + parts.join(" · ") + "</span>"
+}
+
 export function replyActions(c, i) {
   const row = c.messages[i]
   if (row.role !== "assistant" || row.streaming || !row.text) return ""
@@ -23,7 +39,7 @@ export function replyActions(c, i) {
         (active ? "Remove " : "React with ") + label, pending.has(row), active))
     }
   }
-  return '<div class="copyrow">' + controls.join("") + replyTime(row) + "</div>"
+  return '<div class="copyrow">' + controls.join("") + replyTime(row) + replyTelemetry(row) + "</div>"
 }
 
 export async function reactToReply(c, i, key, call, refresh) {

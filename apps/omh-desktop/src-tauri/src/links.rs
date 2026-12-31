@@ -11,6 +11,7 @@ use tauri::{
 };
 
 pub(crate) const PREVIEW: &str = "link-preview-";
+const MAX_PREVIEWS: usize = 12;
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(0);
 const INVALID: &str = "Choose a public HTTP or HTTPS link, or a local development server.";
 
@@ -151,6 +152,14 @@ fn preview_title(url: &Url) -> String {
 }
 
 fn preview(app: &AppHandle, url: Url) -> Result<(), &'static str> {
+    let open_previews = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with(PREVIEW))
+        .count();
+    if open_previews >= MAX_PREVIEWS {
+        return Err("Close an existing preview window before opening another.");
+    }
     let label = format!("{PREVIEW}{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
     WebviewWindowBuilder::new(app, label, WebviewUrl::External(url.clone()))
         .title(preview_title(&url))
@@ -178,7 +187,11 @@ fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
     #[cfg(target_os = "macos")]
     let mut open = Command::new("/usr/bin/open");
     #[cfg(target_os = "linux")]
-    let mut open = Command::new("/usr/bin/xdg-open");
+    let mut open = if std::path::Path::new("/usr/bin/xdg-open").is_file() {
+        Command::new("/usr/bin/xdg-open")
+    } else {
+        Command::new("xdg-open")
+    };
     #[cfg(target_os = "linux")]
     {
         crate::runtime::host_env(&mut open);
@@ -198,14 +211,20 @@ fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
         #[cfg(not(target_os = "macos"))]
         return Err("Opening links in Aside is available on macOS.");
     }
-    if open
-        .arg(url.as_str())
+    open.arg(url.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|exit| exit.success())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "linux")]
     {
+        // Do not wait for xdg-open; on desktop environments that spawn a new
+        // browser process, waiting blocks until the user closes the browser.
+        open.spawn()
+            .map(|_| ())
+            .map_err(|_| "Could not open the selected browser. Check your link settings.")
+    }
+    #[cfg(target_os = "macos")]
+    if open.status().is_ok_and(|exit| exit.success()) {
         Ok(())
     } else {
         Err("Could not open the selected browser. Check your link settings.")

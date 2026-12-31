@@ -18,6 +18,11 @@ function ago(raw) {
   const m = Math.max(0, Math.round((Date.now() - date) / 60000))
   return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"
 }
+function timestampMs(raw) {
+  if (!raw) return 0
+  const ms = Number(raw) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw)
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0
+}
 
 export function grouping(profile, mode, storage = globalThis.localStorage) {
   const key = "omh.desktop.groupBy." + profile
@@ -124,7 +129,12 @@ function thread(s, { session, i, live, status }) {
     state = '<span class="threadWait">' + icon(symbol) + request + '</span>'
   } else if (status === "Working") state = spin
   else if (status === "Unread") state = '<i class="status cyan"></i>'
-  else state = "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
+  else {
+    const ms = session.resumable === false ? 0 : timestampMs(session.updated)
+    state = ms
+      ? '<small data-sidebar-time="' + ms + '">' + esc(ago(session.updated)) + "</small>"
+      : "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
+  }
   const name = conversationShelf(s).get(session.id).alias || live?.title || title(session)
   const open = btn(
     "session:" + i,
@@ -264,7 +274,7 @@ function profileFooter(s) {
 function draw(s) {
   const pending = s.offline ? 0 : attentionItems(s).length
   return (
-    '<nav id="conversationSidebar"><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
+    '<nav id="conversationSidebar"' + (s.mobileNav ? ' class="show"' : "") + '><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
     ic("collapse", "side", "Hide sidebar") +
     ic("search", "search", "Search conversations and actions") +
     "</div>" +
@@ -335,6 +345,7 @@ export function sidebar(s) {
     s.restarting,
     s.offline,
     s.page,
+    !!s.mobileNav,
     !!s.nextPage,
     !s.sessions.length && !!s.listing,
     Math.floor(Date.now() / 60000),

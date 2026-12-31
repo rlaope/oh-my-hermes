@@ -130,7 +130,7 @@ function topbar(s) {
     '<div class="top ' +
     (s.collapsed ? "withLights" : "") +
     '" data-tauri-drag-region>' +
-    (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
+    (s.collapsed ? ic("collapse", "side", "Show sidebar") : ic("collapse", "side", "Show sidebar", "mobile")) +
     (s.page ? ic("backToChat", "left", "Back to conversation") :
       !s.offline && c.id ? projectButton(c) : "") +
     (name ? '<span class="subject clip" title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
@@ -271,6 +271,22 @@ function menu(s) {
   return ""
 }
 
+function contextGauge(c) {
+  const u = c.info?.usage
+  const used = Number(u?.context_used)
+  const max = Number(u?.context_max)
+  if (!c.id || !Number.isFinite(used) || !Number.isFinite(max) || used < 0 || max <= 0) return ""
+  const pct = Math.min(100, Math.round((used / max) * 100))
+  const level = pct >= 90 ? " crit" : pct >= 75 ? " warn" : ""
+  const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n))
+  return btn(
+    "usage",
+    '<span class="ctxTrack" aria-hidden="true"><i style="width:' + pct + '%"></i></span><span class="ctxPct">' + pct + "%</span>",
+    "contextGauge" + level,
+    "Context window: " + fmt(used) + " / " + fmt(max) + " (" + pct + "%)",
+  )
+}
+
 function decision(c) {
   const d = c.decisions[0]
   if (!d) return ""
@@ -337,6 +353,7 @@ function composer(s, home) {
       ? btn("queuePrompt", icon("clock") + "Queue", "queueAction", "Queue follow-up for after this turn", !!(s.restoring || s.updating || c.pending || !c.draft.trim()))
       : "") +
     (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
+    contextGauge(c) +
     (c.id ? ic("usage", "usage", "Session usage", "usageControl") : "") +
     dictationControls(s) +
     btn(

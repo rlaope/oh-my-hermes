@@ -82,6 +82,12 @@ def _number(value):
 
 
 def _time(value):
+    numeric = _number(value)
+    if numeric is not None and numeric > 0:
+        seconds = numeric / 1000 if numeric >= 1_000_000_000_000 else numeric
+        if 0 < seconds < 4_102_444_800:
+            return int(seconds)
+        return None
     try:
         stamp = datetime.fromisoformat(_text(value))
         return int((stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp())

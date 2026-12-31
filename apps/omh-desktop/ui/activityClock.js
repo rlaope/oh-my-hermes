@@ -81,12 +81,19 @@ export function replyTime(row) {
     age(at, Date.now()) + "</time>"
 }
 
+function sidebarAge(at, now) {
+  const m = Math.max(0, Math.round((now - at) / 60000))
+  return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"
+}
+
 export function refreshClocks(root) {
   const now = Date.now()
-  for (const node of root.querySelectorAll("[data-wait-start], [data-reply-time], [data-todo-start]")) {
-    const { waitStart, waitMs, replyTime, todoStart } = node.dataset
+  for (const node of root.querySelectorAll("[data-wait-start], [data-reply-time], [data-todo-start], [data-sidebar-time]")) {
+    const { waitStart, waitMs, replyTime, todoStart, sidebarTime } = node.dataset
     const label = todoStart ? span(Math.max(0, Math.floor((now - Number(todoStart)) / 1000))) :
-      replyTime ? age(Number(replyTime), now) : waitLabel(Number(waitStart), Number(waitMs), now)
+      replyTime ? age(Number(replyTime), now) :
+      sidebarTime ? sidebarAge(Number(sidebarTime), now) :
+      waitLabel(Number(waitStart), Number(waitMs), now)
     if (node.textContent !== label) node.textContent = label
   }
 }

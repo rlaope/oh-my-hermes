@@ -471,12 +471,13 @@ function traceColors(nodes) {
   return colors
 }
 
-function tracePath(start, end, y1, y2, crossesColumn) {
+function tracePath(start, end, y1, y2, crossesColumn, skipLane = 0) {
   const mid = (start + end) / 2
   if (!crossesColumn) return `M${start} ${y1}C${mid} ${y1} ${mid} ${y2} ${end} ${y2}`
-  // Keep a link that skips a layer clear of the cards in between.
-  return `M${start} ${y1}C${start + 32} ${y1} ${start + 12} 6 ${start + 40} 6` +
-    `H${end - 40}C${end - 12} 6 ${end - 32} ${y2} ${end} ${y2}`
+  // Keep links that skip layers clear of cards and staggered away from each other.
+  const lane = 6 + (skipLane % 4) * 5
+  return `M${start} ${y1}C${start + 32} ${y1} ${start + 12} ${lane} ${start + 40} ${lane}` +
+    `H${end - 40}C${end - 12} ${lane} ${end - 32} ${y2} ${end} ${y2}`
 }
 
 // Use only this worker's recorded effort. The current picker may belong to
@@ -526,11 +527,16 @@ function graph(dag, focus = null) {
   }))
 
   const links = []
+  const backLinks = []
   for (const node of layout) {
     const to = points.get(node.id)
     for (const parent of node.depends_on || []) {
       const from = points.get(parent)
-      if (!from || from.x >= to.x) continue
+      if (!from || from === to) continue
+      if (from.x >= to.x) {
+        backLinks.push({ from, to, repair: parent === node.repair_from })
+        continue
+      }
       const link = { from, to, y1: from.y, y2: to.y, repair: parent === node.repair_from }
       from.outgoing.push(link)
       to.incoming.push(link)
@@ -543,14 +549,24 @@ function graph(dag, focus = null) {
     incoming.sort((a, b) => a.from.y - b.from.y).forEach((link, i) => link.y2 += offset(i, incoming.length))
     outgoing.sort((a, b) => a.to.y - b.to.y).forEach((link, i) => link.y1 += offset(i, outgoing.length))
   }
+  let skipLane = 0
   const edges = links.map(({ from, to, y1, y2, repair }) => {
     const end = to.x - 3
-    const d = tracePath(from.x + width, end, y1, y2, to.x - from.x > width + gap)
+    const crosses = to.x - from.x > width + gap
+    const d = tracePath(from.x + width, end, y1, y2, crosses, crosses ? skipLane++ : 0)
     const muted = focus && !from.selected && !to.selected ? ' opacity="0.36"' : ""
     const style = repair ? ' stroke-dasharray="4 4"' : ""
     return `<g style="${from.color}"${muted}><path class="traceLink"${style} d="${d}"/>` +
       (from.active || to.active ? `<path class="tracePulse" pathLength="100" d="${d}"/>` : "") +
       `<circle cx="${end}" cy="${y2}" r="2.6"/></g>`
+  })
+  backLinks.forEach(({ from, to }, idx) => {
+    const lane = height - 4 - (idx % 3) * 4
+    const startX = from.x + width / 2
+    const endX = to.x + width / 2
+    const d = `M${startX} ${from.y + cardHeight / 2}C${startX} ${lane} ${endX} ${lane} ${endX} ${to.y + cardHeight / 2}`
+    const muted = focus && !from.selected && !to.selected ? ' opacity="0.28"' : ""
+    edges.push(`<g style="${from.color}"${muted}><path class="traceLink" stroke-dasharray="3 3" d="${d}"/></g>`)
   })
   const cards = nodes.map((node, i) => {
     const { x, y, color, active } = points.get(node.id)
@@ -562,9 +578,10 @@ function graph(dag, focus = null) {
       nodeSummary(node) + (nodeRoute(node, effort) || '<span class="dagRoute">' + esc(node.status || "") + '</span>')
     const label = [title, node.category, node.model || node.worker, effort && "Reasoning " + effort,
       node.status, duration, node.summary].filter(Boolean).join(" · ")
-    return `<div style="left:${percent(x)};top:${y - cardHeight / 2}px;${color}">` +
-      btn("node:" + i, body, "dagCard" + (color ? " assigned" : "") + (active ? " active" : "") +
-        (node === focus ? " inspected" : ""), label, false, focus ? node === focus : null) + "</div>"
+    const button = btn("node:" + i, body, "dagCard" + (color ? " assigned" : "") + (active ? " active" : "") +
+      (node === focus ? " inspected" : ""), label, false, focus ? node === focus : null)
+      .replace("<button ", '<button data-node-id="' + esc(node.id) + '" ')
+    return `<div style="left:${percent(x)};top:${y - cardHeight / 2}px;${color}">${button}</div>`
   })
   return '<div class="graphScroll scroll"><div class="diagram network dagNetwork" ' +
     `style="width:min(100%, ${span}px);min-width:${minimum}px;height:${height}px;--node-height:${cardHeight}px;--node-width:${percent(width)}">` +
@@ -617,6 +634,7 @@ function layerList(nodes) {
     const label = [title, node.category, route, effort && "Reasoning " + effort,
       state, seconds(node.elapsed_seconds), node.summary].filter(Boolean).join(" · ")
     return btn("node:" + indices.get(node), body, "layerNode" + (color ? " assigned" : ""), label)
+      .replace("<button ", '<button data-node-id="' + esc(node.id) + '" ')
   }
   const groups = layers(nodes).map((group, index) => {
     const n = index + 1

@@ -524,6 +524,19 @@ fn read_diagnostics_log(path: &Path) -> (String, u64, bool) {
 }
 
 #[tauri::command]
+fn desktop_attention(window: tauri::Window, critical: Option<bool>) {
+    if window.is_focused().unwrap_or(true) {
+        return;
+    }
+    let kind = if critical.unwrap_or(false) {
+        tauri::UserAttentionType::Critical
+    } else {
+        tauri::UserAttentionType::Informational
+    };
+    let _ = window.request_user_attention(Some(kind));
+}
+
+#[tauri::command]
 fn desktop_diagnostics(app: tauri::AppHandle) -> Value {
     let adapter_running = app
         .state::<Client>()
@@ -575,6 +588,7 @@ fn main() {
             send,
             select_paths,
             desktop_close_window,
+            desktop_attention,
             desktop_diagnostics,
             desktop_reconnect,
             updates::desktop_update,

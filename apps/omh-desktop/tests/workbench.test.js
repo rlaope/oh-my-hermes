@@ -12,7 +12,12 @@ import { attentionPanel } from "../ui/attention.js"
 import { menuOptions } from "../ui/conversationMenu.js"
 import { versionsPage } from "../ui/updates.js"
 import { body } from "../ui/views.js"
-import { conversation } from "../ui/state.js"
+import { conversation, observe } from "../ui/state.js"
+import { asJson, findSecrets, hasSecret, redactSecrets } from "../ui/share.js"
+import { rememberTabs } from "../ui/recovery.js"
+import { replyActions, replyTelemetry } from "../ui/replyActions.js"
+import { memoryPage } from "../ui/memory.js"
+import { taskView } from "../ui/render.js"
 
 const stripTags = html => html.replace(/<[^>]+>/g, "")
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">")
@@ -221,4 +226,109 @@ test("Settings routing keeps settings tab bar, Inbox rows are listitems, and Upd
   assert.match(idleOpts.main, /data-item="delete"/)
   const busyOpts = menuOptions({ offline: false, profile: "default" }, { id: "s1", running: true })
   assert.doesNotMatch(busyOpts.main, /data-item="delete"/)
+})
+
+test("share secret scanner detects and redacts tokens, JSON export works, and recovery skips secret drafts", () => {
+  const token = "sk-proj-1234567890abcdefghij"
+  const data = {
+    title: "Debug key",
+    messages: [
+      { role: "user", text: "Using " + token + " and Bearer abcdef1234567890" },
+      { role: "assistant", text: "Clean reply" },
+    ],
+  }
+  assert.equal(hasSecret(data.messages[0].text), true)
+  assert.equal(hasSecret("normal message"), false)
+  assert.equal(findSecrets(data), 2)
+  const redacted = redactSecrets(data.messages[0].text)
+  assert.doesNotMatch(redacted, /sk-proj-1234/)
+  assert.match(redacted, /\[REDACTED\]/)
+  assert.match(redacted, /Bearer \[REDACTED\]/)
+
+  const parsed = JSON.parse(asJson(data))
+  assert.equal(parsed.format, "omh-desktop-conversation/v1")
+  assert.equal(parsed.messages.length, 2)
+
+  const store = new Map()
+  const storage = { setItem: (k, v) => store.set(k, v), getItem: k => store.get(k) || null, removeItem: k => store.delete(k) }
+  const c = conversation({ session_id: "s1" })
+  c.draft = "export KEY=" + token
+  const s = { connected: true, profileKey: "p1", offline: false, restoring: false, saveDrafts: true, tabs: [c], c }
+  rememberTabs(s, storage)
+  assert.doesNotMatch(store.get("omh.desktop.reopen.v1.p1") || "", /sk-proj-/)
+  c.draft = "safe follow up"
+  rememberTabs(s, storage)
+  assert.match(store.get("omh.desktop.reopen.v1.p1") || "", /safe follow up/)
+})
+
+test("context gauge, observed turn telemetry, DAG node IDs, memory graph links, and mobile sidebar toggle render safely", () => {
+  const c = conversation({
+    session_id: "s1",
+    info: { usage: { context_used: 80000, context_max: 100000 } },
+  })
+  observe(c, "message.start", { turn_id: "t1" })
+  c.turnStartedAt = Date.now() - 2000
+  observe(c, "message.delta", { turn_id: "t1", text: "Hello" })
+  c.firstDeltaAt = c.turnStartedAt + 400
+  observe(c, "message.complete", { turn_id: "t1", text: "Hello world", usage: { output_tokens: 80 } })
+  const lastRow = c.messages.at(-1)
+  assert.ok(lastRow.telemetry.elapsedMs >= 1900)
+  assert.equal(lastRow.telemetry.ttftMs, 400)
+  assert.equal(lastRow.telemetry.outputTokens, 80)
+  const telHtml = replyTelemetry(lastRow)
+  assert.match(telHtml, /TTFT 0\.4s/)
+  assert.match(telHtml, /tok\/s/)
+  assert.match(replyActions(c, c.messages.length - 1), /class="replyTelemetry"/)
+
+  const s = {
+    connected: true,
+    profile: "default",
+    page: "",
+    collapsed: false,
+    sessions: [],
+    open: [c],
+    tabs: [c],
+    closedTabs: [],
+    c,
+    env: { version: "7.0.0" },
+  }
+  const html = body(s)
+  assert.match(html, /class="contextGauge warn"/)
+  assert.match(html, /80%/)
+  assert.match(html, /data-action="collapse"[^>]*class="icon mobile"/)
+
+  c.tasks = {
+    dag: {
+      status: "running",
+      nodes: [
+        { id: "n/alpha", title: "Alpha", status: "done", depends_on: [] },
+        { id: "n/beta", title: "Beta", status: "running", depends_on: ["n/alpha", "n/beta"] },
+        { id: "n/gamma", title: "Gamma", status: "pending", depends_on: ["n/alpha", "n/beta"] },
+      ],
+    },
+  }
+  c.tab = "dag"
+  const dagHtml = taskView(c, false)
+  assert.match(dagHtml, /data-node-id="n\/alpha"/)
+  assert.match(dagHtml, /data-node-id="n\/beta"/)
+
+  const memHtml = memoryPage({
+    profile: "default",
+    memory: {
+      busy: false,
+      index: 0,
+      settings: { values: {}, limits: [] },
+      graph: {
+        scope: "profile",
+        total: 1,
+        pending: 0,
+        records: [{ id: "r1", summary: "Keep tests fast", kind: "fact", date: "2026-12-31", automatic: false }],
+        edges: [
+          { from: "OMH", to: "Tests", relation: "prefers", record: "r1" },
+          { from: "OMH", to: "Ghost", relation: "refs", record: "missing-record" },
+        ],
+      },
+    },
+  })
+  assert.doesNotMatch(memHtml, /memoryRecord:-1/)
 })

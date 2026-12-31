@@ -1223,11 +1223,21 @@ function event(name, p) {
   if (!observe(c, name, p)) return
   if (name === "message.complete") offerPrompt(s, c, p)
   else if (["message.start", "error", "decision", "tasks.updated"].includes(name)) clearPrompt(c)
-  if (name === "decision" || name === "decision.resolved") return render()
+  if (name === "decision") {
+    if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()))
+      window.__TAURI__?.core?.invoke("desktop_attention", { critical: true }).catch?.(() => {})
+    return render()
+  }
+  if (name === "decision.resolved") return render()
   if (name === "message.delta" && !valid(c)) return
   if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
     s.inbox.complete(c.stored, visibleChat() === c.stored)
   if (name === "message.complete" || name === "error") {
+    const completedRow = c.messages.at(-1)
+    if ((document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) &&
+        (name === "error" || (completedRow?.telemetry?.elapsedMs || 0) >= 3000)) {
+      window.__TAURI__?.core?.invoke("desktop_attention", { critical: false }).catch?.(() => {})
+    }
     const failed = name === "error" || !!p.error || ["interrupted", "cancelled", "canceled"].includes(p.status)
     if (failed && c.queue?.length) {
       c.queuePaused = true
@@ -2028,7 +2038,7 @@ async function act(element) {
   if (s.busy || loading) return
   if (key === "share" && c.id && !m)
     return shareConversation(s, { id: c.stored || c.id, title: title(c) }, { modal, render, rpc, notify })
-  if (m?.sharing && ["shareToggle", "shareLink", "shareMarkdown", "shareTitle"].includes(key))
+  if (m?.sharing && ["shareToggle", "shareLink", "shareMarkdown", "shareJson", "shareTitle", "shareRedact"].includes(key))
     return shareAction(s, key, idx, { render, notify })
   if (key === "computerStage" && !m) return computerStageAction(c, idx, render)
   if (key === "recallPrompt" || key === "copyHistory") {
@@ -2452,7 +2462,12 @@ async function act(element) {
       return selectProject(c, path === "none" ? { project: "none" } : { project: "folder", cwd: path })
     }
     case "collapse":
-      s.collapsed = !s.collapsed
+      if (typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth <= 800 && !s.collapsed) {
+        s.mobileNav = !s.mobileNav
+      } else {
+        s.collapsed = !s.collapsed
+        s.mobileNav = false
+      }
       break
     case "new":
       return fresh()
@@ -2687,7 +2702,9 @@ async function act(element) {
       $(".dagInspector .inspected")?.scrollIntoView({ block: "nearest", inline: "nearest" })
       return
     case "node": {
-      const node = c.tasks.dag?.nodes?.[idx]
+      const nodes = c.tasks.dag?.nodes || []
+      const nodeId = element?.dataset?.nodeId
+      const node = (nodeId ? nodes.find(n => String(n.id) === nodeId) : null) || nodes[Number(idx)]
       if (!node) return render()
       if (m?.inspectDag) {
         s.modal = { ...m, nodeId: node.id }
