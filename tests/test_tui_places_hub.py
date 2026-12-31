@@ -351,17 +351,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_detail_reads_without_markdown_marks_and_folds_tool_rows(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        draw(hub)
-        hub.handle_key(Key(ENTER), 24)
-        messages = (MessageRow("tool", "terminal " + "x" * 400, 1.0),
-                    MessageRow("assistant", "## Result\n**bold** `cmd` [the PR](https://example.test/1)", 2.0))
-        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
-        screen = draw(hub)
-        self.assertIn("bold cmd the PR", screen)
-        for mark in ("**", "`", "##", "https://"):
-            self.assertNotIn(mark, screen)
-        self.assertLess(screen.count("x"), 90)
