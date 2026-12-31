@@ -22,7 +22,7 @@ SUMMARY_FORMAT_VERSION = 1
 MAX_AGE = 24 * 60 * 60
 MAX_BYTES = 8192
 HEADER = "Codegraph (static_analysis_hint; navigation only, not execution, review or test evidence): "
-_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|[jt]sx?|[mc]js|rs|go)")
+_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|[jt]sx?|[mc]js|rs|go|dart)")
 
 
 def impact_bucket(path: str) -> int:
@@ -44,9 +44,14 @@ def cached_summary(omh_home: str | Path) -> str:
     """Use only this profile and the host's logical cwd, never a message path."""
     try:
         cwd = runtime_paths.runtime_cwd()
-        if not cwd or not omh_home:
-            return ""
-        root = Path(cwd).resolve(strict=True)
+        return read_summary(omh_home, Path(cwd).resolve(strict=True)) if cwd and omh_home else ""
+    except (OSError, RuntimeError, ValueError, runtime_paths.RuntimeBindingError):
+        return ""
+
+
+def read_summary(omh_home: str | Path, root: Path) -> str:
+    """The prepared overview of one resolved project root, or "" when a turn may not use it."""
+    try:
         key = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
         cache = Path(omh_home) / "codegraph" / key
         path = cache / SUMMARY_NAME
@@ -71,6 +76,6 @@ def cached_summary(omh_home: str | Path) -> str:
         if (isinstance(text, str) and len(text) <= CODEGRAPH_CONTEXT_CHAR_LIMIT
                 and text.startswith(HEADER) and all(safe_module(p) for p in text[len(HEADER):].split(", "))):
             return text
-    except (OSError, RuntimeError, ValueError, OverflowError, runtime_paths.RuntimeBindingError):
+    except (OSError, RuntimeError, ValueError, OverflowError):
         return ""
     return ""
