@@ -696,14 +696,13 @@ class ToolSurfaceTest(_TodoHomeTest):
         self.assertEqual((first["text"], first["state"]), ("land the fix", "done"))
         self.assertEqual(second, untouched)
 
+        # Prose, not JSON Schema keywords: provider adapters drop if/then and
+        # root combinators, while a property description reaches every one.
         params = OMH_TODO_SCHEMA["parameters"]
         self.assertEqual(params["required"], ["action"])
-        self.assertEqual(params["if"]["properties"]["action"]["enum"], ["advance"])
-        self.assertEqual(params["then"]["required"], ["item_text"])
-        self.assertEqual(params["then"]["properties"]["item_text"]["minLength"], 1)
-        self.assertIn("advance requires item_text", params["properties"]["action"]["description"])
-        self.assertIn("If unsure, read the current plan with action=show", params["properties"]["item_text"]["description"])
-        self.assertIn("advance requires item_text, a non-empty prefix", OMH_TODO_SCHEMA["description"])
+        description = params["properties"]["item_text"]["description"]
+        self.assertIn("Required for advance: non-empty prefix", description)
+        self.assertIn("show if unsure", description)
 
     def test_a_tick_through_the_tool_writes_and_reports_the_new_projection(self):
         _ = self.declare()
