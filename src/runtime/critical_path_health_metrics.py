@@ -17,7 +17,11 @@ def compute_critical_path_metrics(attempts: Sequence[Attempt]) -> CriticalPathMe
     dependencies = {task_id: items[0].dependencies for task_id, items in by_task.items()}
     cleanup = [item for item in attempts if item.phase == "cleanup"]
     non_cleanup = [item for item in attempts if item.phase != "cleanup"]
-    cleanup_tail_ms = max(item.finished_at_ms for item in cleanup) - max(item.finished_at_ms for item in non_cleanup) if cleanup and non_cleanup else 0
+    cleanup_tail_ms = (
+        max(0, max(item.finished_at_ms for item in cleanup) - max(item.finished_at_ms for item in non_cleanup))
+        if cleanup and non_cleanup
+        else 0
+    )
     return CriticalPathMetrics(
         wall_clock_ms,
         active_ms,

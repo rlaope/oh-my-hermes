@@ -73,6 +73,8 @@ def _attempts_from_events(
         if queued.at_ms > started.at_ms or started.at_ms > finished.at_ms:
             gaps.add((task_id, "invalid_event_order"))
             continue
+        if _attempt_metadata_conflicts(queued, started, finished):
+            gaps.add((task_id, "attempt_metadata_mismatch"))
         attempts.append(
             Attempt(
                 task_id, retry, queued.revision, queued.dependencies, queued.resource_class, queued.phase,
@@ -80,6 +82,12 @@ def _attempts_from_events(
             )
         )
     return tuple(attempts)
+
+
+def _attempt_metadata_conflicts(*events: CriticalPathHealthEvent) -> bool:
+    described = {(frozenset(event.dependencies), event.resource_class, event.phase) for event in events}
+    # Only the finished event settles reuse, so an earlier False is not a claim.
+    return len(described) > 1 or (any(event.reused for event in events) and not events[-1].reused)
 
 
 def _validate_task_consistency(attempts: Sequence[Attempt], gaps: set[tuple[str, str]]) -> None:
@@ -97,6 +105,8 @@ def _validate_task_consistency(attempts: Sequence[Attempt], gaps: set[tuple[str,
                 gaps.add((task_id, "task_metadata_mismatch"))
             if attempt.retry <= first.retry:
                 gaps.add((task_id, "invalid_retry_order"))
+            elif attempt.started_at_ms < first.finished_at_ms:
+                gaps.add((task_id, "overlapping_retry"))
             first = attempt
 
 

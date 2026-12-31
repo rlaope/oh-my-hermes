@@ -112,7 +112,77 @@ class CriticalPathMetricTests(unittest.TestCase):
         self.assertEqual(projection.metrics.to_dict()["stale_count"], 1)
 
 
+    def test_sequential_retries_keep_the_path_within_the_wall_clock(self) -> None:
+        for retry_start in (100, 110):
+            with self.subTest(retry_start=retry_start):
+                projection = project_critical_path_health(
+                    (
+                        *_span("a", 0, 0, 100, "failed"),
+                        *_span("a", 100, retry_start, 120, retry=1),
+                        *_span("b", 0, 10, 90),
+                    )
+                )
+                self.assertEqual(projection.evidence_gaps, ())
+                self.assertEqual(projection.metrics.wall_clock_ms, 120)
+                self.assertEqual(projection.metrics.critical_path_ms, 220 - retry_start)
+                self.assertEqual(projection.metrics.peak_concurrency, 2)
+
+    def test_cleanup_tail_is_never_negative(self) -> None:
+        for other_finish, expected_tail in ((100, 0), (30, 0), (20, 10)):
+            with self.subTest(other_finish=other_finish):
+                projection = project_critical_path_health(
+                    (
+                        *_span("short", 0, 0, 10),
+                        *_span("short-clean", 10, 10, 30, phase="cleanup", dependencies=("short",)),
+                        *_span("long", 0, 0, other_finish),
+                    )
+                )
+                self.assertEqual(projection.evidence_gaps, ())
+                self.assertEqual(projection.metrics.cleanup_tail_ms, expected_tail)
+
+
 class CriticalPathEvidenceGapTests(unittest.TestCase):
+    def test_overlapping_retries_of_one_task_are_a_gap(self) -> None:
+        cases = {
+            "partial": (*_span("a", 0, 0, 100, "failed"), *_span("a", 10, 10, 120, retry=1)),
+            "nested": (*_span("a", 0, 0, 100, "failed"), *_span("a", 10, 10, 50, retry=1)),
+            "third attempt": (
+                *_span("a", 0, 0, 100, "failed"),
+                *_span("a", 100, 100, 200, "failed", retry=1),
+                *_span("a", 199, 199, 220, retry=2),
+            ),
+        }
+        for name, events in cases.items():
+            with self.subTest(name=name):
+                projection = project_critical_path_health(tuple(sorted(events, key=lambda event: event.at_ms)))
+                self.assertIsNone(projection.metrics)
+                self.assertEqual(projection.phase_attribution, ())
+                self.assertEqual([gap.to_dict() for gap in projection.evidence_gaps], [{"task_id": "a", "code": "overlapping_retry"}])
+
+    def test_metadata_that_changes_within_one_attempt_is_a_gap(self) -> None:
+        for position in range(3):
+            for change in ({"dependencies": ("missing",)}, {"resource_class": "gpu"}, {"phase": "review"}):
+                with self.subTest(position=position, change=change):
+                    events = list(_span("a", 0, 5, 100))
+                    events[position] = replace(events[position], **change)
+                    projection = project_critical_path_health(events)
+                    self.assertIsNone(projection.metrics)
+                    self.assertIn("attempt_metadata_mismatch", [gap.code for gap in projection.evidence_gaps])
+
+        withdrawn = list(_span("a", 0, 5, 100, reused=True))
+        withdrawn[2] = replace(withdrawn[2], reused=False)
+        self.assertIsNone(project_critical_path_health(withdrawn).metrics)
+
+    def test_equivalent_attempt_metadata_is_not_a_gap(self) -> None:
+        upstream = (*_span("a", 0, 0, 10), *_span("b", 0, 0, 10))
+        events = list(_span("c", 10, 10, 20, dependencies=("a", "b")))
+        # Dependency order carries no meaning, and the emitter sets reuse only on finish.
+        events[1] = replace(events[1], dependencies=("b", "a"))
+        events[2] = replace(events[2], reused=True)
+        projection = project_critical_path_health((*upstream, *events))
+        self.assertEqual(projection.evidence_gaps, ())
+        self.assertEqual(projection.metrics.reused_task_count, 1)
+
     def test_adversarial_lifecycles_are_gaps_not_normalized_metrics(self) -> None:
         cases = {
             "cycle": (*_span("a", 0, 0, 1, dependencies=("b",)), *_span("b", 1, 1, 2, dependencies=("a",))),

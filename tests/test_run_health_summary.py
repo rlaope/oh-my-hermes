@@ -779,9 +779,9 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
         assert_excludes(self, text, "deploy: 50 ms", "cleanup: 10 ms")
 
     def test_a_cleanup_that_precedes_the_final_task_still_commits(self) -> None:
-        """The producer's `cleanup_tail_ms` goes negative when cleanup finishes
-        before the last non-cleanup task; a committed projection carrying one
-        is accepted rather than refused.
+        """Cleanup that finishes before the last non-cleanup task adds no tail.
+        Projections committed before the producer floored it may still carry a
+        negative one, and those are accepted rather than refused.
         """
         spans = (
             ("a", 0, 0, 100, "plan", ()),
@@ -789,12 +789,16 @@ class RunHealthCriticalPathSectionTests(unittest.TestCase):
             ("c", 600, 600, 700, "cleanup", ("b",)),
             ("d", 700, 700, 800, "deploy", ("c",)),
         )
-        summary = self._v2_summary(_critical_path_projection(spans))
-
-        metrics = summary["critical_path_health"]["metrics"]
-        assert isinstance(metrics, dict)
-        self.assertEqual(metrics["cleanup_tail_ms"], -100)
-        self.assertEqual(validate_run_health_summary(summary), [])
+        projection = _critical_path_projection(spans)
+        self.assertEqual(projection["metrics"]["cleanup_tail_ms"], 0)
+        for tail_ms in (0, -100):
+            with self.subTest(tail_ms=tail_ms):
+                projection["metrics"]["cleanup_tail_ms"] = tail_ms
+                summary = self._v2_summary(projection)
+                metrics = summary["critical_path_health"]["metrics"]
+                assert isinstance(metrics, dict)
+                self.assertEqual(metrics["cleanup_tail_ms"], tail_ms)
+                self.assertEqual(validate_run_health_summary(summary), [])
 
     def test_a_projection_with_gaps_renders_the_absence_not_a_number(self) -> None:
         text = render_run_health_summary_text(self._v2_summary(_gappy_critical_path_projection()))
