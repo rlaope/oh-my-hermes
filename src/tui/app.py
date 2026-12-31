@@ -2750,6 +2750,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._places_bots: BoardReader | None = None
         self._places_callbacks: SimpleQueue[Callable[[], None]] | None = None
         self._places_cancel_landing: Callable[[], None] | None = None
+        self._places_visit: tuple[Path, PlacesHub] | None = None  # stamped when Places closes
         self._places_last: PlaceName | None = None
         self._places_cache: dict[PlaceName, PlacesSnapshot] = {}
         self._places_prefs: dict[tuple[Path | None, str], InitiativePreferenceStore] = {}
@@ -13009,7 +13010,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _open_places(self, place: PlaceName | None = None) -> None:
         from .places_hub import ITEM_CHANGED, SIZE_NOTICE, PlacesHub
-        from .places_initiatives import InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing
+        from .places_initiatives import (
+            InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing, read_visits, visits_path)
         from .places_reader import PlacesReader
 
         if not PlacesHub.fits(*self.size):
@@ -13070,10 +13072,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             active = reader.current_fence()
             if active is None or replace(active, view=snap.view) != snap.fence or snap is not reader.take(snap.view):
                 return
-            if rank_pending and snap.view in ("inbox", "signals"):
+            if snap.view in ("inbox", "signals"):
+                first = False
                 rank_reads[snap.view] = snap
                 if len(rank_reads) == 2:
-                    rank_pending = False
+                    first, rank_pending = rank_pending, False
+                    # Both reads must be of the same profile and connection: rows never cross a scope change.
+                    scopes = {(read.fence.profile, read.fence.principal, read.fence.connection_epoch)
+                              for read in rank_reads.values()}
+                    if len(scopes) == 1 and all(read.inspection.ok for read in rank_reads.values()):
+                        hub.take_needs(rank_reads["inbox"], rank_reads["signals"])
+                        self.dirty = True
+                if first:
                     inbox, signals = rank_reads["inbox"], rank_reads["signals"]
                     if signals.inspection.ok:
                         old_signals = self._places_cache.get("signals")
@@ -13087,6 +13097,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         hub._landing = (decision.place, decision.target_id)
                     if decision.place != hub.place:
                         hub.select_place(decision.place)
+                    hub.show_needs()
             if not current(snap):
                 return
             old = self._places_cache.get(snap.view)
@@ -13202,13 +13213,17 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             nonlocal rank_pending
             rank_pending = False
 
-        hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
+        hub = PlacesHub(selected, on_place=select, on_refresh=lambda name: reader.refresh(name), on_bot_view=bot_view,
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
-                        prepare_action=prepare, on_confirm=confirm)
+                        on_source_transcript=lambda row, sid: self._places_source_transcript(row, sid, reader, hub, soon, live_root),
+                        prepare_action=prepare, on_confirm=confirm,
+                        on_copy=lambda text: self._copy_selection(text).text,
+                        visited=read_visits(visits_path(prefs_path)) if prefs_path is not None else None)
         hub.ticket_board_ok = False
         hub.resize(*self.size)
         self._show_pager(hub)
         self._places_reader, self._places_callbacks = reader, callbacks
+        self._places_visit = (visits_path(prefs_path), hub) if prefs_path is not None else None
         self.set_places_view_invalidator(invalidate)
         select(selected)
         self._places_cancel_landing = cancel_landing
@@ -13271,6 +13286,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _stop_places(self) -> None:
         self._places_view_invalidator = None
+        if self._places_visit is not None:
+            path, hub = self._places_visit
+            self._places_visit = None
+            if hub.looked and self._places_reader is not None:
+                self._places_reader.save_visits(path, hub.looked)
         if self._places_reader is not None:
             self._places_reader.stop()
         if self._places_bots is not None:
@@ -13325,10 +13345,39 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                           answer, refused, on_expiry=lambda _seconds: show((), error="request timed out"))
         elif (home := snap.inspection.resolved_root) is not None:
             def read_local() -> None:
-                messages, _, problem = read_messages(home, entry.session_id)
+                messages, _, problem = read_messages(home, entry.session_id, keep_lines=True)
                 soon(lambda: show(messages, error=problem))
 
             Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
+
+    def _places_source_transcript(
+        self, row_id: str, session_id: str, reader: PlacesReader, hub: PlacesHub,
+        soon: Callable[[Callable[[], None]], None], live_root: Callable[[PlacesSnapshot], bool],
+    ) -> None:
+        from .bot_board import read_messages
+
+        snap = reader.take()
+        if snap is None or snap.fence != reader.current_fence() or not live_root(snap):
+            return
+        home = snap.inspection.resolved_root
+
+        def read_local() -> None:
+            if home is None:
+                messages, session, problem = (), None, "its store is not on this machine"
+            else:
+                messages, session, problem = read_messages(home, session_id, keep_lines=True, visible_only=True)
+            if session is None and not problem:
+                problem = "that chat is no longer stored"
+
+            def show() -> None:
+                if (hub is self.pager and reader.current_fence() == snap.fence
+                        and reader.take() is snap and live_root(snap)
+                        and hub.take_source_transcript(row_id, session_id, messages, error=problem)):
+                    self.dirty = True
+
+            soon(show)
+
+        Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
 
     def _places_action_prompt(self, key: str, target: ActionTarget, snap: PlacesSnapshot) -> str | None:
         from .places_initiatives import InitiativeCard
@@ -13360,6 +13409,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 return None
             if key == "d":
                 return "Dismiss this signal here? It comes back if it happens again."
+            if key == "z":
+                return "Snooze this signal here for 24 hours, repeats included? u wakes it."
             if key == "u":
                 return ("Mute this suggestion rule? Underlying reports stay readable."
                         if target.source == "suggestion"
@@ -13420,10 +13471,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             draft.replace(0, len(draft.text), text)
             if draft.vim:
                 draft.set_vim(True)
-        elif key in ("d", "u") and isinstance(target, InitiativeCard):
+        elif key in ("d", "u", "z") and isinstance(target, InitiativeCard):
             from .places_initiatives import project_initiatives
 
-            action = ("dismiss" if key == "d" else "unmute" if target.muted
+            action = ("dismiss" if key == "d" else "snooze" if key == "z" else "unmute" if target.muted
                       else "restore" if target.dismissed else "mute")
 
             def warn_unwritable() -> None:
@@ -13432,7 +13483,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.transcript.add_notice(said)
                 self.dirty = True
 
-            committed = reader.apply_preference(action, target, deliver=False, on_save_error=warn_unwritable)
+            committed = reader.apply_preference(action, target, on_save_error=warn_unwritable)
             if committed is None:
                 dismissed, muted_keys = reader.preferences.snapshot()
                 initiatives = project_initiatives(

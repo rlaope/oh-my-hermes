@@ -1,13 +1,18 @@
 """Drive Places through App input, gateway dispatch, and the UI callback drain."""
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
+import shlex
 import sqlite3
+import subprocess
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 from _test_temp_root import make_test_tempdir
 from test_tui_modes import make_app
 from test_tui_muscle_memory import answer_call, send, sent
@@ -16,13 +21,26 @@ from omh.tui.app import DRAFT_KEPT_NOTICE, DRAFT_WITH_IMAGES_KEPT_NOTICE, Attach
 from omh.tui.gateway import Event, Response, ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
-from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path
+from omh.tui.places_reader import PlacesReader
+from test_tui_bot_board import write_store
+from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path, read_visits, visits_path
 
 
 class PlacesAppTests(unittest.TestCase):
     def setUp(self):
         root = make_test_tempdir(prefix="places-app-")
         self.addCleanup(root.cleanup)
+        # Readers detach on close. Drain their writes before removing the test home,
+        # including closes triggered by a key or by another cleanup.
+        save_visits = PlacesReader.save_visits
+
+        def tracked_save(reader, path, stamps):
+            save_visits(reader, path, stamps)
+            self.addCleanup(lambda: self.assertTrue(reader.wait_idle()))
+
+        tracking = patch.object(PlacesReader, "save_visits", tracked_save)
+        tracking.start()
+        self.addCleanup(tracking.stop)
         self.home = Path(root.name)
         self.app, self.client = make_app(environ={"HERMES_HOME": root.name, "OMH_HOME": root.name})
         self.app.shared_gateway = self.app._places_change_events = True
@@ -86,6 +104,57 @@ class PlacesAppTests(unittest.TestCase):
         self.key("3")
         self.key("q")
         self.assertEqual((self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot), before)
+
+    def test_close_saves_only_displayed_visits_away_from_the_input_thread(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._render()
+        reader = self.app._places_reader
+        hub = self.app.pager
+        expected = dict(hub.looked)
+        self.assertIn("inbox", expected)
+        calls = []
+        with patch("omh.tui.places_reader.write_visits",
+                   side_effect=lambda path, stamps: calls.append((threading.current_thread(), stamps))):
+            self.key("q")
+            hub.looked.clear()
+            self.assertIsNone(self.app.pager)
+            self.assertTrue(reader.wait_idle())
+        self.assertEqual(len(calls), 1)
+        self.assertIsNot(calls[0][0], threading.current_thread())
+        self.assertEqual(calls[0][1], expected)
+
+    def test_ctrl_s_opens_needs_you_and_enter_opens_the_run(self):
+        self.key("s", ctrl=True)
+        row = {"session_id": "run-1", "job_name": "Morning report", "unread": True}
+        self.until(lambda: len(sent(self.client, "inbox.list")) == 1)
+        answer_call(self.app, self.client, "inbox.list", {"items": [row], "unread_count": 1})
+        self.until(lambda: self.app.pager.in_needs)
+        self.app._render()
+        screen = "\n".join(self.app.terminal.screen.lines())
+        assert_contains(self, screen, "Needs you · 1", "Morning report", "Enter open")
+        self.app._on_input(Key(ENTER, ""))
+        self.assertFalse(self.app.pager.in_needs)
+        self.assertEqual(self.app.pager.place, "inbox")
+
+    def test_t_on_a_tool_output_shows_the_chat_it_came_from(self):
+        write_store(self.home, [("s-src", "cli", "Release notes", 1_800_000_000.0, 1_800_000_000.0, 2)], [
+            ("s-src", "tool", "build failed in step 3", "terminal", None, 1_800_000_000.0, 1),
+            ("s-src", "assistant", "I reverted the flag and it passes", None, None, 1_800_000_001.0, 1),
+        ])
+        app, client = make_app(cols=80, environ={"HERMES_HOME": str(self.home), "OMH_HOME": str(self.home)})
+        self.app, self.client = app, client
+        self.addCleanup(app._stop_places)
+        send(app, "/artifacts")
+
+        def screen():
+            app._render()
+            return "\n".join(app.terminal.screen.lines())
+
+        self.until(lambda: "t transcript" in screen())
+        self.key("t")
+        self.until(lambda: "I reverted the flag and it passes" in screen())
+        self.assertFalse(sent(client, "session.resume"))
 
     def test_tool_rows_in_a_run_transcript_show_their_name_and_preview(self):
         send(self.app, "/inbox")
@@ -277,6 +346,71 @@ class PlacesAppTests(unittest.TestCase):
             self.app._count_places(replace(snap, initiatives=cards), None)
             self.assertEqual(self.app._places_signals, signals)
 
+    def _board(self, slug, **meta):
+        directory = self.home / "kanban" / "boards" / slug
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "board.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    def _select_board(self, slug):
+        (self.home / "kanban").mkdir(exist_ok=True)
+        (self.home / "kanban" / "current").write_text(slug, encoding="utf-8")
+
+    def _diagnosed_signal(self):
+        send(self.app, "/signals")
+        self.until(lambda: self.app._places_cache.get("signals") is not None)
+        reader = self.app._places_reader
+        snap = reader.take()
+        card = InitiativeCard("watch-1", "watch:job", "watch", "signals", 1, "Watch failed", "Diagnosed",
+                              "watch/default/job", connection_epoch=snap.fence.connection_epoch,
+                              structured_diagnosis=True)
+        snap = replace(snap, initiatives=(card,), status="ok")
+        patcher = patch.object(reader, "take", return_value=snap)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app.pager.take(snap)
+
+    def _screen(self):
+        self.app._render()
+        return "\n".join(self.app.terminal.screen.lines())
+
+    def _promotion_notices(self):
+        return [block.text for block in self.app.transcript.blocks if "Kanban" in getattr(block, "text", "")
+                or "promote" in getattr(block, "text", "")]
+
+    def _promote_through_stock(self, *board_args, workspace):
+        stock = isolated_stock_command()
+        if stock is None or os.name == "nt":
+            self.skipTest("Isolated stock Hermes checkout not present")
+        command, overrides = stock
+        env = isolated_stock_env(self.home, overrides)
+        wrapper = self.home / "bin" / "hermes"
+        wrapper.parent.mkdir()
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o755)
+
+        def cli(*args):
+            done = subprocess.run([*command, "kanban", *args], env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr or done.stdout)
+            return done.stdout
+
+        cli("boards", "create", "team", *board_args, "--switch")
+        self.app.environ = {**env, "OMH_HOME": str(self.home),
+                            "PATH": f"{wrapper.parent}{os.pathsep}{env.get('PATH', '')}"}
+        self._diagnosed_signal()
+        self.key("p")
+        self.assertIn("Board team:", self._screen())
+        self.key("y")
+        deadline = time.monotonic() + 60
+        while self.app._places_promotion and time.monotonic() < deadline:
+            self.app._take_places()
+            time.sleep(0.02)
+        self.assertIn("Kanban triage ticket: team:", self._promotion_notices()[-1])
+        tasks = json.loads(cli("--board", "team", "list", "--json"))
+        self.assertEqual(
+            [(t["title"], t["status"], t["assignee"], t["workspace_kind"]) for t in tasks],
+            [("Watch failed", "triage", None, workspace)])
+
     def test_standalone_is_read_only_and_ignores_live_events(self):
         self.app.shared_gateway = self.app._places_change_events = False
         send(self.app, "/inbox")
@@ -386,8 +520,8 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(app, lambda: app._places_cache.get("signals") is not None and len(app._places_cache["signals"].initiatives) == 2)
         self.assertEqual(app._places_signals, 2)
         before = screen_text(app)
-        self.assertIn("Cron incident (runtime): nightly-backup", before)
-        assert_contains(self, before, "Pending suggestion: Add weekly digest", "daily-report")
+        self.assertIn("Backup disk full", before)
+        assert_contains(self, before, "Pending suggestion: Add weekly digest", "Unnamed cron job · ")
 
         def resize_terminal() -> None:
             app.terminal.screen.resize(40, 120)
@@ -409,11 +543,24 @@ class PlacesAppTests(unittest.TestCase):
                 wait_on(app, lambda: app.pager.place == "signals" and not app.pager._pane.loading)
         self.assertEqual(app._places_signals, 2)
 
+        # Snooze it through the app, wake it from its row at the end, and it is back.
+        press_on(app, "z")
+        self.assertIn("Snooze this signal here for 24 hours, repeats included? u wakes it. [y/Esc]", screen_text(app))
+        press_on(app, "y")
+        self.assertIn("Snoozed: Unnamed cron", screen_text(app))
+        self.assertEqual(app._places_signals, 1)
+        press_on(app, "G")
+        press_on(app, "u")
+        press_on(app, "y")
+        self.assertNotIn("Snoozed:", screen_text(app))
+        self.assertEqual(app._places_signals, 2)
+        press_on(app, "g")
+
         # Dismiss the first active signal (cron incident) through real hub key handling.
         press_on(app, "d")
         press_on(app, "y")
         after_dismiss = screen_text(app)
-        self.assertIn("Dismissed: Cron incident", after_dismiss)
+        self.assertIn("Dismissed: Unnamed cron job", after_dismiss)
         self.assertIn("Pending suggestion: Add weekly digest", after_dismiss)
         self.assertEqual(app._places_signals, 1)
 
@@ -431,6 +578,11 @@ class PlacesAppTests(unittest.TestCase):
         assert reader is not None
         self.assertTrue(reader.wait_idle())
         press_on(app, "q")
+        self.assertTrue(reader.wait_idle())
+        # Closing remembers which places were looked at, so the next open can mark what is new.
+        prefs = preferences_path(omh_home, "default")
+        assert prefs is not None
+        self.assertIn("signals", read_visits(visits_path(prefs)))
         # Quiet chip in Chat reflects the 0 active signals count.
         self.assertEqual((app._places_inbox, app._places_signals), (0, 0))
 
@@ -452,8 +604,8 @@ class PlacesAppTests(unittest.TestCase):
         send(app2, "/signals")
         wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
         restarted_screen = screen_text(app2)
-        self.assertIn("Dismissed: Cron incident", restarted_screen)
-        assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "daily-report")
+        self.assertIn("Dismissed: Unnamed cron job", restarted_screen)
+        assert_contains(self, restarted_screen, "Muted: Pending suggestion: Add weekly", "Unnamed cron job · ")
         self.assertEqual(app2._places_signals, 0)
         # `u` on the muted row takes the mute back, here and on disk; muting it again keeps the rest of this test.
         press_on(app2, "G")
@@ -492,7 +644,7 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(work_app, lambda: work_app._places_cache.get("signals") is not None)
         self.assertEqual(work_app._places_signals, 2)
         work_screen = screen_text(work_app)
-        assert_contains(self, work_screen, "nightly-backup", "Add weekly digest")
+        assert_contains(self, work_screen, "Backup disk full", "Add weekly digest")
         press_on(work_app, "q")
 
         # Corrupt preference file degrades safely without crashing.
