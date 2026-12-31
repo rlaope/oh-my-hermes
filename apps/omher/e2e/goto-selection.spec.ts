@@ -107,3 +107,49 @@ test("when the selected item leaves the list, Enter opens nothing and the arrows
   await page.keyboard.press("ArrowDown");
   await expectSelected(page, second);
 });
+
+test("a press dragged off a row leaves the input focused, so arrows, Space and Enter agree", async ({ page }) => {
+  await openGoto(page);
+  const ids = await page.getByTestId("goto-row").evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.gotoId!));
+  const box = (await row(page, FRIREN).boundingBox())!;
+  await page.mouse.move(box.x + 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await expectSelected(page, FRIREN);
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+  await expectSelected(page, FRIREN);
+  await page.keyboard.press("ArrowDown");
+  await expectSelected(page, ids[ids.indexOf(FRIREN) + 1]);
+  await page.keyboard.press("Space");
+  await expect(input(page)).toHaveValue(" ");
+  await expect(page.getByTestId("goto-picker")).toBeVisible();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expectSelected(page, ids[0]); // a new query starts at its first match
+  await arrowTo(page, FRIREN);
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("goto-picker")).toHaveCount(0);
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+});
+
+test("only the input takes focus: rows are no tab stops, Tab steps the selection, and a click still opens its row", async ({ page }) => {
+  await openGoto(page);
+  const rows = page.getByTestId("goto-row");
+  expect(await rows.evaluateAll((els) => els.filter((el) => (el as HTMLElement).tabIndex !== -1).length)).toBe(0);
+  const ids = await rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.gotoId!));
+  await page.keyboard.press("Tab");
+  await expectSelected(page, ids[1]);
+  await page.keyboard.press("Shift+Tab");
+  await expectSelected(page, ids[0]);
+  for (const part of [page.locator(".goto-sec-h").first(), page.locator(".goto-esc")]) {
+    await part.click();
+    await expect(input(page)).toBeFocused();
+  }
+  // a press in the input itself still places the caret
+  await input(page).fill("riren");
+  await input(page).click({ position: { x: 2, y: 15 } });
+  await page.keyboard.type("f");
+  await expect(input(page)).toHaveValue("friren");
+  await row(page, FRIREN).click();
+  await expect(page.getByTestId("goto-picker")).toHaveCount(0);
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+});

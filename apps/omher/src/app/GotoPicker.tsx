@@ -354,6 +354,8 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
         aria-label={t("goto.title")}
         data-testid="goto-picker"
         onKeyDown={onKeyDown}
+        // a press outside the input, even one dragged off its row, must not take the focus from it
+        onMouseDown={(e) => e.target !== inputRef.current && e.preventDefault()}
       >
         <div className="goto-head">
           <svg className="goto-search-ic" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
@@ -398,6 +400,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
                       id={optionId(item)}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={on}
                       className={`goto-row${on ? " active" : ""}`}
                       data-testid="goto-row"
