@@ -20,8 +20,8 @@ import re
 import secrets
 import stat
 import sys
-import types
 from threading import RLock
+import types
 from typing import Protocol, TypeGuard, runtime_checkable
 
 try:  # The board engine is core-owned; this file is the bridge TO it.
@@ -285,15 +285,25 @@ class _PrepareCall:
 
 # Hermes fires pre_tool_call on a bounded hook worker thread and then runs the
 # handler on the caller's thread, so a ContextVar cannot carry the pre to the
-# handler. This process-local registry is keyed by the host's own session/task
-# identity; each entry is consumed exactly once by the matching handler call.
-# Hermes can load this bridge again for the memory provider. The first
-# copy can own the hook and the second the handler. Publish the map and
-# lock as a pair, leaving bridge instances and their receipts loader-local.
-_PREPARE_HOLDER = "_omh_agent_board_prepare_v1"
-_prepare_state = sys.modules.setdefault(_PREPARE_HOLDER, types.ModuleType(_PREPARE_HOLDER))
-_PREPARE_CALLS: dict[tuple[Path, str, str], _PrepareCall]
-_PREPARE_CALLS, _PREPARE_CALLS_LOCK = _prepare_state.__dict__.setdefault("pending", ({}, RLock()))
+# handler. One process can also hold two copies of this module when Hermes
+# loads OMH as both a general plugin (`hermes_plugins.omh`) and a memory
+# provider (`_hermes_user_memory.*`): the pre_tool_call hook stays on the
+# general loader's copy while the `omh_agent_board` tool handler is replaced by
+# the memory-provider copy. Keep the prepare-call registry and its lock in one
+# process-wide holder (as `jev_consent`, #1939) so both copies see the same
+# armed entry (#4438).
+_STATE_HOLDER = "_omh_agent_board_bridge_state"
+
+
+def _shared_state() -> types.SimpleNamespace:
+    candidate = types.SimpleNamespace(prepare_calls={}, prepare_calls_lock=RLock())
+    holder = sys.modules.setdefault(_STATE_HOLDER, types.ModuleType(_STATE_HOLDER))
+    return holder.__dict__.setdefault("state", candidate)
+
+
+_state = _shared_state()
+_PREPARE_CALLS: dict[tuple[Path, str, str], _PrepareCall] = _state.prepare_calls
+_PREPARE_CALLS_LOCK: RLock = _state.prepare_calls_lock
 _MAX_PREPARE_CALLS = 64
 _BRIDGES: dict[tuple[Path, Path, str | None], AgentBoardBridge] = {}
 _BRIDGES_LOCK = RLock()
