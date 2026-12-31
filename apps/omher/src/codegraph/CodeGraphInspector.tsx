@@ -1,6 +1,6 @@
 // Right-hand "Understanding" inspector for the selected node in omher's Code Graph tab.
-// Shows file metrics, git co-change partners, reverse-import affected tests, imports/dependents,
-// and draft-only chat actions (rule 96 & 132: fills the composer, never auto-sends).
+// Shows module breadcrumb, prose dependency summary, git co-change partners, reverse-import
+// affected tests, imports/dependents, and draft-only chat actions (rule 96 & 133).
 import { useState } from "react";
 import type { CodeGraphNode } from "../lib/protocol";
 import { t } from "../i18n";
@@ -8,8 +8,12 @@ import { languageLabel } from "./layoutCodeGraph";
 
 function compactPath(path: string): string {
   const parts = path.split("/");
-  if (parts.length <= 2 || path.length <= 30) return path;
+  if (parts.length <= 2 || path.length <= 32) return path;
   return `…/${parts.slice(-2).join("/")}`;
+}
+
+function baseName(path: string): string {
+  return path.split("/").pop() ?? path;
 }
 
 export interface CodeGraphInspectorProps {
@@ -18,6 +22,7 @@ export interface CodeGraphInspectorProps {
   canDraft: boolean;
   traceActive: boolean;
   onSelectPath: (path: string) => void;
+  onSelectGroup?: (group: string) => void;
   onAddToChat: (node: CodeGraphNode) => boolean;
   onAskAbout: (node: CodeGraphNode) => boolean;
   onToggleTrace: () => void;
@@ -31,6 +36,7 @@ export function CodeGraphInspector({
   canDraft,
   traceActive,
   onSelectPath,
+  onSelectGroup,
   onAddToChat,
   onAskAbout,
   onToggleTrace,
@@ -54,6 +60,23 @@ export function CodeGraphInspector({
 
   const askLabel = botLabel ? t("cg.askBot", { bot: botLabel }) : t("cg.askAbout");
   const langLabel = languageLabel(node.kind);
+  const topCo = node.cochange[0] ?? null;
+
+  const summaryMain =
+    node.lines > 0
+      ? t("cg.summaryProse", {
+          lang: langLabel,
+          lines: node.lines.toLocaleString(),
+          imp: node.imports_count,
+          by: node.imported_by_count,
+          sym: node.symbol_count,
+        })
+      : t("cg.summaryProseNoLines", {
+          lang: langLabel,
+          imp: node.imports_count,
+          by: node.imported_by_count,
+          sym: node.symbol_count,
+        });
 
   return (
     <aside className="cg-insp" data-testid="cg-inspector" aria-label={t("cg.understanding")}>
@@ -73,64 +96,82 @@ export function CodeGraphInspector({
       </div>
 
       <div className="cg-insp-title-block">
+        {onSelectGroup ? (
+          <button
+            type="button"
+            className="cg-insp-crumb"
+            onClick={() => onSelectGroup(node.group)}
+            title={t("cg.filterByGroup", { group: node.group })}
+          >
+            {node.group}
+          </button>
+        ) : (
+          <div className="cg-insp-crumb static">{node.group}</div>
+        )}
         <h3 className="cg-insp-name" data-testid="cg-insp-name">{node.name}</h3>
         <div className="cg-insp-path" title={node.path}>{node.path}</div>
         <p className="cg-insp-summary">
-          {t("cg.summaryLine", {
-            lines: node.lines,
-            imp: node.imports_count,
-            by: node.imported_by_count,
-            sym: node.symbol_count,
-          })}
+          {summaryMain}
+          {topCo && (
+            <>
+              {" "}
+              <span className="cg-insp-summary-co">
+                {t("cg.summaryCochange", { name: baseName(topCo.path), count: topCo.count })}
+              </span>
+            </>
+          )}
         </p>
       </div>
 
-      {/* Primary actions — draft-only (never auto-sends, rule 96 & 131) */}
+      {/* Deliberate 2-tier action bar — draft-only (never auto-sends, rule 96 & 133) */}
       <div className="cg-actions" data-testid="cg-actions">
         {canDraft && (
+          <div className="cg-actions-row primary-row">
+            <button
+              type="button"
+              className="cg-btn primary"
+              data-testid="cg-add-to-chat"
+              onClick={() => {
+                if (onAddToChat(node)) flash(t("cg.addedToDraft"));
+              }}
+            >
+              {t("cg.addToChat")}
+            </button>
+            <button
+              type="button"
+              className="cg-btn"
+              data-testid="cg-ask-about"
+              onClick={() => {
+                if (onAskAbout(node)) flash(t("cg.draftReady"));
+              }}
+            >
+              {askLabel}
+            </button>
+          </div>
+        )}
+        <div className="cg-actions-row utility-row">
           <button
             type="button"
-            className="cg-btn primary"
-            data-testid="cg-add-to-chat"
-            onClick={() => {
-              if (onAddToChat(node)) flash(t("cg.addedToDraft"));
-            }}
+            className={`cg-btn subtle${traceActive ? " active" : ""}`}
+            aria-pressed={traceActive}
+            data-testid="cg-trace-impact"
+            onClick={onToggleTrace}
           >
-            {t("cg.addToChat")}
+            {traceActive ? t("cg.traceClear") : t("cg.traceImpact")}
           </button>
-        )}
-        {canDraft && (
-          <button
-            type="button"
-            className="cg-btn"
-            data-testid="cg-ask-about"
-            onClick={() => {
-              if (onAskAbout(node)) flash(t("cg.draftReady"));
-            }}
-          >
-            {askLabel}
-          </button>
-        )}
-        <button
-          type="button"
-          className={`cg-btn${traceActive ? " active" : ""}`}
-          aria-pressed={traceActive}
-          data-testid="cg-trace-impact"
-          onClick={onToggleTrace}
-        >
-          {traceActive ? t("cg.traceClear") : t("cg.traceImpact")}
-        </button>
-        {onOpenFile && (
-          <button
-            type="button"
-            className="cg-btn"
-            data-testid="cg-open-file"
-            onClick={() => onOpenFile(node.path)}
-          >
-            {t("cg.openFile")}
-          </button>
-        )}
+          {onOpenFile && (
+            <button
+              type="button"
+              className="cg-btn subtle"
+              data-testid="cg-open-file"
+              onClick={() => onOpenFile(node.path)}
+            >
+              {t("cg.openFile")}
+            </button>
+          )}
+        </div>
       </div>
+
       {feedback && (
         <div className="cg-feedback" role="status" data-testid="cg-feedback">
           {feedback}
@@ -152,7 +193,7 @@ export function CodeGraphInspector({
                   <li key={co.path}>
                     <button type="button" className="cg-link-row" onClick={() => onSelectPath(co.path)}>
                       <span className="cg-dir-mark co" aria-hidden="true">⇄</span>
-                      <span className="cg-link-path" title={co.path}>{compactPath(co.path)}</span>
+                      <span className="cg-link-path" title={co.path}>{baseName(co.path)}</span>
                       <span className="cg-link-meta">
                         {co.count}× · {Math.round(co.ratio * 100)}%
                       </span>
@@ -183,21 +224,6 @@ export function CodeGraphInspector({
                 </li>
               ))}
             </ul>
-          </section>
-        )}
-
-        {/* Defined symbols */}
-        {node.symbols.length > 0 && (
-          <section className="cg-sec" data-testid="cg-sec-symbols">
-            <div className="cg-sec-h">
-              <span>{t("cg.symbolsTitle")}</span>
-              <span className="cg-sec-n">{node.symbol_count}</span>
-            </div>
-            <div className="cg-syms">
-              {node.symbols.map((sym) => (
-                <span key={sym} className="cg-sym">{sym}</span>
-              ))}
-            </div>
           </section>
         )}
 
@@ -244,6 +270,21 @@ export function CodeGraphInspector({
             </ul>
           )}
         </section>
+
+        {/* Defined symbols */}
+        {node.symbols.length > 0 && (
+          <section className="cg-sec" data-testid="cg-sec-symbols">
+            <div className="cg-sec-h">
+              <span>{t("cg.symbolsTitle")}</span>
+              <span className="cg-sec-n">{node.symbol_count}</span>
+            </div>
+            <div className="cg-syms">
+              {node.symbols.map((sym) => (
+                <span key={sym} className="cg-sym">{sym}</span>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="cg-boundary" title={claimBoundary}>
           {t("cg.boundaryNote")}
