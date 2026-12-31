@@ -133,6 +133,13 @@ def _age(at: float) -> str:
     return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
 
 
+def _session_title(row: SessionRow) -> str:
+    if row.title:
+        return row.title
+    when = time.strftime(" · %m-%d %H:%M", time.localtime(row.last_activity)) if row.last_activity else ""
+    return f"Untitled session{when}"
+
+
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
     # Runs of one job differ by when they landed and what they said first.
