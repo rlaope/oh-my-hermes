@@ -165,7 +165,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
     const known = botNames(s);
     const threadOf = (bot: string, thread: string | null | undefined) => {
       const row = thread ? s.threads[bot]?.find((r) => r.thread === thread) : undefined;
-      return row && { title: row.title || t("thread.untitled"), cwd: row.cwd, displayCwd: tildePath(row.cwd, ss.home) };
+      return row && { title: row.title.trim() || t("thread.untitled"), cwd: row.cwd, displayCwd: tildePath(row.cwd, ss.home) };
     };
     const termRows = ss.list.filter((r) => isTerminalRec(ss.agents, r) && !isRemote(r));
     const askSet = new Set(tAsks.map((a) => a.session));
@@ -184,6 +184,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
           id: a.item.id,
           title: thread?.title ?? askFrom(s, a.bot),
           subtitle: thread && threadSubtitle(botShown(s, a.bot), thread.displayCwd),
+          cwd: thread?.cwd,
           ts: a.ts,
         };
       }),

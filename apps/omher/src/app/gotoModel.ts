@@ -44,6 +44,8 @@ export interface GotoAskInput {
   id: string;
   title: string;
   subtitle?: string;
+  /** The loaded thread's full folder: searched, never shown (`subtitle` has the short one). */
+  cwd?: string;
   ts: number;
 }
 
@@ -133,7 +135,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
       section: "needs",
       title: a.title,
       subtitle: a.subtitle,
-      keywords: [a.bot, a.id],
+      keywords: [a.bot, a.id, a.cwd ?? ""],
       status: "needs",
       target: { kind: "ask", bot: a.bot, askId: a.id },
     });
@@ -165,7 +167,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
       out.push({
         id: `recent:bot:${entry.bot}:${entry.thread ?? ""}`,
         section: "recent",
-        title: thread?.title ?? botTitle,
+        title: thread?.title.trim() || botTitle,
         subtitle: thread ? threadSubtitle(botTitle, thread.displayCwd ?? thread.cwd) : (entry.thread ?? bot.subtitle),
         keywords: [bot.name, bot.displayName ?? "", entry.thread ?? "", thread?.cwd ?? ""],
         status: bot.working ? "busy" : bot.online ? "ok" : "idle",

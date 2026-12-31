@@ -138,6 +138,26 @@ describe("filterGotoItems", () => {
     expect(recent("release", [{ ...thread, cwd: "", displayCwd: "" }])).toMatchObject([{ subtitle: "Kami" }]);
   });
 
+  it("finds a thread's approval, like its recent row, by its full and its shortened folder", () => {
+    const thread = { bot: "kami", thread: "release", title: "결제 모듈 점검", cwd: "/home/me/pay", displayCwd: "~/pay" };
+    const ask = { bot: "fold:kami:release", id: "a1", title: thread.title, subtitle: "Kami · ~/pay", ts: 1 };
+    const ids = (query: string, cwd?: string) =>
+      filterGotoItems(buildGotoItems(sampleInput({ asks: [{ ...ask, cwd }], threads: [thread] })), query).map((i) => i.id);
+    for (const query of ["/home/me/pay", "~/pay", "결제 모듈 점검", "kami 결제", "release"]) {
+      expect(ids(query, thread.cwd), query).toEqual(["needs:ask:fold:kami:release:a1", "recent:bot:kami:release"]);
+    }
+    // an approval whose thread is not loaded has no folder to match, and is still found by id
+    expect(ids("/home/me/pay")).toEqual(["recent:bot:kami:release"]);
+    expect(ids("release")).toContain("needs:ask:fold:kami:release:a1");
+  });
+
+  it("names a recent thread with an empty or blank title by its bot", () => {
+    for (const title of ["", " \t "]) {
+      const items = buildGotoItems(sampleInput({ threads: [{ bot: "kami", thread: "release", title, cwd: "/home/me/pay", displayCwd: "~/pay" }] }));
+      expect(items.find((i) => i.id === "recent:bot:kami:release")).toMatchObject({ title: "Kami", subtitle: "Kami · ~/pay" });
+    }
+  });
+
   it("returns all items when query is empty or whitespace", () => {
     const items = buildGotoItems(sampleInput());
     expect(filterGotoItems(items, "   ")).toHaveLength(items.length);
