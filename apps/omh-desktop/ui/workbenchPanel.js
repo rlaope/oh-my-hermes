@@ -5,10 +5,11 @@ import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { toolSummary } from "./activity.js"
 import { fileToolName } from "./fileActivity.js"
 import { catalogFor } from "./invocations.js"
+import { previewErrorCount, renderPreviewTab } from "./previewPanel.js"
 
 const WIDTH_KEY = "omh.desktop.workbenchWidth"
 export const MIN_PANEL_WIDTH = 260
-export const MAX_PANEL_WIDTH = 680
+export const MAX_PANEL_WIDTH = 820
 export const DEFAULT_PANEL_WIDTH = 340
 
 export function savedPanelWidth(storage = globalThis.localStorage) {
@@ -303,19 +304,23 @@ export function workbenchPanel(s, overviewContent) {
   const width = s.workbenchWidth || DEFAULT_PANEL_WIDTH
   const artifactsCount = collectArtifacts(s.c).length
   const commentCount = s.c.artifactComments?.length || 0
+  const prevErrs = previewErrorCount(s.preview)
   const tabs = [
     ["overview", "Overview"],
     ["files", "Files"],
     ["artifacts", "Artifacts" + (commentCount ? " · " + commentCount : artifactsCount ? " (" + artifactsCount + ")" : "")],
+    ["preview", "Preview" + (prevErrs ? " · " + prevErrs : s.preview?.active ? " ●" : "")],
     ["rules", "Rules"],
   ]
   const body = tab === "files"
     ? renderFilesTab(s, s.c)
     : tab === "artifacts"
       ? renderArtifactsTab(s, s.c)
-      : tab === "rules"
-        ? renderRulesTab(s)
-        : overviewContent
+      : tab === "preview"
+        ? renderPreviewTab(s, s.c)
+        : tab === "rules"
+          ? renderRulesTab(s)
+          : overviewContent
   return '<aside class="workbenchAside" style="width:' + width + 'px">' +
     '<div id="workbenchGrip" class="workbenchGrip" role="separator" aria-orientation="vertical" aria-label="Resize workbench panel" tabindex="0"></div>' +
     '<div class="overview workbenchInner">' +
