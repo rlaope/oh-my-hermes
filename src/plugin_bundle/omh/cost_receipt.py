@@ -436,7 +436,7 @@ def _read_sessions(state_db: Path, conversation: set[str]) -> dict[str, Any] | N
     try:
         columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("sessions")')}
         ids, truncated = _lineage_ids(connection, conversation, columns)
-        usage_by_session = _usage_rows(connection, ids)
+        usage_by_session, itemized = _usage_rows(connection, ids)
         rows = []
         placeholders = ",".join("?" for _ in ids)
         wanted = [
@@ -453,9 +453,9 @@ def _read_sessions(state_db: Path, conversation: set[str]) -> dict[str, Any] | N
         ):
             row = dict(zip(wanted, values))
             session_id = str(row["id"])
-            usage = usage_by_session.get(session_id)
-            if usage is None:
-                usage = _session_row_usage(row)
+            usage = usage_by_session.get(session_id, [])
+            if session_id not in itemized:
+                usage = [*usage, *_session_row_usage(row)]
             rows.append({"id": session_id, "started_at": _amount(row.get("started_at")), "usage": usage,
                          "closed": _amount(row.get("ended_at")) is not None})
         return {"rows": rows, "truncated": truncated}
@@ -488,24 +488,32 @@ def _lineage_ids(connection: sqlite3.Connection, conversation: set[str], columns
     return found, False
 
 
-def _usage_rows(connection: sqlite3.Connection, ids: set[str]) -> dict[str, list[dict[str, Any]]]:
-    """Per-model usage rows; a session with none falls back to its own row."""
+def _usage_rows(connection: sqlite3.Connection, ids: set[str]) -> tuple[dict[str, list[dict[str, Any]]], set[str]]:
+    """Per-model usage rows, and the sessions whose main loop those rows already itemize.
+
+    Hermes writes auxiliary calls (vision, compression, titles) only here, never
+    to the session row, so a session with nothing but auxiliary rows still needs
+    its own row added. A ``voice_chat`` row is a main turn. A table without
+    ``task`` predates auxiliary accounting, so every row in it is the main loop.
+    """
     columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("session_model_usage")')}
     needed = {"session_id", "model", "input_tokens", "output_tokens", "estimated_cost_usd", "actual_cost_usd"}
     if not needed <= columns:
-        return {}
+        return {}, set()
     status = "cost_status" if "cost_status" in columns else "NULL"
     source = "cost_source" if "cost_source" in columns else "NULL"
     placeholders = ",".join("?" for _ in ids)
     usage: dict[str, list[dict[str, Any]]] = {}
+    itemized: set[str] = set()
+    task = "COALESCE(task, '')" if "task" in columns else "''"
     extras = ", ".join(key if key in columns else "NULL" for key in ("billing_provider", "first_seen", "last_seen"))
     for row in connection.execute(
         f"SELECT session_id, model, input_tokens, output_tokens, estimated_cost_usd, actual_cost_usd, "
-        f"{status}, {source}, {extras} FROM session_model_usage WHERE session_id IN ({placeholders}) "
+        f"{status}, {source}, {extras}, {task} FROM session_model_usage WHERE session_id IN ({placeholders}) "
         "ORDER BY session_id, model",
         sorted(ids),
     ):
-        session_id, model, input_tokens, output_tokens, estimated, actual, state, basis, provider, start, end = row
+        session_id, model, input_tokens, output_tokens, estimated, actual, state, basis, provider, start, end, work = row
         item = hermes_usage_record(
             model=model, tokens=_count(input_tokens) + _count(output_tokens), actual_cost=actual,
             estimated_cost=estimated, cost_status=state, cost_source=basis,
@@ -515,7 +523,9 @@ def _usage_rows(connection: sqlite3.Connection, ids: set[str]) -> dict[str, list
             if _amount(start) is not None and _amount(end) is not None and start <= end:
                 item["local_span"] = [start, end]
         usage.setdefault(str(session_id), []).append(item)
-    return usage
+        if work in ("", "voice_chat"):
+            itemized.add(str(session_id))
+    return usage, itemized
 
 
 def _session_row_usage(row: Mapping[str, Any]) -> list[dict[str, Any]]:

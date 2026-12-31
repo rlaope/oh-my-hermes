@@ -499,6 +499,60 @@ class CostReceiptTest(unittest.TestCase):
                     self.assertEqual(bucket["unpriced_tokens"], 0)
                     self.assertEqual(bucket["cost_usd"], expected)
 
+    def _auxiliary_receipt(self, details: list[tuple], *, main_price: float | None = 1.0, task_column: bool = True) -> dict:
+        """One session whose own row says 1,000 main tokens, beside the given detail rows."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "hermes"
+            home.mkdir()
+            connection = sqlite3.connect(home / "state.db")
+            _create_state_schema(connection)
+            if task_column:
+                connection.execute("ALTER TABLE session_model_usage ADD COLUMN task TEXT")
+            connection.execute(
+                "INSERT INTO sessions (id, source, model, model_config, started_at, input_tokens, output_tokens,"
+                " actual_cost_usd, cost_status, api_call_count) VALUES (?, 'tui', 'alpha', '{}', ?, 900, 100, ?, ?, 1)",
+                (MAIN, SESSION_START, main_price, "unknown" if main_price is None else "actual"),
+            )
+            for task, model, tokens, actual in details:
+                _insert_usage(connection, [(MAIN, model, tokens, 0, 0.0, actual, "actual", "none")])
+                if task_column:
+                    connection.execute(
+                        "UPDATE session_model_usage SET task = ? WHERE rowid = last_insert_rowid()", (task,)
+                    )
+            connection.commit()
+            connection.close()
+            return build_cost_receipt(
+                hermes_home=home, omh_home=Path(tmp) / "omh", session_id=MAIN,
+                work_budget={"limit_usd": 1.25, "next_run_usd": 0.10},
+            )
+
+    def test_auxiliary_only_detail_keeps_the_main_loop_once(self) -> None:
+        vision = ("vision", "beta", 100, 0.2)
+        cases = {
+            "auxiliary only": [vision],
+            "two auxiliary tasks on the main model": [("vision", "alpha", 60, 0.1), ("compression", "alpha", 40, 0.1)],
+            "itemized main": [("", "alpha", 1000, 1.0), vision],
+            "unlabelled main": [(None, "alpha", 1000, 1.0), vision],
+            "voice main": [("voice_chat", "alpha", 1000, 1.0), vision],
+            "main switched models": [("", "alpha", 600, 0.6), ("", "gamma", 400, 0.4), vision],
+        }
+        for name, details in cases.items():
+            with self.subTest(name):
+                receipt = self._auxiliary_receipt(details)
+                self.assertEqual((receipt["observed_cost_usd"], receipt["priced_tokens"]), (1.2, 1100))
+                self.assertEqual(receipt["sources"]["session"]["count"], 1)
+                self.assertEqual(receipt["work_budget"]["status"], "over_budget")
+                self.assertEqual(receipt["work_budget"]["remaining_after_reserve_usd"], 0.05)
+
+    def test_detail_without_a_task_column_is_the_main_loop_and_an_unpriced_main_stays_unpriced(self) -> None:
+        legacy = self._auxiliary_receipt([("", "alpha", 1000, 1.0)], task_column=False)
+        self.assertEqual((legacy["observed_cost_usd"], legacy["priced_tokens"]), (1.0, 1000))
+        self.assertEqual(self._auxiliary_receipt([])["observed_cost_usd"], 1.0)
+        unpriced = self._auxiliary_receipt([("vision", "beta", 100, 0.2)], main_price=None)
+        self.assertEqual((unpriced["observed_cost_usd"], unpriced["unpriced_tokens"]), (0.2, 1000))
+        self.assertEqual(unpriced["work_budget"]["status"], "unknown")
+        self.assertIn("unpriced_tokens", unpriced["work_budget"]["reasons"])
+
     def test_mixed_receipt_counts_null_cost_fanout_usage_as_unpriced(self) -> None:
         before = self._receipt()
         _write_summary(
