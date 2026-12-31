@@ -27,6 +27,7 @@ from omh.config_adapter import (
     section_edit_guard,
     set_memory_provider,
 )
+from omh.install.config_adapter import _contains_unsupported_yaml_node_syntax
 from omh.install.config_reversal import config_names_key
 
 
@@ -642,6 +643,14 @@ class CommentedQuotesTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertNotEqual(section_edit_guard(text.splitlines(), "plugins", "enabled"), "")
+
+    def test_a_colon_glob_is_text_and_a_value_that_names_a_node_is_not(self) -> None:
+        for line in ("  - cua:*", "note: run:!x", "url: a:&b"):
+            self.assertFalse(_contains_unsupported_yaml_node_syntax(line), line)
+        for line in ("key: *a", "  - name: &a x", '{"key":*a}', "{a: 1, *b}", "  *a"):
+            self.assertTrue(_contains_unsupported_yaml_node_syntax(line), line)
+        listed = ["toolsets:", "  - cua:*", "plugins:", "  enabled: []"]
+        self.assertEqual(section_edit_guard(listed, "plugins"), "")
 
     def test_a_hash_inside_a_quoted_value_does_not_start_a_comment(self) -> None:
         # `"a #b"` is one scalar: what follows it is still code and still guarded.
