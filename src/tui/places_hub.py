@@ -30,6 +30,8 @@ from .width import line_width, truncate, truncate_line, wrap, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
+_MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 STATE_COLS = 14  # columns a state keeps beside a long title
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
 _MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
