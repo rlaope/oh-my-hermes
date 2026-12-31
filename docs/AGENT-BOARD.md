@@ -280,7 +280,10 @@ Known facts: hello.py holds the function
 A card that lacks one of them, or whose "done when" has no command in code
 marks that OMH can run, does not start; the board shows what is missing. The
 card closes once `omh coding verify-task` has passed on the workspace's current
-commit, so the workspace is a git repository. `kanban_complete` is refused
+commit, so the workspace is a git repository. The one exception is a
+`workspace_kind: dir` card whose folder no repository holds: its check runs on
+the folder as it is, and runs again at the close (a check that needs more than 20
+seconds rests on the worker's `verify-task`). `kanban_complete` is refused
 until then. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Persistent goals
 and Outcomes keep their own rules.

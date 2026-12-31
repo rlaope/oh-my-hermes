@@ -303,8 +303,8 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
 def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:
     """Why a card's own script is not a file of the project, or None. An ignored one leaves the worktree clean."""
     script = check_command.project_file(argv)
-    if not script or not (ws / script).exists():
-        return None  # nothing to run: the check fails on its own
+    if not script or not (ws / script).exists() or _no_git(ws):
+        return None  # nothing to run, so the check fails on its own, or no commit that could hold it
     known, _ = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "--error-unmatch", "--", script])
     return None if known == 0 else f"{script} is not in the commit"
 
@@ -374,6 +374,20 @@ def _as_it_is(ws: Path, contract: Mapping[str, Any]) -> bool:
     code, seen = _git_read(ws, ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1",
                                 "--untracked-files=all", "--ignored", "--", *(paths or ["."])])
     return code not in (0, None) or bool(seen) and all(line[:2] in ("??", "!!") for line in seen.splitlines())
+
+
+def _no_git(ws: Path) -> bool:
+    """Whether no repository holds this folder. A `.git` that is there but unreadable still counts as one."""
+    real = ws.resolve()
+    if any(os.path.lexists(folder / ".git") for folder in (real, *real.parents)):
+        return False
+    code, _ = _git_read(ws, ["git", "rev-parse", "--git-dir"])  # a bare repository has no `.git`
+    return code not in (0, None)
+
+
+def _plain_folder(ws: Path, snapshot: Mapping[str, Any]) -> bool:
+    """A `dir` task in a folder without Git has no commit to ask for; a checkout or scratch space Hermes made does."""
+    return snapshot.get("workspace_kind") == "dir" and _no_git(ws)
 
 
 def _commit_state(ws: Path, as_it_is: bool) -> tuple[str, bool, str]:
@@ -925,7 +939,7 @@ def verify_kanban_task(
             raise ValueError(f"deliverable_workspace_mismatch:{clean_tid}")
         ws = ws.resolve(strict=True)
     workdir_ref = lifecycle_workdir_ref(ws)
-    as_it_is = _as_it_is(ws, contract)
+    as_it_is = _plain_folder(ws, snapshot) or _as_it_is(ws, contract)
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
         raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
@@ -1272,7 +1286,7 @@ def evaluate_completion_gate(
     ws = _verification_workspace(snapshot, contract)
     if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
-    as_it_is = _as_it_is(ws, contract)
+    as_it_is = _plain_folder(ws, snapshot) or _as_it_is(ws, contract)
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
@@ -1295,7 +1309,8 @@ def evaluate_completion_gate(
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
     oldest = 0
-    if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
+    # What passed may be gone since: no commit holds a plain folder or a file outside, not even behind a link.
+    if contract.get("reads") or not current_head:
         try:
             verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
         except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
@@ -1650,6 +1665,9 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
         parent_parts.append(f"{pid}@{sha[:12]}" if sha else f"{pid}@unrecorded")
     lineage_note = f" Required parent commits in HEAD: {', '.join(parent_parts)}." if parent_parts else ""
     needs = "OMH's own look at its files (commit what you changed; a file from outside stays as it is):" if contract.get("reads") else "a clean commit and"
+    ws = _verification_workspace(snapshot or {}, contract)
+    if ws is not None and _plain_folder(ws, snapshot or {}):
+        needs = "a passing check in its folder, which has no Git (do not run `git init`):"
     return (
         f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
