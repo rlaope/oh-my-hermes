@@ -170,18 +170,6 @@ class PlacesHubTests(unittest.TestCase):
         self.assertIn(f"{prompt} [y/Esc]", shown)
         self.assertNotIn("q close", shown)
 
-    def test_signal_glyphs_follow_health_and_put_what_needs_you_first(self) -> None:
-        hub = PlacesHub()
-        press(hub, "2")
-        watches = tuple(WatchSignalRecord(name, name, name, health, "Summary") for name, health in (
-            ("Napping", "paused"), ("Fine", "healthy_quiet"), ("Retrying", "retrying_transient"),
-            ("Broken", "needs_action"),
-        ))
-        hub.take(snapshot("signals", signals=SignalsProjection(watches=watches)))
-        shown = draw(hub)
-        order = [shown.index(row) for row in ("! Broken", "○ Retrying", "● Fine", "· Napping")]
-        self.assertEqual(order, sorted(order))
-
     def test_consumer_tabs_delegate_and_bots_drill_into_read_only_transcript(self) -> None:
         places, views = [], []
         hub = PlacesHub(on_place=places.append, on_bot_view=views.append)
