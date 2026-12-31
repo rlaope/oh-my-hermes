@@ -281,10 +281,11 @@ class GatewayStartupTests(ReplayTestCase):
             return close(grace, terminate_grace)
 
         client.close = recorded  # type: ignore[method-assign]
-        started = time.monotonic()
         with self.assertRaises(GatewayCancelled):
-            client.start(ready_timeout=30.0, cancel=lambda: asked.append(1) or len(asked) >= 3)
-        self.assertLess(time.monotonic() - started, 5.0)  # three polls, not the 30 s
+            client.start(ready_timeout=30.0, cancel=lambda: asked.append(time.monotonic()) or len(asked) >= 3)
+        # Count from the first poll. Cold interpreter startup is outside the cancellation window.
+        self.assertGreaterEqual(len(asked), 3)
+        self.assertLess(time.monotonic() - asked[0], 5.0)
         self.assertEqual(closes[0], (UNREADY_CLOSE_GRACE_SECONDS, UNREADY_CLOSE_GRACE_SECONDS))
         self.assertEqual(close(FAST_GRACE), 0)  # reaped already
 
