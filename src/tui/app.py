@@ -3079,6 +3079,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._kanban_needs_results: SimpleQueue[tuple[str, int | None, bool]] = SimpleQueue()
         self._kanban_needs_pending = False
         self._kanban_needs_at = -1e9
+        self._kanban_needs_thread: Thread | None = None
         self.watch_actions: WatchActionStrip | None = None
         self.kanban_room = 0
         self.pager: Pager | None = None
@@ -4379,6 +4380,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     self.kanban_focus.stop_live_follow()
                 if self.kanban_suspended is not None:
                     self.kanban_suspended.stop_live_follow()
+                if self._kanban_needs_thread is not None and self._kanban_needs_thread.is_alive():
+                    self._kanban_needs_thread.join(timeout=0.5)
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -14120,7 +14123,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 results.put((board, count, present))
                 wake()
 
-        Thread(target=read, name="omh-kanban-needs", daemon=True).start()
+        thread = Thread(target=read, name="omh-kanban-needs", daemon=True)
+        self._kanban_needs_thread = thread
+        thread.start()
 
     def _take_kanban_needs(self) -> None:
         latest: tuple[str, int | None, bool] | None = None

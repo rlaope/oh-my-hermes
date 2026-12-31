@@ -24,6 +24,7 @@ from queue import Empty, SimpleQueue
 from typing import Any
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .bot_board import _no_connection_open
 from .composer import Composer
 from .kanban_actions import IO_ERRORS, SLUG, TASK_ID, WORKER_FENCE_VARS, Ticket
 from .kanban_guards import (
@@ -760,7 +761,9 @@ class KanbanOperationsService:
                 message=f"Board {board!r} has no database yet.",
             )
         try:
-            with closing(connect_readonly(db_path, timeout=min(self.timeout_s, 5.0))) as conn:
+            with closing(
+                connect_readonly(db_path, timeout=min(self.timeout_s, 5.0), immutable=_no_connection_open(db_path))
+            ) as conn:
                 if operation == "stats":
                     data = self._read_stats_sqlite(conn, board)
                 elif operation == "assignees":

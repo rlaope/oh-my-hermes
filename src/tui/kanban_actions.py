@@ -21,7 +21,7 @@ from ..plugin_bundle.omh.kanban_receipt_store import (
     load_lifecycle_recorded_head_sha,
 )
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
-from .bot_board import board_homes
+from .bot_board import _no_connection_open, board_homes
 from .history import history_path
 from .kanban_query import (
     AllBoardsNeedsYouResult,
@@ -211,7 +211,7 @@ class KanbanClient:
             raise KanbanError("This board's database is a symlink.")
         if not path.is_file():
             return []
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             db.row_factory = sqlite3.Row
             # A single read snapshot binds ticket state and displayed context
@@ -448,7 +448,7 @@ class KanbanClient:
             return None
         db: sqlite3.Connection | None = None
         try:
-            db = connect_readonly(path, timeout=0.1)
+            db = connect_readonly(path, timeout=0.1, immutable=_no_connection_open(path))
             return count_needs_you_sqlite(db, TASK_ID)
         except (OSError, sqlite3.Error):
             return None
@@ -466,7 +466,7 @@ class KanbanClient:
             raise KanbanError("Kanban is unavailable in a fenced worker environment.")
         return query_all_boards_needs_you(
             self.boards(),
-            lambda path: connect_readonly(path, timeout=0.25),
+            lambda path: connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path)),
             TASK_ID,
             Ticket,
             TicketRef,
@@ -499,7 +499,7 @@ class KanbanClient:
                 total_matching=0, board_total=0, needs_you_count=0, archive_count=0,
                 next_cursor=None, has_more=False, exact_totals=True, generation=q.generation,
             )
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             try:
                 page = query_board_sqlite(db, q, info, TASK_ID, Ticket, TicketRef)
@@ -664,7 +664,7 @@ class KanbanClient:
             raise KanbanError("This board's database is a symlink.")
         if not path.is_file():
             return None
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
             if "idempotency_key" not in columns:
@@ -724,7 +724,7 @@ class KanbanClient:
                 raise KanbanError(
                     f"Project {effective_project!r} could not be verified: projects.db not found at {projects_db}."
                 )
-            pdb = connect_readonly(projects_db, timeout=0.25)
+            pdb = connect_readonly(projects_db, timeout=0.25, immutable=_no_connection_open(projects_db))
             try:
                 pdb.row_factory = sqlite3.Row
                 cols = {row[1] for row in pdb.execute("PRAGMA table_info(projects)")}

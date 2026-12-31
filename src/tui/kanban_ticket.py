@@ -16,6 +16,7 @@ import uuid
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .bot_board import _no_connection_open
 from .composer import Composer
 from .history import history_path
 from .kanban_actions import (
@@ -373,7 +374,8 @@ class TicketEvidenceReader:
         """Read one pinned run and at most one bounded tail; never follow its replacement."""
         if _is_fenced_worker_env(self.environ):
             raise KanbanError("Kanban log follow is unavailable in this context.")
-        with closing(connect_readonly(self._board_db(ref.board), timeout=0.25)) as conn:
+        db_path = self._board_db(ref.board)
+        with closing(connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))) as conn:
             row = conn.execute(
                 "SELECT t.current_run_id, r.ended_at, r.outcome FROM tasks AS t "
                 "JOIN task_runs AS r ON r.task_id = t.id WHERE t.id = ? AND r.id = ?",
@@ -468,7 +470,7 @@ class TicketEvidenceReader:
             if isinstance(native, Mapping) and native.get("task_id") == ref.id:
                 pin = PreconditionPin.from_snapshot(native)
         db_path = self._board_db(ref.board)
-        conn = connect_readonly(db_path, timeout=0.25)
+        conn = connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))
         try:
             conn.execute("BEGIN")
             tables = {
@@ -1029,7 +1031,7 @@ class TicketMutator:
         db_path = self._board_db_optional(board)
         if db_path is not None:
             try:
-                conn = connect_readonly(db_path, timeout=0.25)
+                conn = connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))
                 try:
                     conn.execute("BEGIN")
                     tables = {
@@ -1475,7 +1477,7 @@ class TicketMutator:
                 conflict_code="attachment_ownership_unverified",
             )
         try:
-            with closing(connect_readonly(db_path, timeout=0.25)) as conn:
+            with closing(connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))) as conn:
                 conn.execute("BEGIN")
                 row = conn.execute(
                     "SELECT task_id FROM task_attachments WHERE id = ?",

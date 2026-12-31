@@ -8,15 +8,17 @@ import time
 import unicodedata
 import unittest
 from pathlib import Path
-from threading import Event, current_thread
+from threading import Event, Thread, Timer, current_thread
 from unittest.mock import patch
 import sqlite3
 from contextlib import closing
 
+from omh.tui.bot_board import _no_connection_open
 from omh.tui.gateway import ServerRequest
 from omh.tui.gateway_contract import SUBAGENT_START
 from omh.tui.kanban_actions import COMMENT, KanbanClient, Action, TASK_ID, Ticket, TicketRef
 from omh.tui.kanban_guards import PreconditionPin
+from omh.tui.kanban_operations import KanbanOperationsService
 from omh.tui.kanban_query import BoardQuery, LENSES, query_board_sqlite, query_tickets_memory
 from omh.tui.kanban_ticket import TicketEvidenceReader
 from omh.tui.kanban_view import ActionOption, KanbanView
@@ -515,63 +517,68 @@ class KanbanWorkspaceTests(unittest.TestCase):
             for cols, rows in ((40, 12), (80, 24), (120, 36)):
                 with self.subTest(size=(cols, rows)):
                     app, _ = make_app(cols=cols, rows=rows)
-                    app.environ = env
-                    wake = Event()
-                    app._wake_loop = wake.set
-                    app._kanban("")
-                    view = app.kanban_focus
-                    self.assertIsNotNone(view)
-                    assert view is not None
-                    self.assertIsNotNone(view.on_create)
-                    self.assertIsNotNone(view.on_operations)
-                    self.assertIsNotNone(view.on_action)
-                    self.assertIsNotNone(view.action_executor)
-                    self.assertIsNotNone(view.detail_loader)
-                    settled(view, wake)
-                    self.assertTrue(view.tickets)
-                    self.assertFalse(app.terminal.screen.alternate)
+                    try:
+                        app.environ = env
+                        wake = Event()
+                        app._wake_loop = wake.set
+                        app._kanban("")
+                        view = app.kanban_focus
+                        self.assertIsNotNone(view)
+                        assert view is not None
+                        self.assertIsNotNone(view.on_create)
+                        self.assertIsNotNone(view.on_operations)
+                        self.assertIsNotNone(view.on_action)
+                        self.assertIsNotNone(view.action_executor)
+                        self.assertIsNotNone(view.detail_loader)
+                        settled(view, wake)
+                        self.assertTrue(view.tickets)
+                        self.assertFalse(app.terminal.screen.alternate)
 
-                    key(app, CHAR, "c")
-                    self.assertEqual(view.page, "subpage")
-                    self.assertEqual(view._subpage.name, "triage_capture")
-                    key(app, ESCAPE)
-                    self.assertEqual(view.page, "list")
+                        key(app, CHAR, "c")
+                        self.assertEqual(view.page, "subpage")
+                        self.assertEqual(view._subpage.name, "triage_capture")
+                        key(app, ESCAPE)
+                        self.assertEqual(view.page, "list")
 
-                    key(app, CHAR, "o")
-                    self.assertEqual(view.page, "subpage")
-                    self.assertEqual(view._subpage.name, "operations")
-                    key(app, ESCAPE)
-                    self.assertEqual(view.page, "list")
+                        key(app, CHAR, "o")
+                        self.assertEqual(view.page, "subpage")
+                        self.assertEqual(view._subpage.name, "operations")
+                        key(app, ESCAPE)
+                        self.assertEqual(view.page, "list")
 
-                    key(app, ENTER)
-                    settled(view, wake)
-                    self.assertEqual(view.page, "subpage")
-                    self.assertEqual(view._subpage.name, "ticket_drilldown")
-                    rendered = "\n".join(drawn(app))
-                    self.assertRegex(rendered, r"\[(?:1/7 Overview|1:overview)\]")
-                    assert_contains(self, rendered, view.target().ref.id, "Blocker:", "Body:")
-                    key(app, ESCAPE)
-                    self.assertEqual(view.page, "list")
+                        key(app, ENTER)
+                        settled(view, wake)
+                        self.assertEqual(view.page, "subpage")
+                        self.assertEqual(view._subpage.name, "ticket_drilldown")
+                        rendered = "\n".join(drawn(app))
+                        self.assertRegex(rendered, r"\[(?:1/7 Overview|1:overview)\]")
+                        assert_contains(self, rendered, view.target().ref.id, "Blocker:", "Body:")
+                        key(app, ESCAPE)
+                        self.assertEqual(view.page, "list")
 
-                    wake.clear()
-                    key(app, CHAR, "a")
-                    settled(view, wake)
-                    assert_attributes(self, view, page="actions", problem="")
-                    keys = {opt.action.key for opt in view._action_options()}
-                    self.assertTrue({"drilldown", "edit", "link", "attach"}.issubset(keys))
-                    self.assertTrue({"comment", "unblock", "archive"}.issubset(keys))
-                    drill_idx = next(i for i, opt in enumerate(view._action_options()) if opt.action.key == "drilldown")
-                    while view.action_index < drill_idx:
-                        key(app, DOWN)
-                    wake.clear()
-                    key(app, ENTER)
-                    settled(view, wake)
-                    self.assertEqual(view.page, "subpage")
-                    self.assertEqual(view._subpage.name, "ticket_drilldown")
-                    key(app, ESCAPE)
-                    key(app, ESCAPE)
-                    key(app, ESCAPE)
-                    self.assertIsNone(app.kanban_focus)
+                        wake.clear()
+                        key(app, CHAR, "a")
+                        settled(view, wake)
+                        assert_attributes(self, view, page="actions", problem="")
+                        keys = {opt.action.key for opt in view._action_options()}
+                        self.assertTrue({"drilldown", "edit", "link", "attach"}.issubset(keys))
+                        self.assertTrue({"comment", "unblock", "archive"}.issubset(keys))
+                        drill_idx = next(i for i, opt in enumerate(view._action_options()) if opt.action.key == "drilldown")
+                        while view.action_index < drill_idx:
+                            key(app, DOWN)
+                        wake.clear()
+                        key(app, ENTER)
+                        settled(view, wake)
+                        self.assertEqual(view.page, "subpage")
+                        self.assertEqual(view._subpage.name, "ticket_drilldown")
+                        key(app, ESCAPE)
+                        key(app, ESCAPE)
+                        key(app, ESCAPE)
+                        self.assertIsNone(app.kanban_focus)
+                    finally:
+                        app._shutdown()
+            sidecars = {p.name for p in home.iterdir() if p.name.startswith("kanban.db-")}
+            self.assertEqual(sidecars, set())
 
     def test_refresh_keeps_off_page_form_target_and_draft(self) -> None:
         app, _ = make_app()
@@ -785,42 +792,45 @@ class KanbanStripHostIntegrationTests(unittest.TestCase):
             root = Path(tmp) / "hermes_home"
             root.mkdir()
             app_poll, _ = make_app(cols=120, rows=24)
-            app_poll.environ = self._env(root)
-            wake = Event()
-            app_poll._wake_loop = wake.set
-            app_poll._poll_kanban_needs(force=True)
-            self.assertTrue(wake.wait(2))
-            app_poll._take_kanban_needs()
-            self.assertEqual(app_poll.kanban_needs_you, 0)
-            self.assertFalse(app_poll.kanban_needs_board_present)
-            self.assertEqual(app_poll._kanban_needs_chip(), "")
+            try:
+                app_poll.environ = self._env(root)
+                wake = Event()
+                app_poll._wake_loop = wake.set
+                app_poll._poll_kanban_needs(force=True)
+                self.assertTrue(wake.wait(2))
+                app_poll._take_kanban_needs()
+                self.assertEqual(app_poll.kanban_needs_you, 0)
+                self.assertFalse(app_poll.kanban_needs_board_present)
+                self.assertEqual(app_poll._kanban_needs_chip(), "")
 
-            (root / "board.json").write_text("{}", encoding="utf-8")
-            wake.clear()
-            app_poll._poll_kanban_needs(force=True)
-            self.assertTrue(wake.wait(2))
-            app_poll._take_kanban_needs()
-            self.assertEqual(app_poll.kanban_needs_you, 0)
-            self.assertTrue(app_poll.kanban_needs_board_present)
-            self.assertEqual(app_poll._kanban_needs_chip(), "0 Needs You")
+                (root / "board.json").write_text("{}", encoding="utf-8")
+                wake.clear()
+                app_poll._poll_kanban_needs(force=True)
+                self.assertTrue(wake.wait(2))
+                app_poll._take_kanban_needs()
+                self.assertEqual(app_poll.kanban_needs_you, 0)
+                self.assertTrue(app_poll.kanban_needs_board_present)
+                self.assertEqual(app_poll._kanban_needs_chip(), "0 Needs You")
 
-            (root / "kanban.db").write_text("not a sqlite db", encoding="utf-8")
-            wake.clear()
-            app_poll._poll_kanban_needs(force=True)
-            self.assertTrue(wake.wait(2))
-            app_poll._take_kanban_needs()
-            self.assertIsNone(app_poll.kanban_needs_you)
-            self.assertEqual(app_poll._kanban_needs_chip(), "Needs You ?")
+                (root / "kanban.db").write_text("not a sqlite db", encoding="utf-8")
+                wake.clear()
+                app_poll._poll_kanban_needs(force=True)
+                self.assertTrue(wake.wait(2))
+                app_poll._take_kanban_needs()
+                self.assertIsNone(app_poll.kanban_needs_you)
+                self.assertEqual(app_poll._kanban_needs_chip(), "Needs You ?")
 
-            client = KanbanClient(self._env())
-            expected = client.needs_you_count("default")
-            self.assertIsInstance(expected, int)
-            app_poll.environ = self._env()
-            wake.clear()
-            app_poll._poll_kanban_needs(force=True)
-            self.assertTrue(wake.wait(2))
-            app_poll._take_kanban_needs()
-            self.assertEqual(app_poll.kanban_needs_you, expected)
+                client = KanbanClient(self._env())
+                expected = client.needs_you_count("default")
+                self.assertIsInstance(expected, int)
+                app_poll.environ = self._env()
+                wake.clear()
+                app_poll._poll_kanban_needs(force=True)
+                self.assertTrue(wake.wait(2))
+                app_poll._take_kanban_needs()
+                self.assertEqual(app_poll.kanban_needs_you, expected)
+            finally:
+                app_poll._shutdown()
 
     def test_t3_down_enters_kanban_keeping_draft_and_caret_std_and_vim(self) -> None:
         for vim_mode in (False, True):
@@ -1151,6 +1161,78 @@ class KanbanStripHostIntegrationTests(unittest.TestCase):
         view.open_subpage(_FollowingInspector())
         app._suspend_kanban(view)
         self.assertEqual(stopped, ["stopped"])
+
+    def test_kanban_readonly_skips_sidecars_when_idle_and_sees_active_wal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="omh-kanban-sidecars-") as tmp:
+            home = Path(tmp) / "hermes_home"
+            build_kanban_full_fixture(home, total_default_tasks=250, archived_count=10, hermes_repo=None)
+            db_path = home / "kanban.db"
+            self.assertEqual({p.name for p in home.iterdir() if p.name.startswith("kanban.db-")}, set())
+            self.assertTrue(_no_connection_open(db_path))
+
+            env = {
+                "PATH": "",
+                "HOME": tmp,
+                "OMH_HOME": str(Path(tmp) / "omh_home"),
+                "HERMES_KANBAN_HOME": str(home),
+                "HERMES_HOME": str(home),
+            }
+            client = KanbanClient(env)
+            baseline = client.needs_you_count("default")
+            self.assertIsInstance(baseline, int)
+            assert baseline is not None
+            page = client.query(BoardQuery(board="default", lens="all", limit=10))
+            self.assertTrue(page.tickets)
+            self.assertTrue(client.list("default"))
+            ticket = client.show(page.tickets[0].ref)
+            self.assertIsNotNone(ticket)
+            client.all_boards_needs_you()
+            ops_receipt = KanbanOperationsService(env).read_board_view("stats", "default")
+            self.assertTrue(ops_receipt.ok)
+            TicketEvidenceReader(env).read_evidence(page.tickets[0].ref)
+            # Quiescent read-only queries must not materialize -wal/-shm sidecars.
+            self.assertEqual({p.name for p in home.iterdir() if p.name.startswith("kanban.db-")}, set())
+
+            # With an active WAL writer open, reads switch off immutable=1 and see uncommitted checkpoints.
+            with closing(sqlite3.connect(str(db_path))) as writer:
+                writer.execute("PRAGMA journal_mode=WAL")
+                cols = [row[1] for row in writer.execute("PRAGMA table_info(tasks)").fetchall()]
+                sample = writer.execute(
+                    "SELECT * FROM tasks WHERE status='blocked' "
+                    "AND COALESCE(block_kind,'') IN ('','needs_input','capability') "
+                    "AND COALESCE(claim_lock,'') = '' AND worker_pid IS NULL LIMIT 1"
+                ).fetchone()
+                self.assertIsNotNone(sample)
+                assert sample is not None
+                new_row = list(sample)
+                new_row[cols.index("id")] = "t_deadbeef"
+                placeholders = ",".join("?" for _ in cols)
+                writer.execute(f"INSERT INTO tasks ({','.join(cols)}) VALUES ({placeholders})", new_row)
+                writer.commit()
+                self.assertFalse(_no_connection_open(db_path))
+                self.assertEqual(client.needs_you_count("default"), baseline + 1)
+
+    def test_shutdown_joins_kanban_needs_poll_thread(self) -> None:
+        app, _ = make_app(cols=80, rows=24)
+        started = Event()
+        release = Event()
+
+        def slow_poll() -> None:
+            started.set()
+            release.wait(2.0)
+
+        worker = Thread(target=slow_poll, name="omh-kanban-needs", daemon=True)
+        app._kanban_needs_thread = worker
+        worker.start()
+        self.assertTrue(started.wait(1.0))
+        timer = Timer(0.05, release.set)
+        timer.start()
+        try:
+            app._shutdown()
+        finally:
+            release.set()
+            timer.cancel()
+        self.assertFalse(worker.is_alive())
 
 
 if __name__ == "__main__":
