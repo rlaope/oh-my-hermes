@@ -4054,7 +4054,7 @@ class RouterContentTests(unittest.TestCase):
                 warning, = re.findall(r'<span data-i18n="home\.desk\.signing">([^<]+)</span>', desktop)
                 words = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.desk.signing": {', 1)[1].split("}", 1)[0]
                 self.assertIn(f'{locale or "en"}: "{warning}"', words)
-                self.assertIn("0.1.25", warning)
+                self.assertIn("0.1.26", warning)
                 self.assertIn({"": "may block", "ko": "차단", "ja": "ブロック", "zh": "阻止"}[locale], warning)
             parts = {
                 "mobile": home.split('<section class="mob" id="mobile"', 1)[1].split("</section>", 1)[0],

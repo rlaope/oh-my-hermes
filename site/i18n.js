@@ -312,10 +312,10 @@ window.OMH_I18N = {
       zh: "设置 OMH"
     },
     "home.desk.signing": {
-      en: "Mac builds through 0.1.25 use ad hoc signing without Apple notarization. macOS may block the app. The Windows installer is unsigned.",
-      ko: "Mac용 0.1.25 이하 버전은 Apple 공증 없이 임시 서명(ad hoc)으로 배포되어 macOS가 실행을 차단할 수 있습니다. Windows 설치 파일은 서명되지 않았습니다.",
-      ja: "Mac 版 0.1.25 以前はアドホック署名のみで、Apple の公証を受けていないため、macOS が起動をブロックする場合があります。Windows 版のインストーラーは未署名です。",
-      zh: "Mac 版 0.1.25 及更早版本仅使用临时签名，未经 Apple 公证，macOS 可能会阻止应用启动。Windows 安装程序未签名。"
+      en: "Mac builds through 0.1.26 use ad hoc signing without Apple notarization. macOS may block the app. The Windows installer is unsigned.",
+      ko: "Mac용 0.1.26 이하 버전은 Apple 공증 없이 임시 서명(ad hoc)으로 배포되어 macOS가 실행을 차단할 수 있습니다. Windows 설치 파일은 서명되지 않았습니다.",
+      ja: "Mac 版 0.1.26 以前はアドホック署名のみで、Apple の公証を受けていないため、macOS が起動をブロックする場合があります。Windows 版のインストーラーは未署名です。",
+      zh: "Mac 版 0.1.26 及更早版本仅使用临时签名，未经 Apple 公证，macOS 可能会阻止应用启动。Windows 安装程序未签名。"
     },
     "home.desk.checksums": {
       en: "SHA-256 checksums",

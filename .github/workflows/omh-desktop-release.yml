@@ -28,7 +28,7 @@ on:
         default: false
 
       adhoc_macos:
-        description: Publish 0.1.25 with ad hoc Mac signatures and no Apple notarization
+        description: Publish 0.1.26 with ad hoc Mac signatures and no Apple notarization
         required: false
         type: boolean
         default: false
@@ -299,7 +299,7 @@ jobs:
           overwrite: true
 
   publish:
-    # A skipped dependency normally skips this job. Only the explicit 0.1.25
+    # A skipped dependency normally skips this job. Only the explicit 0.1.26
     # dispatch can consume the verified archives directly, never a failed signing run.
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' &&
@@ -321,12 +321,12 @@ jobs:
         with:
           name: ${{ inputs.adhoc_macos && 'omh-desktop-verified' || 'omh-desktop-notarized' }}
           path: release-artifacts
-      - name: Recheck the five packages and restrict ad hoc publishing to 0.1.25
+      - name: Recheck the five packages and restrict ad hoc publishing to 0.1.26
         if: inputs.adhoc_macos
         run: |
           set -euo pipefail
           python3 apps/omh-desktop/scripts/release.py manifest --commit "$GITHUB_SHA" --output release-artifacts
-          jq -e '.version == "0.1.25"' release-artifacts/desktop-latest.json
+          jq -e '.version == "0.1.26"' release-artifacts/desktop-latest.json
       - name: Recheck the exact build before publishing
         if: ${{ !inputs.adhoc_macos }}
         run: python3 apps/omh-desktop/scripts/release.py manifest --require-notarized --commit "$GITHUB_SHA" --output release-artifacts
