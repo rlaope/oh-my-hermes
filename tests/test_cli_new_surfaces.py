@@ -20,6 +20,7 @@ from _cli_harness import cli_entry, cli_homes, run_cli
 from _work_artifact_shape_payloads import WorkArtifactShapeSessionPayloads
 
 from omh.commands.paired_run import cmd_coding_paired_run_dispatch  # noqa: E402
+from omh.commands.quick_help import format_quick_help  # noqa: E402
 from omh.coding.paired_run_execution import PairedRunExecutionReport  # noqa: E402
 from omh.quality.paired_run_decision import build_paired_run_decision  # noqa: E402
 from omh.runtime.critical_path_health_models import (  # noqa: E402
@@ -259,6 +260,25 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
                 self.assertIn("Workflows & control plane:", done.stdout)
                 self.assertIn("--help-all", done.stdout)
                 self.assertNotIn("--format text|json", done.stdout)
+
+    def test_quick_help_survives_a_redirected_legacy_code_page(self) -> None:
+        # Fresh processes: an in-process StringIO never encodes. `--scope user`
+        # sends the same text through the full parser instead of the shortcut.
+        source = Path(__file__).resolve().parents[1] / "src"
+        base = {key: value for key, value in os.environ.items() if key != "PYTHONUTF8"}
+        with TemporaryDirectory() as raw:
+            base.update(PYTHONPATH=str(source), OMH_HOME=str(Path(raw) / "omh"), HERMES_HOME=str(Path(raw) / "hermes"))
+            for encoding in ("cp949", "utf-8"):
+                for argv in (["--help"], ["-h"], ["help"], ["--scope", "user", "--help"]):
+                    with self.subTest(encoding=encoding, argv=argv):
+                        done = subprocess.run(
+                            [sys.executable, "-P", "-m", "omh.cli", *argv],
+                            capture_output=True, env={**base, "PYTHONIOENCODING": encoding}, timeout=60,
+                        )
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertEqual(done.stderr, b"")
+                        self.assertEqual(done.stdout.decode(encoding).splitlines(), format_quick_help().splitlines())
+        self.assertTrue(format_quick_help().isascii())
 
     def test_full_inventory_help_lists_commands_and_aliases(self) -> None:
         for argv in (["--help-all"], ["help", "--all"]):
