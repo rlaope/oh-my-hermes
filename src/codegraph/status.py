@@ -108,7 +108,7 @@ def render_status_text(status: dict[str, Any]) -> str:
     index = {
         "missing": "not built",
         "unusable": "built by another OMH version or for another package layout",
-        "current": "up to date",
+        "current": "up to date (source metadata)",
         "outdated": f"outdated ({drift['changed_count']} changed, {drift['not_indexed_count']} not indexed, "
                     f"{drift['removed_count']} removed)",
     }[state]
@@ -137,8 +137,14 @@ def render_status_text(status: dict[str, Any]) -> str:
         lines.append("Warnings")
         lines.extend(f"  - {warning}" for warning in status["warnings"][:MAX_DRIFT_EXAMPLES])
     lines.append("Next")
-    if state == "current" and not overview["expired"]:
-        lines.append("  Nothing to do. Edits are not picked up by themselves: run `omh codegraph build` after them.")
+    if (
+        state == "current"
+        and not status["warnings"]
+        and status["edit_hint"]["ready"]
+        and not overview["expired"]
+        and (not overview["enabled"] or overview["ready"])
+    ):
+        lines.append("  Nothing to do. Run `omh codegraph build` after source or manifest edits.")
     else:
         lines.append("  Run `omh codegraph build` in this folder. OMH does not refresh the index by itself.")
     return "\n".join(lines)

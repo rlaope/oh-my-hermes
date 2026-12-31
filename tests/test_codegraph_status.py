@@ -11,6 +11,7 @@ import unittest
 from _cli_harness import run_cli
 from omh.codegraph import build_codegraph
 from omh.codegraph.cache import codegraph_cache_dir
+from omh.plugin_bundle.omh.codegraph_context import IMPACT_INDEX, SUMMARY_NAME
 
 
 class CodegraphStatusTests(unittest.TestCase):
@@ -62,9 +63,49 @@ class CodegraphStatusTests(unittest.TestCase):
         self.assertTrue(status["built_at"].endswith("Z"))
         self.assertTrue(status["edit_hint"]["ready"])
         text = self.run_status()
-        for line in ("Index: up to date", "Files: 3 (2 Python, 1 Dart)", "Nothing to do", str(self.cache)):
+        for line in ("Index: up to date (source metadata)", "Files: 3 (2 Python, 1 Dart)", "Nothing to do",
+                     str(self.cache)):
             self.assertIn(line, text)
         self.assertEqual({p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.cache.iterdir()}, before)
+
+    def assert_build_recommended(self):
+        text = self.run_status()
+        self.assertNotIn("Nothing to do", text)
+        self.assertIn("Run `omh codegraph build`", text)
+
+    def test_current_sources_still_need_a_missing_edit_hint(self):
+        self.build()
+        (self.cache / IMPACT_INDEX).unlink()
+        status = self.status()
+        self.assertEqual(status["state"], "current")
+        self.assertFalse(status["edit_hint"]["ready"])
+        self.assert_build_recommended()
+
+    def test_a_missing_recent_overview_only_needs_a_build_when_enabled(self):
+        self.build()
+        (self.cache / SUMMARY_NAME).unlink()
+        self.assertIn("Nothing to do", self.run_status())
+        (self.hermes / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        codegraph_context: true\n", encoding="utf-8")
+        status = self.status()
+        self.assertEqual(status["state"], "current")
+        self.assertEqual(status["chat_overview"], {"enabled": True, "ready": False, "expired": False})
+        self.assert_build_recommended()
+
+    def test_a_scan_warning_prevents_an_all_clear_for_current_sources(self):
+        self.build()
+        self.write("pyproject.toml", "[broken\n")
+        status = self.status()
+        self.assertEqual(status["state"], "current")
+        self.assertTrue(status["warnings"][0].startswith("pyproject_read_error:"))
+        self.assert_build_recommended()
+
+    def test_manifest_only_edits_do_not_change_source_stamps(self):
+        self.write("pubspec.yaml", "name: old_name\n")
+        self.build()
+        self.write("pubspec.yaml", "name: new_name\n")
+        self.assertEqual(self.status()["state"], "current")
+        self.assertIn("Index: up to date (source metadata)", self.run_status())
 
     def test_edits_new_and_deleted_files_make_it_outdated_until_the_next_build(self):
         self.build()

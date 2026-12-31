@@ -195,10 +195,17 @@ builds the index or writes a file. The index is one of:
   could not be parsed counts as not indexed too.
 - `unusable`: another OMH version or package layout wrote it.
 
-It also says whether the profile's project overview is on and ready, and
-whether the hint before an edit is ready. Both are described below. Nothing
-refreshes the index in the background: any other `omh codegraph` command
-does. A Hermes profile with its own OMH home has its own index, so ask with
+The freshness check compares source paths, sizes and timestamps only. A
+manifest-only change, such as renaming a Dart package in `pubspec.yaml`,
+can leave the index marked `current`. Run `omh codegraph build` after
+changing a manifest so the graph reflects the new package relationships.
+
+Status also reports whether the profile's project overview is on and ready
+and whether the hint before an edit is ready. It recommends a rebuild if
+the scan reports warnings, the edit hint is unavailable, or the overview
+has expired or is enabled but unavailable. Any other `omh codegraph`
+command refreshes the index. There is no background refresh. A Hermes
+profile with its own OMH home has its own index, so ask with
 `omh --hermes-home <profile> codegraph status`.
 
 ### Optional project overview for local chat
