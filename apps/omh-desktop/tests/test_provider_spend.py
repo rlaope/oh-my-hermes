@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
+from fixture_paths import HOME_NAME, symlink_or_skip
 import provider_spend as spend
 
 
@@ -35,7 +36,7 @@ class ProviderSpendTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name).resolve() / "home #?"
+        self.home = Path(directory.name).resolve() / HOME_NAME
         self.home.mkdir()
         self.path = self.home / "state.db"
         self.addCleanup(spend._snapshot.cache_clear)
@@ -201,15 +202,16 @@ class ProviderSpendTests(unittest.TestCase):
             self.assertTrue(spend.provider_spend(self.home)["stale"])
         self.assertFalse(spend.provider_spend(self.home)["stale"])
 
-    def test_linked_store_incomplete_wal_bad_schema_and_busy_reader_are_unavailable(self):
+    def test_linked_store_is_unavailable(self):
         self.database("")
-        self.assertEqual(spend.provider_spend(self.home)["providers"], [])
         other = self.home / "other.db"
         self.path.rename(other)
-        self.path.symlink_to(other)
+        symlink_or_skip(self.path, other)
         self.assertTrue(spend.provider_spend(self.home)["unavailable"])
-        self.path.unlink()
-        other.rename(self.path)
+
+    def test_incomplete_wal_bad_schema_and_busy_reader_are_unavailable(self):
+        self.database("")
+        self.assertEqual(spend.provider_spend(self.home)["providers"], [])
         wal = self.home / "state.db-wal"
         wal.touch()
         self.assertTrue(spend.provider_spend(self.home)["unavailable"])

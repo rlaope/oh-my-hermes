@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
+from fixture_paths import HOME_NAME, symlink_or_skip
 import gateway_profiles as gp
 
 
@@ -21,7 +22,7 @@ class TestGatewayProfiles(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve() / "home #?"
+        self.root = Path(directory.name).resolve() / HOME_NAME
         self.work = self.root / "profiles" / "work"
         self.work.mkdir(parents=True)
         self.profiles = {
@@ -110,14 +111,21 @@ class TestGatewayProfiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.reader.document(profile, name)
 
-    def test_linked_folders_hard_links_and_swapped_files_are_refused(self):
+    def test_hard_linked_files_are_refused(self):
         target = self.root / "USER.md"
         target.write_text("private")
-        (self.work / "memories").symlink_to(self.root, target_is_directory=True)
-        (self.work / "SOUL.md").symlink_to(target)
         os.link(target, self.work / "AGENTS.md")
         self.assertEqual(self.bots()[1]["files"], [])
-        for name in ("USER.md", "SOUL.md", "AGENTS.md"):
+        with self.assertRaises(ValueError):
+            self.reader.document("work", "AGENTS.md")
+
+    def test_linked_folders_and_swapped_files_are_refused(self):
+        target = self.root / "USER.md"
+        target.write_text("private")
+        symlink_or_skip(self.work / "memories", self.root, target_is_directory=True)
+        (self.work / "SOUL.md").symlink_to(target)
+        self.assertEqual(self.bots()[1]["files"], [])
+        for name in ("USER.md", "SOUL.md"):
             with self.assertRaises(ValueError):
                 self.reader.document("work", name)
         self.work.rename(self.work.with_name("backup"))
@@ -176,7 +184,12 @@ class TestGatewayProfiles(unittest.TestCase):
             self.assertEqual(read.call_count, 2)
         (self.work / "state.db").write_bytes(b"not a database")
         self.assertEqual(self.reader.usage()["issues"], 1)
-        (self.root / "state.db-wal").symlink_to(self.work / "state.db")
+
+    def test_usage_refuses_a_linked_wal(self):
+        self.database(self.root).close()
+        self.assertEqual(self.reader.usage()["issues"], 0)
+        (self.work / "state.db").write_bytes(b"not a database")
+        symlink_or_skip(self.root / "state.db-wal", self.work / "state.db")
         self.assertEqual(self.reader.usage(), {"rows": [], "issues": 2})
 
     def test_legacy_usage_without_actual_cost_or_status(self):
