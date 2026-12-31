@@ -377,6 +377,41 @@ class AgentBoardIntegration(unittest.TestCase):
         # Consume-once: a second handler call for the same pre gets nothing.
         self.assertIsNone(module.handler_identity(args, {"session_id": "session", "task_id": "host-task"}))
 
+    def test_two_loaders_share_only_the_matching_prepare_once(self) -> None:
+        import sys
+        from unittest.mock import patch
+
+        from five_issue_cases.kanban import request, supplied_schemas
+        from omh.plugin_bundle.omh import agent_board_bridge as first
+        from omh.plugin_bundle.omh.tools import agent_board_tool
+
+        # Hermes keeps the general loader's pre-hook, while a second import
+        # for the memory provider can own the registered tool (#4438).
+        spec = importlib.util.spec_from_file_location(first.__package__ + "._memory_board", first.__file__)
+        assert spec is not None and spec.loader is not None
+        second = importlib.util.module_from_spec(spec)
+        self.enterContext(patch.dict(sys.modules, {spec.name: second}))
+        spec.loader.exec_module(second)
+        self.assertIsNot(first, second)
+        context = {"session_id": "two-loaders", "task_id": "host-task"}
+        args = request()
+        before = dict(context, tool_name="omh_agent_board", tool_call_id="call", args=args)
+        with TemporaryDirectory() as tmp:
+            bridge = second.AgentBoardBridge(Path(tmp), root_identity="fixture-root")
+            with (patch.object(agent_board_tool, "_bridge_module", second),
+                  patch.object(second, "installed_bridge", return_value=bridge),
+                  patch.object(second, "host_capabilities", return_value=(supplied_schemas(), HOOKS))):
+                first.pre_agent_board(before)
+                with patch.object(second.runtime_paths, "default_hermes_home", return_value=Path(tmp) / "other"):
+                    self.assertIsNone(second.handler_identity(args, context))
+                result = json.loads(agent_board_tool.omh_agent_board_handler(args, **context))
+                self.assertEqual(result["state"], "prepared", result)
+                self.assertEqual(result["observed_receipts"], [])
+                self.assertIsNone(first.handler_identity(args, context))
+                second.pre_agent_board(before)
+                self.assertIsNone(first.handler_identity({**args, "board": "other"}, context))
+                self.assertIsNone(second.handler_identity(args, context))
+
     def test_k8_handler_identity_is_scoped_to_its_own_session_and_digest(self) -> None:
         module = bridge_api()
         handler_identity = module.handler_identity

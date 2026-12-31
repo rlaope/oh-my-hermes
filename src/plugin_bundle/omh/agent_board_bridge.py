@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import sys
+import types
 from threading import RLock
 from typing import Protocol, TypeGuard, runtime_checkable
 
@@ -285,8 +287,13 @@ class _PrepareCall:
 # handler on the caller's thread, so a ContextVar cannot carry the pre to the
 # handler. This process-local registry is keyed by the host's own session/task
 # identity; each entry is consumed exactly once by the matching handler call.
-_PREPARE_CALLS: dict[tuple[Path, str, str], _PrepareCall] = {}
-_PREPARE_CALLS_LOCK = RLock()
+# Hermes can load this bridge again for the memory provider. The first
+# copy can own the hook and the second the handler. Publish the map and
+# lock as a pair, leaving bridge instances and their receipts loader-local.
+_PREPARE_HOLDER = "_omh_agent_board_prepare_v1"
+_prepare_state = sys.modules.setdefault(_PREPARE_HOLDER, types.ModuleType(_PREPARE_HOLDER))
+_PREPARE_CALLS: dict[tuple[Path, str, str], _PrepareCall]
+_PREPARE_CALLS, _PREPARE_CALLS_LOCK = _prepare_state.__dict__.setdefault("pending", ({}, RLock()))
 _MAX_PREPARE_CALLS = 64
 _BRIDGES: dict[tuple[Path, Path, str | None], AgentBoardBridge] = {}
 _BRIDGES_LOCK = RLock()
