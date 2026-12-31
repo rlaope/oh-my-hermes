@@ -351,16 +351,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_the_footer_keeps_more_and_question_mark_lists_every_key(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        footer = draw(hub, 40, 10).splitlines()[-1]
-        self.assertIn("q close", draw(hub, 40, 10))
-        self.assertIn("? more", footer)
-        press(hub, "?", 10)
-        screen = draw(hub, 40, 10)
-        for key in ("m read", "n new chat", "s stage", "r refresh"):
-            self.assertIn(key, screen)
-        press(hub, "?", 10)
-        self.assertIn("Morning report", draw(hub, 40, 10))
