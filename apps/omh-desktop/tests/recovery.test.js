@@ -115,3 +115,38 @@ test("reconnect keeps a closed chat with background work without resubmitting it
   assert.equal(s.open[0], live)
   assert.equal(live.id, "new")
 })
+
+test("up to 24 drafts survive whichever tab is selected, and larger sets fill the window", () => {
+  const reopened = (count, selected) => {
+    const { s, storage } = fixture()
+    s.tabs = Array.from({ length: count }, (_, i) => Object.assign(conversation(), { draft: "Unsent " + (i + 1) }))
+    s.c = s.tabs[selected - 1]
+    toggleDrafts(s, storage)
+    const fresh = { ...s, tabs: [], c: null }
+    reopenTabs(fresh, storage)
+    assert.equal(fresh.c.draft, "Unsent " + selected)
+    return fresh.tabs.map(c => Number(c.draft.split(" ")[1]))
+  }
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+  for (const count of [1, 12, 13, 24])
+    for (let selected = 1; selected <= count; selected++)
+      assert.deepEqual(reopened(count, selected), range(1, count), `${count} tabs, ${selected} selected`)
+  assert.deepEqual(reopened(25, 25), range(2, 25))
+  assert.deepEqual(reopened(25, 1), range(1, 24))
+  assert.deepEqual(reopened(40, 20), range(9, 32))
+})
+
+test("the last tab's window still leaves out submitted text and unapproved drafts", () => {
+  const { s, storage, values } = fixture()
+  s.tabs = Array.from({ length: 24 }, (_, i) => Object.assign(conversation(), { draft: "Unsent " + (i + 1) }))
+  s.c = s.tabs[23]
+  rememberTabs(s, storage)
+  assert.doesNotMatch([...values.values()].join(""), /Unsent/)
+  s.tabs[0].submittedDraft = s.tabs[0].draft
+  s.tabs[1].files = ["/tmp/upload"]
+  s.tabs[1].nextYolo = true
+  toggleDrafts(s, storage)
+  const saved = [...values.values()].join("")
+  assert.doesNotMatch(saved, /"Unsent 1"|upload|yolo/i)
+  assert.match(saved, /"Unsent 2"/)
+})
