@@ -637,8 +637,8 @@ class InstalledHermesTests(unittest.TestCase):
                 run = subprocess.run([*command, "kanban", *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 return run.stdout + run.stderr
 
-            def filed(body: str) -> str:
-                out = kanban(root, "create", "card", "--body", body, "--assignee", "builder", "--workspace", f"dir:{repo}", "--json")
+            def filed(body: str, workspace: Path = repo) -> str:
+                out = kanban(root, "create", "card", "--body", body, "--assignee", "builder", "--workspace", f"dir:{workspace}", "--json")
                 task = json.loads(out[out.index("{"):])["id"]
                 kanban(builder, "claim", task)
                 return task
@@ -653,15 +653,18 @@ class InstalledHermesTests(unittest.TestCase):
 
             for language, translated in words.items():
                 with self.subTest(language=language):
+                    # Each corrected card stays running. Hermes reserves its workspace until it ends.
+                    workspace = root / language
+                    _init_repo(workspace)
                     body = CARD
                     for label, word in zip(labels, translated):
                         body = body.replace(label, f"{word}:")
-                    status, refusal, _ = card(filed(body))
+                    status, refusal, _ = card(filed(body, workspace))
                     self.assertEqual(status, "blocked")
                     self.assertTrue(all(f"`{label}`" in refusal for label in labels), refusal)
                     for label, word in zip(labels, translated):  # what the refusal asks for, and nothing else
                         body = body.replace(f"{word}:", label)
-                    self.assertEqual(card(filed(body))[0], "running")
+                    self.assertEqual(card(filed(body, workspace))[0], "running")
 
             task = filed(CARD)
             kanban(builder, "complete", task, "--summary", "done", "--force")

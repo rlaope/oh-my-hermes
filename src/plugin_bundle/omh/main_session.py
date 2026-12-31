@@ -1251,7 +1251,19 @@ def _change(turn: _Turn, args: Mapping[str, Any], title: str, card: str) -> dict
         # Only a direct chat can itself identify the recipient on both sides.
         return row[2] == "dm" and turn.key.split(":", 3)[-1].partition(":")[0] == "dm"
 
-    if why := chat_card.change(turn.home, args.get("board"), task, title, card, can_return=can_return):
+    def can_release(conn: sqlite3.Connection) -> bool:
+        # A model-supplied task_id cannot release a card parked for repeated blocks.
+        if not turn.session or turn.closed or not _same_writer(turn):
+            return False
+        if task not in turn.questions:
+            return bool(_direct_words(turn, task, require_target=True))
+        board, event = turn.waiting.get(task, ("", 0))
+        if board != kanban_lifecycle._board_slug(args.get("board"), turn.home) or not _bound_words(turn, task):
+            return False
+        latest = conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ? AND kind IN (?, ?)", (task, *_QUESTIONS)).fetchone()
+        return latest[0] == event
+
+    if why := chat_card.change(turn.home, args.get("board"), task, title, card, can_return=can_return, can_release=can_release):
         return _refuse(why)
     turn.restarted.add(task)
     _safe(_stopped, turn, task)
@@ -1285,9 +1297,10 @@ def _direct_words(turn: _Turn, task: str, *, require_target: bool = False) -> st
         # Every destination must identify the same question. Never fall back from a stale ID to a lone wait.
         if (ids and ids != [task]) or named - {task}:
             return ""
-        label = task if ids else turn.questions[task][0]
+        title = turn.questions.get(task, ("", ""))[0]
+        label = task if ids else title
         match = re.match(rf"{re.escape(label)}\s*[:：]\s*(\w.*)", words, re.IGNORECASE | re.DOTALL)
-        if not match or match[1].casefold() == turn.questions[task][0].casefold():
+        if not match or match[1].casefold() == title.casefold():
             return ""
     elif re.match(r"[\w -]+[:：]", words):
         return ""  # a destination outside this turn's questions
@@ -1348,7 +1361,9 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     turn.answer, turn.before = "", None
     with kanban_db_connect.connect_closing(board=board) as conn:
         kanban_db.add_comment(conn, task, "user", words)
-        if rows[-1]["status"] == "triage" and kanban_db.specify_triage_task(conn, task):
+        if rows[-1]["status"] == "triage":
+            if not chat_card.resume_triage(conn, task, person_bound=True):
+                return _refuse("The answer was recorded but the card could not leave triage. Check its current status with kanban_show.")
             turn.restarted.add(task)
             return _answer(turn, args)
         if done := outcome_card.rest(conn, task):

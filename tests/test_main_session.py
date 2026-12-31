@@ -126,6 +126,23 @@ def redirect(text: str) -> dict:
     return {"role": "user", "content": f"[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]\n\n{text}"}
 
 
+class TriageTests(unittest.TestCase):
+    def test_person_directed_promotion_uses_the_hosts_native_api(self) -> None:
+        conn, task = object(), "t_01234567"
+        stable, current = mock.Mock(return_value=True), mock.Mock(return_value=False)
+        board = SimpleNamespace(specify_triage_task=stable)
+        with patch_modules({"hermes_cli": SimpleNamespace(kanban_db=board),
+                            "hermes_cli.kanban_triage.promote": SimpleNamespace(specify_triage_task=current)}):
+            self.assertTrue(chat_card.resume_triage(conn, task, person_bound=True))
+            stable.assert_called_once_with(conn, task)
+            current.assert_not_called()
+            del board.specify_triage_task
+            self.assertFalse(chat_card.resume_triage(conn, task, person_bound=True))
+            current.assert_called_once_with(conn, task, allow_loop_parked=True)
+            self.assertFalse(chat_card.resume_triage(conn, task, person_bound=False))
+            current.assert_called_with(conn, task, allow_loop_parked=False)
+
+
 class Case(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -1535,6 +1552,15 @@ class ChangeTests(BoardCase):
         self.assertIn("as JSON, please", self.state(tid)[1][-1], "the person's own words go along")
         self.changed(tid)
 
+    def test_editing_a_ready_card_does_not_need_a_triage_api(self) -> None:
+        from hermes_cli import kanban_db
+
+        tid = self.task("Old")
+        board = SimpleNamespace(**{k: v for k, v in vars(kanban_db).items() if k != "specify_triage_task"})
+        with mock.patch("hermes_cli.kanban_db", board), patch_modules({"hermes_cli.kanban_triage.promote": None}):
+            self.assertTrue(self.change(tid)["ok"])
+        self.changed(tid)
+
     def test_a_running_worker_is_stopped_and_cannot_close_the_old_wish(self) -> None:
         tid = self.task("Old")
         run = self.claim(tid)
@@ -1632,6 +1658,29 @@ class ChangeTests(BoardCase):
         told.assert_not_called()
         with kbc.connect_closing() as conn:
             self.assertEqual((kb.get_task(conn, tid).title, kb.get_task(conn, tid).body), ("Old", CARD))
+
+    def test_a_card_parked_during_the_check_keeps_its_body_and_hold(self) -> None:
+        for status in ("triage", "ready", "review"):
+            with self.subTest(status=status):
+                tid = self.task("Old")
+
+                def park(*_) -> str:
+                    with kbc.connect_closing() as conn, kb.write_txn(conn):
+                        conn.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, tid))
+                        kb._append_event(conn, tid, "block_loop_detected", {"reason": "Which table?"})
+                    return ""
+
+                # Older hosts lack the detector. Exercise the same race on their board.
+                detector = getattr(kb, "is_loop_parked", lambda conn, task: any(
+                    event.kind == "block_loop_detected" for event in kb.list_events(conn, task)))
+                with (mock.patch.object(kb, "is_loop_parked", detector, create=True),
+                      mock.patch.object(chat_card, "already_passes", park), mock.patch.object(kanban_lifecycle, "unpin_card") as unpin):
+                    self.assertIn("on hold", self.change(tid, f"{tid}: as JSON, please")["message"])
+                unpin.assert_not_called()
+                with kbc.connect_closing() as conn:
+                    card = kb.get_task(conn, tid)
+                    self.assertEqual((card.title, card.body, card.status), ("Old", CARD, status))
+                    self.assertEqual(kb.list_events(conn, tid)[-1].kind, "block_loop_detected")
 
     def test_signal_revision_accepts_one_of_the_owners_two_ids(self) -> None:
         route = dict(platform="signal", chat="room")
@@ -1779,7 +1828,16 @@ class ChangeTests(BoardCase):
                     self.work(tid, ask="CSV or JSON?")
                 if seen:
                     self.wake(tid)
-                self.assertTrue(self.change(tid)["ok"])
+                if again and not seen and not hasattr(kb, "specify_triage_task"):
+                    with kbc.connect_closing() as conn:
+                        before = kb.get_task(conn, tid)
+                        for words in ("as JSON, please", "t_12345678: as JSON, please"):
+                            self.assertIn("held", self.change(tid, words)["message"])
+                            self.assertEqual(self.state(tid), ("triage", []))
+                            self.assertEqual(kb.get_task(conn, tid).body, before.body)
+                    self.assertTrue(self.change(tid, f"{tid}: as JSON, please")["ok"])
+                else:
+                    self.assertTrue(self.change(tid)["ok"])
                 self.assertIn("runs again", self.answer(tid)["message"], "the chat would tell the person that the task still waits")
                 self.changed(tid)
                 self.assertIn("as JSON, please", self.state(tid)[1][-1])
@@ -1945,6 +2003,25 @@ class AnswerTests(BoardCase):
         self.person("March")
         self.assertIn("runs again", self.answer(tid)["message"])
         self.assertEqual(self.state(tid), ("ready", ["March"]))
+
+    def test_a_parked_question_needs_a_person_and_a_successful_promotion(self) -> None:
+        tid = self.ask(text="Which table?")
+        with kbc.connect_closing() as conn:
+            kb.unblock_task(conn, tid)
+        self.work(tid, ask="Which month?")
+        self.wake(tid)
+        with mock.patch.object(chat_card, "resume_triage", return_value=False) as promote:
+            self.assertEqual(self.answer(tid)["action"], "block")
+            self.person("What month do you mean?")
+            self.assertEqual(self.answer(tid)["action"], "block")
+            promote.assert_not_called()
+            self.assertEqual(self.state(tid), ("triage", []))
+            self.person("March")
+            result = self.answer(tid)
+            self.assertEqual(result["action"], "block")
+            self.assertIn("kanban_show", result["message"])
+            promote.assert_called_once_with(mock.ANY, tid, person_bound=True)
+            self.assertEqual(self.state(tid), ("triage", ["March"]))
 
     def test_every_waiting_question_is_named_with_the_persons_message(self) -> None:
         first, second = self.ask("One", "Red or blue?"), self.ask("Two", "Left or right?")
