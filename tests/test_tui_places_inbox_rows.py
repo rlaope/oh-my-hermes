@@ -17,7 +17,7 @@ class InboxRowsTests(unittest.TestCase):
 
     def test_runs_of_one_job_differ_by_age_and_first_line(self) -> None:
         first = InboxEntry("a", "s1", "job", "Digest", 1, "## Disk is full\nmore", True, False)
-        second = InboxEntry("b", "s2", "job", "Digest", 1, "\nAll green", True, False)
+        second = InboxEntry("b", "s2", "digest2", "Digest", 1, "\nAll green", True, False)
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(first, second)))
         screen = draw(hub, 80, 24)

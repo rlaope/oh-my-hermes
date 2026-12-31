@@ -595,6 +595,5 @@ class PlacesStoreTest(unittest.TestCase):
             self.assertEqual({row.job_id for row in signals.incidents}, {'live', 'once'})
             self.assertEqual({row.job_id for row in signals.executions}, {'live', 'once'})
 
-
 if __name__ == '__main__':
     unittest.main()

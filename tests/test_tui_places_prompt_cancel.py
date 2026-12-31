@@ -13,7 +13,7 @@ class PromptCancelTests(unittest.TestCase):
         outcomes: list[object] = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
                         on_confirm=lambda key, target: outcomes.append(target))
-        second = InboxEntry("second", "other", "job", "Evening report", 1, "Run preview", True, False)
+        second = InboxEntry("second", "other", "evening", "Evening report", 1, "Run preview", True, False)
         hub.take(snapshot(inbox=inbox(RUN, second)))
         draw(hub)
         press(hub, "m")

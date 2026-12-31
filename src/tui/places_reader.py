@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 from .places_initiatives import (
     PREFERENCES_DIR_NAME,
+    SNOOZE_SECONDS,
     InitiativeCard,
     InitiativePreferenceStore,
     LandingDecision,
@@ -619,7 +620,7 @@ class PlacesReader:
 
     def apply_preference(
         self,
-        action: Literal["dismiss", "restore", "mute", "unmute"],
+        action: Literal["dismiss", "restore", "mute", "unmute", "snooze"],
         card: InitiativeCard,
         *,
         deliver: bool = True,
@@ -631,6 +632,8 @@ class PlacesReader:
                 changed = self._preferences.dismiss(durable_card_key(card), card.last_seen_at)
             elif action == "restore":
                 changed = self._preferences.restore(durable_card_key(card))
+            elif action == "snooze":
+                changed = self._preferences.snooze(durable_card_key(card), time.time() + SNOOZE_SECONDS)
             elif action == "mute":
                 changed = self._preferences.mute(mute_rule_key(card))
             else:

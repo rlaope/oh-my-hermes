@@ -5,13 +5,18 @@ from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+import tempfile
+import time
 
 from omh.tui.bot_board import BoardSnapshot, BoardView, Gateway, MessageRow, Profile, SessionRow
 from omh.tui.escapes import strip_escapes
 from omh.tui.kanban_actions import Ticket, TicketRef
 from omh.tui.keys import CHAR, END, ENTER, ESCAPE, PAGE_DOWN, Key
 from omh.tui.places_hub import SIZE_NOTICE, PlacesHub
-from omh.tui.places_initiatives import InitiativeCard
+from omh.tui.places_initiatives import (
+    InitiativeCard, InitiativePreferenceStore, durable_card_key, project_initiatives, read_visits, visits_path,
+    write_visits,
+)
 from omh.tui.places_reader import PlacesSnapshot, ReaderFence
 from omh.tui.places_store import (
     ArtifactEntry, ArtifactsProjection, ExecutionRecord, InboxEntry, InboxProjection, InspectionVerdict,
@@ -43,6 +48,153 @@ def draw(hub: PlacesHub, cols: int = 80, rows: int = 24, theme=DEFAULT_THEME) ->
 
 
 class PlacesHubTests(unittest.TestCase):
+    def test_needs_opens_the_latest_unread_even_with_a_newer_run_on_the_same_tab(self) -> None:
+        for running in (False, True):
+            with self.subTest(running=running):
+                latest = replace(RUN, id="latest", session_id="latest", delivered_at=40, unread=False, running=running)
+                other = replace(RUN, id="other", session_id="other", job_id="other", delivered_at=20)
+                chosen = replace(RUN, id="wanted", session_id="wanted", delivered_at=10)
+                snap = snapshot(inbox=inbox(latest, other, chosen, RUN))
+                opened = []
+                hub = PlacesHub("inbox", on_inbox_detail=opened.append)
+                hub.take(snap)
+                hub.take_needs(snap, snapshot("signals"))
+                hub.show_needs()
+                self.assertEqual([row.target for row in hub.needs.items], [other, chosen])
+                press(hub, "j")
+                hub.handle_key(Key(ENTER, ""), 24)
+                self.assertEqual(opened, [chosen])
+                self.assertEqual(hub._pane.selected.target, chosen)
+
+    def test_needs_never_opens_a_replacement_after_the_run_disappears(self) -> None:
+        opened = []
+        hub = PlacesHub("signals", on_inbox_detail=opened.append)
+        hub.take_needs(snapshot(inbox=inbox(RUN)), snapshot("signals"))
+        hub.show_needs()
+        hub.handle_key(Key(ENTER, ""), 24)
+        hub.take(snapshot(inbox=inbox(replace(RUN, id="changed", session_id="changed"))))
+        self.assertFalse(hub._pane.detail)
+        self.assertEqual(opened, [])
+
+    def test_help_blocks_hidden_search_navigation_and_needs_open(self) -> None:
+        hub = PlacesHub("inbox")
+        snap = snapshot(inbox=inbox(RUN, replace(RUN, id="other", job_id="other")))
+        hub.take(snap)
+        hub.take_needs(snap, snapshot("signals"))
+        for key in ("?", "/", "0", "j"):
+            press(hub, key)
+        self.assertFalse(hub.in_needs or hub._typing)
+        self.assertEqual(hub._pane.index, 0)
+        press(hub, "?")
+        press(hub, "0")
+        press(hub, "?")
+        hub._scroll(1, 24)
+        hub.handle_key(Key(ENTER, ""), 24)
+        self.assertTrue(hub.in_needs and hub.needs.help)
+        self.assertEqual(hub.needs.index, 0)
+        self.assertTrue(hub.handle_key(Key(ESCAPE, ""), 24))
+        self.assertFalse(hub.needs.help)
+
+    def test_visits_stamp_only_a_displayed_snapshot_not_close_time_or_errors(self) -> None:
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(RUN), fetched_at=20))
+        draw(hub)
+        hub.take(snapshot(inbox=inbox(RUN), fetched_at=30))
+        hub.select_place("signals")
+        hub.take(snapshot("signals", status="source_unavailable", fetched_at=40))
+        draw(hub)
+        self.assertEqual(hub.looked, {"inbox": 20})
+
+    def test_reused_artifact_id_does_not_accept_a_previous_sessions_transcript(self) -> None:
+        row = ArtifactEntry("a", "tool_output", "output", "state.db", None, session_id="one")
+        hub = PlacesHub("artifacts", on_source_transcript=lambda *args: None)
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection((row,), OK)))
+        press(hub, "t")
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection((replace(row, session_id="two"),), OK)))
+        self.assertFalse(hub.take_source_transcript("a", "one", (MessageRow("assistant", "old", 0.0),)))
+        self.assertNotIn("old", draw(hub))
+
+    def test_t_reads_the_source_chat_only_where_the_row_names_it(self) -> None:
+        asked: list[tuple[str, str]] = []
+        rows = (ArtifactEntry("a", "tool_output", "terminal output", "state.db", None, session_id="s-1"),
+                ArtifactEntry("b", "conduit_page", "Page", "conduit", None))
+        hub = PlacesHub("artifacts", on_source_transcript=lambda row, sid: asked.append((row, sid)))
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
+        self.assertIn("t transcript", draw(hub))
+        press(hub, "t")
+        self.assertEqual(asked, [("a", "s-1")])
+        self.assertTrue(hub.take_source_transcript("a", "s-1", (MessageRow("assistant", "the source answer", 0.0),)))
+        self.assertIn("the source answer", draw(hub))
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
+        self.assertIn("the source answer", draw(hub))
+        press(hub, "h")
+        press(hub, "j")
+        self.assertNotIn("t transcript", draw(hub))
+        press(hub, "t")
+        self.assertEqual(len(asked), 1)
+
+    def test_c_copies_one_clean_line_from_the_selected_row(self) -> None:
+        copied: list[str] = []
+        path = ArtifactEntry("a", "tool_output", "Report", "tool", None, reference_path="/tmp/re\nport.md")
+        for place, changes, label, want in (
+            ("inbox", {"inbox": inbox(RUN)}, "c copy id", "session"),
+            ("artifacts", {"artifacts": ArtifactsProjection((path,))}, "c copy path", "/tmp/re port.md"),
+        ):
+            with self.subTest(place=place):
+                hub = PlacesHub(place, on_copy=lambda text: copied.append(text) or "Copied")
+                hub.take(snapshot(place, **changes))
+                self.assertIn(label, draw(hub, 120, 40))
+                press(hub, "c")
+                self.assertNotIn("\n", copied[-1])
+                self.assertEqual(copied[-1].split(), want.split())
+                self.assertIn("Copied", draw(hub, 120, 40))
+
+    def test_c_says_so_when_there_is_nothing_to_copy(self) -> None:
+        copied: list[str] = []
+        bare = ArtifactEntry("a", "tool_output", "Report", "tool", None, preview_text="text only")
+        hub = PlacesHub("artifacts", on_copy=lambda text: copied.append(text) or "Copied")
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection((bare,))))
+        self.assertNotIn("c copy", draw(hub, 120, 40))
+        press(hub, "c")
+        self.assertEqual(copied, [])
+        self.assertIn("nothing to copy", draw(hub, 120, 40))
+
+    def test_one_row_per_job_and_e_unfolds_the_earlier_runs(self) -> None:
+        runs = tuple(replace(RUN, id=f"run{n}", session_id=f"session{n}", delivered_at=n,
+                             preview=f"result {n}", unread=n < 3) for n in (3, 2, 1))
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(*runs)))
+        folded = draw(hub, 80, 24)
+        assert_contains(self, folded, "result 3", "2/3 unread", "e earlier runs")
+        assert_excludes(self, folded, "result 2", "result 1")
+        press(hub, "e")
+        assert_contains(self, draw(hub, 80, 24), "↳", "result 2", "result 1", "e fold runs")
+        press(hub, "j")
+        press(hub, "e")  # from an earlier run it folds back to the job row
+        self.assertEqual(hub.selected_id, "job:default:job")
+        assert_excludes(self, draw(hub, 80, 24), "result 2")
+
+    def test_the_selection_follows_a_job_that_gains_its_second_run(self) -> None:
+        other = replace(RUN, id="other", job_id="other", job_name="Other job", delivered_at=5)
+        first = replace(RUN, id="run1", delivered_at=1)
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(other, first)))
+        press(hub, "j")
+        hub.take(snapshot(inbox=inbox(replace(RUN, id="run2", delivered_at=9), other, first)))
+        self.assertEqual(hub.selected_id, "job:default:job")
+
+    def test_the_job_row_stays_selected_when_a_new_run_lands(self) -> None:
+        other = replace(RUN, id="other", job_id="other", job_name="Other job", delivered_at=5)
+        first = replace(RUN, id="run1", delivered_at=1)
+        second = replace(RUN, id="run2", delivered_at=2)
+        hub = PlacesHub("inbox")
+        hub.take(snapshot(inbox=inbox(other, second, first)))
+        press(hub, "j")
+        newest = replace(RUN, id="run9", delivered_at=9, preview="newest result")
+        hub.take(snapshot(inbox=inbox(newest, other, second, first)))
+        self.assertEqual(hub.selected_id, "job:default:job")
+        assert_contains(self, draw(hub, 80, 24), "newest result", "3/3 unread")
+
     def test_compact_split_tiny_and_exit_first(self) -> None:
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(RUN)))
@@ -81,7 +233,7 @@ class PlacesHubTests(unittest.TestCase):
 
     def test_no_color_and_reduced_motion_have_identical_settled_content(self) -> None:
         hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN, replace(RUN, id="running", unread=False, running=True))))
+        hub.take(snapshot(inbox=inbox(RUN, replace(RUN, id="running", job_id="other", unread=False, running=True))))
         base = draw(hub, 120, 40)
         for env, theme in (({"NO_COLOR": "1"}, without_colour(DEFAULT_THEME)),
                            ({"OMH_TUI_REDUCED_MOTION": "1"}, DEFAULT_THEME)):
@@ -91,14 +243,14 @@ class PlacesHubTests(unittest.TestCase):
         assert_contains(self, base, "◆", "○")
 
     def test_refresh_preserves_stable_selection_and_visible_list_anchor(self) -> None:
-        rows = tuple(replace(RUN, id=str(n), job_name=f"item-{n:02}") for n in range(50))
+        rows = tuple(replace(RUN, id=str(n), job_id=f"job{n}", job_name=f"item-{n:02}") for n in range(50))
         hub = PlacesHub(target_id="30")
         hub.take(snapshot(inbox=inbox(*rows)))
         before = draw(hub)
         self.assertIn("❯ ◆ item-30", before)
-        refreshed = (replace(RUN, id="new", job_name="Prepended"), *rows)
+        refreshed = (replace(RUN, id="new", job_id="prepended", job_name="Prepended"), *rows)
         hub.take(snapshot(inbox=inbox(*refreshed)))
-        self.assertEqual(draw(hub), before.replace("50 unread", "51 unread"))
+        self.assertEqual(draw(hub), before.replace("31/50", "32/51").replace("50 unread", "51 unread"))
         self.assertEqual(hub.selected_id, "30")
 
     def test_transcript_append_keeps_anchor_until_user_scrolls_to_new_content(self) -> None:
@@ -259,7 +411,7 @@ class PlacesHubTests(unittest.TestCase):
         after = draw(hub)
         self.assertEqual(after.count("Weekly digest"), 1)
         self.assertIn("· Muted: Pending suggestion: Weekly digest", after)
-        self.assertLess(after.index("nightly"), after.index("Weekly digest"))
+        self.assertLess(after.index("Unnamed cron job"), after.index("Weekly digest"))
         # Non-card rows cannot arm d/u.
         press(hub, "d")
         self.assertIn("Only an active signal can be dismissed.", draw(hub))
@@ -303,11 +455,11 @@ class PlacesHubTests(unittest.TestCase):
     def test_a_refresh_keeps_the_question_only_while_its_item_is_the_same(self) -> None:
         done = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?", on_confirm=lambda key, target: done.append(target))
-        other = replace(RUN, id="other", session_id="other", job_name="Other run")
+        other = replace(RUN, id="other", job_id="other", session_id="other", job_name="Other run")
         hub.take(snapshot(inbox=inbox(RUN, other)))
         draw(hub)
         press(hub, "m")
-        hub.take(snapshot(inbox=inbox(replace(other, id="new", session_id="new"), RUN, other), fetched_at=9.0))
+        hub.take(snapshot(inbox=inbox(replace(other, id="new", job_id="new", session_id="new"), RUN, other), fetched_at=9.0))
         hub.take_inbox_transcript(RUN, (MessageRow("assistant", "arrived meanwhile", 0),))
         self.assertIn("Mark read? [y/Esc]", draw(hub))
         press(hub, "y")
@@ -335,7 +487,9 @@ class PlacesHubTests(unittest.TestCase):
         hub = PlacesHub("signals")
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
         self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket · ? more"))
-        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move · ? more"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · z snooze · r refresh · j/k move · ? more"))
+        hub.ticket_board_ok = False
+        self.assertNotIn("p ticket", draw(hub, 120, 40))
 
     def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
         from omh.tui.keys import BUTTON_LEFT, Mouse
@@ -353,3 +507,83 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
+
+    def test_a_snooze_hides_repeats_until_it_ends_and_u_wakes_it(self) -> None:
+        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron",
+                              last_seen_at=5.0)
+        store = InitiativePreferenceStore()
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "prefs.json"
+            self.assertTrue(store.snooze(durable_card_key(card), time.time() + 3600))
+            self.assertTrue(store.save(path))
+            reloaded = InitiativePreferenceStore()
+            reloaded.sync(path)
+
+        def projected(seen: float, later: float = 0) -> InitiativeCard:
+            return project_initiatives(previous=(replace(card, last_seen_at=seen),),
+                                       muted_keys=reloaded.snapshot()[1], now=time.time() + later)[0]
+
+        self.assertEqual(projected(9999.0).status, "dismissed")  # a repeat stays hidden
+        self.assertEqual(projected(9999.0, later=7200).status, "active")
+        hub = PlacesHub("signals", prepare_action=lambda key, target: "Sure?", on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(projected(5.0),)))
+        screen = draw(hub, 120, 40)
+        assert_contains(self, screen, "Snoozed: Backup failed", "until ", "u wake")
+        self.assertTrue(reloaded.restore(durable_card_key(card)))
+        self.assertEqual(projected(5.0).status, "active")
+
+    def test_z_is_offered_only_on_an_active_signal(self) -> None:
+        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron")
+        asked: list[str] = []
+        hub = PlacesHub("signals", prepare_action=lambda key, target: asked.append(key) or "Snooze?",
+                        on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        self.assertIn("z snooze", draw(hub, 120, 40))
+        press(hub, "z")
+        self.assertEqual(asked, ["z"])
+        self.assertIn("Snooze? [y/Esc]", draw(hub, 120, 40))
+
+    def test_rows_newer_than_the_last_visit_say_new_and_stay_unread(self) -> None:
+        old = replace(RUN, id="old", job_id="old", job_name="Old job", delivered_at=10)
+        fresh = replace(RUN, id="fresh", job_id="fresh", job_name="Fresh job", delivered_at=30)
+        hub = PlacesHub("inbox", visited={"inbox": 20.0})
+        hub.take(snapshot(inbox=inbox(fresh, old)))
+        screen = draw(hub, 80, 24)
+        self.assertEqual(screen.count("new · Unread"), 1)
+        self.assertIn("new · Unread", screen.split("Old job")[0])  # on the newer row only
+        self.assertEqual(screen.count("Unread"), 2)  # looking marked nothing read
+        self.assertEqual(set(hub.looked), {"inbox"})
+        first = PlacesHub("inbox")  # no earlier visit: nothing is called new
+        first.take(snapshot(inbox=inbox(fresh, old)))
+        assert_excludes(self, draw(first, 80, 24), "new · ")
+
+    def test_visits_survive_a_reload_and_a_broken_file_marks_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = visits_path(Path(root) / "default.json")
+            self.assertEqual(read_visits(path), {})
+            write_visits(path, {"inbox": 5.0})
+            write_visits(path, {"signals": 7.0})
+            self.assertEqual(read_visits(path), {"inbox": 5.0, "signals": 7.0})
+            path.write_text("{half", encoding="utf-8")
+            self.assertEqual(read_visits(path), {})
+
+    def test_needs_you_lists_both_tabs_and_enter_opens_the_row(self) -> None:
+        card = InitiativeCard(id="card", incident_key="card", source="cron_incident", place="signals", urgency=1,
+                              title="Backup failed", summary="disk full", attribution="cron")
+        hub = PlacesHub("signals")
+        hub.take_needs(snapshot(inbox=inbox(RUN)), snapshot("signals", initiatives=(card,)))
+        hub.show_needs()
+        screen = draw(hub, 80, 24)
+        self.assertLess(screen.index("Backup failed"), screen.index("Morning report"))  # failure before unread
+        assert_contains(self, screen, "Needs you · 2", "Enter open", "q close")
+        assert_excludes(self, screen, "Reading…")
+        press(hub, "j")
+        hub.handle_key(Key(ENTER, ""), 24)
+        self.assertEqual(hub.place, "inbox")
+        hub.take(snapshot(inbox=inbox(RUN)))
+        self.assertTrue(hub._pane.detail)
+        self.assertEqual(hub._pane.selected.target, RUN)
+        press(hub, "0")
+        assert_contains(self, draw(hub, 40, 10), "Needs you", "q close")
+        press(hub, "3")
+        assert_excludes(self, draw(hub, 80, 24), "Needs you")

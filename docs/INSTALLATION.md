@@ -2314,7 +2314,14 @@ shows a split master/detail view; below `40 × 10` it refuses to open (or
 returns to Chat on resize) with a muted size notice. `Ctrl+S` and a bare
 `/places` land on the most
 urgent active failure/watch signal, then a waiting/review signal, then an
-unread Inbox run, otherwise the last visited Place or Bots on first open. When
+unread Inbox run, otherwise the last visited Place or Bots on first open.
+When attention is needed, the **Needs you** list opens over the tabs.
+Press Enter to go to the listed item and `0` to return. Use `/` to search,
+`e` to expand a job’s earlier runs, `c` to copy the selected path or ID and
+`t` to read an available local source transcript. A `new` marker compares
+against the last displayed snapshot without marking anything read.
+Confirm `z` to snooze a signal locally for a day and `u` to wake it.
+See the [Places screen contract](places-screen-contract.md) for details. When
 any count is positive, the info line shows one quiet chip (`watch`, `signal`,
 and unread Inbox counts with `Ctrl+S`; warning styling only when a watch needs
 action; zero/unavailable counts take no space). Navigating through Places keeps

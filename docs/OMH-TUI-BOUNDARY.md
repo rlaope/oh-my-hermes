@@ -989,6 +989,21 @@ closed, so an event that may have made one wrong takes it off the chip, and
 without live events neither count outlives the hub. A watch that needs action
 counts as a watch only, not as a signal too.
 
+The [Places screen contract](places-screen-contract.md) describes the ranked
+Needs you list over these tabs. Enter selects the named signal or unread run.
+A refresh that removed the item cannot open a different one in its place.
+The Inbox groups runs by profile and job. Search and folding are local.
+The explicit `c` shortcut copies one sanitized line through the existing TUI
+copy path. On a signal or artifact, `t` reads a bounded transcript only for
+a visible session in the same local store. The response must still match the
+active scope, snapshot, selected row and session. Neither shortcut marks a
+run read or submits a message.
+
+A visit records the last displayed snapshot time per Place in
+`<OMH_HOME>/tui/places-preferences/.<profile>.visits.json`. No row content
+is stored there. A confirmed `z` snoozes a signal locally for 24 hours,
+including repeats, and `u` can wake it early.
+
 - **Optional gateway RPCs and native events (`src/tui/gateway_contract.py`)**:
   `PLACES_METHODS` (part of `OPTIONAL_METHODS`, validated by `call_problem`)
   declares optional read and action RPCs: Places actively calls `inbox.list`,
@@ -1047,7 +1062,7 @@ counts as a watch only, not as a signal too.
   previews are inert sanitized text with no HTML/JS execution and no Kitty image
   sequences. Artifacts and Board are read-only inside Places (Kanban ticket
   actions stay in `/kanban`), and Inbox continuation is unavailable in the TUI
-  under stock Hermes. Every Hub action requires an explicit `y` confirmation
+  under stock Hermes. Every state-changing Hub action requires an explicit `y` confirmation
   and revalidates the current snapshot, canonical root, draft identity/version,
   and caret (`Esc`, resize, focus loss, selection change, or Place switch
   disarms). A refresh that leaves the item as it was keeps the question open;
