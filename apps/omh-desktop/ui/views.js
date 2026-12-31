@@ -3,7 +3,7 @@ import { distinctModelLabels } from "./modelLabel.js"
 import { familyKey } from "./modelContext.js"
 import { shopPage } from "./shop.js"
 import { catalogFor, suggestionMenu } from "./invocations.js"
-import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
+import { modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
 import { filePrompt } from "./uploads.js"
 import { draftFiles } from "./media.js"
 import { dictating, dictationControls } from "./dictation.js"
@@ -57,8 +57,10 @@ export const commands = [
   ["agentWork", "agents", "Agent activity"],
   ["btw", "chat", "Ask a side question"],
   ["models", "box", "Switch model"],
-  ["usage", "usage", "Session usage"],
+  ["interrupt", "close", "Stop response"],
   ["fork", "branch", "Fork conversation"],
+  ["share", "share", "Share conversation"],
+  ["accountUsage", "usage", "Usage and limits"],
   ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
@@ -144,9 +146,6 @@ function topbar(s) {
           c.collapsed ? "" : "sel",
         )
       : "") +
-    (c.id && !s.page ? ic("share", "share", "Share conversation") : "") +
-    (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
-    ic("gateway", "gateway", "Gateway (" + keys.gateway + ")") +
     ic("search", "search", "Find actions and work (" + keys.search + ")") +
     (s.offline
       ? '<small class="tag">Local history · Read only</small>'
@@ -185,7 +184,6 @@ export function overview(s) {
     section("jobs", "Background tasks", [...(c.tasks.background || []), ...c.jobs]) +
     (c.id && !c.readOnly
       ? '<div class="group">' +
-        btn("usage", icon("usage") + "Session usage", "wide") +
         btn("activityRefresh", icon("refresh") + "Refresh activity", "wide") +
         "</div>"
       : "")
@@ -268,22 +266,6 @@ function menu(s) {
   return ""
 }
 
-function contextGauge(c) {
-  const u = c.info?.usage
-  const used = Number(u?.context_used)
-  const max = Number(u?.context_max)
-  if (!c.id || !Number.isFinite(used) || !Number.isFinite(max) || used < 0 || max <= 0) return ""
-  const pct = Math.min(100, Math.round((used / max) * 100))
-  const level = pct >= 90 ? " crit" : pct >= 75 ? " warn" : ""
-  const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(Math.round(n))
-  return btn(
-    "usage",
-    '<span class="ctxTrack" aria-hidden="true"><i style="width:' + pct + '%"></i></span><span class="ctxPct">' + pct + "%</span>",
-    "contextGauge" + level,
-    "Context window: " + fmt(used) + " / " + fmt(max) + " (" + pct + "%)",
-  )
-}
-
 function decision(c) {
   const d = c.decisions[0]
   if (!d) return ""
@@ -336,22 +318,13 @@ function composer(s, home) {
     '" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
     (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
       ? "Ask Hermes anything, / for commands, $ for skills, @ for files"
-      : c.running
-        ? "Steer this turn, or ⌘/Ctrl+Enter to queue"
-        : "Reply to Hermes…") +
+      : "Reply to Hermes…") +
     '">' +
     esc(c.draft) +
     '</textarea></div><div class="row tools">' +
     ic("add", "plus", "Add context") +
     modelButton(c) +
     '<span class="space"></span>' +
-    approvalControl(c) +
-    (c.running && !c.files.length
-      ? btn("queuePrompt", icon("clock") + "Queue", "queueAction", "Queue follow-up for after this turn", !!(s.restoring || s.updating || c.pending || !c.draft.trim()))
-      : "") +
-    (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
-    contextGauge(c) +
-    (c.id ? ic("usage", "usage", "Session usage", "usageControl") : "") +
     dictationControls(s) +
     btn(
       "send",
@@ -359,9 +332,7 @@ function composer(s, home) {
       "icon send",
       !c.id && !projectArgs(c)
         ? "Choose a project or select No project before sending"
-        : c.running
-          ? "Steer this turn"
-          : "Send message",
+        : c.running && s.queueFollowups && !c.draft.trimStart().startsWith("/") ? "Queue follow-up" : "Send message",
       s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +

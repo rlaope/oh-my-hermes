@@ -193,13 +193,14 @@ test("unnamed profiles never use account metadata and keep settings reachable wi
   assert.doesNotMatch(sidebar(s), /title="untrusted/)
 })
 
-test("only a confirmed update takes up space between usage and settings", () => {
+test("the footer keeps only the profile, version, confirmed updates and settings", () => {
   const s = state()
   s.env = { version:"7.0.0" }
   const noUpdate = () => {
     const footer = sidebar(s).split('class="profile row">')[1]
     assert.doesNotMatch(footer, /showUpdatePrompt|sidebarUpdate|updateDot/)
-    assert.match(footer, /data-action="accountUsage".*?<\/button><button type="button" data-action="settings"/)
+    assert.deepEqual([...footer.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]), ["profiles", "settings"])
+    assert.match(footer, /runtimeVersion.*OMH 7\./)
   }
   noUpdate()
   s.updateAvailable = { omh:"7.1.0", unavailable:["omh"] }

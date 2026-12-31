@@ -1,4 +1,4 @@
-"""Verify default notarization and the explicit 0.1.26 ad hoc release path."""
+"""Verify default notarization and the explicit 0.1.27 ad hoc release path."""
 import base64
 import json
 import os
@@ -59,7 +59,7 @@ class NotaryTests(unittest.TestCase):
         checks, upload = publishing.split("      - name: Publish the installers")
         self.assertIn("if: inputs.adhoc_macos", checks)
         self.assertIn('manifest --commit "$GITHUB_SHA" --output release-artifacts', checks)
-        self.assertIn("""jq -e '.version == "0.1.26"' release-artifacts/desktop-latest.json""", checks)
+        self.assertIn("""jq -e '.version == "0.1.27"' release-artifacts/desktop-latest.json""", checks)
         self.assertIn("have not been notarized by Apple", upload)
         self.assertIn("gh release edit", upload)
 

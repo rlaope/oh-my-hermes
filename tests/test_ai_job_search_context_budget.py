@@ -256,8 +256,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # reproduces 56d13b5c...08ab at 550319.
             # 550319 -> 553539 and 147238 -> 148204: terminal-theme adds one row to each producer (+3220 and +966
             # with separators); dropping only that row reproduces 56d13b5c...08ab and f20107ab...c211.
+            # DirectSDK adds two model-setup cues. Restoring +19 more triggers reproduces b2959137...235f.
             (skill_capabilities, 553539, FULL_ROW_DELTA_CAP,
-             'b2959137c318da4a8bb73571249b53c9e60d48bea57acd5efab8f733c636235f',
+             '4a25628fdd36a22beb97a6b47275b76f1426a58c707a4dff1507eb976fd0d5cb',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 148204, STANDALONE_ROW_DELTA_CAP,
              'b81eff87325bf0f09d68ee39ef930efe0d18c510f91de7da509e65d7e438239b',
@@ -752,7 +753,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Restoring those two bodies reproduces 0e234a3d...ca9b.
         # Only codegraph-refresh and codebase-uml add Dart, and the first names `omh codegraph status`.
         # Restoring those two bodies reproduces cc1cc7d3...d2ba.
-        self.assertEqual(_digest(legacy_hashes), '3b6d26977e5ead93e827cb7f5c3ea0c6ff2c6736ee5957f67580b8eae449eb41')
+        # DirectSDK setup changes only the model-setup body. Restoring it reproduces 3b6d2697...eb41.
+        self.assertEqual(_digest(legacy_hashes), 'bbd237c511408c882f9fb58277ea621d889591fc54d1722818dedc482ef4873c')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

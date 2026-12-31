@@ -116,13 +116,13 @@ export function autoAccept(c) {
   return c.nextYolo === true || c.info.yolo === true || c.info.approval_mode === "off"
 }
 
-export function approvalControl(c) {
+function approvalControl(c) {
   const on = autoAccept(c)
   const inherited = c.info.approval_mode === "off"
   const hint = inherited ? "Auto-accept is on in the Hermes profile" : on
     ? "Disable YOLO for this conversation" : "Enable YOLO · automatically accept command approvals"
-  return btn("yolo", icon("shield") + '<span>' + (on ? "YOLO" : c.info.approval_mode === "smart" ? "Smart" : "Ask") + "</span>",
-    "approvalChoice" + (on ? " enabled" : ""), hint, !!c.pending)
+  return btn("yolo", icon("shield") + '<span class="space">Command approvals<small>' + hint + '</small></span>' +
+    (on ? "YOLO" : c.info.approval_mode === "smart" ? "Smart" : "Ask"), "wide preferenceAction", hint, !!c.pending)
 }
 
 export function settingsPage(s) {
@@ -144,11 +144,14 @@ export function settingsPage(s) {
       '<div class="generalPane scroll"><h2>General</h2>' +
       nameSetting(s) +
       '<h3>Composer</h3>' +
+      switchRow("queueFollowups", "clock", "Queue follow-ups",
+        "Hold messages above the composer until the reply finishes. Send now delivers one immediately.", !!s.queueFollowups) +
       suggestionPreferences(s) +
       switchRow("toggleSnow", "spark", "Typing particles", "", s.snow) +
       btn("shortcuts", icon("keyboard") + 'Keyboard shortcuts<kbd class="end">' + keys.shortcuts + "</kbd>",
         "wide preferenceAction") +
       '<h3>Conversation</h3>' +
+      (!s.offline && !c.readOnly ? approvalControl(c) : "") +
       switchRow("compactUpdates", "chat", "Compact progress updates",
         "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
       switchRow("showTabBar", "stack", "Show open conversation tabs",

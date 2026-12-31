@@ -76,16 +76,14 @@
 .queueText { padding: 3px 4px; font-size: 12.5px; color: var(--ink); text-align: left; justify-content: flex-start; }
 .queueRow .icon { padding: 4px; }
 .queueRow .icon svg { width: 13px; height: 13px; }
-.tools .queueAction {
-  height: 28px;
-  padding: 0 9px;
+.queueRow .sendNow {
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 3px 7px;
   font-size: 12px;
-  gap: 5px;
-  color: var(--body);
-  background: var(--raise);
-  border-radius: 14px;
+  color: var(--ink);
 }
-.tools .queueAction svg { width: 13px; height: 13px; }
+.queueRow .sendNow .i { width: 13px; height: 13px; }
 
 /* Open conversation tab strip */
 .tabStrip {
@@ -259,36 +257,7 @@ mark.chatMatch.current {
 :root[data-platform="other"] .gw-top { padding-left: 18px; }
 :root[data-platform="other"] .imageViewer header { margin-left: 24px; }
 
-/* Always-on context window gauge & observed turn telemetry */
-.contextGauge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 7px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--dim);
-  background: color-mix(in srgb, var(--line) 45%, transparent);
-}
-.contextGauge:hover { color: var(--ink); background: var(--line); }
-.contextGauge .ctxTrack {
-  width: 28px;
-  height: 4px;
-  border-radius: 99px;
-  background: color-mix(in srgb, var(--dim) 28%, transparent);
-  overflow: hidden;
-}
-.contextGauge .ctxTrack i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--violet);
-}
-.contextGauge.warn { color: var(--amber); }
-.contextGauge.warn .ctxTrack i { background: var(--amber); }
-.contextGauge.crit { color: var(--pink); }
-.contextGauge.crit .ctxTrack i { background: var(--pink); }
+/* Observed turn telemetry */
 .replyTelemetry {
   margin-left: 8px;
   font-size: 11.5px;

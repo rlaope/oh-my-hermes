@@ -10,6 +10,14 @@ let waiting = [], active = 0
 const inflight = new Map()
 const locations = new WeakMap()
 
+function cachedPreview(key) {
+  const value = previews.get(key)
+  if (typeof value !== "number") return value
+  if (Date.now() < value) return ""
+  previews.delete(key)
+  return undefined
+}
+
 function selectionURL(bytes, path) {
   const mime = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp" }[path.split(".").pop().toLowerCase()]
   return new Promise((resolve, reject) => {
@@ -85,8 +93,9 @@ function pump() {
     if (!job.node.isConnected || !job.node.getClientRects().length) continue
     const { item, node, c, file } = job
     const key = keyOf(item)
-    if (previews.has(key)) {
-      paint(node, previews.get(key))
+    const cached = cachedPreview(key)
+    if (cached !== undefined) {
+      paint(node, cached)
       continue
     }
     if (inflight.has(key)) {
@@ -101,7 +110,9 @@ function pump() {
       if (!current()) return
       for (const target of targets) if (target.isConnected) paint(target, src)
       inflight.delete(key)
-      if (!item.selection || c.files.includes(item.ref)) previews.set(key, src)
+      // A transient gateway/read/decode error must not poison this chat's cache.
+      // Remounts retry after a short delay; continuous painting cannot hammer RPC.
+      if (!item.selection || c.files.includes(item.ref)) previews.set(key, src || Date.now() + 5000)
       while (previews.size > 48) previews.delete(previews.keys().next().value)
     }).finally(() => { active--; pump() })
   }
@@ -173,7 +184,8 @@ export function mountMedia(c, file = null) {
     }
     for (const tile of group.querySelectorAll(".photoTile")) {
       const key = keyOf(descriptor(tile))
-      if (previews.has(key)) paint(tile, previews.get(key))
+      const cached = cachedPreview(key)
+      if (cached !== undefined) paint(tile, cached)
       else observer.observe(tile)
     }
   }

@@ -78,15 +78,6 @@
   padding: 0;
 }
 .tools .send .i { width: 16px; height: 16px; stroke-width: 2; }
-.tools .approvalChoice {
-  padding: 5px 7px;
-  font-size: 12.5px;
-  gap: 5px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.tools .approvalChoice > .i { width: 15.5px; height: 15.5px; }
-.tools .approvalChoice.enabled { color: var(--amber); background: color-mix(in srgb, var(--amber) 6%, transparent); }
 .tools .model {
   max-width: 57%;
   height: 28px;
@@ -237,13 +228,8 @@
 .contextDialog small { color: var(--dim); }
 .contextDialog strong { color: var(--ink); }
 .effortHint { margin: 4px 7px 0; font-size: 11px; color: var(--dim); line-height: 1.4; }
-@container composerBar (max-width: 560px) {
-  .tools .usageControl { display: none; }
-  .tools .approvalChoice:not(.enabled) span { display: none; }
-}
 @container composerBar (max-width: 425px) {
   .tools button.icon:not(.send) { width: 25px; padding: 2px; }
-  .tools .approvalChoice { padding-inline: 4px; }
   .tools .model { padding-inline: 6px; gap: 3px; }
   .tools .model .mini { display: none; }
   .inlineEffort { padding-left: 4px; }

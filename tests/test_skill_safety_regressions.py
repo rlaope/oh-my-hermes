@@ -7,6 +7,7 @@ from dataclasses import asdict
 
 import _load_local_omh  # noqa: F401
 
+from omh.chat_router import route_chat_message  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_contracts import FanoutContractError  # noqa: E402
 from omh.coding.maestro import ExternalHandoffRequest, build_external_handoff  # noqa: E402
@@ -74,6 +75,18 @@ class SkillSafetyRegressionTests(unittest.TestCase):
             with self.subTest(surface=surface):
                 self.assertIn("never edit dotenv files or credential material", content)
                 self.assertIn("never ask them to paste secrets into chat", content)
+
+    def test_claude_connection_requests_reach_model_setup(self):
+        for message in (
+            "Connect my Claude subscriptions",
+            "Reconnect my Claude accounts",
+            "클로드 구독 5개 연결해줘",
+            "클로드 구독 연동이 안 돼. 고쳐줘",
+            "모델 설정 도와줘",
+        ):
+            with self.subTest(message=message):
+                route = route_chat_message(message, source="discord")
+                self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", "model-setup"))
 
     def test_maestro_owner_selection_does_not_authorize_dispatch(self):
         for surface, content in self.surfaces("maestro"):

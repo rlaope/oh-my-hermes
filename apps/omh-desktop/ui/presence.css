@@ -18,9 +18,9 @@ nav .threadGroup.hasRequests:not(.byFolder) .groupCount {
 
 nav .profile {
   flex: none;
-  gap: 3px;
-  margin: 4px -2px 0;
-  padding-top: 6px;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 9px 2px 4px;
 }
 nav .profileSwitch {
   gap: 6px;

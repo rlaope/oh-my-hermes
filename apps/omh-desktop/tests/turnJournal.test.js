@@ -167,9 +167,32 @@ test("malformed recovery entries and duplicate session IDs cannot inject a promp
   assert.ok(reopen().tabs.every(c => !c.interruption && !c.checkpoint && !c.draft))
 })
 
+test("stopped replies stay quiet in live chats and restored histories", async () => {
+  for (const status of ["interrupted", "cancelled", "canceled"]) {
+    const { c, s } = setup()
+    beginPrompt(c, "keep my message", false)
+    observe(c, "message.start", { turn_id: "live" })
+    observe(c, "message.complete", { turn_id: "live", status, partial: true, text: "진행 중인 문장" })
+    assert.match(transcript(c), /진행 중인 문장/)
+    assert.doesNotMatch(transcript(c), /Interrupted|noticeRow/i)
+    assert.equal(recoveryBar(c), "")
+    assert.equal(sessionGroup({}, c), "Idle")
+    assert.deepEqual(attentionItems(s), [])
+  }
+  for (const content of ["The request was interrupted.", "Reply interrupted.", "Interrupted"]) {
+    const { c, s } = setup()
+    await reconnect(s, { history: [{ role: "user", content: "Check the migration" },
+      { role: "assistant", display_kind: "failed_turn", content }] })
+    assert.equal(recoveryBar(c), "")
+    assert.doesNotMatch(transcript(c), /interrupted|noticeRow/i)
+    assert.match(transcript(c), /Check the migration/)
+    assert.match(transcript(conversation({history: [{ role: "assistant", content }]})), /interrupted/i)
+  }
+})
+
 test("only a trailing Hermes failure marker recovers the adjacent visible prompt, without caching it on disk", async () => {
   const user = { role: "user", content: "Check the migration" }
-  const failed = { role: "assistant", display_kind: "failed_turn", content: "The request was interrupted." }
+  const failed = { role: "assistant", display_kind: "failed_turn", content: "The request failed." }
   const { c, s, saved, storage } = setup()
   toggleRecovery(s, storage)
   await reconnect(s, { history: [user, failed] })

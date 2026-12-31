@@ -9,7 +9,7 @@ omher's build products, terminal emulator, chat history, profiles or process man
 Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
 for this computer. Each package has an adjacent SHA256 checksum.
 
-**Mac builds through 0.1.26** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
 macOS may block the app from opening on both Apple Silicon and Intel Macs.
 
 | System | Package | Setup |
@@ -84,7 +84,7 @@ profile’s conversations. A fresh draft never selects a folder automatically.
 
 ## Usage and limits
 
-Select the gauge beside your name for a quick view. Choose an account at the
+Choose **Usage and limits** in the command palette for a quick view. Choose an account at the
 top to see its remaining limits, reset times and credit balances when Hermes
 reports them. This only changes the view. It keeps the chat and model unchanged.
 Use the refresh icon for a new reading. Expired readings disappear.
@@ -145,7 +145,7 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 
 ## Gateway across machines
 
-Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
+Choose **Gateway** in the command palette or press **⌘⇧G**. It opens on **Bots**.
 Escape clears a bot filter or search first, then returns to the previous
 view. Chat drafts and the selected Hermes profile stay in place.
 
@@ -285,7 +285,10 @@ also stores unsent text in local plaintext when enabled. Turning it off removes
 those saved drafts. File access and staged approvals do not survive a restart.
 A fresh draft needs an explicit project choice again.
 
-Interrupted turns appear under **Needs you** and in the Inbox. If the original
+Steering and stopping a reply leave the composer clear. Do not add a stop
+banner, a transcript notice or an attention badge for these actions. Earlier
+prompts remain available through Command history. Provider failures and limits
+appear under **Needs you** and in the Inbox. If the original
 prompt is available, **Restore prompt** puts its text back in the composer.
 Check the latest replies and terminal results before sending again. For a full
 context window, **Prepare /compress** stages the Hermes command for review.
@@ -364,7 +367,7 @@ a new graph or extension. If a command is unsupported, correct that criterion an
 retry the same run ID. The check still has to run successfully. Previously recorded
 graphs and their evidence stay intact.
 
-Select the shield next to the microphone and confirm **YOLO** to auto-accept command
+Select **Settings → General → Command approvals** and confirm **YOLO** to auto-accept command
 approvals in this conversation. Only enable it for work you trust. Select it again to
 turn it off. An inherited profile setting is identified separately. This control never
 rewrites your profile's approval mode. Clarifications still require an answer.
@@ -455,7 +458,14 @@ Type `$` to find a skill, start a message with `/` for commands and skills, or t
 Arrow keys move through suggestions and Tab completes one. The composer highlights recognized skills in violet, commands in blue and `@` mentions in green.
 Desktop asks Hermes to expand the selected skill in the active session.
 
-While a turn is running, press **Cmd/Ctrl+Enter** (or click **Queue**) to add follow-up prompts to a local FIFO queue above the composer. Queued prompts send automatically one by one when a turn completes cleanly; an error or interruption pauses the queue so you can edit, send or remove items first.
+While Hermes works, Enter and the send arrow deliver text to the current turn. **Settings → General → Queue follow-ups** makes both actions hold messages above the composer instead. Cmd/Ctrl+Enter queues a message regardless of that setting. Choose **Send now** on any queued item to deliver it immediately. Other queued messages run in order after clean completions. A failed turn pauses automatic delivery. Command approval settings are in **Settings → General**.
+
+Keep the default right side of the chat header limited to search and overview.
+Use the conversation menu for sharing and forks, and the command palette for
+Gateway. Leave usage in Settings and the command palette. Keep the profile
+footer clear of additional launchers.
+
+Keep the composer toolbar limited to attachments, model selection, dictation when available, and the send arrow. Place optional controls in Settings and show queued rows only when a follow-up is waiting. The send arrow stays in place while a reply streams.
 
 Hover over a persisted user message in an idle local conversation and select **Rewind & edit** to truncate later turns in Hermes after confirmation and resend an edited prompt. Press **Cmd/Ctrl+F** inside a conversation to highlight and step through matching text, or type in **Cmd/Ctrl+K** to search message contents across eligible local sessions in the current profile.
 
@@ -636,7 +646,7 @@ Apple notarization, ticket validation and Gatekeeper assessment after extraction
 with both ditto and the Desktop updater. Missing credentials or failed checks
 block publication. The workflow downloads each published file to verify its bytes.
 
-**0.1.26 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
+**0.1.27 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
 `adhoc_macos=true` and `notarize_only=false` publishes the verified packages
 with their ad hoc Mac signatures. This skips Developer ID signing and Apple
 notarization. The workflow rejects this option for any other version.

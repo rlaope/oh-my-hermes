@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "a8e320baee99131e9ef40c9a9595a26efa1a4b70",
+  "source_commit": "84786739faffd41584782b6198901bdb8ffebd6a",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,8 +54,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "be0d43b9ad8869586b38d71dd9d1c4656e7493e38fb58e986e692facb96e5e3b",
-        "site/i18n.js": "7976852f3ccd7ba7ea9ed64b5e7c1939d35bd411f597af0f5d581bbc89bf424c"
+        "site/index.html": "5f20fdad382bf7d24e8c986523fe57a8039632cfc457a7f1a47fa156dfbfd3df",
+        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb"
       },
       "metadata": {
         "title": "Oh-My-Hermes: Hermes Agent용 OMH Desktop, omher, OMH",
@@ -77,7 +77,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "b81b3efa771790f2f2ec0783ed8f00db1839010ab781a5424ae24642fcf0cc7d",
-        "site/i18n.js": "7976852f3ccd7ba7ea9ed64b5e7c1939d35bd411f597af0f5d581bbc89bf424c",
+        "site/i18n.js": "3430e26122648993327f0865b2a6821d15f0f8e4f9c0a522a7222b966583b2eb",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {

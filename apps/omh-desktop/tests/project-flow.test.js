@@ -17,7 +17,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
   }
   const calls = []
   const released = []
-  let finishInstall, holdActivity, resumeActivity, holdPrompt, resumePrompt
+  let holdSteer, resumeSteer, finishInstall, holdActivity, resumeActivity, holdPrompt, resumePrompt
   let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
@@ -51,6 +51,10 @@ test("a new chat can send directly or opt into a folder before its first send", 
         }
         const { id, method, params } = args.request
         calls.push(args.request)
+        if (method === "session.steer" && holdSteer) {
+          holdSteer = false
+          await new Promise(resolve => { resumeSteer = resolve })
+        }
         if (method === "subagent.list" && holdActivity) {
           holdActivity = false
           await new Promise(resolve => { resumeActivity = resolve })
@@ -107,7 +111,9 @@ test("a new chat can send directly or opt into a folder before its first send", 
     querySelectorAll: () => [],
     querySelector: (key) => ({ "#app": app, "#popup": popup })[key],
   }
-  globalThis.matchMedia = () => ({ matches: true, addEventListener })
+  const reducedMotion = { matches: true, addEventListener }
+  globalThis.matchMedia = query => query === "(prefers-reduced-motion: reduce)"
+    ? reducedMotion : { matches: true, addEventListener }
   globalThis.cancelAnimationFrame = () => {}
 
   const draft = Object.assign(new HTMLElement(), { id: "draft" })
@@ -155,6 +161,9 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
   await click("close")
   assert.doesNotMatch(app.innerHTML, /data-action="showUpdatePrompt"/)
+  assert.doesNotMatch(app.innerHTML, /data-action="accountUsage"/)
+  await click("search")
+  assert.match(app.innerHTML, /data-action="accountUsage"/)
   await click("accountUsage")
   assert.match(app.innerHTML, /class="row usageSource".*data-action="providerUsage".*42% left/s)
   assert.doesNotMatch(app.innerHTML, /usagePage/)
@@ -200,12 +209,15 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.deepEqual(paramsFor("prompt.submit"), [])
   assert.deepEqual(paramsFor("model.switch"), [])
   assert.match(app.innerHTML, /keep this draft/)
+  await click("settings")
+  await click("general")
   await click("yolo")
   await click("close")
   assert.doesNotMatch(app.innerHTML, /Disable YOLO/)
   await click("yolo")
   await click("confirm")
   assert.match(app.innerHTML, /Disable YOLO/)
+  await click("backToChat")
   assert.deepEqual(paramsFor("session.yolo"), [])
   assert.deepEqual(paramsFor("session.create"), [])
   await enter()
@@ -213,11 +225,11 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.equal(paramsFor("model.reasoning")[0].effort, "high")
   assert.deepEqual(paramsFor("session.yolo"), [{ enabled: true, confirmed: true, session_id: "s1" }])
   assert.ok(calls.findIndex((r) => r.method === "session.yolo") < calls.findIndex((r) => r.method === "prompt.submit"))
-  await click("yolo")
-  assert.equal(paramsFor("session.yolo")[1].enabled, false)
   await click("settings")
   assert.match(app.innerHTML, /data-action="memory"/)
   await click("general")
+  await click("yolo")
+  assert.equal(paramsFor("session.yolo")[1].enabled, false)
   assert.match(app.innerHTML, /Typing particles/)
   await click("backToChat")
   assert.match(app.innerHTML, /keep this draft/)
@@ -484,11 +496,40 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.equal(draftText(), "check @src/app.js ")
   type("")
 
+  await click("search")
+  for (const action of ["share", "fork", "gateway"])
+    assert.ok(app.innerHTML.includes('data-action="' + action + '"'))
+  await click("share")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Share conversation"/)
+  await click("close")
   const beforeQueue = paramsFor("prompt.submit").length
   incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-1" })
+  type("추가 지시")
+  await click("send")
+  type("한 번 더")
+  await enter()
+  assert.deepEqual(paramsFor("session.steer").map(p => p.text), ["추가 지시", "한 번 더"])
+  assert.deepEqual(paramsFor("session.interrupt"), [])
+  assert.doesNotMatch(app.innerHTML, /Interruption requested|Reply interrupted|promptQueue/)
+  await click("settings")
+  await click("general")
+  await click("queueFollowups")
+  assert.equal(store.get("omh.desktop.queueFollowups"), "on")
+  await click("backToChat")
+  type("send first")
+  await enter()
   type("follow up one")
-  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
-  await settle()
+  await click("send")
+  assert.match(app.innerHTML, /Queued · 2/)
+  assert.ok(app.innerHTML.indexOf("queueSteer:0") < app.innerHTML.indexOf('id="draft"'))
+  await click("queueSteer:0")
+  assert.equal(paramsFor("session.steer").at(-1).text, "send first")
+  assert.deepEqual(paramsFor("session.interrupt"), [])
+  assert.doesNotMatch(app.innerHTML, /Interruption requested|Reply interrupted/)
+  await click("settings")
+  await click("general")
+  await click("queueFollowups")
+  await click("backToChat")
   assert.equal(draftText(), "")
   assert.match(app.innerHTML, /Queued · 1/)
   type("follow up two")
@@ -526,4 +567,46 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.equal(paramsFor("prompt.submit").length, 6)
   assert.equal(paramsFor("slash").length, 1)
   assert.equal(paramsFor("session.create").length, 4)
+
+  // Finishing IME must resume a reveal even with no deferred render or event.
+  await click("backToChat")
+  const frames = new Map()
+  let frameId = 0, clock = performance.now()
+  globalThis.requestAnimationFrame = fn => { frames.set(++frameId, fn); return frameId }
+  globalThis.cancelAnimationFrame = id => frames.delete(id)
+  const frame = () => {
+    clock += 17
+    const callbacks = [...frames.values()]
+    frames.clear()
+    for (const callback of callbacks) callback(clock)
+  }
+  reducedMotion.matches = false
+  incoming("message.start", { session_id: "new-s1", turn_id: "ime-reveal" })
+  incoming("message.complete", { session_id: "new-s1", turn_id: "ime-reveal", text: "한글 입력이 끝난 뒤에도 마지막 답변이 부드럽게 끝까지 나타나야 합니다." })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.match(app.innerHTML, /data-reveal=/)
+  assert.equal(frames.size, 1)
+  handlers.compositionstart({ target: draft })
+  frame()
+  assert.equal(frames.size, 0)
+  handlers.compositionend({ target: draft })
+  assert.equal(frames.size, 1)
+  for (let n = 0; frames.size && n < 120; n++) frame()
+  assert.equal(frames.size, 0)
+  assert.doesNotMatch(app.innerHTML, /data-reveal=/)
+  assert.match(app.innerHTML, /한글 입력이 끝난 뒤에도 마지막 답변이 부드럽게 끝까지 나타나야 합니다\./)
+
+  reducedMotion.matches = true
+  incoming("message.start", { session_id: "new-s1", turn_id: "reconnect-queue" })
+  type("check receipt before resending")
+  handlers.keydown({ key: "Enter", metaKey: true, target: draft, preventDefault() {} })
+  await settle()
+  holdSteer = true
+  await click("queueSteer:0")
+  const sentCount = paramsFor("session.steer").length
+  handlers["omh-disconnected"]()
+  resumeSteer()
+  await new Promise(resolve => setTimeout(resolve, 1300))
+  assert.equal(paramsFor("session.steer").length, sentCount)
+  assert.match(app.innerHTML, /Queue paused[^]*queueEdit:0[^>]*>check receipt before resending/)
 })

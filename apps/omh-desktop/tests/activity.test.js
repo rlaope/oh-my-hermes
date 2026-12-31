@@ -77,7 +77,8 @@ test("Denied, interrupted and missing results never look like completed work", (
   observe(c, "tool.start", { name: "read_file", tool_id: "read", args: { path: "/repo/docs/install.md" } })
   assert.match(transcript(c), /Reading.*>docs\/install.md</s)
   observe(c, "message.complete", { status: "interrupted" })
-  assert.match(transcript(c), /Blocked.*No result.*Interrupted/s)
+  assert.match(transcript(c), /Blocked.*No result/s)
+  assert.doesNotMatch(transcript(c), /Interrupted/)
   assert.doesNotMatch(transcript(c), />Ran<|>Read<|>Running<|>Reading<|>Thinking</)
 })
 

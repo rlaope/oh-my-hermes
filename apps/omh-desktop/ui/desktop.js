@@ -3,6 +3,7 @@ import { setupSidebarResize } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
+import { createTextReveal, revealedText } from "./textReveal.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
@@ -18,7 +19,7 @@ import { draftVariant, modelFamilies, preferredVariant, routeOf, sameRoute } fro
 import { windowPicker } from "./windowPicker.js"
 import { builtins, catalogFor, commandCatalog, insertSuggestion, invocation, suggestions } from "./invocations.js"
 import { highlightDraft, insertMention, mentionCandidates, mentionQuery } from "./mentions.js"
-import { enqueuePrompt, MAX_QUEUE, popNextQueued, removeQueued, takeQueuedToDraft } from "./queue.js"
+import { enqueuePrompt, MAX_QUEUE, removeQueued, takeQueuedToDraft } from "./queue.js"
 import { formatSubagentTail, subagentActive, subagentId, subagentModalBody } from "./subagents.js"
 import { applyChatHighlights, clearChatHighlights } from "./searchBar.js"
 import { automationFormHtml, CRON_PRESETS, cronPreviewHtml } from "./cronBuilder.js"
@@ -177,6 +178,28 @@ function renderSoft() {
   render()
 }
 
+const reduceTextMotion = matchMedia("(prefers-reduced-motion: reduce)")
+const textReveal = createTextReveal({
+  frame: callback => requestAnimationFrame(callback), cancel: id => cancelAnimationFrame(id),
+  now: () => performance.now(),
+  enabled: () => !reduceTextMotion.matches && !document.hidden && s.connected && !s.restoring && !s.page,
+  paused: () => hasActiveSelection() || composing,
+  paint(row, index, text) {
+    const block = $('.threadCanvas [data-reveal="' + index + '"]')
+    const scroll = $(".content")
+    if (!block || !scroll) return
+    const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
+    streamMarkdown(block, text, s.c)
+    if (follow) scroll.scrollTop = scroll.scrollHeight
+  },
+  settled: renderSoft,
+})
+reduceTextMotion.addEventListener?.("change", renderSoft)
+window.addEventListener("pagehide", () => textReveal.clear())
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { textReveal.clear(); renderSoft() }
+})
+
 const looks = createAppearance({
   root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
   invoke: (name, params) => window.__TAURI__.core.invoke(name, params),
@@ -232,7 +255,7 @@ function close() {
   s.mentionPick = null
   s.modal = null
   render()
-  if (returnToUsage) $('[data-action="accountUsage"]')?.focus({ preventScroll:true })
+  if (returnToUsage) $('.top [data-action="search"]')?.focus({ preventScroll:true })
   else if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
   else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
   else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
@@ -288,6 +311,7 @@ function saveTabs() {
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
+  textReveal.context(s.c, s.epoch)
   if (painted && painted !== s.c) clearPrompt(painted)
   if (s.promptHints === false) clearPrompt(s.c)
   saveTabs()
@@ -463,6 +487,7 @@ function render() {
   mountMedia(s.connected ? s.c : null, s.modal?.image)
   if ($("#query") || $("#modelQuery")) filter()
   if (s.chatSearch?.open && !s.page) syncChatSearch()
+  textReveal.wake()
   syncPreviewHost()
 }
 function fit() {
@@ -1503,6 +1528,13 @@ function prefetchModels(c) {
 }
 const queuePaint = paintQueue(render, c => {
   if (!valid(c) || s.page || !c.running) return false
+  if (revealedText(c.messages.at(-1)) !== null) {
+    const block = $('.threadCanvas [data-reveal="' + (c.messages.length - 1) + '"]')
+    if (!block) return false
+    block.previousElementSibling.textContent = c.messages.at(-1).text
+    textReveal.wake()
+    return true
+  }
   const block = $(".threadCanvas .answer.streaming .prose")
   const row = c.messages.at(-1)
   const scroll = $(".content")
@@ -1566,7 +1598,14 @@ function event(name, p) {
       }, 650)
     if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
+  const previousRow = c.messages.at(-1), previousText = previousRow?.text || ""
   if (!observe(c, name, p)) return
+  if (valid(c) && ["message.delta", "message.interim", "message.complete"].includes(name)) {
+    textReveal.context(c, s.epoch)
+    const row = c.messages.at(-1)
+    textReveal.observe(c, row, c.messages.length - 1, !!(p.replay || p.replayed || c.timingLive === false),
+      row === previousRow ? previousText : "")
+  }
   if (name === "message.complete") offerPrompt(s, c, p)
   else if (["message.start", "error", "decision", "tasks.updated"].includes(name)) clearPrompt(c)
   if (name === "decision") {
@@ -1589,12 +1628,12 @@ function event(name, p) {
       c.queuePaused = true
     } else if (!failed && c.queue?.length && !c.queuePaused && !c.decisions.length && !c.gap && !s.restoring &&
         !c.pending && valid(c) && !s.page && !s.modal && c.tasks.persistent?.status !== "running") {
-      const next = popNextQueued(c)
+      const next = c.queue[0]
       if (next) {
         const queuedEpoch = s.epoch
         setTimeout(() => {
           if (queuedEpoch === s.epoch && valid(c) && !c.running && !c.pending && !c.gap && !s.page && !s.modal) {
-            action(() => submit(next.text, false, true))
+            if (c.queue?.[0] === next && !c.queuePaused) action(() => sendQueued(c, 0))
           }
         }, 40)
       }
@@ -1893,6 +1932,8 @@ async function submit(override, confirmed = false, showUser = false) {
     render()
     const result = await call(c, method, params)
     if (epoch !== s.epoch) return
+    if (steering && result.status === "rejected")
+      throw Error("This turn has already ended. Send the message again.")
     if (result.error || result.success === false)
       throw Object.assign(Error(result.error?.message || result.message || textOf(result.error || "Hermes declined this action.")),
         { error: result.error, error_surface: result.error_surface, code: result.code })
@@ -2097,6 +2138,32 @@ function closeChatSearch() {
   $("#draft")?.focus()
 }
 
+async function sendQueued(c, index) {
+  if (!valid(c) || c.pending || c.decisions.length || c.files.length || c.gap || c.readOnly) return
+  const entry = c.queue?.[index]
+  if (!entry) return
+  // Keep ownership in the conversation across reconnects. A lost acknowledgement
+  // must leave the item available for review and never trigger automatic replay.
+  const epoch = s.epoch
+  let accepted = false
+  try {
+    accepted = await submit(entry.text, false, true)
+  } finally {
+    if (accepted && epoch === s.epoch && c.queue?.[index] === entry) {
+      removeQueued(c, index)
+      c.queuePaused = false
+    } else c.queuePaused = true
+    if (valid(c)) render()
+  }
+}
+
+function sendDraft(queueOnce = false) {
+  const c = s.c
+  if (c.running && !c.files.length && (queueOnce || s.queueFollowups && !c.draft.trimStart().startsWith("/")))
+    return queueDraft()
+  return submit()
+}
+
 function queueDraft() {
   const c = s.c
   if (!valid(c) || !c.running || c.pending || c.readOnly || c.gap || c.files.length) return
@@ -2105,7 +2172,6 @@ function queueDraft() {
   if (text.startsWith("/")) return notify("Slash commands cannot be queued while a turn is running.")
   if (!enqueuePrompt(c, text)) return notify("You can queue up to " + MAX_QUEUE + " follow-up prompts.")
   c.draft = ""
-  c.queuePaused = false
   s.menu = ""
   s.pick = null
   s.mentionPick = null
@@ -2179,8 +2245,10 @@ function formatDiagnosticsText(info) {
 function palette(onlyCommands = false) {
   const rows = commands.filter(([key]) => {
     if (key === "commandHistory" && s.page) return false
+    if (key === "share") return s.c.id && !s.page
     if (key === "reopenTab") return s.closedTabs.length
-    return !["usage", "fork"].includes(key) || (s.c.id && !s.c.readOnly)
+    if (key === "interrupt") return s.c.id && s.c.running && !s.c.readOnly
+    return key !== "fork" || (s.c.id && !s.c.readOnly)
   })
   const actions = rows
     .map(([key, i, n, shortcut]) => item(key, i, n, "", shortcut ? "<kbd>" + shortcut + "</kbd>" : ""))
@@ -2382,7 +2450,7 @@ async function act(element, shiftKey = false) {
     return m.confirm()
   }
   if (s.busy || loading) return
-  if (key === "share" && c.id && !m)
+  if (key === "share" && c.id && !s.page)
     return shareConversation(s, { id: c.stored || c.id, title: title(c) }, { modal, render, rpc, notify })
   if (m?.sharing && ["shareToggle", "shareLink", "shareMarkdown", "shareJson", "shareTitle", "shareRedact"].includes(key))
     return shareAction(s, key, idx, { render, notify })
@@ -2523,6 +2591,7 @@ async function act(element, shiftKey = false) {
     case "linkTarget":
     case "promptHints":
     case "compactUpdates":
+    case "queueFollowups":
     case "showTabBar":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
@@ -2571,28 +2640,26 @@ async function act(element, shiftKey = false) {
       return
     case "chatSearchClose":
       return closeChatSearch()
-    case "queuePrompt":
-      return queueDraft()
     case "queueEdit": {
+      if (c.pending) return
       const text = takeQueuedToDraft(c, Number(idx))
       if (text == null) return
       const nextDraft = c.draft.trim() ? c.draft.trimEnd() + "\n" + text : text
       return edit(nextDraft)
     }
     case "queueRemove":
+      if (c.pending) return
       removeQueued(c, Number(idx))
       break
     case "queueClear":
+      if (c.pending) return
       c.queue = []
       c.queuePaused = false
       break
     case "queueSendNext":
     case "queueSteer": {
       const index = key === "queueSendNext" ? 0 : Number(idx)
-      const entry = removeQueued(c, index)
-      if (!entry) return
-      c.queuePaused = false
-      return submit(entry.text, false, true)
+      return sendQueued(c, index)
     }
     case "rewindTurn": {
       const index = Number(idx)
@@ -3186,14 +3253,6 @@ async function act(element, shiftKey = false) {
       if (effort) return switchModel({ effort })
       return close()
     }
-    case "usage": {
-      await ensure(c)
-      const usage = await call(c, "session.usage")
-      if (valid(c)) trackCompression(c, usage.usage || usage)
-      if (valid(c))
-        return modal("Session usage", details(usage) + btn("usage", icon("refresh") + "Refresh", "soft"))
-      break
-    }
     case "fork":
       return forkConversation({ id:c.stored || c.id, title:title(c) }, c)
     case "review":
@@ -3243,10 +3302,9 @@ async function act(element, shiftKey = false) {
       updateDraft(c)
       break
     case "send":
-      return submit()
+      return sendDraft()
     case "interrupt":
-      await call(c, "session.interrupt")
-      notify("Interruption requested")
+      if (c.running && !c.readOnly) await call(c, "session.interrupt")
       break
     case "decision":
       return decide(c, idx, element)
@@ -3481,6 +3539,7 @@ app.addEventListener("compositionend", (e) => {
     render()
     if (opened) focusDialog()
   }
+  textReveal.wake()
 })
 function dispatchShortcut(name) {
   if (rowMenu.active()) {
@@ -3637,11 +3696,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
     e.preventDefault()
-    if (command && s.c.running && !s.c.files.length) {
-      if (!e.repeat) queueDraft()
-      return
-    }
-    if (!e.repeat) action(() => submit())
+    if (!e.repeat) action(() => sendDraft(command))
     return
   }
   if (key === "enter" && e.target.matches("#query,#modelQuery,#commandQuery")) {
@@ -3715,6 +3770,7 @@ document.addEventListener("selectionchange", () => {
     paintAfterSelection = false
     render()
   }
+  textReveal.wake()
 })
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && !document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)

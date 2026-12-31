@@ -4,7 +4,7 @@ import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.26"
+export const desktopRelease = "0.1.27"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -34,17 +34,23 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["chat", "Follow live replies",
+      "New text appears smoothly, even when a long reply arrives in bursts."],
+    ["pencil", "Steer the current reply",
+      "By default, follow-ups go straight to Hermes while it’s working."],
+    ["clock", "Queue follow-ups",
+      "Enable Queue follow-ups in Settings › General to stack messages above the composer. Choose Send now to send one immediately."],
+  ]
+  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
+    "Mac builds through 0.1.27 use ad hoc signing without Apple notarization."])
+  highlights.push(["download", "Check your download",
+    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
+  const responsiveness = [
     ["chat", "Keep typing as replies arrive",
       "Desktop updates the part of a reply that’s still streaming and spends less time refreshing inactive views."],
     ["refresh", "Keep your draft through a reconnect",
       "If the connection drops, Desktop keeps your edits and reconnects without resending earlier messages."],
-    ["clock", "Queue a follow-up",
-      "While Hermes is working, type a text message and select Queue. Select a queued message to edit it before it sends."],
   ]
-  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
-    "Mac builds through 0.1.26 use ad hoc signing without Apple notarization."])
-  highlights.push(["download", "Check your download",
-    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
   const projects = [
     ["folder", "Choose a project before you type",
       "Open the project menu above your first message to pick a recent folder, start a New Project or work with No Project."],
@@ -59,7 +65,7 @@ export function showRelease(s, storage, modal, automatic = false) {
     ["side", "Resize the sidebar",
       "Drag the right edge to fit longer titles or make room for chat. Desktop remembers the width after a restart."],
     ["usage", "Check limits and costs",
-      "Open the gauge beside your name for account limits and credits. Open Details at the top to compare providers and see costs by model."],
+      "Open Settings → Usage to compare provider limits, credits and costs by model."],
     ["keyboard", "Adjust the width from the keyboard",
       "Focus the divider and use the Left and Right arrow keys. Press Home or double-click the divider to restore the default width."],
     ["download", "Spot available updates",
@@ -106,8 +112,9 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
-    earlier("0.1.25", projects) + earlier("0.1.24", archive) + earlier("0.1.23", sidebar) +
-    earlier("0.1.22", conversations) + earlier("0.1.21", edits) + earlier("0.1.20", prior) +
+    earlier("0.1.26", responsiveness) + earlier("0.1.25", projects) + earlier("0.1.24", archive) +
+    earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) + earlier("0.1.21", edits) +
+    earlier("0.1.20", prior) +
     '<div class="row">' + btn("close", "Got it", "primary end") +
     '</div></div>', { releaseNotes: true })
   try {
