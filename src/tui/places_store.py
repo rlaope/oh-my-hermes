@@ -209,6 +209,7 @@ class SignalsProjection:
     plugin_work_board: Mapping[str, Any] | None = None
     source_states: tuple[SourceState, ...] = ()
     profile: str = "default"
+    ticket_board: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1007,10 +1008,10 @@ def read_watches_signals(
                 job.get("consumer_health") or job.get("health_state") or "healthy_quiet",
                 max_chars=40,
             )
-            summary = sanitize_inline(
-                job.get("subtext") or job.get("last_error") or health,
-                max_chars=240,
-            )
+            # One past the cap tells a cut summary from one that exactly fits, so the cut can be marked.
+            summary = sanitize_inline(job.get("subtext") or job.get("last_error") or health, max_chars=241)
+            if len(summary) > 240:
+                summary = summary[:239] + "…"
             raw_prof = sanitize_inline(job.get("profile") or prof.get("profile") or profile, max_chars=64)
             job_profile = profile if relabel_profile else (raw_prof or profile)
             last_run = parse_strict_iso_timestamp(job.get("last_run_at") or job.get("last_run"))

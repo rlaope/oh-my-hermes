@@ -979,7 +979,7 @@ alternate screen while Chat remains home. It provides five Places (`[1] Inbox`,
 `40 × 10` cells (refusing to open or returning to Chat with a muted notice when
 smaller), uses a single pane below 100 columns and split master/detail at 100
 columns or wider, and preserves the composer draft, caret, attachments, queue,
-and approvals across navigation. `Ctrl+S` ranks active
+and approvals across navigation. `Ctrl+S` and a bare `/places` rank active
 failure/watch signals, then waiting/review signals, then unread Inbox runs,
 falling back to the last Place or `bots` on first open; `places_chip`
 (`src/tui/watch_pulse.py`) renders one quiet info-line chip only when watch,
@@ -1058,14 +1058,19 @@ counts as a watch only, not as a signal too.
   notice names the Inbox run (keeping any unsent draft); `s` stages an inert reference in the
   composer without sending (confirming before replacing a live draft and
   keeping the replaced draft in history); `p` promotes an active verified
-  signal with a structured diagnosis to a `ztd` Kanban triage worktree ticket
+  signal with a structured diagnosis to a Kanban triage ticket on the
+  current board (named in the question; refused when no board is usable; a
+  worktree ticket where the board has a repository, plain where it has none)
   via the existing guarded `KanbanClient` with a `durable_card_key`-derived
   idempotency key (refused when fenced); `d` dismisses this
   occurrence of an active signal locally, so a later one of the same incident,
   job or run shows again; and `u` mutes an active signal's profile-scoped rule
   locally while keeping underlying reports readable. Each muted rule that hides
   something is one `Muted:` row at the end of Signals, where `u` takes the mute
-  back. Places adds
+  back. A `Dismissed:` row offers `u` to restore that occurrence, leaving newer
+  dismissals alone. The Signals worker reads the board for the prompt and the
+  promotion worker rechecks it before creating a ticket. The shortcut list
+  (`?`) blocks actions on hidden rows until closed with `?` or Esc. Places adds
   zero Hermes-core edits, zero lifecycle-hook edits (`kanban_lifecycle.py`,
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries.

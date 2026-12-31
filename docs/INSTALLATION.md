@@ -2311,7 +2311,8 @@ switch Places, `j` / `k` or `↑` / `↓` (plus `Space` / `b`, `PageUp` /
 refresh, and `q` (or `Esc` at the top level) to return to Chat. A terminal
 under 100 columns shows a single-pane list or detail view; 100 columns or wider
 shows a split master/detail view; below `40 × 10` it refuses to open (or
-returns to Chat on resize) with a muted size notice. `Ctrl+S` lands on the most
+returns to Chat on resize) with a muted size notice. `Ctrl+S` and a bare
+`/places` land on the most
 urgent active failure/watch signal, then a waiting/review signal, then an
 unread Inbox run, otherwise the last visited Place or Bots on first open. When
 any count is positive, the info line shows one quiet chip (`watch`, `signal`,
@@ -2329,14 +2330,16 @@ is unavailable in the TUI under stock Hermes; the actions available inside
 Places (`m` to mark an eligible live Inbox run read, `n` to start a new empty
 chat when idle, with a notice naming the Inbox run, `s` to stage a reference into the composer
 without sending, `p` to promote an active verified signal with a structured
-diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally
+diagnosis to a triage ticket on the current Kanban board, `d` to dismiss an active signal locally
 until it happens again, and `u` to mute an active signal's profile rule locally
 while keeping underlying reports readable, persisted off the render thread under
 `<OMH_HOME>/tui/places-preferences/<profile>.json`) each require an explicit
 `y` confirmation and disarm on `Esc`, resize, focus loss, selection change,
 Place switch, or a refresh that changed the item. A muted rule that hides
 something stays as one `Muted:` row at the end of Signals; `u` there takes the
-mute back. TUIs open side by side share these choices. The footer lists the
+mute back. On a `Dismissed:` row, `u` restores that occurrence. TUIs open
+side by side share these choices. Press `?` to open the shortcut list and
+`?` or Esc to return to the selected row. The footer lists the
 keys that act on the selected row, and says why when one cannot.
 
 The standalone bot board (`/bots` or `/watches`; `Space b` / `Space w` in Vim

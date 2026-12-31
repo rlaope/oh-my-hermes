@@ -441,7 +441,7 @@ check-then-use window remains under the per-user temp root.
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries. All Hub actions require explicit `y`
   confirmation (`m` live `inbox.read`, `n` new empty chat, `s` composer staging
-  without sending, `p` guarded `ztd` triage promotion reusing
+  without sending, `p` guarded current-board triage promotion reusing
   `src/tui/kanban_actions.py`). Read
   [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md#places-hub) before changing
   Places Hub RPCs, projections, or actions.

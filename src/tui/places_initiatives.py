@@ -183,6 +183,11 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
     return "ok", {key: seen for key, seen in dismissed.items() if seen is not None}, muted
 
 
+@dataclass(frozen=True)
+class _Restore:
+    through: float
+
+
 class InitiativePreferenceStore:
     """This profile's dismissals and mutes: in memory, and in one JSON file every open TUI shares.
 
@@ -197,7 +202,7 @@ class InitiativePreferenceStore:
         self._file_lock = threading.Lock()
         self._dismissed: dict[str, float] = {}
         self._muted: set[str] = set()
-        self._unsaved_dismissed: dict[str, float] = {}
+        self._unsaved_dismissed: dict[str, float | _Restore] = {}
         self._unsaved_muted: dict[str, bool] = {}  # False: taken back
 
     def dismiss(self, key: str, seen_at: float | None) -> bool:
@@ -207,6 +212,14 @@ class InitiativePreferenceStore:
             if not key or self._dismissed.get(key, -1.0) >= seen:
                 return False
             self._dismissed[key] = self._unsaved_dismissed[key] = seen
+            return True
+
+    def restore(self, key: str) -> bool:
+        """Take a dismissal back."""
+        with self._lock:
+            if key not in self._dismissed:
+                return False
+            self._unsaved_dismissed[key] = _Restore(self._dismissed.pop(key))
             return True
 
     def mute(self, key: str) -> bool:
@@ -232,7 +245,12 @@ class InitiativePreferenceStore:
     def _lay_unsaved_over(self, dismissed: dict[str, float], muted: set[str]) -> None:
         """This process's unsaved changes over what the file holds; the caller holds ``_lock``."""
         for key, seen in self._unsaved_dismissed.items():
-            dismissed[key] = max(dismissed.get(key, seen), seen)
+            if isinstance(seen, _Restore):
+                # Another window may already have dismissed a more recent occurrence.
+                if dismissed.get(key, 0.0) <= seen.through:
+                    dismissed.pop(key, None)
+            else:
+                dismissed[key] = max(dismissed.get(key, seen), seen)
         for key, on in self._unsaved_muted.items():
             (muted.add if on else muted.discard)(key)
 
