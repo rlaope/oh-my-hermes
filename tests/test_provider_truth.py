@@ -31,6 +31,7 @@ from omh.commands.model_chains import _print_state, _state  # noqa: E402
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import (  # noqa: E402
+    effective_provider_entitlements,
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MODEL_PROVIDER_ROUTES_SCHEMA_VERSION,
     PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
@@ -114,6 +115,24 @@ class UnknownRouteRuleTests(unittest.TestCase):
             routes_to_unknown_providers(routes, entitlements),
             (_chain_row("glm-5.3", "work-relay"), _dispatch_row("my-private-model", "work-relay")),
         )
+
+    def test_either_custom_spelling_of_a_held_provider_serves_its_route(self) -> None:
+        for held, routed in (("relay", "custom:relay"), ("custom:relay", "relay")):
+            with self.subTest(held=held, routed=routed):
+                routes = {"glm-5.3": (routed, "glm-5.3")}
+                entitlements = {"providers": {held: "gateway"}, "subscription_clis": []}
+                self.assertTrue(alias_is_served("glm-5.3", entitlements, routes))
+                self.assertEqual(routes_to_unknown_providers(routes, entitlements), ())
+
+    def test_excluding_either_spelling_drops_a_linked_provider(self) -> None:
+        for excluded in ("relay", "custom:relay"):
+            with self.subTest(excluded=excluded), TemporaryDirectory() as tmp:
+                paths = _paths(Path(tmp))
+                _write_config(paths, "providers:\n  relay:\n    base_url: https://relay.example/v1\n")
+                _write_record(paths, {"openai-codex": "openai-codex"}, excluded=[excluded])
+                entitlements, _, _ = effective_provider_entitlements(paths.omh_home, paths.hermes_home)
+                routes = {"glm-5.3": ("custom:relay", "glm-5.3")}
+                self.assertFalse(alias_is_served("glm-5.3", entitlements, routes))
 
     def test_a_key_the_serving_rule_never_reaches_is_dispatch_only(self) -> None:
         """A capitalized or vendor-prefixed key is not a route for the plain alias.
