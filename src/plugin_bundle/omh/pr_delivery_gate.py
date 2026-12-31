@@ -1864,7 +1864,9 @@ def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
     """
     if not any(mark in part for mark in _STORE_GLOB):
         return False
-    if _STORE_DIR in part:
+    # Away from the store, a glob that spells its name counts only if it can expand to it: `test_pr_delivery*`
+    # and a jq `test("pr_delivery.*")` cannot. fnmatch reads no braces, so a brace word spelling it counts.
+    if _STORE_DIR in part and (near_store or any(_STORE_DIR in word and "{" in word for word in part.split())):
         return True
     if not fnmatch.fnmatchcase(_STORE_DIR, part):
         return False
@@ -2242,13 +2244,17 @@ def _raw_tool_input_text(tool_input: object) -> str:
     return json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
 
 
+# A repo test file carries the store's name inside its own: it starts `test_` and ends `.py`, the store never does.
+_TEST_FILE: Final = re.compile(r"\btest_[a-z0-9_*]*\.py\b")
+
+
 def _code_names_grant_change(code: str) -> bool:
     folded = code.replace("\\", "/").lower()
     plain = _LEXER_MARKS.sub("", code.lower())
     return (
         _STORE_PATH.search(folded) is not None
         or "pr_delivery/" in folded
-        or _STORE_DIR in plain
+        or _STORE_DIR in _TEST_FILE.sub(" ", plain)
         or _GRANT_GROUP in plain
     )
 

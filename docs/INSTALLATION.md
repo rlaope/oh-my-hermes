@@ -5257,7 +5257,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
   branch or a tag, worktrees and submodules), `gh pr merge` and `gh pr checkout`
   in the project's folder, and adding, removing or syncing packages with
   npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and
-  `sh -c`. Reading a project and running its tests stay in the chat. It misses what
+  `sh -c`. Reading a project and running its tests stay in the chat. So do
+  `git push` and `omh_status`, so you can deliver a branch a worker finished and
+  read whether the PR delivery grant is on; Hermes' approvals apply. It misses what
   a script or another program writes: `python fix.py`, `python - <<EOF`, `make`, a
   formatter, `find -delete`, `xargs`, a download, a path held in a variable, and
   whatever comes after the first 50,000 characters of a command. This
