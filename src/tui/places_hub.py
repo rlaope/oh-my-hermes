@@ -33,8 +33,6 @@ SIZE_NOTICE = "Places needs at least 40 × 10."
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
 _MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 STATE_COLS = 14  # columns a state keeps beside a long title
-_MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
-_MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 # Tab names under 58 columns, sized so five tabs fit in 40.
 _SHORT_TABS = {"inbox": "Inb", "signals": "Sig", "artifacts": "Art", "board": "Brd", "bots": "Bot"}
 _EMPTY = {
