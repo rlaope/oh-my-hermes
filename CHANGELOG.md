@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes no longer offers `omh` as a context engine.** The plugin list showed
+  an `omh` engine that does not exist, and picking it fell back to the built-in
+  compressor. `context.engine: omh_local` works as before.
 - **`omh codegraph` now reads C and C++.** Unreal, CMake and plain C projects
   get their types, functions and methods, their `#include` links, and the link
   from a header to the sources that implement it, so `omh codegraph tests`
