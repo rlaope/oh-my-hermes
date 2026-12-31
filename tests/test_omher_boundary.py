@@ -692,6 +692,10 @@ RULES = (
     " from Hermes' local `state.db` files (`~/.hermes/state.db` and `~/.hermes/profiles/*/state.db`, skipping symlinks,"
     " excluding `subscription_included` rows, never reading API keys or secrets and making no network calls), returning"
     " only 24-hour and 30-day per-provider token, call, top-model and recorded-cost aggregates.",
+    "In each window, `cost_usd` 0 is a zero Hermes recorded (shown as `$0.00`), `cost_estimated` marks a cost that includes"
+    " an estimate (shown with `~`), and `cost_usd` null means no cost was recorded (tokens only); a zero total beside usage"
+    " with no recorded cost is also null, never $0.",
+    "These values come from the same rows and add no source, access or time window, and subscription usage stays out of them.",
     "The app runs only the CLIs' own status, sign-in and version commands, as fixed argv (`claude auth status --json`, `claude auth login`, `claude --version`,",
     "`codex --help`, `codex login status`, `codex login`, `codex --version`)",
     "and from `--version` only the version number (the first `digits.digits.digits` run with its suffix; never the rest of its text), shown beside the CLI's name.",
@@ -9815,6 +9819,10 @@ class AgyAndApiKeyUsageBoundary(unittest.TestCase):
         assert_contains(self, api_src, "ro_uri(db)", "is_symlink()", "subscription_included")
         for banned in ("write_text", "write_bytes", "unlink", "auth.json", "http.client"):
             self.assertNotIn(banned, agy_src + api_src, banned)
+        # the cost fields rule 17 names, still read from the one table with subscription rows left out
+        self.assertEqual(set(re.findall(r"\bFROM (\w+)", api_src)), {"session_model_usage"})
+        assert_contains(self, api_src, '(total == 0 and window["_unpriced"])', 'return {"cost_usd": None}',
+                        '{"cost_estimated": True} if window["_estimated"]', "if sub_bucket is None else (None, False)")
 
 
 class TrackCDProtocolBoundary(unittest.TestCase):

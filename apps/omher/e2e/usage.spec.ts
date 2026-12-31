@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockResetHook } from "./bridge-client";
+import { mockReply, mockResetHook, rewriteReply } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
@@ -264,6 +264,33 @@ test("many providers collapse into a calm +N pill that opens an interactive over
   await expect(card.getByTestId("usage-api-row")).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("usage-card")).toHaveCount(0);
+});
+
+test("the API card tells a recorded $0 from an estimate and from no recorded cost, for 24h and 30d", async ({ page }) => {
+  const provider = (name: string, cost: Record<string, unknown>) => {
+    const window = { calls: 1, input_tokens: 900, output_tokens: 100, cache_read_tokens: 0, ...cost };
+    return { provider: name, day: window, month: window, models: [] };
+  };
+  await rewriteReply(page, (op, result) => {
+    if (op !== "usage.read") return;
+    result.providers = [];
+    result.api_providers = [
+      provider("zero", { cost_usd: 0 }),
+      provider("estimate", { cost_usd: 1.25, cost_estimated: true }),
+      provider("unrecorded", { cost_usd: null }),
+    ];
+  });
+  await open(page);
+  await page.getByTestId("usage-api").hover();
+  const row = (name: string) => page.getByTestId("usage-card").locator(`[data-provider="${name}"]`);
+  for (const [name, month, day] of [
+    ["zero", "$0.00 · 1K tok", "24h: $0.00 · 1K tok"],
+    ["estimate", "~$1.25 · 1K tok", "24h: ~$1.25 · 1K tok"],
+    ["unrecorded", "1K tok", "24h: 1K tok"],
+  ]) {
+    await expect(row(name).locator(".uc-pct")).toHaveText(month);
+    await expect(row(name).locator(".uc-note")).toHaveText(day);
+  }
 });
 
 test("screenshots: the agent marks and the usage card, dark and light", async ({ page }) => {

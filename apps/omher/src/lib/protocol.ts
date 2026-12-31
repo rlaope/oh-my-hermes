@@ -2209,7 +2209,10 @@ export interface ApiUsageWindow {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  /** 0 is a recorded zero; null means no cost was recorded. */
   cost_usd: number | null;
+  /** An estimate is part of `cost_usd` (absent: every recorded amount is final). */
+  cost_estimated?: boolean;
 }
 
 export interface ApiUsageProvider {

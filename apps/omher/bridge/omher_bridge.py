@@ -4981,11 +4981,29 @@ def _api_db_paths(hermes_home: Path) -> list[Path]:
     return out
 
 
-def _format_cost_usd(total: float, has_cost: bool) -> float | None:
-    if not has_cost or not math.isfinite(total) or total <= 0:
-        return None
-    rounded = round(total, 6)
-    return rounded if rounded > 0 else total
+def _recorded_cost(actual: float | None, estimate: float | None, status: str) -> tuple[float | None, bool]:
+    """One usage row's ``(usd, estimated)``; ``(None, False)`` when no cost was recorded.
+
+    Both amount columns default to zero, so a zero counts only when `cost_status` vouches for it: ``actual`` makes
+    even a zero final over an older estimate, ``estimated`` makes a zero a real estimate."""
+
+    def recorded(value: float | None, known: str) -> bool:
+        return value is not None and math.isfinite(value) and (value > 0 or value == 0 and status == known)
+
+    if recorded(actual, "actual"):
+        return actual, False
+    if recorded(estimate, "estimated"):
+        return estimate, True
+    return None, False
+
+
+def _cost_fields(window: dict) -> dict:
+    """A window's `cost_usd` (`None`: not recorded), plus `cost_estimated` when an estimate is part of it."""
+    total = window["_cost"]
+    # A zero total is a fact only when every row recorded its cost: unpriced usage beside it is not free.
+    if not window["_has_cost"] or not math.isfinite(total) or (total == 0 and window["_unpriced"]):
+        return {"cost_usd": None}
+    return {"cost_usd": round(total, 6) or total, **({"cost_estimated": True} if window["_estimated"] else {})}
 
 
 # OAuth / subscription providers whose token rows in Hermes `state.db` belong to a CLI subscription
@@ -5110,8 +5128,8 @@ def _read_hermes_usage_tables(
     cutoff_day = now_ts - 86400
 
     # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
-    deduped: dict[tuple, tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = {}
-    anonymous_rows: list[tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = []
+    deduped: dict[tuple, tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None, bool]] = {}
+    anonymous_rows: list[tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None, bool]] = []
 
     for db in _api_db_paths(home):
         sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
@@ -5231,16 +5249,11 @@ def _read_hermes_usage_tables(
                 claude_oauth_signed_in=claude_oauth_signed_in,
                 allow_claude_oauth_fallback=allow_fallback,
             )
-            row_cost: float | None = None
-            if sub_bucket is None:
-                if actual is not None and math.isfinite(actual) and actual > 0:
-                    row_cost = actual
-                elif est is not None and math.isfinite(est) and est > 0:
-                    row_cost = est
-            if total_tok <= 0 and calls <= 0 and row_cost is None:
+            row_cost, row_estimated = _recorded_cost(actual, est, cost_status) if sub_bucket is None else (None, False)
+            if total_tok <= 0 and calls <= 0 and not row_cost:
                 continue
             model = _clean_short_model(raw_model) or ""
-            entry = (seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost)
+            entry = (seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost, row_estimated)
             sid_text = str(sid or "").strip()
             if sid_text:
                 pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
@@ -5252,7 +5265,7 @@ def _read_hermes_usage_tables(
 
     by_provider: dict[str, dict] = {}
     sub_buckets: dict[str, dict] = {}
-    for seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
+    for seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost, row_estimated in chain(deduped.values(), anonymous_rows):
         if sub_bucket is not None:
             if seen >= cutoff_week:
                 sb = sub_buckets.get(sub_bucket)
@@ -5289,28 +5302,25 @@ def _read_hermes_usage_tables(
         bucket = by_provider.get(provider)
         if bucket is None:
             bucket = {
-                "day": {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "_cost": 0.0, "_has_cost": False},
-                "month": {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "_cost": 0.0, "_has_cost": False},
+                **{
+                    window: {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                             "_cost": 0.0, "_has_cost": False, "_estimated": False, "_unpriced": False}
+                    for window in ("day", "month")
+                },
                 "models": {},
             }
             by_provider[provider] = bucket
-        m = bucket["month"]
-        m["calls"] += calls
-        m["input_tokens"] += inp
-        m["output_tokens"] += out
-        m["cache_read_tokens"] += cache
-        if row_cost is not None:
-            m["_cost"] += row_cost
-            m["_has_cost"] = True
-        if seen >= cutoff_day:
-            d = bucket["day"]
-            d["calls"] += calls
-            d["input_tokens"] += inp
-            d["output_tokens"] += out
-            d["cache_read_tokens"] += cache
-            if row_cost is not None:
-                d["_cost"] += row_cost
-                d["_has_cost"] = True
+        for w in (bucket["month"], bucket["day"]) if seen >= cutoff_day else (bucket["month"],):
+            w["calls"] += calls
+            w["input_tokens"] += inp
+            w["output_tokens"] += out
+            w["cache_read_tokens"] += cache
+            if row_cost is None:
+                w["_unpriced"] = True
+            else:
+                w["_cost"] += row_cost
+                w["_has_cost"] = True
+                w["_estimated"] = w["_estimated"] or row_estimated
         if model:
             bucket["models"][model] = bucket["models"].get(model, 0) + total_tok
 
@@ -5326,14 +5336,14 @@ def _read_hermes_usage_tables(
                 "input_tokens": day["input_tokens"],
                 "output_tokens": day["output_tokens"],
                 "cache_read_tokens": day["cache_read_tokens"],
-                "cost_usd": _format_cost_usd(day["_cost"], day["_has_cost"]),
+                **_cost_fields(day),
             },
             "month": {
                 "calls": month["calls"],
                 "input_tokens": month["input_tokens"],
                 "output_tokens": month["output_tokens"],
                 "cache_read_tokens": month["cache_read_tokens"],
-                "cost_usd": _format_cost_usd(month["_cost"], month["_has_cost"]),
+                **_cost_fields(month),
             },
             "models": top_models,
         })
