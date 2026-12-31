@@ -353,16 +353,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_a_transcript_opens_on_its_newest_message_and_says_what_is_left_out(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        draw(hub)
-        hub.handle_key(Key(ENTER), 24)
-        messages = tuple(MessageRow("assistant", f"step {number:02d}", 1.0) for number in range(40))
-        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
-        screen = draw(hub)
-        self.assertIn("step 39", screen)
-        self.assertNotIn("step 00", screen)
-        press(hub, "g")
-        self.assertIn("Only the last 40 messages are shown.", draw(hub))

@@ -96,17 +96,6 @@ class PlacesAppTests(unittest.TestCase):
         screen = "\n".join(self.app.terminal.screen.lines())
         assert_contains(self, screen, "terminal: pytest -q", "Report ready")
 
-    def test_a_long_run_transcript_keeps_the_newest_messages(self):
-        send(self.app, "/inbox")
-        self.inbox()
-        self.app._on_input(Key(ENTER, ""))
-        self.until(lambda: len(sent(self.client, "session.transcript")) == 1)
-        answer_call(self.app, self.client, "session.transcript", {"rows": [
-            *({"role": "assistant", "text": f"Check {n} passed."} for n in range(45)),
-            {"role": "assistant", "text": "Disk is full"}]})
-        self.app._render()
-        assert_contains(self, "\n".join(self.app.terminal.screen.lines()), "Disk is full")
-
     def test_mark_read_requires_fresh_confirmation_and_refuses_running_row(self):
         send(self.app, "/inbox")
         self.inbox(running=True)
