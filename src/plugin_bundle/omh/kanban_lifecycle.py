@@ -381,7 +381,7 @@ def _no_git(ws: Path) -> bool:
     real = ws.resolve()
     if any(os.path.lexists(folder / ".git") for folder in (real, *real.parents)):
         return False
-    code, _ = _git_read(ws, ["git", "rev-parse", "--git-dir"])  # a bare repository has no `.git`
+    code, _ = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--git-dir"])  # a bare repository has no `.git`
     return code not in (0, None)
 
 
