@@ -467,7 +467,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         p95 = samples_ms[int(len(samples_ms) * 0.95)]
         self.assertLess(p95, 100.0, f"Warmed nav p95={p95:.2f}ms")
 
-    def test_app_details_read_evidence_off_thread_once_per_open(self) -> None:
+    def test_app_inspector_reads_evidence_off_thread_once_per_open(self) -> None:
         app, _ = make_app()
         app.environ = {"HERMES_KANBAN_HOME": str(self.fixture_home), "PATH": ""}
         wake = Event()
@@ -488,10 +488,11 @@ class KanbanWorkspaceTests(unittest.TestCase):
             for _ in range(2):
                 key(app, ENTER)
                 settled(view, wake)
+                self.assertEqual(view._subpage.name, "ticket_drilldown")
                 for cols in (80, 60, 100):
                     app.terminal.screen.resize(24, cols)  # type: ignore[attr-defined]
                     app.size = (cols, 24)
-                    self.assertIn("prio:", "\n".join(drawn(app)))
+                    self.assertRegex("\n".join(drawn(app)), r"\[(?:1/7 Overview|1:overview)\]")
                 key(app, ESCAPE)
         self.assertEqual(len(read_threads), 2)
         self.assertTrue(all(thread is not renderer_thread for thread in read_threads))
@@ -540,19 +541,11 @@ class KanbanWorkspaceTests(unittest.TestCase):
 
                     key(app, ENTER)
                     settled(view, wake)
-                    self.assertEqual(view.page, "details")
-                    if cols >= 80:
-                        detail_lines = drawn(app)
-                        self.assertTrue(
-                            any("prio:" in ln or "comments:" in ln for ln in detail_lines),
-                            f"unexpected details at {(cols, rows)}: {detail_lines}",
-                        )
-                    else:
-                        rendered = ["".join(sp.text for sp in ln) for ln in view.board_lines(cols, 12, app.theme)]
-                        self.assertTrue(
-                            any("prio:" in ln or "comments:" in ln for ln in rendered),
-                            f"unexpected 40x12 details: {rendered}",
-                        )
+                    self.assertEqual(view.page, "subpage")
+                    self.assertEqual(view._subpage.name, "ticket_drilldown")
+                    rendered = "\n".join(drawn(app))
+                    self.assertRegex(rendered, r"\[(?:1/7 Overview|1:overview)\]")
+                    assert_contains(self, rendered, view.target().ref.id, "Blocker:", "Body:")
                     key(app, ESCAPE)
                     self.assertEqual(view.page, "list")
 

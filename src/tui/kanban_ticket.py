@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+from threading import Event, Thread
 from typing import Any, Generic, TypeVar
 import uuid
 
@@ -36,7 +37,7 @@ from .kanban_guards import (
     clean_cli_message,
     parse_json_stdout,
 )
-from .kanban_query import BoardInfo, read_board_info
+from .kanban_query import BoardInfo, load_block_reasons_sqlite, read_board_info
 from .kanban_view import ActionOption, KanbanView, SubpageHandler, default_action_options
 from .keys import (
     BACKSPACE,
@@ -200,6 +201,7 @@ class TicketSnapshot:
     completion_contract: str
     scheduled_until: int | None
     revision: str = ""
+    block_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -367,6 +369,20 @@ class TicketEvidenceReader:
                 return cand
         return None
 
+    def poll_run_log(self, ref: TicketRef, run_id: int) -> tuple[BoundedLog, bool]:
+        """Read one pinned run and at most one bounded tail; never follow its replacement."""
+        if _is_fenced_worker_env(self.environ):
+            raise KanbanError("Kanban log follow is unavailable in this context.")
+        with closing(connect_readonly(self._board_db(ref.board), timeout=0.25)) as conn:
+            row = conn.execute(
+                "SELECT t.current_run_id, r.ended_at, r.outcome FROM tasks AS t "
+                "JOIN task_runs AS r ON r.task_id = t.id WHERE t.id = ? AND r.id = ?",
+                (ref.id, run_id),
+            ).fetchone()
+        if row is None or row[0] not in (run_id, None):
+            return BoundedLog("", 0, False, False), False
+        return self._read_log_tail(ref), row[0] == run_id and row[1] is None and not row[2]
+
     def _read_log_tail(
         self,
         ref: TicketRef,
@@ -377,16 +393,17 @@ class TicketEvidenceReader:
         path = self._log_path(ref)
         if path is None:
             return BoundedLog(text="", total_bytes=0, truncated=False, available=False)
+        if tail_bytes <= 0 or max_lines <= 0:
+            return BoundedLog(text="", total_bytes=0, truncated=False, available=False)
         try:
-            size = path.stat().st_size
-            truncated = size > tail_bytes
-            with open(path, "rb") as fh:
-                if truncated:
-                    fh.seek(max(0, size - tail_bytes))
-                    probe = fh.tell()
-                    if not fh.readline().endswith(b"\n") and fh.tell() >= size:
-                        fh.seek(probe)
-                raw = fh.read()
+            with path.open("rb") as fh:
+                size = fh.seek(0, 2)
+                start = max(0, size - tail_bytes)
+                fh.seek(start)
+                raw = fh.read(tail_bytes)
+            truncated = start > 0
+            if truncated and (newline := raw.find(b"\n")) != -1 and newline + 1 < len(raw):
+                raw = raw[newline + 1:]
             decoded = raw.decode("utf-8", errors="replace")
             lines = decoded.splitlines()
             if len(lines) > max_lines:
@@ -518,6 +535,7 @@ class TicketEvidenceReader:
                 tenant=str(tenant or ""),
                 completion_contract=str(completion_contract or ""),
                 scheduled_until=int(scheduled_until) if scheduled_until is not None else None,
+                block_reason=load_block_reasons_sqlite(conn, [ref.id]).get(ref.id, "") if status == "blocked" else "",
             )
 
             comments = self._read_comments(conn, tables, ref.id, comments_limit)
@@ -1582,10 +1600,60 @@ class TicketDrilldownSubpage(SubpageHandler):
 
     name = "ticket_drilldown"
 
-    def __init__(self, evidence: TicketEvidence) -> None:
+    def __init__(
+        self,
+        evidence: TicketEvidence,
+        *,
+        tab: str = "overview",
+        poll: Callable[[TicketRef, int], tuple[BoundedLog, bool]] | None = None,
+        wake: Callable[[], None] | None = None,
+    ) -> None:
         self.evidence = evidence
-        self.tab_index = 0
+        self.tab_index = _DRILLDOWN_TABS.index(tab)
         self.scroll = 0
+        self._poll, self._wake = poll, wake
+        self._follow_stop: Event | None = None
+        self._live_log: BoundedLog = evidence.log_tail
+        self._follow_note = ""
+
+    def stop_follow(self) -> None:
+        if self._follow_stop is not None:
+            self._follow_stop.set()
+            self._follow_stop = None
+            self._follow_note = "Follow stopped."
+
+    def _toggle_follow(self) -> None:
+        if self._follow_stop is not None:
+            self.stop_follow()
+            return
+        snap, poll = self.evidence.snapshot, self._poll
+        run_id = snap.current_run_id
+        if poll is None or run_id is None:
+            self._follow_note = "No active run to follow."
+            return
+        stop = self._follow_stop = Event()
+        self._follow_note = "Following worker log…"
+
+        def follow() -> None:
+            while not stop.is_set():
+                try:
+                    log, running = poll(snap.ref, run_id)
+                    note = "Following worker log…" if running else "Run ended or changed · follow stopped."
+                except (*IO_ERRORS, ValueError):
+                    log, running, note = self._live_log, False, "Log unavailable · follow stopped."
+                if stop.is_set():
+                    break
+                if log.available:
+                    self._live_log = log
+                self._follow_note = note
+                if not running:
+                    self._follow_stop = None
+                if self._wake:
+                    self._wake()
+                if not running or stop.wait(0.75):
+                    break
+
+        Thread(target=follow, daemon=True, name="omh-kanban-log").start()
 
     @property
     def active_tab(self) -> str:
@@ -1606,7 +1674,10 @@ class TicketDrilldownSubpage(SubpageHandler):
                     f"  model={snap.model_override or '-'}  provider={snap.provider_override or '-'}",
                     theme.muted,
                 ), cols))
+            if snap.status == "blocked" and (snap.block_reason or snap.block_kind):
+                out.append(truncate_line(_line(f"  Blocker: {snap.block_reason or snap.block_kind}", theme.warn), cols))
             if snap.body:
+                out.append(truncate_line(_line("  Body:", theme.heading), cols))
                 for raw in snap.body.splitlines()[:20]:
                     out.append(truncate_line(_line(f"  {raw}", theme.text), cols))
         elif tab == "comments":
@@ -1647,7 +1718,7 @@ class TicketDrilldownSubpage(SubpageHandler):
                 ), cols))
             if not r_slice.items:
                 out.append(truncate_line(_line("    (no runs)", theme.muted), cols))
-            log = self.evidence.log_tail
+            log = self._live_log
             out.append(truncate_line(_line(
                 f"  Worker log ({'available' if log.available else 'none'}"
                 + (f", {log.total_bytes}B, truncated" if log.truncated else "")
@@ -1692,17 +1763,24 @@ class TicketDrilldownSubpage(SubpageHandler):
         if isinstance(event, Paste):
             return True
         if event.name == ESCAPE:
+            self.stop_follow()
             return False
+        tab = self.tab_index
         if event.name in (TAB, RIGHT):
-            self.tab_index = (self.tab_index + 1) % len(_DRILLDOWN_TABS)
-            self.scroll = 0
-            return True
-        if event.name == LEFT:
-            self.tab_index = (self.tab_index - 1) % len(_DRILLDOWN_TABS)
-            self.scroll = 0
-            return True
-        if event.name == CHAR and event.char in "1234567":
-            self.tab_index = int(event.char) - 1
+            tab += -1 if event.shift else 1
+        elif event.name == LEFT:
+            tab -= 1
+        elif event.name == CHAR and not (event.ctrl or event.alt):
+            if event.char and event.char in "1234567":
+                tab = int(event.char) - 1
+            elif event.char == "l":
+                tab = _DRILLDOWN_TABS.index("runs")
+            elif event.char == "f" and self.active_tab == "runs":
+                self._toggle_follow()
+                return True
+        if tab != self.tab_index:
+            self.stop_follow()
+            self.tab_index = tab % len(_DRILLDOWN_TABS)
             self.scroll = 0
             return True
         if event.name in (DOWN, PAGE_DOWN):
@@ -1718,16 +1796,21 @@ class TicketDrilldownSubpage(SubpageHandler):
             f"[{i + 1}:{name}]" if i == self.tab_index else f"{i + 1}:{name}"
             for i, name in enumerate(_DRILLDOWN_TABS)
         )
-        header = truncate_line(_line(tabs_bar, theme.heading), cols)
+        if len(tabs_bar) > cols:
+            tabs_bar = f"  [{self.tab_index + 1}/7 {self.active_tab.title()}] · Tab switch"
+        header = [truncate_line(_line(tabs_bar, theme.heading), cols)]
+        if self.active_tab == "runs" and self._follow_note and room > 1:
+            header.append(truncate_line(_line(f"  {self._follow_note}", theme.hint), cols))
         body = self._tab_lines(cols, theme)
-        visible_room = max(1, room - 1)
+        visible_room = max(0, room - len(header))
         max_scroll = max(0, len(body) - visible_room)
-        if self.scroll > max_scroll:
-            self.scroll = max_scroll
-        return [header, *body[self.scroll : self.scroll + visible_room]]
+        offset = max_scroll if self.active_tab == "runs" and self._follow_stop is not None else min(self.scroll, max_scroll)
+        return [*header, *body[offset:offset + visible_room]][:room]
 
     def hints(self) -> tuple[str, ...]:
-        return ("Read-only · 1-7/Tab switch · ↑↓ scroll · Esc back",)
+        follow = " · f follow/stop" if self.active_tab == "runs" else " · l Runs"
+        return (f"Read-only · 1–7/Tab switch · J/K ticket{follow} · Esc back",
+                f"J/K ticket{follow} · Esc back", "Esc back")
 
 
 class TriageCaptureSubpage(SubpageHandler):
@@ -2508,7 +2591,10 @@ class TicketIntegration:
 
     def open_action(self, view: KanbanView, ref: TicketRef, key: str) -> bool:
         if key == "drilldown":
-            view.load_subpage(lambda: TicketDrilldownSubpage(self.reader.read_evidence(ref)))
+            tab = view.inspector_tab if view.page == "inspect" else "overview"
+            view.load_subpage(lambda: TicketDrilldownSubpage(
+                self.reader.read_evidence(ref), tab=tab, poll=self.reader.poll_run_log, wake=view.wake,
+            ))
             return True
         editor = {"edit": TicketEditSubpage, "link": TicketLinksSubpage, "attach": TicketAttachmentsSubpage}.get(key)
         if editor is None:
