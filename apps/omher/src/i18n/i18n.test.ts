@@ -28,7 +28,7 @@ describe("i18n", () => {
     const before = new Set<string>([
     "plans.noneHow", "sessions.firstSend", "sessions.firstStart", "sessions.pressStart", "ss.missingOnly",
     "bp.tooBig", "pf.fix.intents", "pv.opened", "pv.manual", "pv.openFailed", "ab.nameReserved", "ab.nameOmh",
-    "ab.checkList", "ab.createWhat", "ab.exitCode", "ab.unconfirmedRunning", "ab.needOmh", "ab.stillNoSkill",
+    "ab.checkList", "ab.createWhat", "ab.exitCode", "ab.unconfirmedRunning",
     "ab.omhUnavailable", "ab.created", "ab.createdApplied", "ab.held", "bp.templateWaits", "row.restartWith",
     "rs.busyTitle", "rs.failed", "plug.sheet.reload", "plug.sheet.needsRestart1", "plug.sheet.loadFailed",
     "tl.offline", "cn.manual", "cn.openFailed", "ty.writing", "note.approval", "note.question", "note.error",
