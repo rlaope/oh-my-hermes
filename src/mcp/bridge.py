@@ -194,6 +194,13 @@ def _tool_definition(
     }
 
 
+def work_tools() -> list[dict[str, Any]]:
+    """Only a bound foreground visit offers this additional catalog."""
+    from .agent_work import definitions
+
+    return definitions()
+
+
 def mcp_tool_definitions() -> list[dict[str, Any]]:
     return [
         _tool_definition(
@@ -606,7 +613,8 @@ def latest_observed_mcp_host_session(paths: OmhPaths) -> tuple[dict[str, Any] | 
     return None, errors
 
 
-def run_stdio_mcp_server(paths: OmhPaths, *, stdin: TextIO | None = None, stdout: TextIO | None = None, stderr: TextIO | None = None) -> int:
+def run_stdio_mcp_server(paths: OmhPaths, *, stdin: TextIO | None = None, stdout: TextIO | None = None,
+                         stderr: TextIO | None = None, visit: str | None = None) -> int:
     input_stream = stdin or sys.stdin
     output_stream = stdout or sys.stdout
     error_stream = stderr or sys.stderr
@@ -616,7 +624,7 @@ def run_stdio_mcp_server(paths: OmhPaths, *, stdin: TextIO | None = None, stdout
             continue
         try:
             message = json.loads(line)
-            response = handle_mcp_message(paths, message)
+            response = handle_mcp_message(paths, message, visit=visit)
         except Exception as exc:  # pragma: no cover - defensive transport boundary
             print(f"omh mcp bridge error: {exc}", file=error_stream)
             response = _error_response(None, -32603, "Internal error")
@@ -634,7 +642,7 @@ def _append_mcp_host_session(paths: OmhPaths, record: dict[str, Any]) -> None:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
-def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
+def handle_mcp_message(paths: OmhPaths, message: Any, *, visit: str | None = None) -> dict[str, Any] | None:
     if not isinstance(message, dict):
         return _error_response(None, -32600, "Invalid Request")
     if message.get("jsonrpc") != "2.0":
@@ -644,13 +652,16 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
     if not method or (request_id is None and str(method).startswith("notifications/")):
         return None
     if method == "initialize":
+        if visit:
+            from .agent_work import GUIDANCE
+
         return _result_response(
             request_id,
             {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "omh", "version": __version__},
-                "instructions": (
+                "instructions": GUIDANCE if visit else (
                     "Use OMH tools for local status, workflow recommendation, capability probes, read-only DAG planning, "
                     "local DAG status, worktree observation, local evidence summaries, and governed OMH long-term memory "
                     "recall/read/status/capture only. Do not treat bridge output as execution, review, CI, or merge evidence."
@@ -660,9 +671,9 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
     if method == "ping":
         return _result_response(request_id, {})
     if method == "tools/list":
-        return _result_response(request_id, {"tools": mcp_tool_definitions()})
+        return _result_response(request_id, {"tools": mcp_tool_definitions() + (work_tools() if visit else [])})
     if method == "tools/call":
-        return _handle_tool_call(paths, request_id, _params(message))
+        return _handle_tool_call(paths, request_id, _params(message), visit=visit)
     if method == "resources/list":
         return _result_response(request_id, {"resources": []})
     if method == "prompts/list":
@@ -673,11 +684,44 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
 handle_mcp_request = handle_mcp_message
 
 
-def _handle_tool_call(paths: OmhPaths, request_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+def _handle_tool_call(paths: OmhPaths, request_id: Any, params: dict[str, Any], *,
+                      visit: str | None = None) -> dict[str, Any]:
     name = str(params.get("name", ""))
     raw_arguments = params.get("arguments")
     try:
+        if visit:
+            from .agent_work import SCHEMA, connect
+
+            board = connect(paths, visit)
+            if board.actor != 'antigravity':
+                raise ValueError('Wrong visit type')
+            if any(item['name'] == name for item in work_tools()):
+                result = board.call(name, params.get('arguments', {}))
+                return _tool_response(request_id, _tool_result(SCHEMA, name, result), is_error=False)
+            if name.startswith('omh_memory_'):
+                args = params.get('arguments', {})
+                root = str(board.cwd)
+                if not isinstance(args, dict) or args.get('repo_root', root) != root:
+                    raise ValueError('Use the current workspace')
+                if name == 'omh_memory_capture' and args.get('scope', 'project') != 'project':
+                    raise ValueError('Only project memory may be captured during sync')
+                if name == 'omh_memory_recall' and (args.get('scope') not in (None, 'project')
+                                                     or args.get('include_archived')):
+                    raise ValueError('Sync memory stays within approved project scope')
+                if name == 'omh_memory_read' and args.get('include_history'):
+                    raise ValueError('Record history is not available during sync')
+                raw_arguments = {**args, 'repo_root': root}
+                if name == 'omh_memory_recall':
+                    raw_arguments['scope'] = 'project'  # a sync recall never widens past the project lens
         structured = _call_tool(paths, name, raw_arguments)
+        if visit and name == 'omh_memory_read' and isinstance(structured, dict):
+            payload = structured.get('payload') or {}
+            if payload.get('mode') == 'record':
+                record = payload.get('record') or {}
+                scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
+                # Fail closed: a sync visit only ever serves approved project records.
+                if not payload.get('found') or scope.get('kind') != 'project':
+                    raise ValueError('Record is outside the synced project memory')
     except ValueError as exc:
         return _tool_response(request_id, _error_tool_result(name, str(exc)), is_error=True)
     _record_tool_call(paths, name)

@@ -134,6 +134,25 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
             os.write(self.term.master, b'/exit\r')
             self.assertEqual(child.wait(timeout=8), 0)
 
+    def test_sync_has_separate_consent_and_never_starts_a_turn_on_either_side(self):
+        with self.launch() as (self.term, child):
+            self.see('Original reply')
+            self.see('Offer OMH tools', b'/antigravity\r')
+            self.see('Sync this pair', b's')
+            self.assertFalse((self.root / 'received').exists())
+            self.see('Ready', b'\r')
+            self.assertEqual(len(self.sent()), 2)
+            self.see('pineapple', b'Keep going\r')
+            prompt = self.sent()[-1]['params']['prompt'][0]['text']
+            self.assertIn('Keep the original edit', prompt)
+            self.assertNotIn('regular-1', json.dumps(self.sent()))
+            self.see('Back in Hermes', b'/hermes\r')
+            self.see('Sync active')
+            self.check_hermes()
+            self.see('Sync off', b'/antigravity sync off\r')
+            os.write(self.term.master, b'/exit\r')
+            self.assertEqual(child.wait(timeout=8), 0)
+
     def test_regular_id_direct_to_google_then_explicit_back_to_original_hermes(self):
         with self.launch(google=True) as (self.term, child):
             self.see('Offer OMH tools')

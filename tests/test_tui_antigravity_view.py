@@ -342,6 +342,44 @@ class ViewTests(unittest.TestCase):
         view.key(Key(ENTER))
         self.assertNotEqual(self.sent[-1]["result"]["outcome"].get("optionId"), "allow")
 
+    def test_typing_continue_does_not_decide_even_after_allow_is_selected(self):
+        view = self.view()
+        self.chat.submit("test")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        ask["params"]["sessionId"] = self.chat.session_id
+        self.chat.receive(ask)
+        for select in (False, True):
+            view.frame(100, 45)
+            if select:
+                view.key(Key(RIGHT))
+                view.frame(100, 45)
+            for letter in "continue":
+                view.key(Key(CHAR, letter))
+            view.key(Key(ENTER))
+            self.assertIsNotNone(self.chat.permission)
+            self.assertIn("Not sent", self.screen(view, 100, 45))
+        view.key(Key(RIGHT))
+        view.frame(100, 45)
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "allow")
+
+    def test_parallel_requests_with_empty_arguments_are_reviewed_one_at_a_time(self):
+        view = self.view()
+        self.chat.submit("test")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        for i in (1, 2, 3):
+            call = {"toolCallId": str(i), "title": f"omh_status {i}", "rawInput": {}}
+            self.chat.receive({**ask, "id": i, "params": {**ask["params"], "sessionId": self.chat.session_id,
+                                                          "toolCall": call}})
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("omh_status 1", self.screen(view))
+        view.key(Key(ESCAPE))
+        self.assertEqual(self.sent[-1]["id"], 1)
+        self.assertIn("omh_status 2", self.screen(view))
+        self.chat.cancel()
+        self.assertEqual([f["id"] for f in self.sent if "result" in f], [1, 2, 3])
+        self.assertIsNone(self.chat.permission)
+
     def test_permission_cannot_be_approved_before_the_selection_is_painted(self):
         view = self.view()
         self.chat.submit("test")

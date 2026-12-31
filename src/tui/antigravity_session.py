@@ -36,8 +36,8 @@ def require_isolated_agent(result: Frame) -> str:
     if not isinstance(info, dict) or info.get("name") != "Antigravity ACP Server":
         raise AgentError("Account isolation requires the Antigravity ACP Server.")
     version = info.get("version")
-    if version not in ("1.6.5", "1.6.6"):
-        raise AgentError("Account isolation is only verified for Linux agy 1.6.5 and 1.6.6.")
+    if version not in ("1.6.5", "1.6.6", "1.6.7"):
+        raise AgentError("Account isolation is only verified for Linux agy 1.6.5, 1.6.6 and 1.6.7.")
     return version
 
 
@@ -73,7 +73,9 @@ class Permission:
         call = params.get("toolCall")
         if not isinstance(call, dict) or not _text(call.get("toolCallId")) or not _text(call.get("title")).strip():
             return None
-        if not any(call.get(key) for key in ("rawInput", "args", "content")):
+        # An explicit {} is the complete invocation for a no-argument MCP tool.
+        if not (isinstance(call.get("rawInput"), dict) or isinstance(call.get("args"), dict)
+                or any(call.get(key) for key in ("rawInput", "args", "content"))):
             return None
         options = _records(params.get("options"))
         ids = [_text(row.get("optionId")) for row in options]
@@ -121,12 +123,14 @@ class Session:
         self.sequence = 0
         self.stopping = False
         self.permission: Permission | None = None
+        self._waiting: list[Permission] = []
         self.model = ""
         self.usage = ""
         self.commands: list[str] = []
         self.choices: dict[str, dict[str, str]] = {}
         self.selected: dict[str, str] = {}
         self._tools: dict[str, str] = {}
+        self.on_complete: Callable[[Transcript], None] | None = None
 
     def _request(self, method: str, **params: Any) -> None:
         self.sequence += 1
@@ -137,12 +141,12 @@ class Session:
         self._request("initialize", protocolVersion=1, clientCapabilities={},
                       clientInfo={"name": "omh", "version": __version__})
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, *, outgoing: str | None = None) -> None:
         if self.pending or not self.session_id or not text.strip():
             return
         self.transcript.add_user(text)
         self._event("message.start")
-        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": text}])
+        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": outgoing or text}])
 
     def configure(self, key: str, value: str) -> bool:
         if self.pending or not self.session_id or value not in self.choices.get(key, {}):
@@ -154,7 +158,8 @@ class Session:
         if self.pending != PROMPT or self.stopping:
             return
         self.stopping = True
-        self.answer(None)
+        while self.permission:
+            self.answer(None)
         self.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
 
     def _reply(self, request_id: str | int, option: str = "") -> None:
@@ -162,8 +167,9 @@ class Session:
         self.send({"jsonrpc": "2.0", "id": request_id, "result": {"outcome": outcome}})
 
     def answer(self, allow: bool | None) -> None:
-        ask, self.permission = self.permission, None
+        ask = self.permission
         if ask:
+            self.permission = self._waiting.pop(0) if self._waiting else None
             self._reply(ask.request_id, "" if allow is None else ask.allow if allow else ask.deny)
 
     def receive(self, frame: Frame) -> None:
@@ -181,9 +187,15 @@ class Session:
                 if here and frame["method"] == "session/update" and isinstance(update, dict):
                     self._update(update)
             elif frame["method"] == "session/request_permission":
-                if here and self.pending == PROMPT and not self.stopping and self.permission is None:
-                    self.permission = Permission.read(request_id, params)
-                    if self.permission:
+                if here and self.pending == PROMPT and not self.stopping:
+                    if any(ask and ask.request_id == request_id for ask in (self.permission, *self._waiting)):
+                        return  # never answer the same live request twice
+                    ask = Permission.read(request_id, params)
+                    if ask and len(self._waiting) < 8:
+                        if self.permission:
+                            self._waiting.append(ask)
+                        else:
+                            self.permission = ask
                         return
                     self.transcript.add_notice("Declined a permission request that could not be shown safely.", NOTICE_WARN)
                 self._reply(request_id)
@@ -194,7 +206,9 @@ class Session:
         if type(request_id) is not int or request_id != self.sequence or not self.pending:
             return  # stale reply; in particular, never end a different turn
         method, self.pending = self.pending, ""
+        stopped = self.stopping
         self.permission = None
+        self._waiting.clear()
         self.stopping = False
         self._tools.clear()
         if "error" in frame:
@@ -236,6 +250,8 @@ class Session:
         elif method == PROMPT:
             reason = result.get("stopReason")
             self._event("message.complete", status="interrupted" if reason == "cancelled" else "complete")
+            if reason == "end_turn" and not stopped and self.on_complete:
+                self.on_complete(self.transcript)
             if reason not in ("end_turn", "cancelled"):
                 self.transcript.add_notice(f"Antigravity stopped: {clean_text(_text(reason)) or 'unknown reason'}.", NOTICE_WARN)
         else:

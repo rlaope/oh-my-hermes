@@ -92,7 +92,8 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
     paths = link.paths
     region, decoder, theme = LiveRegion(terminal.write), KeyDecoder(), _theme(paths)
     named = link.account != MAIN
-    confirm: Literal["login", "logout"] | None = None
+    confirm: Literal["login", "logout", "sync"] | None = None
+    link.sync = False
     reviewed = False
     account = f"Account: {link.account}"
     if named:
@@ -108,6 +109,8 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
             if link.hermes:
                 label += f"  ·  Linked to Hermes {link.hermes} (no messages sent)"
             keys_shown = "Y  Offer tools     N  Local previews only     "
+            if link.hermes:
+                keys_shown += "S  Sync + tools     "
             if named:
                 keys_shown += "L  Sign in     O  Sign out     "
             if link.agy or link.replaces:
@@ -121,7 +124,15 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
                            "worktrees and governed memory reads and capture.", theme.user, cols),
                     *_rows(f"OMH: {paths.omh_home}  ·  Hermes: {paths.hermes_home}", theme.muted, cols), (),
                     *_rows(keys_shown + "Esc  Back", theme.accent, cols)]
-            if confirm:
+            if confirm == "sync":
+                card = [(), *_rows("Sync this pair for this visit and return to Hermes?", theme.brand, cols),
+                        *_rows(account, theme.user, cols), *_rows(f"{label} · {link.cwd}", theme.muted, cols), (),
+                        *_rows("Adds OMH tools. Save recent visible excerpts, plan, tasks, branch and changed file "
+                               "names privately in OMH. Attach changes and eligible project memory to your next "
+                               "request in each chat. Google and your Hermes provider can receive them. "
+                               "No turn starts on switch. Use /antigravity sync off back in Hermes to stop.",
+                               theme.text, cols), (), *_rows("Enter  Confirm     Esc  Cancel", theme.accent, cols)]
+            elif confirm:
                 question = ("Sign in with Google in your browser? agy will save this login in a file, not the keyring. "
                             "Use the same Google account for this folder each time."
                             if confirm == "login" else "Sign out of this folder? Local chat history will remain.")
@@ -147,12 +158,17 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
                     continue
                 if confirm:
                     if key == Key(ENTER):
+                        if confirm == "sync":
+                            link.sync = True
+                            return True
                         return confirm
                     continue
                 if isinstance(key, Key) and key.name == CHAR and not (key.alt or key.ctrl):
                     choice = key.char.lower()
                     if choice in ("y", "n"):
                         return choice == "y"
+                    if choice == "s" and link.hermes:
+                        confirm = "sync"
                     if named and choice in ("l", "o"):
                         confirm = "login" if choice == "l" else "logout"
                     if choice == "f" and (link.agy or link.replaces):
@@ -227,6 +243,13 @@ class View:
     def __init__(self, chat: Session, paths: OmhPaths, theme: Theme, *, link: Link | None = None) -> None:
         self.chat, self.paths, self.theme = chat, paths, theme
         self.link = link or Link(paths, Path.cwd())
+        self.sync = None
+        if self.link.sync and self.link.hermes and chat.servers:
+            from .agent_sync import Sync
+
+            self.sync = Sync(self.link, 'antigravity')
+            chat.servers[0]['args'].extend(['--agent-visit', self.sync.visit.name])
+            chat.on_complete = self.sync.complete
         self.used = False
         self.composer = Composer()
         self.menu: Menu | None = None
@@ -235,10 +258,16 @@ class View:
         self.ask = None
         self.ask_size = None
         self.opened_at = 0.0
+        self.typed = False
         self.allow = self.allow_visible = False
         self.page = 1
         self.offset = self.last = 0
         self.reviewable = False
+
+    def close_sync(self) -> None:
+        if self.sync:
+            self.sync.close()
+            self.chat.on_complete = None
 
     def _setting(self, name: str, arg: str = "") -> None:
         chat = self.chat
@@ -310,7 +339,18 @@ class View:
             transcript.add_notice("Unrecognized command. /help lists this session's commands. Nothing sent.", NOTICE_WARN)
         else:
             self._link()
-            chat.submit(text)
+            outgoing = text
+            if self.sync:
+                from .agent_sync import ERRORS, NOTICE
+
+                try:
+                    outgoing = self.sync.prompt(text)
+                except ERRORS:
+                    self.close_sync()
+                    self.sync = None
+                    self.link.sync = False
+                    transcript.add_notice(NOTICE, NOTICE_WARN)
+            chat.submit(text, outgoing=outgoing)
 
     def _leave(self) -> None:
         """However the person leaves, Hermes can offer what was said here for review."""
@@ -362,6 +402,11 @@ class View:
             else:
                 chat.cancel()
         elif chat.permission:
+            # A typed reply followed by Enter is neither approval nor rejection.
+            if (isinstance(key, Key) and key.name == CHAR) or (isinstance(key, Paste) and self.allow):
+                self.allow = self.allow_visible = False
+                self.typed = True
+                return
             # Ignore type-ahead meant for the editor, including a split escape sequence.
             if isinstance(key, Key) and key.arrived_at is not None and key.arrived_at - self.opened_at < 0.4:
                 self.opened_at = max(self.opened_at, key.arrived_at)
@@ -373,8 +418,9 @@ class View:
                 self.offset = min(self.last, max(0, self.offset + (step if key.name in (DOWN, PAGE_DOWN) else -step)))
                 self.allow = self.reviewable = self.allow_visible = False
             elif key in (Key(LEFT), Key(RIGHT)):
+                self.typed = False
                 self.allow = key.name == RIGHT and self.reviewable and self.ask is chat.permission
-            elif key == Key(ENTER) and self.ask is chat.permission:
+            elif key == Key(ENTER) and self.ask is chat.permission and not self.typed:
                 if not self.allow or self.allow_visible:
                     chat.answer(self.allow)
         elif self.menu:
@@ -415,6 +461,8 @@ class View:
     def _permission(self, cols: int, rows: int) -> list[Line]:
         ask = self.chat.permission
         assert ask is not None
+        if self.ask is not ask:
+            self.typed = False
         if self.ask is not ask or self.ask_size != (cols, rows):
             self.ask, self.allow, self.offset = ask, False, 0
             self.ask_size = cols, rows
@@ -431,6 +479,8 @@ class View:
         choice = "  Deny     › Allow once" if self.allow else "› Deny       Allow once"
         if not self.reviewable:
             choice = "› Deny   ·   ↓ review more" if self.offset < self.last else "› Deny"
+        if self.typed:
+            choice = "Not sent · ← deny / → allow once" if self.reviewable else "Not sent · ↓ review / Esc deny"
         header = (Span(f"Antigravity · Permission   {self.offset + 1}–{min(len(body), self.offset + visible)} / {len(body)}",
                        self.theme.warn),)
         return [truncate_line(header, cols), *body[self.offset:self.offset + visible],
@@ -499,8 +549,13 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                 if isinstance(message, AgentError):
                     raise message
                 opening, heard = not chat.session_id, time.monotonic()
+                previous = chat.permission
                 chat.receive(message)
-                if opening and chat.session_id and link.context:
+                if previous is not chat.permission:
+                    draining = True
+                if opening and chat.session_id and view.sync:
+                    chat.transcript.add_notice('Sync active · changes join your next message. No message sent.')
+                elif opening and chat.session_id and link.context:
                     chat.transcript.add_notice(offer("Hermes"))
                 dirty = True
             if not chat.session_id and time.monotonic() > heard + 45:  # silent, not busy replaying a long history
@@ -534,16 +589,18 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                 if not isinstance(event, (Key, Paste)):
                     continue
                 modal = view.menu or chat.permission
+                selected = view.allow
                 if event == Key(CHAR, "z", ctrl=True):
                     terminal.suspend()
                 else:
                     view.key(event)
                 dirty = True
                 # Stop on the actual editor change, including commands with extra whitespace or paste chips.
-                if view.done or view.staged or modal is not (view.menu or chat.permission):
+                if view.done or view.staged or selected != view.allow or modal is not (view.menu or chat.permission):
                     draining = True
                     break
     finally:
+        view.close_sync()
         cols, rows = terminal.size()
         if stable := settled(cols):
             region.flush_above(stable, cols, rows)

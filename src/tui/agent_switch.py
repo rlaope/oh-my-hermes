@@ -137,6 +137,7 @@ class Link:
     shell: tuple[str, ...] = ()  # the command that opened agy from a shell; empty inside the Hermes terminal
 
     account: str = MAIN
+    sync: bool = False  # fresh confirmation, never read from the saved links
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):
@@ -204,6 +205,9 @@ class Link:
             raise AgentError('Missing or invalid native session ID.')
         if self.hermes not in (None, hermes) or self.agy not in (None, agy):
             raise AgentError('The agent session changed during the switch.')
+        before = set()
+        with suppress(AgentError):
+            before = set(self.pairs().values())
         try:
             directory = self.index.parent
             if directory.is_symlink():
@@ -224,6 +228,17 @@ class Link:
         except OSError as error:
             raise AgentError('Could not save the agent link.') from error
         self.hermes, self.agy, self.replaces = hermes, agy, None
+        with suppress(AgentError, OSError, ValueError, RecursionError):  # an unpaired agy chat keeps no sync visit; its board fails closed
+            stale = before - set(self.pairs().values())
+            if stale:
+                from ..mcp.agent_work import directory
+                for path in directory(self.paths).glob('?' * 48):
+                    try:
+                        row = json.loads(_read_regular(path, _MAX_BYTES) or b'')
+                    except (OSError, ValueError, RecursionError):
+                        continue
+                    if isinstance(row, dict) and row.get('actor') == 'antigravity' and row.get('chat') in stale:
+                        path.unlink(missing_ok=True)
 
     def pair(self, hermes: str, agy: str) -> str:
         """`bind`, or why not and how to find the agy chat again: it goes on without its link."""
@@ -236,7 +251,8 @@ class Link:
 
     def stage(self, session_file: Path) -> None:
         """One private launch directory, not a command argument, environment payload or saved transcript."""
-        data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy, 'draft': self.context}
+        data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy,
+                'draft': self.context, 'sync': self.sync}
         _write_private(session_file.with_name('agent-handoff'), json.dumps(data).encode())
 
 
@@ -259,6 +275,7 @@ def arrival(session_file: Path, paths: OmhPaths, cwd: Path, stored: str) -> Link
             or not isinstance(data.get('draft'), str) or len(data['draft']) > MAX_CONTEXT):
         return None
     link.agy, link.context = data.get('agy'), data['draft']
+    link.sync = data.get('sync') is True and data.get('hermes') == stored and bool(link.agy)
     return link
 
 

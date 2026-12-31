@@ -458,6 +458,7 @@ NO_DELEGATION_GRAPH = "No delegation graph: this session has no recent delegated
 
 if TYPE_CHECKING:
     from .agent_switch import Link
+    from .agent_sync import Sync
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
     from .kanban_view import KanbanView
@@ -1534,6 +1535,7 @@ class _Submission:
     admission_id: str = ""
     started_id: str | None = None  # None before a start, empty on legacy stdio
     accepted: bool | None = None  # None before the receipt
+    paired: bool = False  # only a direct, local submission can acknowledge a shared checkpoint
 
     def receive(self, result: Mapping[str, Any], sid: str) -> None:
         status, ticket, ref = result.get("status"), result.get("admission_id"), result.get("ref")
@@ -2898,6 +2900,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.sid = ""
         self.stored_id = ""
         self.agent_context = ""
+        self.agent_sync: Sync | None = None
         self.agent_arrived = False
         self.agent_input_changed = False
         self._graphics_announced = False
@@ -3955,6 +3958,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
         self._hold_persistent("Stored session changed")
         left, self.stored_id = self.stored_id, stored
+        self._close_agent_sync()
         self.agent_context = ""
         self._restore_persistent()
         self._stop_dag_history_reader()
@@ -4351,6 +4355,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         finally:
             try:
                 self.poller.stop()
+                self._close_agent_sync()
                 if self.git is not None:
                     self.git.stop()
                 if self.watch_pulse is not None:
@@ -5692,6 +5697,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if event.type in ("message.start", "message.complete"):
                 self.lifecycle_seen += 1
             steer_next = False
+            paired = False
             if event.type == "message.complete":  # before the reply closes: a steer row goes where it went before
                 status = as_text(payload.get("status")) if isinstance(payload, Mapping) else ""
                 steer_next = self._settle_steers_at_turn_end() and not self.stop_asked and status != "interrupted"
@@ -5702,6 +5708,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 if self.persistent_turn is not None:
                     self._finish_persistent(payload)
                     self.turn_ours = False  # neither ordinary recovery path may follow a persistent turn
+                # _arm_auto_continue consumes turn_ours. Take ownership before it does, after admission checks.
+                paired = bool(self.turn_ours and self.submission and self.submission.paired
+                              and self.submission.started_id is not None and not self.submission.rejected()
+                              and not (self.stop_asked or self.interrupting or self.cut_in or self.command_cut_in)
+                              and isinstance(payload, Mapping) and payload.get('status') in (None, 'complete', 'ok')
+                              and not any(payload.get(k) for k in ('error', 'partial', 'paused', 'failure_reason', 'unsaved')))
                 self.transcript.hermes_resuming = self._arm_auto_continue(payload)
             self.transcript.apply(event)
             if event.type in ("tool.generating", "tool.start", "tool.complete"):
@@ -5748,6 +5760,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._interrupt_persistent()
             elif event.type == "message.complete":
                 self.turn_pending = False
+                if paired and self._sync_here() and self.agent_sync:
+                    self.agent_sync.complete(self.transcript)
                 self._take_usage(payload.get("usage"), from_turn=True)
                 self._record_turn_speed(payload)
                 self._dag_ends_due()
@@ -9188,10 +9202,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.rewind is not None:
             self._send_rewind(text, shown, images=images)
         else:
-            self._send_typed(text, shown=shown, chips=chips, images=images)
+            self._send_typed(text, shown=shown, chips=chips, images=images, sync=self.agent_sync if direct else None)
 
     def _send_typed(
         self, text: str, shown: str = "", chips: tuple[tuple[str, str], ...] = (), images: Sequence[Attachment] = (),
+        *, sync: Sync | None = None,
     ) -> None:
         """A prompt the person typed and sent: in plan mode as `/plan <text>`, the way a typed `/plan` goes."""
         if reason := self._pending_setting_block():
@@ -9201,7 +9216,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.plan_mode:
             self._run_slash(replace(plan_invocation(text), images=tuple(images)))
         else:
-            self._send_prompt(text, shown=shown, chips=chips, images=images)
+            self._send_prompt(text, shown=shown, chips=chips, images=images, sync=sync)
 
     def _keep_images(self, images: Sequence[Attachment], what: str) -> None:
         """`what` sends no prompt, so it takes no image: the tokens of `images` go back to the draft, and a notice
@@ -9214,7 +9229,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _send_prompt(
         self, text: str, shown: str = "", typed: str = "", chips: tuple[tuple[str, str], ...] = (), notice: str = "",
-        images: Sequence[Attachment] = (), *, from_colon: bool = False,
+        images: Sequence[Attachment] = (), *, from_colon: bool = False, sync: Sync | None = None,
     ) -> None:
         """Send `text`, or queue it behind the running turn; `typed` is what Up puts back in the composer.
 
@@ -9255,6 +9270,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 typed or text,
                 lambda: self._submit_prompt(
                     text, shown, queued=queued, notice=notice, images=images, typed=typed, from_colon=from_colon,
+                    sync=sync,
                 ),
                 line=line,
                 images=images,
@@ -9279,7 +9295,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _submit_prompt(
         self, text: str, shown: str = "", queued: bool = False, truncate: int | None = None,
         before_cut: Transcript | None = None, notice: str = "", typed: str = "", images: Sequence[Attachment] = (),
-        *, from_colon: bool = False,
+        *, from_colon: bool = False, sync: Sync | None = None,
     ) -> None:
         """Send one prompt; `queued` says the queue sent it.
 
@@ -9313,11 +9329,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.unsent.append(unsent)
         self._after_claim(lambda: self._stage_images(
             unsent, lambda taken, paths: self._send_submit(text, shown, queued, truncate, before_cut, notice, typed,
-                                                            taken, paths, from_colon=from_colon)), sends=True)
+                                                            taken, paths, from_colon=from_colon, sync=sync)), sends=True)
 
     def _send_submit(
         self, text: str, shown: str, queued: bool, truncate: int | None, before_cut: Transcript | None, notice: str,
-        typed: str, images: Sequence[Attachment], paths: Sequence[str], *, from_colon: bool = False,
+        typed: str, images: Sequence[Attachment], paths: Sequence[str], *, from_colon: bool = False, sync: Sync | None = None,
     ) -> None:
         """`prompt.submit`, with `images` staged in Hermes under `paths`; nothing else is staged until Hermes has
         taken them (`_claimed`)."""
@@ -9351,6 +9367,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.turn_dag_run = "" if self.goal is None and self.persistent_turn is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
         submission = self.submission = _Submission(queued)
+        if sync and sync is self.agent_sync and not queued and self._sync_here():
+            from .agent_sync import ERRORS, NOTICE
+
+            try:
+                params['text'] = sync.prompt(text)
+                submission.paired = True
+            except ERRORS:
+                self._close_agent_sync()
+                self.transcript.add_notice(NOTICE, NOTICE_WARN)
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
         if truncate is not None:
@@ -11095,6 +11120,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._agent_left("Switched to Hermes", link, problem)
         return True
 
+    def _close_agent_sync(self) -> None:
+        if self.agent_sync:
+            self.agent_sync.close()
+            self.agent_sync = None
+
+    def _sync_here(self) -> bool:
+        if self.agent_sync:
+            link = self.agent_sync.link
+            if self.stored_id == link.hermes and self._agent_location() == (link.paths, link.cwd):
+                return True
+            self._close_agent_sync()
+        return False
+
     def _agent_left(self, said: str, link: Link, problem: str = "") -> None:
         """Say where the person is after agy, and offer its messages for review; nothing is sent."""
         from .agent_switch import offer
@@ -11105,7 +11143,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if problem:
             self.transcript.add_notice(problem, NOTICE_WARN)
         self.agent_context = link.context
-        if self.agent_context:
+        self._close_agent_sync()
+        if link.sync and link.agy and not problem:
+            from .agent_sync import ERRORS, NOTICE, Sync
+
+            self.agent_sync = Sync(link, 'hermes')
+            try:
+                self.agent_sync.open()
+                self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
+            except ERRORS:
+                self._close_agent_sync()
+                self.transcript.add_notice(NOTICE, NOTICE_WARN)
+        elif self.agent_context:
             self.transcript.add_notice(offer("Antigravity"))
 
     def _antigravity(self, arg: str) -> None:
@@ -11113,6 +11162,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         from .antigravity_session import AgentError
 
         arg = arg.strip()
+        if arg == 'sync off':
+            self._close_agent_sync()
+            self.transcript.add_notice('Sync off. Stored checkpoints remain private to this pair.')
+            return
         if arg == "accounts":
             try:
                 self.transcript.add_notice("Local folders (not sign-in status): " + ", ".join(names()) +
@@ -11147,6 +11200,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region.clear(self.size[1])
         try:
             link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
+            self._close_agent_sync()
             if visit(self.terminal, link):
                 self._agent_left("Back in Hermes", link)
         except AgentError as error:
