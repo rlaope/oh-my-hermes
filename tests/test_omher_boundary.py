@@ -2004,7 +2004,8 @@ class DocPins(unittest.TestCase):
         # 131: Local delegated Fast preferences.
         # 132: Display the local installer package version without authorizing release checks.
         # 133: desktop Code Graph tab (files.codegraph), read-only local static graph + draft fill only.
-        self.assertEqual(numbers, [n for n in range(1, 134) if n != 125 or 125 in numbers])
+        # 134: local session YOLO requires a successful read and never writes the profile.
+        self.assertEqual(numbers, [n for n in range(1, 135) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
@@ -10714,6 +10715,19 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
         self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
+
+    def test_rule_134_session_yolo(self) -> None:
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        self.assertIn("134. The local desktop composer can read and set session YOLO", doc)
+        self.assertIn("A write must carry the `conversation` marker returned by the read", doc)
+        app = ROOT / "apps" / "omher"
+        bridge = (app / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        body = bridge.split("async def op_approval_mode(", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn('profile = await read("approval_mode")', body)
+        self.assertEqual(body.count('"config.set"'), 1)
+        self.assertIn('"config.set", session_id=sid, key="yolo", value=value', body)
+        self.assertIn('"chat.approval_mode": { send: "never"',
+                      (app / "src" / "lib" / "remoteOps.ts").read_text(encoding="utf-8"))
 
     def test_rule_124_site_logins(self) -> None:
         """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, and one that reads the chat history, for a

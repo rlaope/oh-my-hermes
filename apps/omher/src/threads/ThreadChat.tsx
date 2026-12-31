@@ -3,7 +3,7 @@ import { clippedTitle } from "../ui/clippedTitle";
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The composer's bottom
 // bar holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
 import { useCallback, useEffect, useMemo } from "react";
-import { askingIn, useStore, type MessageItem } from "../state/store";
+import { approvalModeKey, askingIn, useStore, type MessageItem } from "../state/store";
 import type { Bot } from "../lib/protocol";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
@@ -20,6 +20,7 @@ import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { ThreadPrCard, useThreadPrs } from "./ThreadPrs";
 import { namedPrs, withState } from "./prs";
+import { ApprovalMode } from "../chat/parts/ApprovalMode";
 import { phonePage, useServerMode } from "../app/remote";
 import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 import { canMoveThread } from "../spaces/spaceModel";
@@ -33,6 +34,7 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
   const row = (s.threads[bot.name] ?? []).find((r) => r.thread === thread);
   const title = row?.title || t("thread.untitled");
   const away = s.conn !== "open";
+  const approvalKey = approvalModeKey(s, key);
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
   const running = !!chat?.turn;
   const model = chat?.model || bot.model;
@@ -114,7 +116,12 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
           skills
           skillsOf={bot.name}
           // one control per thread: a request still out for another thread never holds or notes on this one
-          modelControl={Picker ? <Picker key={thread} bot={bot} chat={chat} thread={thread} /> : undefined}
+          modelControl={<>
+            {Picker && <Picker key={thread} bot={bot} chat={chat} thread={thread} />}
+            {approvalKey && !remote && !bot.host && bot.status === "online" && !serverMode && !row?.pending && chat?.sessionId === thread &&
+              <ApprovalMode key={approvalKey} scope={approvalKey} bot={bot.name} session={chat.sessionId}
+                thread running={!!chat.turn} request={s.approvalMode} />}
+          </>}
           // a thread still being created, or a link that is coming back, takes text and no message yet
           offline={bot.status === "offline" || away || !!row?.pending}
           mayType={away || !!row?.pending || !!bot.host}
