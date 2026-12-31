@@ -393,6 +393,59 @@ class AgentBoardIntegration(unittest.TestCase):
         # The digest mismatch above consumed session's pre; nothing remains.
         self.assertIsNone(handler_identity(args, {"session_id": "session", "task_id": "host-task"}))
 
+    def test_k1_handler_identity_survives_dual_loader_namespaces(self) -> None:
+        # #4438: Hermes loads OMH under both `hermes_plugins.omh` (which keeps
+        # pre_tool_call) and `_hermes_user_memory.*` (which replaces the tool
+        # handler). Both copies must share the armed prepare-call registry.
+        import sys
+        import types
+
+        bundle_dir = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh"
+        bridge_path = bundle_dir / "agent_board_bridge.py"
+        loaded_names: list[str] = []
+
+        def load_copy(prefix: str):
+            root_name = f"{prefix}_test_omh_4438"
+            pkg_name = f"{root_name}.omh"
+            mod_name = f"{pkg_name}.agent_board_bridge"
+            for name in (root_name, pkg_name):
+                pkg = types.ModuleType(name)
+                pkg.__path__ = [str(bundle_dir)] if name == pkg_name else []
+                sys.modules[name] = pkg
+                loaded_names.append(name)
+            spec = importlib.util.spec_from_file_location(mod_name, bridge_path)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = module
+            loaded_names.append(mod_name)
+            spec.loader.exec_module(module)
+            return module
+
+        def cleanup() -> None:
+            for name in list(sys.modules):
+                if any(name == prefix or name.startswith(prefix + ".") for prefix in loaded_names):
+                    sys.modules.pop(name, None)
+
+        self.addCleanup(cleanup)
+        plugin_copy = load_copy("hermes_plugins")
+        memory_copy = load_copy("_hermes_user_memory")
+        self.assertIsNot(plugin_copy, memory_copy)
+        self.assertIs(plugin_copy._PREPARE_CALLS, memory_copy._PREPARE_CALLS)
+        self.assertIs(plugin_copy._PREPARE_CALLS_LOCK, memory_copy._PREPARE_CALLS_LOCK)
+
+        args = {"action": "prepare", "request_id": "qa-create-1", "board": "qa-board"}
+        _ = plugin_copy.pre_agent_board({
+            "session_id": "session-dual",
+            "task_id": "host-task-dual",
+            "tool_call_id": "call-dual",
+            "tool_name": "omh_agent_board",
+            "args": dict(args),
+        })
+        identity = memory_copy.handler_identity(args, {"session_id": "session-dual", "task_id": "host-task-dual"})
+        self.assertEqual(identity, HostIdentity("session-dual", "host-task-dual", "call-dual"))
+        # Consume-once across both copies.
+        self.assertIsNone(plugin_copy.handler_identity(args, {"session_id": "session-dual", "task_id": "host-task-dual"}))
+
 
 class PrepareFieldContract(unittest.TestCase):
     """#2277: the published schema states the engine's closed prepare shape."""
