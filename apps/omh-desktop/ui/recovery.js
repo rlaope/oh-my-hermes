@@ -99,7 +99,7 @@ export function reopenTabs(s, storage) {
 export async function restoreSessions(s, rpc, context, current) {
   const tabs = new Set(s.tabs)
   const chats = allChats(s).filter(c => c.stored && (tabs.has(c) || activeChat(c) ||
-    c.restoreDecisions || c.draft || c.files.length || c.checkpoint || c.interruption))
+    c.restoreDecisions || c.draft || c.files.length || c.queue?.length || c.checkpoint || c.interruption))
   const rows = new Map()
   const pages = new Set()
   let page
@@ -141,6 +141,8 @@ export async function restoreSessions(s, rpc, context, current) {
           reason: "connection", ambiguous: true } : c.interruption
       const previousCommands = commandSnapshot(c)
       Object.assign(c, resumed, { draft: c.draft, files: c.files, collapsed: c.collapsed, tab: c.tab,
+        // The new handle cannot confirm receipt of an in-flight follow-up.
+        queue: c.queue, queuePaused: !!c.queue?.length,
         previousCommands, interruption, checkpoint, recall: undefined, turn: null,
         streamId: undefined, sealed: -1, turnStart: 0 })
       recoverHistory(c)

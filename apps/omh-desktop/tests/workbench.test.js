@@ -264,7 +264,7 @@ test("share secret scanner detects and redacts tokens, JSON export works, and re
   assert.match(store.get("omh.desktop.reopen.v1.p1") || "", /safe follow up/)
 })
 
-test("context gauge, observed turn telemetry, DAG node IDs, memory graph links, and mobile sidebar toggle render safely", () => {
+test("observed turn telemetry, DAG node IDs, memory graph links, and mobile sidebar toggle render safely", () => {
   const c = conversation({
     session_id: "s1",
     info: { usage: { context_used: 80000, context_max: 100000 } },
@@ -296,8 +296,20 @@ test("context gauge, observed turn telemetry, DAG node IDs, memory graph links, 
     env: { version: "7.0.0" },
   }
   const html = body(s)
-  assert.match(html, /class="contextGauge warn"/)
-  assert.match(html, /80%/)
+  // Keep the same small composer surface for idle and active conversations.
+  for (const running of [false, true]) {
+    c.running = running
+    c.info.approval_mode = "smart"
+    for (const queueFollowups of [false, true]) {
+      const view = body({ ...s, queueFollowups })
+      const bar = view.split('<div class="row tools">')[1].split('<div id="popup">')[0]
+      assert.deepEqual([...bar.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]),
+        ["add", "models", "mic", "send"])
+      assert.doesNotMatch(bar, /disabled[^>]*aria-label="(?:Send message|Queue follow-up)"|80%|Smart|Interrupt/)
+      assert.doesNotMatch(view, /Session usage|contextGauge/)
+    }
+  }
+  c.running = false
   assert.match(html, /data-action="collapse"[^>]*class="icon mobile"/)
 
   c.tasks = {

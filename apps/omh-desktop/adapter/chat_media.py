@@ -49,7 +49,11 @@ def _source(data: bytes, name: str) -> dict:
             "src": f"data:image/{kind};base64," + base64.b64encode(data).decode("ascii")}
 
 
-def _read(root: Path, relative: Path, *, retained=False, capture_window=None) -> bytes:
+def _fingerprint(stamp):
+    return stamp.st_dev, stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns
+
+
+def _read(root: Path, relative: Path, *, retained=False, capture_window=None, expected=None) -> bytes:
     """Open every component without following links, including the final file."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
@@ -77,6 +81,8 @@ def _read(root: Path, relative: Path, *, retained=False, capture_window=None) ->
         fd = os.open(target, flags | getattr(os, "O_BINARY", 0))
     with os.fdopen(fd, "rb") as f:
         stamp = os.fstat(f.fileno())
+        if expected is not None and _fingerprint(stamp) != expected:
+            raise ValueError(_UNAVAILABLE)
         if not stat.S_ISREG(stamp.st_mode) or (stamp.st_nlink != 1 and not retained):
             raise ValueError(_UNAVAILABLE)
         if stamp.st_size > MAX_FILE:
@@ -94,7 +100,7 @@ def _read(root: Path, relative: Path, *, retained=False, capture_window=None) ->
         return data
 
 
-def local_image(root: Path, path: Path, *, retained=False, capture_window=None) -> dict:
+def local_image(root: Path, path: Path, *, retained=False, capture_window=None, expected=None) -> dict:
     if (not root.is_absolute() or root == Path(root.anchor) or root == Path.home()
             or ".." in root.parts or not path.is_relative_to(root)):
         raise ValueError(_UNAVAILABLE)
@@ -108,7 +114,7 @@ def local_image(root: Path, path: Path, *, retained=False, capture_window=None) 
         # Hermes 1.1.2 links retained native inputs to friendly attachment names.
         # Their SHA256 path still binds the exact bytes returned below. Other
         # workspace and cache images must remain single-link files.
-        data = _read(root, relative, retained=retained, capture_window=capture_window)
+        data = _read(root, relative, retained=retained, capture_window=capture_window, expected=expected)
         if retained and (len(relative.parts) != 2
                 or hashlib.sha256(data).hexdigest() != relative.parent.name):
             raise ValueError(_UNAVAILABLE)
@@ -209,6 +215,22 @@ def _tool_images(row, result):
         yield result.get("host_image") or result.get("image") or result.get("image_data")
 
 
+def _viewed(row, result):
+    """A tool argument or compact reference alone never grants profile scratch access."""
+    name = row.get("name") or row.get("tool_name")
+    if name == "tool_call":
+        args = _object(row.get("args"))
+        calls = args.get("calls")
+        args = _object(calls[0]) if isinstance(calls, list) and len(calls) == 1 else args
+        name = args.get("name")
+    if name not in ("vision_analyze", "view_image", "read_image", "open_image"):
+        return False
+    data = _object(result)
+    return (data.get("success") is True or data.get("ok") is True or
+            isinstance(result, str) and result.startswith(
+                "Image loaded into your context — you can see it natively now."))
+
+
 def _expanded_documents(expansion, receipts):
     """Only collapse complete Hermes file blocks in the exact order of the staged references."""
     blocks = expansion.split("\n")
@@ -290,7 +312,7 @@ class Media:
         end = min(time.time_ns(), start[1] + int(elapsed * 1_000_000_000))
         return root, Path(path), (start[1], end)
 
-    def images(self, sid, candidates):
+    def images(self, sid, candidates, *, viewed=False):
         images, seen = [], set()
         for value in candidates:
             if not isinstance(value, str) or not value or value in seen:
@@ -304,10 +326,18 @@ class Media:
                 continue
             else:
                 name = Path(value).name
+            stamp = None
+            if viewed and Path(value).is_absolute() and Path(value).is_relative_to(self.home / "cache/scratch"):
+                # A completed image-view receipt permits this exact file only.
+                # Recheck its identity at the descriptor before returning any bytes.
+                try:
+                    stamp = _fingerprint(Path(value).lstat())
+                except OSError:
+                    pass
             seen.add(value)
             ref = "media-" + secrets.token_hex(16)
             with self._lock:
-                self._refs[ref] = (sid, value)
+                self._refs[ref] = (sid, value, stamp)
                 self._weight += len(value)
                 while self._weight > MAX_TOTAL * 4 // 3 + 4096 or len(self._refs) > 2048:
                     self._weight -= len(self._refs.popitem(last=False)[1][1])
@@ -336,6 +366,9 @@ class Media:
         if sys.platform == "darwin" and path.is_absolute() and path.parts[1:2] in (("var",), ("tmp",)):
             path = Path("/private", *path.parts[1:])
         if saved and cache and path.is_absolute():
+            scratch = self.home / "cache/scratch"
+            if saved[2] is not None and path.is_relative_to(scratch):
+                return local_image(scratch, path, expected=saved[2])
             for folder in _CACHE_DIRS:
                 root = self.home / folder
                 if path.is_relative_to(root):
@@ -373,7 +406,8 @@ class Media:
         """Extract only explicitly displayed image fields, never private reasoning or arbitrary stdout."""
         role = row.get("role")
         if role in ("tool", "function"):
-            return self.images(sid, _tool_images(row, stored if stored is not None else content)), content
+            result = stored if stored is not None else content
+            return self.images(sid, _tool_images(row, result), viewed=_viewed(row, result)), content
         parts = content if isinstance(content, list) else [content]
         embedded = [_part(p) for p in parts if isinstance(p, dict) and p.get("type") in _IMAGE_TYPES]
         if isinstance(row.get("images"), list):
@@ -441,7 +475,7 @@ class Media:
                         candidates = [local_image(root, path, capture_window=window)["src"]]
                     except ValueError:
                         candidates = []
-            images = self.images(sid, candidates)
+            images = self.images(sid, candidates, viewed=_viewed(payload, payload.get("result")))
         elif event in ("message.complete", "message.interim"):
             images, content = self.project(sid, {**payload, "role": "assistant"}, payload.get("text"))
             if images or isinstance(payload.get("text"), (dict, list)):

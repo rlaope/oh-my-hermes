@@ -34,7 +34,7 @@ test("release notes match every packaged version and work without an update chec
     assert.match(current, /<ul><li>/)
     assert.match(current, /GitHub.*\.sha256/)
     assert.equal(current.includes("macOS may block"), mac)
-    assert.equal(current.includes("through 0.1.26 use ad hoc signing without Apple notarization"), mac)
+    assert.equal(current.includes("through 0.1.27 use ad hoc signing without Apple notarization"), mac)
     assert.doesNotMatch(html, /<details[^>]* open/)
     assert.match(html, /interrupted prompt.*Gateway.*browser actions.*Got it/)
     assert.equal(html.includes("transparency"), mac)
@@ -43,15 +43,16 @@ test("release notes match every packaged version and work without an update chec
 
 test("migrate older Desktop installs and announce upgrades once per device, never downgrades", () => {
   for (const [version, expanded] of [
-    [null, ["025", "024", "023", "022", "021", "020"]],
-    ["0.1.9", ["025", "024", "023", "022", "021", "020"]],
-    ["0.1.19", ["025", "024", "023", "022", "021", "020"]],
-    ["0.1.20", ["025", "024", "023", "022", "021"]],
-    ["0.1.21", ["025", "024", "023", "022"]],
-    ["0.1.22", ["025", "024", "023"]],
-    ["0.1.23", ["025", "024"]],
-    ["0.1.24", ["025"]],
-    ["0.1.25", []],
+    [null, ["026", "025", "024", "023", "022", "021", "020"]],
+    ["0.1.9", ["026", "025", "024", "023", "022", "021", "020"]],
+    ["0.1.19", ["026", "025", "024", "023", "022", "021", "020"]],
+    ["0.1.20", ["026", "025", "024", "023", "022", "021"]],
+    ["0.1.21", ["026", "025", "024", "023", "022"]],
+    ["0.1.22", ["026", "025", "024", "023"]],
+    ["0.1.23", ["026", "025", "024"]],
+    ["0.1.24", ["026", "025"]],
+    ["0.1.25", ["026"]],
+    ["0.1.26", []],
   ]) {
     const storage = device(version)
     storage.setItem("omh.desktop.reopen.v1.another-profile", "unrelated private content")
@@ -62,7 +63,7 @@ test("migrate older Desktop installs and announce upgrades once per device, neve
       assert.match(html, /Review file edits.*Track work/)
       assert.deepEqual([...html.matchAll(/data-row="release-(\d+)" open/g)].map(match => match[1]), expanded)
       assert.deepEqual([...html.matchAll(/data-row="release-(\d+)"/g)].map(match => match[1]),
-        ["025", "024", "023", "022", "021", "020"])
+        ["026", "025", "024", "023", "022", "021", "020"])
       assert.match(html, /Focus on one conversation.*reasoning level.*bot’s recent work/s)
       opened++
     }, true), true)

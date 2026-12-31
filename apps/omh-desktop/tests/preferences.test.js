@@ -52,7 +52,7 @@ test("preferences persist only selected choices and safely handle damaged or blo
   const db = new Map([["omh.desktop.linkTarget","other"]])
   const store = { getItem:key => db.get(key), setItem:(k,v) => db.set(k,v) }
   const s = preferences(store)
-  assert.deepEqual(s, {linkTarget:"internal",promptHints:true,snow:true,followAgents:false,compactUpdates:true,showTabBar:true})
+  assert.deepEqual(s, {linkTarget:"internal",promptHints:true,snow:true,followAgents:false,compactUpdates:true,showTabBar:true,queueFollowups:false})
   setPreference(s, "linkTarget", "system", assert.fail, store)
   setPreference(s, "promptHints", "", assert.fail, store)
   setPreference(s, "followAgents", "", assert.fail, store)
@@ -60,6 +60,8 @@ test("preferences persist only selected choices and safely handle damaged or blo
   setPreference(s, "showTabBar", "", assert.fail, store)
   assert.equal(s.compactUpdates, false)
   assert.equal(s.showTabBar, false)
+  setPreference(s, "queueFollowups", "", assert.fail, store)
+  assert.equal(s.queueFollowups, true)
   assert.deepEqual(preferences(store),s)
   assert.match(browserSettings(s), /linkTarget:system"[^>]*aria-pressed="true"/)
   let warned = false

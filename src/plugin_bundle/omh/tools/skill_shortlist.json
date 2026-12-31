@@ -1248,15 +1248,15 @@
 }
 },
 {
-"anchors":"account chain cheaper configur connect default different exceed limit openai quick quota rate role slot switch",
-"hangul":"계정 고리 그인 다른 로그 로바 리별 모델 바이 설정 세팅 슬롯 연결 이더 전환 정으 체인 카테 테고 프로",
-"hangul_anchors":"계정 고리 그인 다른 로그 로바 리별 모델 바이 설정 세팅 슬롯 연결 이더 전환 정으 체인 카테 테고",
+"anchors":"account chain cheaper configur connect default different exceed limit openai quick quota rate reconnect role slot switch",
+"hangul":"계정 고리 구독 그인 다른 로그 로드 로바 리별 모델 바이 설정 세팅 슬롯 연결 이더 전환 정으 체인 카테 클로 테고 프로",
+"hangul_anchors":"계정 고리 구독 그인 다른 로그 로드 로바 리별 모델 바이 설정 세팅 슬롯 연결 이더 전환 정으 체인 카테 클로 테고",
 "label":"omh-model-setup",
 "name":"model-setup",
 "situation":"Model and provider configuration changes",
 "terms":{
 "1":"activ after alias approv approval check coding configuration confirm connection contract editabl external handoff history inspect metadata nativ prerequisit recommendation review through user verify want",
-"2":"apply chain cheaper default diagnos diff different exceed guid key limit log openai quick quota rate set task",
+"2":"apply chain cheaper claud default diagnos diff different exceed guid key limit log openai quick quota rate reconnect set task",
 "3":"chang configur herm session slot switch",
 "4":"account connect role",
 "5":"setup",

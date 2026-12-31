@@ -17,6 +17,7 @@ import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
+import { revealedText } from "./textReveal.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -475,11 +476,16 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       while (c.messages[end]?.role === "tool") end++
       return toolFlow(c.messages, i, end, c.info?.cwd)
     }
+    const shown = revealedText(r)
+    const answer = shown === null
+      ? markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i)
+      : '<span class="revealAccessible">' + esc(r.text) + '</span><div data-reveal="' + i +
+        '" aria-hidden="true" inert>' + markdown(shown, "", [], c, i) + '</div>'
     return (
       '<div class="answer' +
       (r.streaming ? " streaming" : notes?.has(i) ? " progressNote" : "") +
       '"><div class="prose">' +
-      markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i) +
+      answer +
       replyActions(c, i) +
       "</div></div>"
     )

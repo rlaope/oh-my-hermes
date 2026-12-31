@@ -75,3 +75,55 @@ test("closing a workspace preview drops its pending decode and never reuses stal
   await settle()
   assert.equal(current.src, "data:image/png;base64,new")
 })
+
+test("a temporary thumbnail failure retries after cooldown without repeating every render", async t => {
+  let intersection, tile, decodes = 0, time = 1000
+  t.mock.method(Date, "now", () => time)
+  const file = { path: "diagram.png", src: "data:image/png;base64,photo" }
+  const chat = { id: "live", files: [] }
+  const group = { getAttribute: () => "workspace", querySelector: () => null, querySelectorAll: () => [tile] }
+  const open = () => {
+    const img = {}, wait = { querySelector: () => ({ hidden: true }) }
+    tile = {
+      isConnected: true, dataset: { photo: file.path, name: "Diagram" },
+      getClientRects: () => [1], closest: () => group,
+      classList: { remove() {}, add() {} },
+      querySelector: key => key === "img" ? img : wait,
+    }
+    mountMedia(chat, file)
+    intersection.show(tile)
+    return img
+  }
+  install(t, {
+    document: {
+      querySelectorAll: () => tile ? [group] : [],
+      createElement: () => ({
+        getContext: () => ({ drawImage() {} }), toDataURL: () => "data:image/png;base64,recovered",
+      }),
+    },
+    IntersectionObserver: class {
+      constructor(cb) { this.cb = cb; intersection = this }
+      show(target) { if (target === this.target) this.cb([{ target, isIntersecting: true }], this) }
+      observe(target) { this.target = target }
+      unobserve() {}
+      disconnect() {}
+    },
+    ResizeObserver: class { disconnect() {} },
+    Image: class {
+      async decode() { if (++decodes === 1) throw Error("Temporary decode failure") }
+    },
+  })
+  t.after(() => mountMedia(null))
+  const failed = open()
+  await settle()
+  assert.equal(failed.src, undefined)
+  open()
+  await settle()
+  assert.equal(decodes, 1)
+  time += 5001
+  const recovered = open()
+  await settle()
+  assert.equal(decodes, 2)
+  assert.equal(recovered.src, "data:image/png;base64,recovered")
+  assert.equal(recovered.hidden, false)
+})

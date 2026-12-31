@@ -19,7 +19,7 @@ Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
 include SHA256 checksums. The Windows installer is unsigned. See the
 [desktop guide](../apps/omh-desktop/DESKTOP.md) for setup and feature availability.
 
-**Mac builds through 0.1.26** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
 macOS may block the app from opening. The release workflow requires Developer ID
 signing and Apple notarization by default for subsequent Mac releases.
 
@@ -3857,6 +3857,41 @@ read. Claude aliases then count as served and the chains reorder, and a
 delegated Claude lane on a session whose provider cannot serve it is pinned
 to the plugin. `omh model-chains show` lists it as
 `claude-subscription-directsdk-experimental (plugin)`.
+
+In chat, ask “Reconnect my Claude subscriptions and tell me how many are
+signed in.” Specify the Hermes profile if it differs from the active one.
+The agent checks that profile’s pool before suggesting a new login. The
+following commands are for agents and operators using a DirectSDK version
+that supports multiple logins.
+
+```sh
+hermes auth list claude-subscription-directsdk-experimental
+hermes auth status claude-subscription-directsdk-experimental
+hermes auth list claude-subscription-directsdk-experimental
+```
+
+A stale signed-out entry may return to rotation when `status` rechecks
+Claude Code. This check may query usage. Keep the output private. Count
+signed-in accounts separately from accounts waiting for a limit to reset.
+A single plugin entry in `omh model-chains show` can serve multiple logins.
+
+For a directory still signed out, sign in again in the same directory
+using Claude Code on your own machine. For a missing account, use a
+separate directory and add it once through the Hermes prompt. For example,
+on macOS or Linux, to add a new work account, run these commands locally
+and enter `~/.claude-work` at the second prompt.
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+hermes auth add claude-subscription-directsdk-experimental --label work
+```
+
+A nonempty pool replaces the usual Claude Code login for this profile.
+Include the usual login in the pool if you want to keep using it.
+Recheck status and the pool, then use `/model --refresh` in the session.
+A restored login alone normally needs no restart. If updated plugin code
+still needs loading, wait for work to finish before restarting the affected
+gateway with permission. Reconnect and check the same profile again.
 
 When another provider you hold also serves Claude — a Hermes Anthropic
 login, an `ANTHROPIC_API_KEY`, a recorded `ccapi` — the automatic pin keeps

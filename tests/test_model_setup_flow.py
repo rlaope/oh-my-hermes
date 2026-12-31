@@ -583,6 +583,33 @@ class ModelSetupFlowTests(unittest.TestCase):
         self.assertEqual((status, stderr), (0, ""))
         self.assertEqual(events, ["preview", "confirm"])
 
+    def test_claude_subscription_rechecks_the_pool_once_before_suggesting_new_accounts(self) -> None:
+        provider = "claude-subscription-directsdk-experimental"
+        for pool, probe, plugin in ((False, False, True), (True, False, True), (True, True, False)):
+            with self.subTest(pool=pool, probe=probe, plugin=plugin):
+                inspection = _inspection(Path("config.yaml"), providers=(
+                    ProviderPresence(provider, pool, probe, plugin),
+                ))
+                action, = provider_next_actions({f"{provider}/opus", f"{provider}/sonnet"}, inspection)
+                self.assertEqual(action["status"], "subscription_check_required")
+                repair = action["next_action"]
+                self.assertLess(repair.index(f"hermes auth status {provider}"), repair.index(f"hermes auth list {provider}"))
+                self.assertLess(repair.index(f"hermes auth list {provider}"), repair.index(f"hermes auth add {provider}"))
+                assert_excludes(self, repair, "plugins install", "auth login", "auth reset", "gateway restart")
+
+    def test_claude_subscription_check_does_not_confuse_native_anthropic_with_the_plugin(self) -> None:
+        provider = "claude-subscription-directsdk-experimental"
+        inspection = _inspection(Path("config.yaml"), providers=())
+        native, subscription = provider_next_actions({"anthropic/opus", f"{provider}/opus"}, inspection)
+        self.assertEqual(native, {
+            "provider": "anthropic", "status": "auth_missing", "next_action": "hermes auth add anthropic",
+        })
+        self.assertEqual(subscription["status"], "plugin_check_required")
+        check = subscription["next_action"]
+        self.assertLess(check.index("hermes plugins list"), check.index("hermes plugins install claude-subscription-directsdk"))
+        self.assertLess(check.index("hermes plugins install"), check.index(f"hermes auth status {provider}"))
+        self.assertNotIn("auth add anthropic", check)
+
     def test_next_actions_send_a_providers_entry_to_its_key_not_a_login(self) -> None:
         # Given: issue #2882's machine, `mistral` under Hermes `providers:` with
         # its key unobservable, next to an unconfigured provider.

@@ -238,6 +238,57 @@ class ChatMediaTests(unittest.TestCase):
         for stored in ([saved, saved], [dict(saved, tool_name="other")], [dict(saved, tool_call_id="other")]):
             self.assertNotIn("images", self.history([row], stored_messages=stored)[0])
 
+    def test_successful_scratch_view_is_bound_to_its_session_and_file(self):
+        path = self.photo(self.home / "cache/scratch/dhm-motion.jpg")
+        receipt = "Image loaded into your context — you can see it natively now.\n[screenshot]"
+        row = {"role": "tool", "name": "vision_analyze", "tool_call_id": "view-1",
+               "args": {"image_url": str(path)}}
+        self.peer.poll.return_value = [Event("tool.complete", "live", {**row, "result": receipt})]
+        self.conn.poll()
+        live = self.events[-1][1]["images"][0]["ref"]
+        self.assertEqual(self.preview(live)["src"], URI)
+        saved = {"role": "tool", "tool_name": "vision_analyze", "tool_call_id": "view-1",
+                 "content": receipt}
+        display, = self.history([row], stored_messages=[saved])
+        restored = display["images"][0]["ref"]
+        self.assertEqual(self.preview(restored)["src"], URI)
+        with self.assertRaises(ValueError):
+            self.conn.media.read("other", restored)
+        with self.assertRaises(ValueError):
+            self.conn.media.read("live", restored, cache=False)
+        with self.assertRaises(ValueError):
+            self.preview(str(path))
+        # The path may be reused by a later tool. Its old handle cannot show new bytes.
+        path.write_bytes(PNG + b"replaced")
+        for ref in (live, restored):
+            with self.assertRaises(ValueError):
+                self.preview(ref)
+
+    def test_scratch_requires_observed_view_receipt_and_regular_local_image(self):
+        path = self.photo(self.home / "cache/scratch/dhm-all.jpg")
+        media = self.conn.media
+        for row, content in (
+            ({"role": "tool", "name": "vision_analyze", "args": {"image_url": str(path)}}, ""),
+            ({"role": "tool", "name": "terminal", "args": {"path": str(path)}}, {"image_path": str(path), "success": True}),
+            ({"role": "assistant"}, f"![Image]({path})"),
+            ({"role": "user"}, f"@image:{path}"),
+        ):
+            images, _ = media.project("live", row, content)
+            for image in images:
+                with self.assertRaises(ValueError):
+                    self.preview(image["ref"])
+        for result in ({"success": False}, {"success": True, "error": "failed"}):
+            images, _ = media.project("live", {"role": "tool", "name": "view_image", "args": {"path": str(path)}}, result)
+            self.assertEqual(images, [])
+        link = path.with_name("linked.jpg")
+        link.symlink_to(path)
+        for target in (link, self.photo(self.home / "cache/scratch/.hidden.jpg"),
+                       self.photo(self.root / "outside.jpg")):
+            images, _ = media.project("live", {"role": "tool", "name": "view_image",
+                                             "args": {"path": str(target)}}, {"success": True})
+            with self.assertRaises(ValueError):
+                self.preview(images[0]["ref"])
+
     def test_staged_document_names_survive_resume_without_hiding_user_references(self):
         staged = self.home / "attachments/release notes.txt"
         image = self.photo(self.home / "images/photo.png")
