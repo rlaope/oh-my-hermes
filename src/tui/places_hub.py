@@ -23,13 +23,22 @@ from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sa
 from .session_picker import pointer
 from .style import Line, Span
 from .theme import DEFAULT_THEME, Theme
-from .width import line_width, truncate, truncate_line, wrap_line
+from .width import line_width, truncate, truncate_line, wrap, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
 _MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:https?|file)://[^)\s]*\)")
 _MD_MARKS = re.compile(r"\*\*|`|^#{1,6} +", re.MULTILINE)
 STATE_COLS = 14  # columns a state keeps beside a long title
+_EMPTY = {
+    "inbox": "No runs yet. Cron results land here.",
+    "signals": "Nothing needs you. Failures and watches land here.",
+    "artifacts": "No files or tool output yet. r reads again.",
+    "board": "No tickets. Add one with /kanban.",
+    "bots": "No bots found. r reads again.",
+}
+# Tab names under 58 columns, sized so five tabs fit in 40.
+_SHORT_TABS = {"inbox": "Inb", "signals": "Sig", "artifacts": "Art", "board": "Brd", "bots": "Bot"}
 # Why a key asked nothing, said where the person is looking.
 _REFUSED = {
     "d": "Only an active signal can be dismissed.",
@@ -266,14 +275,15 @@ class PlacesHub(Pager):
         if self.place not in ("bots", "board"):
             pane.loading = False
         pane.banner = snapshot.banner or {
-            "source_unavailable": "Source unavailable", "hold": "Updates held", "absent": "Source absent",
+            "source_unavailable": "Source unavailable · r retries", "hold": "Updates held by a changed profile · r retries",
+            "absent": "Nothing to read here yet · r checks again",
         }.get(snapshot.status, "")
         if not snapshot.inspection.ok:
             self.disarm()
             pane.replace(())
             pane.loading = False
             pane.notice = ""
-            pane.banner = pane.banner or "Source unavailable"
+            pane.banner = pane.banner or "Source unavailable · r retries"
             return True
         if snapshot.view == "inbox":
             inbox = snapshot.inbox
@@ -488,8 +498,11 @@ class PlacesHub(Pager):
         pane = self._pane
         tabs: list[Span] = []
         for number, name in enumerate(PLACES_ORDER, 1):
-            label = name.title() if cols >= 56 or name == self.place else ""
-            tabs.append(Span(f"[{number}]{' ' + label if label else ''}  ",
+            if cols >= 58:
+                label = f"[{number}] {name.title()}  "
+            else:
+                label = f"[{number}]{name.title() if name == self.place else _SHORT_TABS[name]} "
+            tabs.append(Span(label,
                              theme.menu_current if name == self.place else theme.menu))
         header = [tuple(tabs), (Span("─" * cols, theme.rule),)]
         if pane.loading:
@@ -511,7 +524,7 @@ class PlacesHub(Pager):
         pane = self._pane
         lead = [(Span(sanitize_inline(pane.banner), theme.muted),)] if pane.banner else []
         if not pane.items:
-            return lead or [(Span(f"No {self.place} items.", theme.muted),)]
+            return lead or [(Span(line, theme.muted),) for line in wrap(_EMPTY[self.place], cols)]
         visible = max(1, room - len(lead))
         pane.top = min(pane.top, max(0, len(pane.items) - visible))
         pane.top = min(max(pane.top, pane.index - visible + 1), pane.index)
@@ -598,7 +611,7 @@ class PlacesHub(Pager):
                 notices.insert(0, "new below")
             notice = self._said or " · ".join(filter(None, notices))
             style = theme.warn if self._said else theme.muted
-        step, move = ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
+        step, move = ("", "") if pane.loading else ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
         # What acts on this row comes before what works everywhere; a key that does not fit goes whole, last first.
         named = ["q close", "1–5 place", step, *self._action_keys(), "r refresh", move]
         while self._dimensions is not None and len(named) > 1 and len(" · ".join(named)) + 1 > self._dimensions[0]:
