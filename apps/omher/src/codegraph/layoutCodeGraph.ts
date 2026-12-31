@@ -5,6 +5,7 @@ import type { CodeGraphEdge, CodeGraphNode, CodeGraphResult } from "../lib/proto
 
 const LANGUAGE_LABELS: Record<string, string> = {
   python: "Python", typescript: "TypeScript", javascript: "JavaScript", rust: "Rust", go: "Go", dart: "Dart",
+  csharp: "C#", cpp: "C/C++",
 };
 
 /** A language this omher does not know yet keeps the name the scanner gave it. */
