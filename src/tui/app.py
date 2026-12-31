@@ -13361,6 +13361,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 and target.profile == snap.fence.profile and target.connection_epoch == snap.fence.connection_epoch):
             if target.muted:
                 return "Unmute this signal rule here? What it hid shows again." if key == "u" else None
+            if target.dismissed:
+                return "Bring this dismissed signal back?" if key == "u" else None
             if target.status != "active":
                 return None
             if key == "d":
@@ -13432,7 +13434,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         elif key in ("d", "u") and isinstance(target, InitiativeCard):
             from .places_initiatives import project_initiatives
 
-            action = "dismiss" if key == "d" else "unmute" if target.muted else "mute"
+            action = ("dismiss" if key == "d" else "unmute" if target.muted
+                      else "restore" if target.dismissed else "mute")
 
             def warn_unwritable() -> None:
                 said = "Saved signal preference in memory only; could not write preferences file."

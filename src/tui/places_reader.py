@@ -617,7 +617,7 @@ class PlacesReader:
 
     def apply_preference(
         self,
-        action: Literal["dismiss", "mute", "unmute"],
+        action: Literal["dismiss", "restore", "mute", "unmute"],
         card: InitiativeCard,
         *,
         deliver: bool = True,
@@ -627,6 +627,8 @@ class PlacesReader:
         with self._lock:
             if action == "dismiss":
                 changed = self._preferences.dismiss(durable_card_key(card), card.last_seen_at)
+            elif action == "restore":
+                changed = self._preferences.restore(durable_card_key(card))
             elif action == "mute":
                 changed = self._preferences.mute(mute_rule_key(card))
             else:
