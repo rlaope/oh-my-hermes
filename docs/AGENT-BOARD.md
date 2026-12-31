@@ -285,6 +285,12 @@ until then. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Persistent goals
 and Outcomes keep their own rules.
 
+A process keeps the plugin it loaded, so a worker started before an update may
+refuse a close that the installed plugin accepts, and leave the card blocked.
+With `main_session: free`, the goal loop is a new process each time and closes
+such a card: `transient` or `capability` block, a reason that names a refusal of
+the gate, a passing receipt, and no `Stays open:` line. Every other block waits.
+
 The chat that files cards can be a plain Hermes without OMH. Set OMH up in the
 worker's profile alone, here one named `builder`; later runs of `omh update`
 leave the main chat plain. Hermes gives a chat its board tools only when you

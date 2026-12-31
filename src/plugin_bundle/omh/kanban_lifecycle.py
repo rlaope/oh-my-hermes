@@ -83,6 +83,9 @@ _CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_re
 _CARD_UNREADABLE: Final = "the card cannot be read"
 _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
+_CLOSE_REFUSAL: Final = re.compile(
+    r"\b(?:task_unreadable|workspace_unavailable|git_head_unreadable|dirty_worktree|parent_lineage_missing|missing_active_run|missing_receipt"
+    r"|malformed_receipt|stale_receipt_run|stale_receipt_commit|checks_digest_mismatch|checks_failed|check_not_run)\b")
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _CLOSE_LOOK_SECONDS: Final = 20
 _MAX_RECORD_BYTES: Final = 262_144
@@ -1429,6 +1432,36 @@ def _cli_closes(command: str) -> Iterator[tuple[str, str, str]]:
         for word in rest[rest.index(verb) + 1:] if verb else []:
             if _clean_task_id(word):
                 yield _CLI_GATED[verb], board, word
+
+
+def close_verified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str) -> str:
+    """Close a card left blocked on a refused close, once the gate as installed now passes it: what was done, or "".
+
+    A process keeps the plugin it loaded, so a worker that started before a fix refuses a verified close and then
+    asks how to close it. Only that block is answered here: it names a refusal of this gate, it is `transient` or
+    `capability` (a `needs_input` or untyped block is a question and waits), the card stays open for nothing else, and a passing receipt stands behind it.
+    """
+    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+
+    with kanban_db_connect.connect_closing(board=board) as conn:
+        card = conn.execute("SELECT status, block_kind, body FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        event = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = 'blocked' ORDER BY id DESC LIMIT 1",
+                             (task_id,)).fetchone()
+    if not card or not event or card[0] != "blocked" or card[1] not in ("transient", "capability") or card_contract.stays_open(card[2]):
+        return ""
+    refused = _CLOSE_REFUSAL.search(str((json.loads(event[0] or "{}") or {}).get("reason") or ""))
+    where = {"omh_home": omh_home, "hermes_home": hermes_home, "board": board, "task_id": task_id}
+    if not refused or not (load_task_contract(**where) or {}).get("verify_required"):
+        return ""  # the gate passes a card without a contract, which proves nothing about it
+    if (load_task_receipt(**where) or {}).get("ok") is not True or not evaluate_completion_gate(**where, tool_name="kanban_complete")[0]:
+        return ""
+    said = (f"OMH closed this card: its check passes. It was blocked on a refused close (`{refused[0]}`), "
+            "and the installed plugin's gate accepts it now.")
+    with kanban_db_connect.connect_closing(board=board) as conn:
+        if not kanban_db.complete_task(conn, task_id, summary=said):
+            return ""
+        kanban_db.add_comment(conn, task_id, "omh", said)
+    return "closed: its check passes and only an earlier refusal held it"
 
 
 def start_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: int) -> str:
