@@ -561,7 +561,7 @@ class PlacesHub(Pager):
         for message in row.messages:
             role = sanitize_inline(message.role)
             if role == "tool":  # one line: the answer is what gets read
-                body.append(truncate_line((Span(f"tool {sanitize_inline(message.text)}", theme.muted),), cols))
+                body.append(truncate_line((Span(f"tool {sanitize_inline(' '.join(message.text.split()))}", theme.muted),), cols))
                 continue
             cut = "…" if len(message.text) >= MESSAGE_CHARS_READ else ""
             body += [(), (Span(role, theme.label),), *inert_lines(_plain(message.text) + cut, cols, theme.text)]

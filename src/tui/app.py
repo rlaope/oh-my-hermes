@@ -13316,7 +13316,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                           answer, refused, on_expiry=lambda _seconds: show((), error="request timed out"))
         elif (home := snap.inspection.resolved_root) is not None:
             def read_local() -> None:
-                messages, _, problem = read_messages(home, entry.session_id)
+                messages, _, problem = read_messages(home, entry.session_id, keep_lines=True)
                 soon(lambda: show(messages, error=problem))
 
             Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
