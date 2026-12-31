@@ -6,13 +6,14 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from _test_temp_root import make_test_tempdir
-from _tui_gateway_replay import EXIT, HANG, Scenario, load_fixture, materialize, replay_env, spans
+from _tui_gateway_replay import BOOTED_FILE, EXIT, HANG, Scenario, load_fixture, materialize, replay_env, spans
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import (
     GATEWAY_SCRIPT,
@@ -167,11 +168,21 @@ class FixtureTests(unittest.TestCase):
                     self.assertNotIn(needle, text)
 
 
+def booted_popen(argv: list[str], **kwargs: object) -> subprocess.Popen:
+    """Return once the fake is running, so a slow interpreter start does not eat the client's short close waits."""
+    process = subprocess.Popen(argv, **kwargs)
+    booted = Path(kwargs["env"]["HERMES_PYTHON_SRC_ROOT"]) / "tui_gateway" / BOOTED_FILE
+    deadline = time.monotonic() + READY_TIMEOUT
+    while not booted.exists() and process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return process
+
+
 class ReplayTestCase(unittest.TestCase):
-    def make_client(self, scenario: Scenario) -> GatewayClient:
+    def make_client(self, scenario: Scenario, popen: object = None) -> GatewayClient:
         root = Path(self.enterContext(make_test_tempdir("omh-tui-gateway-")))
         materialize(root, scenario)
-        client = GatewayClient(gateway_spawn(replay_env(root)))
+        client = GatewayClient(gateway_spawn(replay_env(root)), popen=popen)
         self.addCleanup(client.close, FAST_GRACE)
         return client
 
@@ -226,7 +237,7 @@ class GatewayStartupTests(ReplayTestCase):
 
     def test_a_silent_gateway_is_unavailable_and_reaped_when_ready_never_comes(self) -> None:
         # No frames at all: the fake says nothing and exits only when its stdin closes.
-        client = self.make_client(Scenario("session"))
+        client = self.make_client(Scenario("session"), popen=booted_popen)
         with self.assertRaises(GatewayUnavailable) as raised:
             client.start(ready_timeout=0.5)
         self.assertIn("no gateway.ready within 0.5s", str(raised.exception))
@@ -237,7 +248,7 @@ class GatewayStartupTests(ReplayTestCase):
         # A respawn waits inside one loop step: the person's Ctrl+C must end it (`App._respawn_cancel`).
         from omh.tui.gateway import UNREADY_CLOSE_GRACE_SECONDS, GatewayCancelled
 
-        client = self.make_client(Scenario("session"))  # silent until its stdin closes
+        client = self.make_client(Scenario("session"), popen=booted_popen)  # silent until its stdin closes
         asked = []
         closes = []
         close = client.close
