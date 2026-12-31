@@ -135,6 +135,13 @@ class GoalCase(chats.BoardCase):
         self.assertTrue(said.get("ok"), said)
         return tid
 
+    def _opt_in_loop(self, value: str = "on") -> None:
+        text = (self.home / "config.yaml").read_text(encoding="utf-8")
+        key = f"        {open_goals.LOOP_OPT_IN_SETTING}:"
+        text = "".join(line for line in text.splitlines(keepends=True) if not line.startswith(key))
+        text += f"{key} {value}\n"
+        (self.home / "config.yaml").write_text(text, encoding="utf-8")
+
     def look(self, later: float = 0) -> str:
         self.clock.now += later
         return open_goals.look(self.home)
@@ -283,7 +290,29 @@ class LoopTests(GoalCase):
         for odd in ({"until": "Friday"}, {"until": 7}, {"reason": 7}):
             self.assertIsNone(parked(**odd), "Hermes refuses it and says how to write it")
 
+    def test_person_turn_does_not_create_loop_without_opt_in(self) -> None:
+        self.person("hello")
+        self.assertEqual(jobs.load_jobs(), [])
+        self.assertFalse((self.home / "scripts" / open_goals._FILE).exists())
+
+    def test_a_loop_made_earlier_stays_current_and_is_not_made_again_without_opt_in(self) -> None:
+        self._opt_in_loop()
+        self.person("hello")
+        [job] = jobs.load_jobs()
+        script = self.home / "scripts" / open_goals._FILE
+        script.write_text("stale\n", encoding="utf-8")
+        self._opt_in_loop("off")
+        open_goals._loops.clear()  # a restart
+        self.person("hello")
+        self.assertIn("open_goals", script.read_text(encoding="utf-8"))
+        self.assertEqual([each["id"] for each in jobs.load_jobs()], [job["id"]])
+        open_goals._cron(action="remove", job_id=job["id"])
+        open_goals._loops.clear()
+        self.person("hello")
+        self.assertEqual(jobs.load_jobs(), [])
+
     def test_the_first_message_makes_the_loop_once(self) -> None:
+        self._opt_in_loop()
         self.person("hello")
         self.person("and again")
         open_goals._loops.clear()  # a restart
@@ -293,15 +322,18 @@ class LoopTests(GoalCase):
         self.assertTrue((self.home / "scripts" / job["script"]).is_file())
 
     def test_off_and_on_again_in_one_process_makes_it_again(self) -> None:
+        self._opt_in_loop()
         self.person("hello")
         self.choose("off")
         self.look()
         self.assertEqual(jobs.load_jobs(), [])
         self.choose("free")
+        self._opt_in_loop()
         self.person("hello")
         self.assertEqual([job["name"] for job in jobs.load_jobs()], [open_goals.LOOP])
 
     def test_a_persons_own_schedule_and_script_of_that_name_stay_theirs(self) -> None:
+        self._opt_in_loop()
         own = self.home / "scripts" / "omh-goals.py"
         own.parent.mkdir()
         own.write_text("print('mine')\n", encoding="utf-8")
@@ -352,6 +384,7 @@ class LoopTests(GoalCase):
         self.assertIn("busy: it waits for a free worker", self.look(HOUR), "it gets its new try")
 
     def test_the_loops_script_runs_by_itself_and_ends_with_omh(self) -> None:
+        self._opt_in_loop()
         self.person("hello")
         script = self.home / "scripts" / open_goals._FILE
 
@@ -380,6 +413,7 @@ class LoopTests(GoalCase):
         self.assertFalse((self.home / "scripts").exists())
 
     def test_switched_off_the_loop_removes_itself(self) -> None:
+        self._opt_in_loop()
         tid = self.parked()
         self.person("hello")
         self.choose("off")
@@ -387,6 +421,7 @@ class LoopTests(GoalCase):
         self.assertEqual((jobs.load_jobs(), list((self.home / "scripts").iterdir()), self.status(tid)), ([], [], "scheduled"))
 
     def test_a_look_that_died_and_a_time_without_looks_are_named(self) -> None:
+        self._opt_in_loop()
         self.person("hello")
         [job] = jobs.load_jobs()
         nothing = "Nothing to do: no goal is open."
@@ -403,9 +438,50 @@ class LoopTests(GoalCase):
 class WishTests(GoalCase):
     """What the person's chat makes of a goal, and what its worker reads."""
 
+    def test_without_a_loop_a_goal_or_outcome_is_refused_before_work_begins(self) -> None:
+        self.person("keep the README current")
+        self.assertEqual(jobs.load_jobs(), [])
+        with self.chat(), mock.patch.object(main_session, "_baseline") as measure:
+            for body in (GOAL, "Metric: `python3 count.py`\n" + chats.CARD):
+                verdict = self.before("kanban_create", {"title": "README", "body": body, "assignee": "default"})
+                self.assertEqual(verdict["action"], "block")
+                self.assertIn("open_goals_cron: on", verdict["message"])
+            measure.assert_not_called()
+            self.assertIsNone(self.before("kanban_create", {"title": "README", "body": chats.CARD, "assignee": "default"}))
+
+    def test_without_a_loop_converting_a_card_does_not_mutate_it(self) -> None:
+        with kbc.connect_closing() as conn:
+            tid = kb.create_task(conn, title="Login", body=chats.CARD, assignee="default")
+        self.person("and keep it so")
+        with self.chat():
+            denied = self.before("kanban_comment", {"task_id": tid, "body": f"Title: New wish\n{GOAL}"})
+            self.assertIn("open_goals_cron: on", denied["message"])
+        with kbc.connect_closing() as conn:
+            card = kb.get_task(conn, tid)
+            self.assertEqual((card.title, card.body), ("Login", chats.CARD))
+
+    def test_an_existing_loop_still_works_but_a_paused_or_removed_job_does_not(self) -> None:
+        from omh.maintenance.cron_audit import cron_audit_payload
+
+        self._opt_in_loop()
+        self.person("hello")
+        [job] = jobs.load_jobs()
+        self.assertEqual(cron_audit_payload(self.home / "omh", self.home)["unallowlisted_unbounded"], 0)
+        self._opt_in_loop("off")
+        self.person("continue checking the docs")
+        args = {"title": "README", "body": GOAL, "assignee": "default"}
+        with self.chat():
+            self.assertEqual(self.before("kanban_create", args)["action"], "modify")
+            self.assertTrue(open_goals._cron(action="pause", job_id=job["id"])["success"])
+            self.assertEqual(self.before("kanban_create", args)["action"], "block")
+            self.assertTrue(open_goals._cron(action="remove", job_id=job["id"])["success"])
+            self.assertTrue((self.home / "scripts" / open_goals._FILE).is_file())
+            self.assertEqual(self.before("kanban_create", args)["action"], "block")
+
     def test_a_goal_is_filed_though_its_check_holds_today(self) -> None:
         (self.home / "README.md").write_text("hello", encoding="utf-8")
         body = GOAL.replace("python3 -m unittest test_auth", "test -s README.md")
+        self._opt_in_loop()
         self.person("keep the README")
         with self.chat():
             args = {"title": "README", "body": body, "assignee": "default", "workspace_kind": "dir", "workspace_path": str(self.home)}
@@ -424,6 +500,7 @@ class WishTests(GoalCase):
             mine, by_hand, theirs = (kb.create_task(conn, title="Fix the login", body=chats.CARD, assignee="default", created_by=who)
                                      for who in (profiles.current_profile_name(), None, "work"))
         self.assertEqual(self.look(), "Nothing to do: no goal is open.")
+        self._opt_in_loop()
         self.person("and keep it so")
         with self.chat():
             said = self.before("kanban_comment", {"task_id": theirs, "body": f"Title: Login\n{GOAL}"})
@@ -442,6 +519,7 @@ class WishTests(GoalCase):
 
     def test_a_changed_wish_changes_the_goal_and_leaves_it_open(self) -> None:
         tid = self.parked()
+        self._opt_in_loop()
         self.person("make it below 5")
         for body, line in ((chats.CARD, "Stays open: no end"), (BY_FRIDAY, "Stays open: 2027-01-08")):
             with self.chat():
@@ -516,6 +594,7 @@ class StopTests(GoalCase):
             self.assertEqual(self.stopped(kb.create_task(conn, title="x", body=GOAL, assignee="default")), "", "nor one only its text calls so")
 
     def test_the_loop_itself_is_not_the_way(self) -> None:
+        self._opt_in_loop()
         self.person("hello")
         [job] = jobs.load_jobs()
         for name in (job["id"], open_goals.LOOP):
@@ -610,6 +689,7 @@ class QuestionTests(GoalCase):
         self.assertEqual((self.told(), self.told()), ([tid], []))
 
     def test_the_loop_recovers_a_claim_without_another_person_turn(self) -> None:
+        self._opt_in_loop()
         self.person("hello")  # installs the real no-model script
         self.clock.now = datetime.now().timestamp() - HOUR
         tid = self.asked_one(platform="local", thread="one", mode="notify+wake")

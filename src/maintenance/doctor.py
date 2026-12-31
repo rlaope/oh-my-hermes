@@ -604,6 +604,7 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_structural_search_check())
     checks.append(_trigger_language_pack_check(paths))
     checks.append(_security_posture_check())
+    checks.append(_cron_audit_check(paths))
     return checks
 
 
@@ -756,6 +757,48 @@ def _security_posture_check() -> Check:
             "verification escalation, and the loop stop ladder together)"
         )
     return Check("security_posture", True, message, severity="ok", next_action="")
+
+
+def _cron_audit_check(paths: OmhPaths) -> Check:
+    """Read-only cron policy posture check (proactive setting, pending suggestions, unbounded/failing/fast jobs)."""
+    from .cron_audit import cron_audit_payload
+
+    payload = cron_audit_payload(paths.omh_home, paths.hermes_home)
+    if payload["ok"]:
+        return Check(
+            "cron_policy_audit",
+            True,
+            (
+                f"cron policy clean: proactive={payload['proactive_policy']}, "
+                f"pending_suggestions=0, enabled_jobs={payload['enabled_jobs']}, "
+                "unallowlisted_unbounded=0, failing_streaks=0, over_budget_frequency=0"
+            ),
+            severity="ok",
+            observed=False,
+            detail=payload,
+        )
+    parts: list[str] = []
+    if not payload["proactive_off"]:
+        parts.append(f"cron.proactive={payload['proactive_policy']}")
+    if payload["pending_suggestions"]:
+        parts.append(f"pending_suggestions={payload['pending_suggestions']}")
+    if payload["unallowlisted_unbounded"]:
+        parts.append(f"unallowlisted_unbounded={payload['unallowlisted_unbounded']}")
+    if payload["failing_streaks"]:
+        parts.append(f"failing_streaks={payload['failing_streaks']}")
+    if payload["over_budget_frequency"]:
+        parts.append(f"over_budget_frequency={payload['over_budget_frequency']}")
+    if payload["errors"]:
+        parts.append(f"errors={len(payload['errors'])}")
+    return Check(
+        "cron_policy_audit",
+        True,
+        f"cron policy findings: {', '.join(parts)}",
+        severity="warning",
+        next_action="Run `omh cron audit --json` to inspect cron policy findings.",
+        observed=False,
+        detail=payload,
+    )
 
 
 def _trigger_language_pack_check(paths: OmhPaths) -> Check:

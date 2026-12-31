@@ -75,8 +75,8 @@ def control(home: Path, action: str, *, board: str = "default", task: str = "", 
         if action == "disable":
             path.unlink(missing_ok=True)
             return {"schema_version": SCHEMA, "enabled": False}
-        if card_contract.setting(home, "main_session") != "free" or not (home / "scripts" / "omh-goals-by-oh-my-hermes.py").is_file():
-            raise ValueError("Enable main_session free and open a personal chat to register the existing goals job first.")
+        if not open_goals.loop_ready(home):
+            raise ValueError(open_goals.LOOP_REQUIRED)
         db = kanban_board_reader.kanban_db_path(home, board)
         if db is None or not db.is_file():
             raise ValueError("The selected Hermes board is unavailable.")

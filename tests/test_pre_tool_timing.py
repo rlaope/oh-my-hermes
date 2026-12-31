@@ -58,7 +58,8 @@ class PreToolTimingTests(unittest.TestCase):
         veto = {"action": "block", "message": "private-rule-text"}
         with patch.object(hooks, "toolcall_rule_directive", side_effect=self.delay(3, veto)), \
                 patch.object(hooks._LOG, "warning", side_effect=AssertionError("host log handler failed")) as warn:
-            self.assertEqual(self.invoke(), veto)
+            refused = self.invoke()
+            self.assertEqual({**refused, "message": refused["message"].partition("\n[omh_denial/v1] ")[0]}, veto)
         warn.assert_called_once_with("slow pre_tool_call stage=%s elapsed_ms=%d", "tool_rules", 3000)
         self.burst.assert_not_called()
 

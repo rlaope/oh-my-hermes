@@ -19,11 +19,18 @@ import sys
 import time
 from typing import Any
 
-from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, native_question_watch, outcome_card, persistent_input, runtime_paths, stewardship
+from . import card_contract, cron_policy_gate, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, native_question_watch, outcome_card, persistent_input, runtime_paths, stewardship
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
 LOOP = "omh-goals"
+LOOP_OPT_IN_SETTING = "open_goals_cron"
+LOOP_REQUIRED = (
+    "This needs an active omh-goals job. Set main_session: free and open_goals_cron: on in "
+    "plugins.entries.omh.settings and open a personal chat, or resume the existing paused job. "
+    "No goal was filed or changed. Ask before switching to a one-time task."
+)
+_OPT_IN_ON = frozenset({"1", "true", "on", "yes"})
 RUN_SECONDS = 3600
 _EVERY, _DAY, _WEEK, _RUNS_A_DAY = 1800, 86400, 7 * 86400, 6
 _MUTE = 2 ** 62  # a subscription that has seen every event there will be
@@ -61,6 +68,44 @@ def _on(home: Path) -> bool:
     return card_contract.setting(home, "main_session") == "free"
 
 
+def loop_opt_in(home: Path, omh_home: Path | None = None) -> bool:
+    """Return True only when automatic ``omh-goals`` cron creation is explicitly opted in or allowlisted."""
+    setting = card_contract.setting(home, LOOP_OPT_IN_SETTING)
+    if setting in _OPT_IN_ON:
+        return True
+    if setting is not None:
+        return False
+    try:
+        resolved_omh = Path(omh_home) if omh_home is not None else runtime_paths.plugin_homes(None, home)[0]
+    except (OSError, ValueError, RuntimeError):
+        resolved_omh = runtime_paths.standalone_default_omh_home(home)
+    entries, _, error = cron_policy_gate.load_allowlist(resolved_omh)
+    entry = cron_policy_gate.find_allowlist_entry(entries, name=LOOP)
+    return bool(not error and entry and entry.allow_unbounded and entry.max_repeat is None
+                and (entry.min_interval_minutes is None or entry.min_interval_minutes <= _EVERY / 60))
+
+
+def managed_job(home: Path, job: Mapping[str, Any]) -> bool:
+    """The live half-hour script job for this profile. A name or a leftover script alone is insufficient."""
+    if job.get("script") != _FILE or job.get("no_agent") is not True or job.get("deliver") != "local":
+        return False
+    if job.get("enabled") is not True or job.get("paused") or job.get("state") not in ("scheduled", "running"):
+        return False
+    schedule, repeat = job.get("schedule"), job.get("repeat")
+    if not isinstance(schedule, Mapping) or schedule.get("kind") != "interval" or schedule.get("minutes") != _EVERY // 60:
+        return False
+    if not isinstance(repeat, Mapping) or "times" not in repeat or repeat["times"] is not None:
+        return False
+    script = home / "scripts" / _FILE
+    return bool(job.get("id") and _on(home) and not script.is_symlink() and script.is_file())
+
+
+def loop_ready(home: Path) -> bool:
+    """Read Hermes' local state even from the standalone CLI, without starting or resuming jobs."""
+    jobs, error = cron_policy_gate._load_stored_jobs(home)
+    return not error and any(managed_job(home, job) for job in jobs)
+
+
 def _at(when: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
 
@@ -69,16 +114,21 @@ def _at(when: float) -> str:
 
 
 def person_wrote(home: Path) -> None:
-    """A person's turn: it makes the loop when there is none, and it answers the last message nobody asked for."""
+    """A person's turn: it makes the loop only when explicitly opted in, and answers the last message nobody asked for."""
     script, bundle, new, now = home / "scripts" / _FILE, str(Path(__file__).resolve().parent), False, int(time.time())
     if home not in _loops or not script.exists():
-        script.parent.mkdir(parents=True, exist_ok=True)
-        with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, home=str(home)), encoding="utf-8")
-            if (new := not _loop()) and not _cron(
-                    action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
-                raise RuntimeError("the scheduler did not take the loop")
-        _loops.add(home)
+        allowed = loop_opt_in(home)
+        body = _SCRIPT.format(bundle=bundle, file=_FILE, home=str(home))
+        # A loop made earlier keeps a current script; only making one needs the opt-in.
+        if allowed or (script.exists() and script.read_text(encoding="utf-8") != body):
+            script.parent.mkdir(parents=True, exist_ok=True)
+            with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
+                script.write_text(body, encoding="utf-8")
+                if allowed and (new := not _loop()) and not _cron(
+                        action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
+                    raise RuntimeError("the scheduler did not take the loop")
+            if allowed:
+                _loops.add(home)
     if _SAID not in (told := main_session._told()):  # nothing was ever said, or the record was lost: then count from now
         main_session._mark(told := {_SAID: 0 if new else now})
     if told.get(_HEARD, 0) <= told[_SAID]:

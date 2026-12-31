@@ -39,6 +39,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "conformance": ("conformance", "_add_conformance_commands"),
     "context": ("context", "_add_context_commands"),
     "convert": ("setup", "_add_top_level_commands"),
+    "cron": ("cron", "_add_cron_commands"),
     "demo": ("demo", "_add_demo_commands"),
     "design": ("design", "_add_design_commands"),
     "desktop": ("desktop", "_add_desktop_commands"),
@@ -154,6 +155,8 @@ def _command_module(module: str):
         from . import conformance as loaded
     elif module == "context":
         from . import context as loaded
+    elif module == "cron":
+        from . import cron as loaded
     elif module == "cross_harness_benchmark":
         from . import cross_harness_benchmark as loaded
     elif module == "demo":

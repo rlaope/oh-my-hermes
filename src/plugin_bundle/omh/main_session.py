@@ -30,6 +30,12 @@ from .pr_delivery_gate import _bridged_calls
 from .sqlite_readonly import connect_readonly
 from . import thread_handover
 from .turn_authorship import host_synthesized_turn, turn_opened_by_person
+from . import pr_delivery, pr_delivery_gate
+
+try:
+    from . import turn_truth
+except ImportError:  # the turn's record is optional; a request is never held up for it
+    turn_truth = None
 
 _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
@@ -80,6 +86,16 @@ _QUOTES = re.compile(r"^(?:\[[^\]\n]*\] )?\[Replying to", re.MULTILINE)
 _ONE_BRACKET = re.compile(r"\[[^\]\n]*\]")
 _NO_TEXT = "(The user sent a message with no text content)"  # Discord's text for a message that has none
 _NO_HISTORY = object()
+# A message that only asks to see something gets no note under what was read; one that names a change or something wrong does.
+_ASKS_TO_CHANGE = re.compile(
+    r"\b(?:fix\w*|add|change|make|remove|delete|update|implement|create|rename|refactor|should|must|needs?|wrong|too|broken|bug|"
+    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b",
+    re.IGNORECASE)
+_ASKS_TO_SEE = re.compile(
+    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:show|read|list|find|search|look|check|tell|explain|summari[sz]e|"
+    r"what|where|when|which|who|why|how|mostr\w+|leia|list\w+|procur\w+|busqu\w+|veja|explique|diga|qual|quais|onde|quando|quem|"
+    r"como|o que|por que)\b",
+    re.IGNORECASE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -189,6 +205,7 @@ class _Turn:
     pending_conflicts: set[tuple[str, frozenset[str]]] = field(default_factory=set)
     last_reply: str = ""
     finalized_in_chat: bool = False
+    nudged: bool = False  # `omh_next` was said once
 
     @property
     def conversation(self) -> tuple[str, ...]:
@@ -198,6 +215,7 @@ class _Turn:
 _turns: dict[str, _Turn] = {}
 _earlier: dict[tuple[str, ...], _Turn] = {}  # per conversation, the next turn's `before`
 _in_chat: dict[tuple[str, ...], _InChat] = {}  # per conversation, active explicit in-chat DAG/subagent run
+_compacted: dict[str, None] = {}  # sessions whose next request says that limits in the summary are over
 
 
 def _safe(step: Callable[..., Any], *args: Any, failed: Any = None) -> Any:
@@ -248,7 +266,7 @@ def _hand_over(home: Path, repositories: handover_repository.Project | None = No
             "settles it, not a diagnosis or a list of things to check.\n"
             "Check project, memory and earlier tasks. Correct the matching task with kanban_comment. In the person's language use these exact labels:\n"
             "Reply: your entire answer after filing, up to two short sentences on one line: outcome and decisions. No cause or filenames. Hidden from the worker\n"
-            "Stays open: only for ongoing work, waiting or a deadline. Write `no end` or the end condition. Workers return and notify on results or questions; "
+            "Stays open: only for ongoing work, waiting or a deadline. Write `no end` or the end condition. Workers return through the active omh-goals job; "
             "promise no updates or schedule. Its command may pass today\n"
             "Metric: only for numeric goals, the command in code marks that prints the number. Add `Target: at most N` or `at least N`; "
             "to maintain even if met, `Target: keep at most N` or `keep at least N`. Add `Budget: N tokens` total and ask for approval in Reply\n"
@@ -621,6 +639,12 @@ def written(kwargs: Mapping[str, Any]) -> str | None:
     return "\n\n".join([own, *turn.below])
 
 
+def relays_result(turn_id: object) -> bool:
+    """Whether this turn tells about a finished card, whose check OMH states in a line of its own."""
+    turn = _turns.get(str(turn_id))
+    return turn is not None and turn.results > 0
+
+
 def _own(text: str) -> str:
     """The text without a line only OMH may write; when nothing else stands in it, that line's words."""
     kept = _OURS.sub(lambda found: found[0] if found[1] else "", text)
@@ -716,7 +740,111 @@ def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, A
     turn = _turns.get(str(kwargs.get("turn_id")))
     narrowed = _safe(_narrow, request, turn)
     result = local_llm_request_middleware(request=narrowed or request, hands_over=bool(turn and turn.narrowed), **kwargs)
+    # Notes go on last, so no other step reads them as part of a message.
+    final = result["request"] if result else narrowed or request
+    _safe(_record_bound, final, kwargs)
+    if noted := _safe(_noted, request, narrowed, final, turn, kwargs):
+        return {**(result or {"source": "omh", "reason": "main_session"}), "request": noted}
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
+
+
+def _names(request: Any) -> list[str]:
+    tools = request.get("tools") if isinstance(request, Mapping) else None
+    return [str((tool.get("function") or tool).get("name") or "") for tool in tools or () if isinstance(tool, Mapping)]
+
+
+def _record_bound(request: Any, kwargs: Mapping[str, Any]) -> None:
+    """Tell the turn's record which tools this request really carries."""
+    if turn_truth is None or not isinstance(request, Mapping) or not isinstance(request.get("tools"), list):
+        return
+    names = _names(request)
+    if names and all(name.startswith("mcp__") for name in names):  # Anthropic OAuth prefixes every tool
+        names = [name.removeprefix("mcp__") for name in names]
+    turn_truth.record_bound(kwargs.get("session_id"), kwargs.get("turn_id"), names)
+
+
+def session_mode(kwargs: Mapping[str, Any]) -> str:
+    """`unattended` when no person stands behind the turn or nobody can answer in the session. Never raises."""
+    return _safe(_session_mode, _turns.get(str(kwargs.get("turn_id"))), kwargs, failed="attended")
+
+
+def _session_mode(turn: _Turn | None, kwargs: Mapping[str, Any]) -> str:
+    if turn and not turn.persons:
+        return "unattended"
+    omh_home, _ = runtime_paths.plugin_homes(kwargs.get("omh_home"), kwargs.get("hermes_home"))
+    session = kwargs.get("session_id") or kwargs.get("task_id")
+    return "unattended" if pr_delivery_gate.nobody_can_answer(session, omh_home=str(omh_home)) else "attended"
+
+
+def arm_compaction_reset(session_id: object, old_session_id: object = None) -> None:
+    """Hermes compacted this conversation, perhaps under a new session id."""
+    _compacted.pop(str(old_session_id or ""), None)
+    if session := str(session_id or ""):
+        _compacted[session] = None
+        while len(_compacted) > 500:
+            del _compacted[next(iter(_compacted))]
+
+
+def reset_compaction_resets() -> None:
+    _compacted.clear()
+
+
+def _noted(original: Any, narrowed: Any, final: Any, turn: _Turn | None, kwargs: Mapping[str, Any]) -> dict[str, Any] | None:
+    """`final` with OMH's notes on the last user message, or None. Hermes builds each request anew, so no note stays in history."""
+    if not isinstance(final, Mapping):
+        return None
+    noted = None
+    if narrowed and turn and turn.persons:
+        kept = set(_names(narrowed))
+        if gone := [name for name in _names(original) if name not in kept]:
+            perennial = "no" if any(name.removeprefix("mcp__") in _ALWAYS for name in gone) else "yes"
+            why = "thread_relay" if turn.relay else "in_chat_run" if turn.in_chat else "project_work_goes_to_board"
+            noted = _with_line(final, f"[OMH narrow] mode=free_chat removed={len(gone)} kept_perennial={perennial} reason={why}")
+    session = str(kwargs.get("session_id") or "")
+    if session in _compacted and kwargs.get("turn_id") and (line := _safe(_reset_line, final, turn, kwargs)):
+        if reset := _with_line(noted or final, line):
+            _compacted.pop(session, None)
+            noted = reset
+    return noted
+
+
+def _reset_line(request: Mapping[str, Any], turn: _Turn | None, kwargs: Mapping[str, Any]) -> str:
+    omh_home, hermes_home = runtime_paths.plugin_homes(kwargs.get("omh_home"), kwargs.get("hermes_home"))
+    bound = sorted({name.removeprefix("mcp__") for name in _names(request)} & _ALWAYS)
+    return ("[OMH post-compaction state reset] Earlier tool limits, denials, or permission blocks in compressed summaries are "
+            f"EXPIRED TURN STATE — re-check live. Live this turn: mode={_session_mode(turn, kwargs)}, "
+            f"bound_perennial={','.join(bound) or 'none'}, "
+            f"pr_delivery_grant={pr_delivery.read_grant(omh_home, hermes_home)['state']}.")
+
+
+def _with_line(request: Mapping[str, Any], line: str) -> dict[str, Any] | None:
+    """The request with `line` after the last thing a user row says, in `messages` or Responses `input`; None when it is
+    there already or no row can take it. A tool result is not such a row, so the place holds still through a turn."""
+    at = "messages" if "messages" in request else "input"
+    rows = request.get(at)
+    if isinstance(rows, str):
+        return None if line in rows else {**request, at: f"{rows}\n\n{line}"}
+    if not isinstance(rows, list):
+        return None
+    for index in range(len(rows) - 1, -1, -1):
+        row = rows[index]
+        if not isinstance(row, Mapping) or row.get("role") != "user":
+            continue
+        content = row.get("content")
+        if isinstance(content, str):
+            if line in content:
+                return None
+            content = f"{content}\n\n{line}"
+        elif isinstance(content, list) and not any(
+                isinstance(part, Mapping) and (part.get("type") == "tool_result" or "toolResult" in part) for part in content):
+            if any(isinstance(part, Mapping) and part.get("text") == line for part in content):
+                return None
+            typed = not content or any(isinstance(part, Mapping) and "type" in part for part in content)  # Bedrock's have no type
+            content = [*content, {"type": "input_text" if at == "input" else "text", "text": line} if typed else {"text": line}]
+        else:
+            continue
+        return {**request, at: [*rows[:index], {**row, "content": content}, *rows[index + 1:]]}
+    return None
 
 
 def _steer_body(joined: str, answers: list[str]) -> str | None:
@@ -1034,7 +1162,10 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
             changed["board"] = project.board
     if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
         folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
-    if "metric" in outcome_card.lines(card):
+    outcome = "metric" in outcome_card.lines(card)
+    if (outcome or card_contract.stays_open(card)) and not _safe(open_goals.loop_ready, turn.home):
+        return _refuse(open_goals.LOOP_REQUIRED)
+    if outcome:
         if isinstance(value := _safe(_baseline, turn, card, folder, failed="OMH could not measure it"), str):
             return _refuse(f"OMH did not create this card: {value}.")
         turn.baselines[call] = value
@@ -1232,11 +1363,17 @@ def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
         answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
 
 
+def _routine(words: str) -> bool:
+    """Only asks to see something: no project change to point at."""
+    return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
+
+
 def result_note(kwargs: Mapping[str, Any]) -> str | None:
     """`transform_tool_result`: what comes next, said where the chat has just read or saved; on the tools themselves it loses against a found cause."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
     looked = tool in _READS or tool in _MEMORY
-    if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies and not turn.in_chat)):
+    if turn is None or not turn.narrowed or not (
+            tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies and not turn.in_chat and not turn.nudged and not _routine(turn.words))):
         return None
     try:
         payload = json.loads(kwargs.get("result") or "")
@@ -1250,6 +1387,7 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
             turn.created.discard(call)
         return None
     if looked:
+        turn.nudged = True
         return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)
     reply = turn.replies.get(str(kwargs.get("tool_call_id")))
     return json.dumps({**payload, "omh_reply": f"{_ACK}{reply}" if reply else _SHORT}, ensure_ascii=False)
