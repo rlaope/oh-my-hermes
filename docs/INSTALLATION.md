@@ -5271,10 +5271,18 @@ chats, but not Hermes' own terminal chat (`hermes`).
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
   report, another bot, or a message that only mentions the bot or quotes something,
   or on Slack only forwards something, with or without a file, sends and changes
-  nothing, whatever the channel's history above it says: no screen,
-  no browser, no shell. The chat is not offered those tools then, and a call is
+  nothing, whatever the channel's history above it says: no screen and
+  no browser. The chat is not offered those tools then, and a call is
   refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
   what you type in the app or the terminal goes on as usual.
+- **The terminal, tool search, Hindsight's reads and the skill list stay on every
+  turn**, and the lookup limit does not count them. On a turn nobody started the
+  terminal runs only a short list of local reads in the foreground, such as `ls`,
+  `cat`, `rg` and `git status`. Anything it cannot read as one of those does not
+  run, and `hindsight_retain` is refused. `tool_call` holds the tool it names to
+  the same rules.
+- A reply you write with Reply or quote in Hermes' Desktop app counts as yours.
+  The quoted lines never do.
   What a forwarded message says about its own end counts for nothing. Words Hermes
   puts below a forward in the same message are not seen as yours; send them again.
   Other platforms do not mark a forwarded message, so there it reads as your own
@@ -5288,6 +5296,15 @@ chats, but not Hermes' own terminal chat (`hermes`).
   `kanban.max_spawn` is `0`, no profile may take the card, or the chat has no board
   tools. Then every turn has all its tools, also one that a bot, a mail, a worker's
   report or a forwarded message started, as in Hermes without OMH.
+- Ask for DAG or subagent work by name (`delegate_task`, `omh_dag`, `dag-ulw`,
+  "use subagents") and that run stays in this chat, with its plan and its edits.
+  Only your own message does that: not a question about these tools, a bot, a
+  schedule or board news. It holds while children or DAG nodes are still out,
+  then ends, and your next request is a task again. "Send it to the board" ends
+  it early. It counts for that chat only. Before the chat edits or delegates in a
+  folder where a running card works, it names the card IDs and waits for your
+  go-ahead. A reply about another card does not authorize the edit. A child
+  result can continue the work only if its delegation ID belongs to this run.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
