@@ -18,6 +18,7 @@ kbc, kbn = getattr(goals, "kbc", None), getattr(goals, "kbn", None)
 
 class NativeQuestionWatchTests(goals.GoalCase):
     def native(self, *, platform="local", goal=True):
+        self._opt_in_loop()  # the watch runs in the goals job, which only an opted-in profile makes
         self.person("hello")
         with kbc.connect_closing() as conn:
             tid = kb.create_task(conn, title="Native goal", body="Find the answer", goal_mode=goal, assignee="default")
@@ -31,6 +32,14 @@ class NativeQuestionWatchTests(goals.GoalCase):
     def retry(self):
         self.look()
         return self.look(HOUR)
+
+    def test_a_leftover_script_does_not_enable_question_recovery(self):
+        tid = self.native()
+        self.assertTrue(open_goals._cron(action="remove", job_id=open_goals._loop())["success"])
+        self.assertTrue((self.home / "scripts" / open_goals._FILE).is_file())
+        with self.assertRaisesRegex(ValueError, "active omh-goals"):
+            self.enroll(tid)
+        self.assertFalse(watch.control(self.home, "status")["enabled"])
 
     def test_native_claim_waits_and_retries_once_without_adoption_or_task_mutation(self):
         tid = self.native()

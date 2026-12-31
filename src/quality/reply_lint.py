@@ -172,6 +172,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_dag_result/v1",
     "omh_default_build_owner_policy/v1",
     "omh_degradation/v1",
+    "omh_denial/v1",
     "omh_desktop_dag/v1",
     "omh_desktop_hud/v1",
     "omh_desktop_run/v1",
@@ -354,6 +355,11 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH unarmed wait]",
     "[OMH Visuals]",
     "[OMH stewardship]",
+    "[OMH cron policy]",
+    "[OMH false-denial notice]",
+    "[OMH narrow]",
+    "[OMH post-compaction state reset]",
+    "[OMH receipt notice]",
 )
 
 # Heads built at runtime around a value (`[OMH Role: reviewer]`): the fixed

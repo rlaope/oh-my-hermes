@@ -262,9 +262,12 @@ and workspace before deciding what to do. To prevent new work, set
 ### Recover a question from one native goal
 
 An operator can enroll one existing local native goal subscription for
-question recovery in a Hermes profile. First enable `main_session: free`,
-open a personal chat so its existing no-model goals job is registered, and
-use Hermes to create the native goal and its local wake subscription.
+question recovery in a Hermes profile. Set `main_session: free` in
+`plugins.entries.omh.settings`. To create the no-model goals job on a fresh
+profile, also set `open_goals_cron: on` there. Open a personal chat and
+check that the local `omh-goals` schedule is active. Resume a paused job
+before enrollment. A leftover script alone cannot recover questions.
+Use Hermes to create the native goal and its local wake subscription.
 Read the task and chat IDs from that subscription. Then run locally
 
 ```sh

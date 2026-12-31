@@ -54,6 +54,7 @@ def reset_ecosystem_state() -> None:
         _COMPACTION_STATS["compaction_count"] = 0
         _COMPACTION_STATS["last_compacted_at"] = None
         _ACTIVE_CTX = None
+        main_session.reset_compaction_resets()
 
 
 def _utc_now() -> str:
@@ -249,6 +250,7 @@ def on_human_input_request(**_kwargs: Any) -> dict[str, Any]:
 def post_compaction(**kwargs: Any) -> dict[str, Any]:
     """Record context compaction count, timestamp, and interactive cache-break compaction flag."""
     cache_breaks.observe_post_compaction(**kwargs)
+    main_session.arm_compaction_reset(kwargs.get("session_id"), kwargs.get("old_session_id"))
     now = _utc_now()
     with _LOCK:
         _COMPACTION_STATS["compaction_count"] = int(_COMPACTION_STATS["compaction_count"]) + 1

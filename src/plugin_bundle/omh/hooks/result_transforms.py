@@ -99,7 +99,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import change_checks, main_session, run_reliability, runtime_paths
+from .. import change_checks, claim_guard, main_session, run_reliability, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -342,21 +342,36 @@ def transform_llm_output(**kwargs: Any) -> str | None:
         stripped = told
         kwargs = {**kwargs, "response_text": told}
     changed = _transform_reply(**kwargs)
+    # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
+    # stashed, block and all): strip any trailing next-prompt block before final claim/receipt checks so
+    # appended notices sit at the true end and never mask a block.
+    if changed is not None:
+        again = without_next_prompt(changed)
+        if again is not None:
+            changed = again if again.strip() else BLOCK_ONLY_REPLY
     session_id = str(kwargs.get("session_id") or "")
+    reply = changed if changed is not None else (stripped if stripped is not None else kwargs.get("response_text"))
+    guard_outcome = (
+        claim_guard.check_final_reply(
+            session_id=session_id, turn_id=kwargs.get("turn_id"), reply_text=reply,
+            relayed=main_session.relays_result(kwargs.get("turn_id")),
+        )
+        if isinstance(reply, str) and not silence_token(reply)
+        else claim_guard.GuardOutcome()
+    )
     if is_local_session_active(session_id):
-        reply = changed if changed is not None else (stripped if stripped is not None else kwargs.get("response_text"))
-        notice = check_false_completion(session_id, reply if isinstance(reply, str) else "")
-        if notice and isinstance(reply, str):
+        local_notice = check_false_completion(session_id, reply if isinstance(reply, str) else "")
+        # Deduplicate with Proposal 7 receipt_notice on local_profile so failed-test claims emit one notice, not two.
+        if local_notice and not guard_outcome.receipt_notice and isinstance(reply, str) and not silence_token(reply):
             # Appended, never rewritten: the CLI prints only the suffix of a reply that starts with the streamed one.
-            changed = appended(reply, notice)
+            reply = appended(reply, local_notice)
+            changed = reply
+    if guard_outcome.notice and isinstance(reply, str) and not silence_token(reply):
+        # Appended, never rewritten: preserves streamed prefix and skips [SILENT] markers.
+        changed = appended(reply, guard_outcome.notice)
     if changed is None:
         return stripped
-    # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
-    # stashed, block and all): what is returned never holds a block either.
-    again = without_next_prompt(changed)
-    if again is None:
-        return changed
-    return again if again.strip() else BLOCK_ONLY_REPLY
+    return changed
 
 
 def _transform_reply(**kwargs: Any) -> str | None:

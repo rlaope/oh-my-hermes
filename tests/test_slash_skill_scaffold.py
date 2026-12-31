@@ -258,6 +258,13 @@ class ScaffoldRouteTests(unittest.TestCase):
 MARKERLESS = {"tasks": [{"goal": "TASK: Maintain PR #1. DELIVERABLE: handoff.json", "context": "..."}]}
 
 
+def _unstamped(directive):
+    """The refusal without its `omh_denial/v1` line, which `test_denial_schema` owns."""
+    if directive and directive.get("action") == "block":
+        return {**directive, "message": directive["message"].partition("\n[omh_denial/v1] ")[0]}
+    return directive
+
+
 class DagDefineGateTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_dag_define_gate()
@@ -270,8 +277,8 @@ class DagDefineGateTests(unittest.TestCase):
                      **home.hooks())
 
     def _delegate(self, home, args: dict, *, turn: str = "turn-1", session: str = PARENT, call: str = "call-1"):
-        return pre_tool_call(tool_name="delegate_task", args=args, session_id=session, turn_id=turn,
-                             tool_call_id=call, **home.hooks())
+        return _unstamped(pre_tool_call(tool_name="delegate_task", args=args, session_id=session, turn_id=turn,
+                             tool_call_id=call, **home.hooks()))
 
     def test_a_dag_ulw_turns_first_markerless_delegate_is_sent_to_define_once(self) -> None:
         with homes() as home:
@@ -367,8 +374,8 @@ class DagMidRunGateTests(unittest.TestCase):
                      **home.hooks())
 
     def _delegate(self, home, args: dict, *, turn: str = "turn-1", session: str = PARENT, call: str = "call-1"):
-        return pre_tool_call(tool_name="delegate_task", args=args, session_id=session, turn_id=turn,
-                             tool_call_id=call, **home.hooks())
+        return _unstamped(pre_tool_call(tool_name="delegate_task", args=args, session_id=session, turn_id=turn,
+                             tool_call_id=call, **home.hooks()))
 
     def test_a_markerless_spawn_inside_an_active_run_blocks_once_then_passes(self) -> None:
         with homes() as home:

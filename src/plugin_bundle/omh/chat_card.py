@@ -10,7 +10,7 @@ import tempfile
 import time
 from typing import Any, Final
 
-from . import card_contract, check_command, kanban_lifecycle, outcome_card, runtime_paths
+from . import card_contract, check_command, kanban_lifecycle, open_goals, outcome_card, runtime_paths
 from .tools import evidence_tool
 
 # Hermes ends a tool hook after 30 seconds: 12 to try a check, 5 to wait for a dispatcher tick, and a worker may take 6 to stop.
@@ -130,6 +130,8 @@ def change(home: Path, board: Any, task: str, title: str, body: str, *, can_retu
             body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
         elif not until and card_contract.stays_open(body) and card.created_by != current_profile_name() and profile_exists(card.created_by or ""):
             return "This card did not change: another profile filed it, so it cannot become a goal here. File the goal with kanban_create."
+        if card_contract.stays_open(body) and not open_goals.loop_ready(home):
+            return open_goals.LOOP_REQUIRED
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
             problem = ""

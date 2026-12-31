@@ -118,6 +118,7 @@ class ReadingTests(unittest.TestCase):
 class OutcomeCase(GoalCase):
     def setUp(self) -> None:
         super().setUp()
+        self._opt_in_loop()
         self.repo = Path(tempfile.mkdtemp(dir=self.home)) / "repo"
         _init_repo(self.repo)
         _commit_file(self.repo, "count.py", "print(len(open('todo.txt').read().split()))\n", "count")

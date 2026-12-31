@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import main_session, persistent_worker, pr_delivery, runtime_paths, source_policy
+from .. import cron_policy_gate, main_session, persistent_worker, pr_delivery, runtime_paths, source_policy, turn_truth
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
@@ -20,6 +20,7 @@ from ..dag_define_gate import delegate_before_define_directive
 from ..messenger_judgement import note_tool_call as note_judged_tool_call
 from ..dag_scope_guard import dag_scope_directive
 from ..delegation_route_restore import dispatch_route_directive
+from ..denial_schema import stamp as stamp_denial
 from ..evidence_store_guard import evidence_write_directive
 from ..host_observation import host_session_id, observe_plugin_hook_call
 from ..impact_check import baseline_before_edit, forget_other_turn
@@ -214,6 +215,12 @@ class _PreToolTiming:
             _warn_lock.release()
 
 
+def _stamped(directive: dict[str, object], gate: str, kwargs: Mapping[str, object]) -> dict[str, object]:
+    turn_truth.record_gate(kwargs.get("session_id"), kwargs.get("turn_id"), gate, kwargs.get("tool_name"),
+                           reason=directive.get("message"))
+    return stamp_denial(directive, gate=gate, session_mode=main_session.session_mode(kwargs))
+
+
 def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     """Return only host-supported pre-tool directives."""
     timing = _PreToolTiming()
@@ -221,20 +228,26 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
         directive = _pre_tool_call(kwargs, timing)
     except Exception:  # Hermes runs the call when this hook raises
         if main_session.relay_create(kwargs):
-            return {"action": "block", "message": "Thread card checks failed."}
+            return _stamped({"action": "block", "message": "Thread card checks failed."}, "main_session", kwargs)
         if refused := main_session.held(kwargs):
-            return refused
+            return _stamped(refused, "main_session", kwargs)
         raise
     if directive and directive.get("action") != "block" and main_session.relay_create(kwargs):
-        return {"action": "block", "message": "Competing card directives. Check the original thread."}
+        return _stamped({"action": "block", "message": "Competing card directives. Check the original thread."},
+                        "main_session", kwargs)
+    gate = "source_policy" if timing.stage == "turn_state" else timing.stage
     # After the gates, so nothing here can skip one: a person's free chat refuses work tools and passes on an answer.
     if not directive or directive.get("action") != "block":
         free_chat = main_session.before_tool(kwargs, _tool_arguments(kwargs))
-        directive = free_chat if free_chat and (not directive or free_chat["action"] == "block") else directive
+        if free_chat and (not directive or free_chat["action"] == "block"):
+            directive, gate = free_chat, "main_session"
     # Hermes resolves approve after this hook and can dispatch without another preflight.
     # Catch every early approval path, including tool rules and the repeat guard.
     if directive and directive.get("action") == "approve":
-        directive = persistent_worker.approval_hold(kwargs) or directive
+        if held := persistent_worker.approval_hold(kwargs):
+            directive, gate = held, "persistent_worker"
+    if directive and directive.get("action") == "block":
+        directive = _stamped(directive, gate, kwargs)
     timing.report()
     return directive
 
@@ -422,6 +435,11 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     if delivery is not None:
         _record_delivery_refusal(kwargs.get("tool_name"), tool_input, delivery, session_id, omh_home, hermes_home)
         return _route_gated(_veto_over_ask(delivery, pending_ask), **route_gate)
+    # A cron job nobody asked for, or one with no bound, is refused (`cron_policy_gate`).
+    timing.enter("cron_policy")
+    cron = cron_policy_gate.directive({**kwargs, "omh_home": omh_home, "hermes_home": hermes_home}, tool_input)
+    if cron is not None:
+        return _route_gated(_veto_over_ask(cron, pending_ask), **route_gate)
     # A dag-ulw node's child writing outside its node's write scope is refused
     # (`dag_scope_guard`): the scope was checked at define and never again.
     timing.enter("dag_scope")
@@ -635,6 +653,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         # First, before any early return: the call is finished, so its arm
         # no longer contests another turn's call (`jev_consent`).
         disarm_jev_tool_call(kwargs.get("session_id"), kwargs.get("tool_call_id"))
+    turn_truth.record_tool(kwargs)
     try:
         omh_root, hermes_root = runtime_paths.plugin_homes(kwargs.get("omh_home"), kwargs.get("hermes_home"))
         omh_home = str(omh_root)

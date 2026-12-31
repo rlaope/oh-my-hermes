@@ -59,6 +59,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Any, Final
@@ -77,14 +78,20 @@ MAX_WORK_STATE_CHARS: Final = 1_500
 MIN_LINE_CHARS: Final = 120
 HEADER: Final = (
     "OMH records of unfinished work in this conversation, as stored when compaction began "
-    "(declared states, not observed execution):"
+    "(declared states, not observed execution; tools and gates are checked live each turn):"
 )
+# An earlier turn's refusal, quoted into a goal or an item, would outlive the turn it was true in.
+_REFUSAL: Final = re.compile(
+    r"\[omh_denial/v1\]|\[OMH (?:PR delivery|capability policy)\]|"
+    r"\bOMH (?:did not (?:run|create)|kept t_|board (?:action|binding|correlation|capability))|\bBLOCKED: (?:egress|configured egress)")
 # Nodes a run still counts as open work; satisfied, superseded and cancelled nodes are not listed.
 _CLOSED_NODE_STATES: Final = frozenset({*dag_run.SATISFIED, "superseded", "cancelled"})
 
 
 def _cut(text: object, limit: int = MAX_TEXT_CHARS) -> str:
     plain = " ".join(str(text or "").split())
+    if refusal := _REFUSAL.search(plain):
+        plain = f"{plain[:refusal.start()]}(earlier refusal omitted)"
     return plain if len(plain) <= limit else plain[: limit - 1].rstrip() + "…"
 
 

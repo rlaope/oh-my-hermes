@@ -5327,8 +5327,15 @@ chats, but not Hermes' own terminal chat (`hermes`).
   question, so a new block between that check and resume can still race it.
 - What one go cannot settle stays open: "keep the docs in step with the code", "get
   the site ready by Friday". It is one task on the board with a line `Stays open:`,
-  and workers come back to it, also after a restart or a day without Hermes. A
-  schedule named `omh-goals` looks at all of them every 30 minutes without a
+  and workers can come back to it after a restart. To schedule those checks,
+  set `open_goals_cron: on` beside `main_session: free` and open a personal
+  chat, or [allowlist the goals job](TURN-EVIDENCE.md#cron-policy-gate).
+  Setting it to `off` prevents new registration and preserves an existing
+  job. The chat checks for the active local job before filing an open goal,
+  turning a task into one, or proposing an Outcome. If the job is missing or
+  paused, the chat leaves the board unchanged and explains how to enable or
+  resume it. Ordinary one-time tasks do not need a schedule.
+  The `omh-goals` schedule looks at all goals every 30 minutes without a
   model and writes one line for each: started, busy, nothing to do yet, waiting
   for you, over the limit of 6 runs in 24 hours, or failed. The lines are kept
   with the schedule's runs (`hermes cron`).
