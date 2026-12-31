@@ -13,6 +13,8 @@ import os
 import shutil
 import subprocess
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -30,6 +32,7 @@ from omh.maintenance.release_identity import (
     verify_release_evidence_bundle,
 )
 from omh.paths import OmhPaths
+from omh.plugin_bundle.omh import runtime_paths
 
 
 def recorded_bundle(paths: OmhPaths, *, commit: str = COMMIT, tree: str = TREE, artifact: Path | None = None) -> dict:
@@ -257,6 +260,52 @@ def _verify_bundle(path):
     return run_cli(_versioned_bundle_args("--verify", path, "--json"), output_json=False)
 
 
+# Each of these can move a default home, so none may leak in from the developer's shell.
+_HOME_OVERRIDES = (
+    "HERMES_DATA_DIR_SUFFIX", "HERMES_HOME", "HOMEDRIVE", "HOMEPATH", "OMH_HOME", "OMH_SELF_UPDATE_GENERATION",
+    "OMH_VENV_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+)
+
+
+@contextmanager
+def _profile_environment(profile: Path, **extra: str) -> Iterator[None]:
+    environment = {name: value for name, value in os.environ.items() if name not in _HOME_OVERRIDES}
+    environment.update(
+        HOME=str(profile),
+        USERPROFILE=str(profile),
+        LOCALAPPDATA=str(profile / "AppData" / "Local"),
+        APPDATA=str(profile / "AppData" / "Roaming"),
+        **extra,
+    )
+    with patch.dict(os.environ, environment, clear=True):
+        yield
+
+
+@contextmanager
+def _default_homes_under(profile: Path) -> Iterator[None]:
+    """Resolve the default homes under `profile`, and refuse to run anything if one lands elsewhere.
+
+    HOME and USERPROFILE are not enough: on Windows the default Hermes home is
+    %LOCALAPPDATA%\\hermes, and the `omh_home` its config.yaml names outranks
+    ~/.omh. This test once wrote its bundle into a developer's real store.
+    """
+    with _profile_environment(profile):
+        omh_home, hermes_home = runtime_paths.resolve_homes()
+        root = profile.resolve()
+        if omh_home != root / ".omh" or not hermes_home.is_relative_to(root):
+            raise AssertionError(f"default homes escape the test profile: {omh_home}, {hermes_home}")
+        yield
+
+
+def _name_store_in_hermes_config(profile: Path, store: Path, suffix: str = "") -> None:
+    for hermes_home in (profile / "AppData" / "Local" / f"hermes{suffix}", profile / f".hermes{suffix}"):
+        hermes_home.mkdir(parents=True)
+        (hermes_home / "config.yaml").write_text(
+            f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: '{store.as_posix()}'\n",
+            encoding="utf-8",
+        )
+
+
 class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
     @classmethod
     def _copy_initial_repository(cls, root: Path) -> None:
@@ -268,20 +317,38 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             cls.addClassCleanup(delattr, cls, "_repository_seed")
         shutil.copytree(seed, root, dirs_exist_ok=True, symlinks=True)
 
+    def test_default_homes_ignore_the_outer_profile_on_every_platform(self) -> None:
+        for platform in ("win32", "linux"):
+            for suffix in ("", "-dev"):
+                with self.subTest(platform=platform, suffix=suffix), temporary_root(resolve=True) as root:
+                    outer, store, home = root / "outer", root / "outer-store", root / "home"
+                    _name_store_in_hermes_config(outer, store, suffix)
+                    with (
+                        patch.object(runtime_paths.sys, "platform", platform),
+                        _profile_environment(outer, HERMES_DATA_DIR_SUFFIX=suffix),
+                    ):
+                        self.assertEqual(runtime_paths.resolve_homes()[0], store)
+                        with _default_homes_under(home):
+                            self.assertEqual(runtime_paths.resolve_homes()[0], home / ".omh")
+
+    def test_default_homes_refuse_a_store_outside_the_test_profile(self) -> None:
+        with temporary_root(resolve=True) as root:
+            _name_store_in_hermes_config(root / "home", root / "outer-store")
+            with self.assertRaisesRegex(AssertionError, "escape the test profile"):
+                with _default_homes_under(root / "home"):
+                    self.fail("the guard let the body run")
+
     def test_cli_default_home_resolves_missing_relative_omh_verify_path(self) -> None:
         with temporary_root() as root:
+            outer, outer_store = root / "outer", root / "outer-store"
+            _name_store_in_hermes_config(outer, outer_store)
             home = root / "home"
             repo = root / "repo"
             repo.mkdir()
             self._copy_initial_repository(repo)
             previous_cwd = Path.cwd()
             try:
-                environment = dict(os.environ)
-                environment.pop("OMH_HOME", None)
-                environment.pop("HERMES_HOME", None)
-                environment["HOME"] = str(home)
-                environment["USERPROFILE"] = str(home)
-                with patch.dict(os.environ, environment, clear=True):
+                with _profile_environment(outer), _default_homes_under(home):
                     # Audit the source checkout; the README-only repo supplies the binding.
                     status, _, stderr = run_cli(
                         _versioned_bundle_args("--write", "--repo-root", str(repo), "--json"),
@@ -291,6 +358,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                     self.assertEqual(status, 0, stderr)
                     self.assertTrue(configured.is_file())
                     self.assertFalse((repo / ".omh").exists())
+                    self.assertFalse(outer_store.exists())
 
                     os.chdir(repo)
                     status, stdout, stderr = _verify_bundle(".omh/runtime/release-evidence/0.0.0.json")
