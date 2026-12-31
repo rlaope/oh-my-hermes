@@ -13133,7 +13133,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 def read_board() -> None:
                     try:
                         client = KanbanClient(self.environ)
-                        tickets, banner = client.list(client.board()), ""
+                        tickets, banner = client.list(client.board(), details=True), ""
                     except (KanbanError, *IO_ERRORS):
                         tickets, banner = [], "Kanban Board unavailable."
                     soon(lambda: finish(tickets, banner))
