@@ -310,6 +310,28 @@ class CronPolicyGateTests(unittest.TestCase):
         self.assertIsNone(self._call({"action": "create", "schedule": "in 2h", "prompt": "remind"}, agent=agent))
         self.assertIsNone(self._call({"action": "create", "schedule": "2027-01-06T10:00:00Z", "prompt": "remind"}, agent=agent))
 
+    def test_the_repeat_cap_counts_runs_left_not_runs_already_done(self) -> None:
+        _write_jobs(
+            self.hermes_home,
+            [
+                {
+                    "id": "job-old",
+                    "name": "old-poll",
+                    "enabled": True,
+                    "no_agent": False,
+                    "schedule": {"kind": "interval", "minutes": 60},
+                    "repeat": {"times": None, "completed": 857},
+                }
+            ],
+        )
+        agent = self._agent("Cap the cron job at 20 more runs")
+        update = {"action": "update", "job_id": "job-old"}
+        self.assertIsNone(self._call({**update, "repeat": 877}, agent=agent))
+        self.assertEqual(
+            _parse_denial_tail(self._call({**update, "repeat": 878}, agent=agent))["gate"],
+            "cron_policy_gate.repeat_cap",
+        )
+
     def test_update_and_resume_evaluate_effective_merged_stored_job(self) -> None:
         _write_jobs(
             self.hermes_home,

@@ -843,6 +843,13 @@ def _stored_repeat_times(job: Mapping[str, Any]) -> tuple[int | None, bool]:
     return normalize_repeat_value(raw_repeat)
 
 
+def _stored_completed(job: Mapping[str, Any]) -> int:
+    """Runs a stored job already used. Hermes keeps this count across edits and resumes."""
+    raw_repeat = job.get("repeat")
+    done = raw_repeat.get("completed") if isinstance(raw_repeat, Mapping) else 0
+    return done if isinstance(done, int) and not isinstance(done, bool) and done > 0 else 0
+
+
 def _is_script_job(no_agent: object, script: object) -> bool:
     return bool(no_agent) and bool(str(script or "").strip())
 
@@ -1006,6 +1013,7 @@ def _evaluate_call(
         else:
             effective_repeat = 1 if parsed_schedule.kind == "once" else None
         is_script = _is_script_job(call_args.get("no_agent"), call_args.get("script"))
+        done_runs = 0
     else:
         stored_jobs, jobs_err = _load_stored_jobs(hermes_home)
         if jobs_err:
@@ -1038,6 +1046,7 @@ def _evaluate_call(
         old_repeat, old_rep_valid = _stored_repeat_times(stored)
         if not old_rep_valid:
             old_repeat = None
+        done_runs = _stored_completed(stored)
 
         if action == "resume":
             parsed_schedule = old_parsed
@@ -1139,13 +1148,15 @@ def _evaluate_call(
                 turn_id=turn_id,
                 tool_name=tool_name,
             )
-        if effective_repeat > max_repeat:
+        # Hermes stops a job at completed >= times, so the cap bounds the runs left.
+        if effective_repeat - done_runs > max_repeat:
             return _format_block(
                 "cron_policy_gate.repeat_cap",
-                f"Effective repeat.times={effective_repeat} exceeds {job_kind_label} cap {max_repeat} on {action}.",
+                f"Effective repeat.times={effective_repeat} leaves more runs than {job_kind_label} cap {max_repeat} on {action}.",
                 (
-                    f"Refused cron {action}: repeat={effective_repeat} exceeds the default {job_kind_label} cap of "
-                    f"{max_repeat} unless allowlisted in {ALLOWLIST_FILENAME}."
+                    f"Refused cron {action}: repeat={effective_repeat} leaves {effective_repeat - done_runs} runs, over the "
+                    f"{job_kind_label} cap of {max_repeat} ({done_runs} already run), unless allowlisted in "
+                    f"{ALLOWLIST_FILENAME}."
                 ),
                 applies_to="attended",
                 session_mode="attended",
