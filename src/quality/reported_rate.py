@@ -26,6 +26,7 @@ it divided.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 
 REPORTED_RATE_SCHEMA_VERSION = "omh_reported_rate/v1"
 
@@ -107,8 +108,13 @@ def meets_target(rate: ReportedRate, target_percent: float) -> bool:
 
     An unmeasured rate is not a met target. The alternative -- treating "no
     cases" as a pass -- is how an empty corpus silently reports success.
+
+    The counts decide, not `rate.percent`: that one is rounded for display, so
+    113/119 shows as 95.0 while sitting below a 95% target.
     """
-    return rate.percent is not None and rate.percent >= target_percent
+    if not rate.denominator:
+        return False
+    return rate.numerator * 100 >= Fraction(str(target_percent)) * rate.denominator
 
 
 def format_reported_rate(rate: ReportedRate) -> str:

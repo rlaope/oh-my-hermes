@@ -109,18 +109,33 @@ def build_common_request_coverage_demo(*, source: str = "discord") -> CommonRequ
     }
 
 
+def _missed_despite_rounding(row: Mapping[str, object], target: object) -> bool:
+    """Whether a missed target would read as met, such as 113/119 shown as 95.0%."""
+    return not row.get("target_met") and row.get("coverage_percent") == target
+
+
+def _coverage_text(row: Mapping[str, object], total: int, target: float) -> str:
+    if not total:
+        return "unmeasured"
+    if _missed_despite_rounding(row, target):
+        return f"just under {target:.1f}%"
+    return f"{float(row.get('coverage_percent', 0.0) or 0.0):.1f}%"
+
+
 def format_common_request_coverage_summary(payload: Mapping[str, object]) -> str:
     summary = _nested(payload, "summary")
     rows = _mapping_rows(payload.get("cases"))
     passing = int(summary.get("passing_count", 0) or 0)
     total = int(summary.get("case_count", len(rows)) or 0)
-    coverage = float(summary.get("coverage_percent", 0.0) or 0.0)
     target = float(payload.get("target_percent", COMMON_REQUEST_TARGET_PERCENT) or COMMON_REQUEST_TARGET_PERCENT)
-    target_status = "met" if bool(summary.get("target_met")) else "missed"
+    target_status = "met" if bool(summary.get("target_met")) else "missed" if total else "not met"
     lines = [
         "OMH common request coverage",
         f"Source: {payload.get('source', 'unknown')}",
-        f"Result: {passing}/{total} cases passing ({coverage:.1f}%; target {target:.1f}% {target_status})",
+        (
+            f"Result: {passing}/{total} cases passing "
+            f"({_coverage_text(summary, total, target)}; target {target:.1f}% {target_status})"
+        ),
         (
             f"Families: {summary.get('family_count', 0)}; workflows: {summary.get('workflow_count', 0)}; "
             f"dispatch {summary.get('dispatch_count', 0)}; fallback {summary.get('fallback_count', 0)}; "
@@ -144,7 +159,7 @@ def format_common_request_coverage_summary(payload: Mapping[str, object]) -> str
         lines.append(
             f"- {family.get('family', 'unknown')}: {family_status}; "
             f"{family.get('passing_count', 0)}/{family.get('case_count', 0)} "
-            f"({float(family.get('coverage_percent', 0.0) or 0.0):.1f}%)"
+            f"({_coverage_text(family, int(family.get('case_count', 0) or 0), target)})"
         )
     failed = [row for row in rows if not row.get("passed")]
     if failed:
@@ -170,10 +185,16 @@ def common_request_coverage_errors(payload: Mapping[str, object]) -> list[str]:
         errors.append("unexpected_schema")
     summary = _nested(payload, "summary")
     if not bool(summary.get("target_met")):
-        errors.append(
-            f"coverage_below_target: {summary.get('coverage_percent', 0)} < "
-            f"{payload.get('target_percent', COMMON_REQUEST_TARGET_PERCENT)}"
-        )
+        target = payload.get("target_percent", COMMON_REQUEST_TARGET_PERCENT)
+        total = int(summary.get("case_count", 0) or 0)
+        if not total:
+            errors.append(f"coverage_below_target: unmeasured (0/0 cases); target {target}")
+        elif _missed_despite_rounding(summary, target):
+            errors.append(
+                f"coverage_below_target: {summary.get('passing_count', 0)}/{total} is just under {target}"
+            )
+        else:
+            errors.append(f"coverage_below_target: {summary.get('coverage_percent', 0)} < {target}")
     cases = payload.get("cases")
     if not isinstance(cases, Sequence) or isinstance(cases, (str, bytes)):
         errors.append("cases_not_sequence")
