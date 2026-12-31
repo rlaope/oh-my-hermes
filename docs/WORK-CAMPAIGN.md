@@ -196,6 +196,19 @@ Observed failed, cancelled, and unknown outcomes count in the completion
 denominator, but not its `complete` numerator. Prepared, fixture, unverified,
 and unpaired rows contribute to neither count.
 
+One run is one `input_digest`, arm and `run_ref`. The same record imported
+again counts once. Separate runs on the same input need their own `run_ref`
+and record file, and each one counts. Each arm lists the rows it left out in
+`excluded_records` with a `reason`: `duplicate_run_records` for a repeat,
+`missing_run_ref` when the row names no run, `invalid_run_ref` when it is not
+text or has leading or trailing whitespace, and `conflicting_run_records` when
+one run has records with different content or one record file is claimed by two
+runs, including through a relative path or a symlink, or through a hard link
+where the filesystem reports file ids. Those ids are compared in memory and
+never reported. A conflict removes every record of that run, since none can be
+preferred. Pairing is decided after these exclusions. A `run_ref` that is not
+text is reported as `null`, never copied.
+
 The isolated QA script records actual CLI inputs, host DB pins/idempotency,
 toolset resolution, native refusal, concurrency, cancellation and cleanup.
 Model execution and measured quality benefit are **not_observed** until

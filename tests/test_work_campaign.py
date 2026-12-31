@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 from threading import Barrier
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from omh.coding.work_campaign import (
     Campaign, CampaignError, build_work_campaign, campaign_canary_report,
@@ -522,6 +524,141 @@ api.act(record['campaign_id'], 'start')
                         self.assertEqual(report[arm][name]["denominator"], 0)
                     for name in ("model_calls", "tokens", "cost_usd", "elapsed_seconds"):
                         self.assertIsNone(report[arm][name])
+
+    def canary_rerun(self, row, name, run_ref, **changes):
+        """Bind one more receipt file to the same accepted input."""
+        measurement = {k: v for k, v in row.items() if k != "measurement_provenance"} | changes
+        provenance = row["measurement_provenance"]
+        content = json.dumps(dict(schema_version="host_campaign_measurement/v1", execution_source="host_runtime",
+                                  input_digest=provenance["input_digest"], measurement=measurement)).encode()
+        path = self.root / name
+        path.write_bytes(content)
+        return measurement | {"measurement_provenance": provenance | dict(
+            record_path=str(path), record_digest=sha256(content).hexdigest(), run_ref=run_ref)}
+
+    def test_canary_counts_a_repeated_run_record_once(self):
+        parent, campaign = self.canary_measurement_rows()
+        single = campaign_canary_report([parent, campaign])
+        copied = self.canary_rerun(campaign, "copied.json", "campaign")
+        alias = str(self.root / "repo" / ".." / "campaign.json")
+        aliased = campaign | {"measurement_provenance": campaign["measurement_provenance"] | {"record_path": alias}}
+        for repeated in (campaign, copied, aliased):
+            with self.subTest(path=repeated["measurement_provenance"]["record_path"]):
+                report = campaign_canary_report([parent, campaign, repeated])
+                self.assertEqual(report["campaign"]["completion"]["denominator"], 1)
+                self.assertEqual(report["campaign"]["tokens"], 1000)
+                excluded = report["campaign"].pop("excluded_records")
+                self.assertEqual([(r["reason"], r["run_ref"]) for r in excluded], [("duplicate_run_records", "campaign")])
+                self.assertEqual(report["campaign"] | {"excluded_records": []}, single["campaign"])
+                self.assertEqual(report["parent_led"], single["parent_led"])
+
+    def test_canary_keeps_independent_runs_of_the_same_input(self):
+        parent, campaign = self.canary_measurement_rows()
+        for changes in ({}, {"state": "failed", "accepted_units": 0, "tokens": 500}):
+            with self.subTest(changes=changes):
+                rerun = self.canary_rerun(campaign, "rerun.json", "campaign-2", **changes)
+                arm = campaign_canary_report([parent, campaign, rerun])["campaign"]
+                self.assertEqual(arm["completion"]["denominator"], 2)
+                self.assertEqual(arm["completion"]["numerator"], 1 if changes else 2)
+                self.assertEqual(arm["tokens"], 1000 + rerun["tokens"])
+                self.assertEqual([p["run_ref"] for p in arm["measurement_provenance"]], ["campaign", "campaign-2"])
+                self.assertEqual(arm["excluded_records"], [])
+
+    def test_canary_excludes_every_record_of_a_conflicting_run(self):
+        parent, campaign = self.canary_measurement_rows()
+        rerun = self.canary_rerun(campaign, "rerun.json", "campaign-2")
+        changed = self.canary_rerun(campaign, "changed.json", "campaign", tokens=9)
+        # The second run names the first run's file through a path alias.
+        relabelled = campaign | {"measurement_provenance": campaign["measurement_provenance"] | {
+            "run_ref": "other", "record_path": str(self.root / "repo" / ".." / "campaign.json")}}
+        for name, conflict, refs in (("same_run_other_content", changed, ["campaign", "campaign"]),
+                                     ("one_file_two_runs", relabelled, ["campaign", "other"])):
+            for rows in ([parent, campaign, conflict, rerun], [rerun, conflict, campaign, parent]):
+                with self.subTest(name=name, first=rows[0]["measurement_provenance"]["run_ref"]):
+                    arm = campaign_canary_report(rows)["campaign"]
+                    self.assertEqual([p["run_ref"] for p in arm["measurement_provenance"]], ["campaign-2"])
+                    self.assertEqual(arm["tokens"], 1000)
+                    self.assertEqual({r["reason"] for r in arm["excluded_records"]}, {"conflicting_run_records"})
+                    self.assertEqual(sorted(r["run_ref"] for r in arm["excluded_records"]), refs)
+            report = campaign_canary_report([parent, campaign, conflict])
+            self.assertIsNone(report["campaign"]["tokens"])
+            self.assertIsNone(report["parent_led"]["completion"]["percent"])
+
+    def test_canary_hard_link_is_one_record_file_but_a_copy_is_not(self):
+        parent, campaign = self.canary_measurement_rows()
+        rerun = self.canary_rerun(campaign, "rerun.json", "campaign-2")
+        provenance = campaign["measurement_provenance"]
+        linked_path, copied_path = self.root / "linked.json", self.root / "copied.json"
+        try:
+            os.link(provenance["record_path"], linked_path)
+        except OSError as exc:
+            self.skipTest(f"hard links unavailable: {exc}")
+        copied_path.write_bytes(linked_path.read_bytes())
+        if not linked_path.stat().st_ino:
+            self.skipTest("filesystem reports no file ids")
+
+        def named(path, run_ref):
+            return campaign | {"measurement_provenance": provenance | {"record_path": str(path), "run_ref": run_ref}}
+
+        for rows in ([parent, campaign, named(linked_path, "other"), rerun],
+                     [rerun, named(linked_path, "other"), campaign, parent]):
+            arm = campaign_canary_report(rows)["campaign"]
+            self.assertEqual([p["run_ref"] for p in arm["measurement_provenance"]], ["campaign-2"])
+            self.assertEqual(arm["model_calls"], 3)
+            self.assertEqual(sorted((r["reason"], r["run_ref"]) for r in arm["excluded_records"]),
+                             [("conflicting_run_records", "campaign"), ("conflicting_run_records", "other")])
+            for record in arm["excluded_records"]:
+                self.assertEqual(set(record), {"reason", "record_path", "record_digest", "input_digest", "run_ref"})
+
+        copied = campaign_canary_report([parent, campaign, named(copied_path, "other")])["campaign"]
+        self.assertEqual((copied["model_calls"], copied["excluded_records"]), (6, []))
+        repeated = campaign_canary_report([parent, campaign, named(linked_path, "campaign")])["campaign"]
+        self.assertEqual(repeated["model_calls"], 3)
+        self.assertEqual([r["reason"] for r in repeated["excluded_records"]], ["duplicate_run_records"])
+
+    def test_canary_without_file_ids_still_compares_record_paths(self):
+        parent, campaign = self.canary_measurement_rows()
+        rerun = self.canary_rerun(campaign, "rerun.json", "campaign-2")
+        relabelled = campaign | {"measurement_provenance": campaign["measurement_provenance"] | {"run_ref": "other"}}
+        no_ids = SimpleNamespace(fstat=lambda _: SimpleNamespace(st_dev=1, st_ino=0))
+        with patch("omh.coding.work_campaign_metrics.os", no_ids):
+            independent = campaign_canary_report([parent, campaign, rerun])["campaign"]
+            conflict = campaign_canary_report([parent, campaign, relabelled, rerun])["campaign"]
+        self.assertEqual((independent["model_calls"], independent["excluded_records"]), (6, []))
+        self.assertEqual([p["run_ref"] for p in conflict["measurement_provenance"]], ["campaign-2"])
+        self.assertEqual({r["reason"] for r in conflict["excluded_records"]}, {"conflicting_run_records"})
+
+    def test_canary_missing_or_invalid_run_ref_is_excluded_with_its_reason(self):
+        for run_ref, reason, reported in ((None, "missing_run_ref", None), ("", "missing_run_ref", ""),
+                                          ("  ", "missing_run_ref", "  "), (7, "invalid_run_ref", None),
+                                          ({"token": "private"}, "invalid_run_ref", None),
+                                          (" campaign", "invalid_run_ref", " campaign")):
+            with self.subTest(run_ref=run_ref):
+                parent, campaign = self.canary_measurement_rows()
+                campaign["measurement_provenance"]["run_ref"] = run_ref
+                report = campaign_canary_report([parent, campaign])
+                for arm in ("parent_led", "campaign"):
+                    self.assertEqual(report[arm]["completion"]["denominator"], 0)
+                    self.assertIsNone(report[arm]["cost_usd"])
+                    self.assertIn(reason, report[arm]["completion"]["excluded"])
+                self.assertEqual([(r["reason"], r["run_ref"]) for r in report["campaign"]["excluded_records"]],
+                                 [(reason, reported)])
+                self.assertEqual(report["parent_led"]["excluded_records"], [])
+
+    def test_canary_padded_run_ref_is_neither_a_repeat_nor_another_run(self):
+        parent, campaign = self.canary_measurement_rows()
+        for tokens in (1000, 9):
+            with self.subTest(tokens=tokens):
+                padded = self.canary_rerun(campaign, "padded.json", "campaign ", tokens=tokens)
+                arm = campaign_canary_report([parent, padded, campaign])["campaign"]
+                self.assertEqual(arm["completion"]["denominator"], 1)
+                self.assertEqual(arm["tokens"], 1000)
+                self.assertEqual([r["reason"] for r in arm["excluded_records"]], ["invalid_run_ref"])
+
+    def test_canary_prepared_record_does_not_conflict_with_its_own_run(self):
+        parent, campaign = self.canary_measurement_rows()
+        prepared = self.canary_rerun(campaign, "prepared.json", "campaign", state="prepared", accepted_units=0)
+        self.assertEqual(campaign_canary_report([parent, prepared, campaign]), campaign_canary_report([parent, campaign]))
 
     def test_cleanup_failure_is_not_reported_as_terminal_success(self):
         record = self.start()
