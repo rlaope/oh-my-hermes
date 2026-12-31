@@ -13287,12 +13287,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _stop_places(self) -> None:
         self._places_view_invalidator = None
         if self._places_visit is not None:
-            from .places_initiatives import write_visits
-
             path, hub = self._places_visit
             self._places_visit = None
-            if hub.looked:
-                write_visits(path, hub.looked)
+            if hub.looked and self._places_reader is not None:
+                self._places_reader.save_visits(path, hub.looked)
         if self._places_reader is not None:
             self._places_reader.stop()
         if self._places_bots is not None:

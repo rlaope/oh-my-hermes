@@ -34,6 +34,7 @@ from .places_initiatives import (
     preferences_path,
     project_initiatives,
     rank_ctrl_s_landing,
+    write_visits,
 )
 from .places_store import (
     DB_BUSY_TIMEOUT_SECONDS,
@@ -594,21 +595,15 @@ class PlacesReader:
         if again and rpc_request is not None:
             self._request_plugin_signals(fence, rpc_request, session_id, only=source)
 
-    def _start_preference_save(
-        self,
-        path: Path,
-        store: InitiativePreferenceStore,
-        *,
-        on_save_error: Callable[[], None] | None = None,
-    ) -> None:
+    def save_visits(self, path: Path, stamps: Mapping[str, float]) -> None:
+        """Closing a tab must not wait for another TUI's lock or disk writes."""
+        displayed = dict(stamps)
+        self._start_save(lambda: write_visits(path, displayed))
+
+    def _start_save(self, save: Callable[[], None]) -> None:
         def run() -> None:
             try:
-                ok = store.save(path)
-                if not ok and on_save_error is not None:
-                    if self._call_soon is not None:
-                        self._call_soon(on_save_error)
-                    else:
-                        on_save_error()
+                save()
             finally:
                 with self._lock:
                     self._threads.discard(thread)
@@ -663,7 +658,14 @@ class PlacesReader:
                         ("signals", updated.status, initiatives, updated.source_states),
                     )
         if path is not None:
-            self._start_preference_save(path, store, on_save_error=on_save_error)
+            def save() -> None:
+                if not store.save(path) and on_save_error is not None:
+                    if self._call_soon is not None:
+                        self._call_soon(on_save_error)
+                    else:
+                        on_save_error()
+
+            self._start_save(save)
         if deliver:
             self._deliver(committed)
         return committed

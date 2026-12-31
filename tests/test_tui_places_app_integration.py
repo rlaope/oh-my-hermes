@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import sqlite3
 import subprocess
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from omh.tui.app import DRAFT_KEPT_NOTICE, DRAFT_WITH_IMAGES_KEPT_NOTICE, Attach
 from omh.tui.gateway import Event, Response, ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
+from omh.tui.places_reader import PlacesReader
 from test_tui_bot_board import write_store
 from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path, read_visits, visits_path
 
@@ -28,6 +30,17 @@ class PlacesAppTests(unittest.TestCase):
     def setUp(self):
         root = make_test_tempdir(prefix="places-app-")
         self.addCleanup(root.cleanup)
+        # Readers detach on close. Drain their writes before removing the test home,
+        # including closes triggered by a key or by another cleanup.
+        save_visits = PlacesReader.save_visits
+
+        def tracked_save(reader, path, stamps):
+            save_visits(reader, path, stamps)
+            self.addCleanup(lambda: self.assertTrue(reader.wait_idle()))
+
+        tracking = patch.object(PlacesReader, "save_visits", tracked_save)
+        tracking.start()
+        self.addCleanup(tracking.stop)
         self.home = Path(root.name)
         self.app, self.client = make_app(environ={"HERMES_HOME": root.name, "OMH_HOME": root.name})
         self.app.shared_gateway = self.app._places_change_events = True
@@ -91,6 +104,25 @@ class PlacesAppTests(unittest.TestCase):
         self.key("3")
         self.key("q")
         self.assertEqual((self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot), before)
+
+    def test_close_saves_only_displayed_visits_away_from_the_input_thread(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._render()
+        reader = self.app._places_reader
+        hub = self.app.pager
+        expected = dict(hub.looked)
+        self.assertIn("inbox", expected)
+        calls = []
+        with patch("omh.tui.places_reader.write_visits",
+                   side_effect=lambda path, stamps: calls.append((threading.current_thread(), stamps))):
+            self.key("q")
+            hub.looked.clear()
+            self.assertIsNone(self.app.pager)
+            self.assertTrue(reader.wait_idle())
+        self.assertEqual(len(calls), 1)
+        self.assertIsNot(calls[0][0], threading.current_thread())
+        self.assertEqual(calls[0][1], expected)
 
     def test_ctrl_s_opens_needs_you_and_enter_opens_the_run(self):
         self.key("s", ctrl=True)
@@ -546,6 +578,7 @@ class PlacesAppTests(unittest.TestCase):
         assert reader is not None
         self.assertTrue(reader.wait_idle())
         press_on(app, "q")
+        self.assertTrue(reader.wait_idle())
         # Closing remembers which places were looked at, so the next open can mark what is new.
         prefs = preferences_path(omh_home, "default")
         assert prefs is not None
