@@ -19,7 +19,7 @@ import sqlite3
 from typing import Any
 
 from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths, stewardship
-from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
+from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text, without_desktop_quote
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
 from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
@@ -33,6 +33,10 @@ _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
 _READS = frozenset({"read_file", "search_files"})
 _ONLY_READS = _READS | {"kanban_show", "kanban_list"}  # what a turn no person started may use
+# Kept on every turn, also one no person started: they read, and `tool_call` runs its tool through these same checks.
+_ALWAYS = frozenset({"tool_search", "tool_describe", "tool_call", "skills_list", "skill_view", "hindsight_recall", "hindsight_reflect",
+                     "hindsight_search_pages", "hindsight_read_page", "hindsight_list_pages"})
+_OFFERED = _ALWAYS | {"terminal", "hindsight_retain"}  # offered there too; `held` lets the terminal only read and refuses the save
 _LOOKUPS = _READS | {"web_search", "web_extract"}
 _MEMORY = frozenset({"omh_remember", "omh_memory", "memory"})
 _LOOKS = 12
@@ -326,6 +330,7 @@ def _own_words(text: str, messaging: bool, typed: str = "") -> str:
     `typed` is the message as Hermes keeps it, without the quote, the history and most notes it puts above. From the first mark of a message
     they pass on, nothing counts, whatever that message says about its own end. Files beside it do not count, since Hermes writes the same
     notes for that message's files, and neither does text above it of which nothing tells who wrote it."""
+    text, typed = without_desktop_quote(text), without_desktop_quote(typed)
     raw = typed or text
     if passed := _PASSED_ON.search(raw):
         above = _NOTES.sub("", raw[:passed.start()])
@@ -707,7 +712,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     if turn.relay:
         kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _READS | {_CREATE}]
     if not turn.persons:  # not offered, and refused by `before_tool` too; a request keeps a tool in any case
-        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
+        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS | _OFFERED] or kept
     for at, tool in enumerate(kept):
         inner = tool.get("function") or tool
         if (name := inner["name"][len(wire):]) in (_CREATE, _NOTE):  # the hand-over text sits on the tool, so a chat without it is told nothing
@@ -737,11 +742,42 @@ def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     if turn and turn.relay and (not turn.narrowed or kwargs.get("session_id") != turn.relay.binding.main
                                 or kwargs.get("tool_name") not in _READS | {_CREATE}):
         return _refuse("This handover can only inspect files and file one task.")
-    if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
+    name = kwargs.get("tool_name")
+    if turn is None or turn.persons or turn.narrowed is False:
         return None
+    if name == "tool_call":
+        args = kwargs.get("tool_input") or kwargs.get("args")
+        if isinstance(args, Mapping):
+            entries = args.get("calls")
+            if isinstance(entries, list):
+                for item in entries:
+                    if not isinstance(item, Mapping) or not isinstance(inner := item.get("name"), str) or not inner or inner == "tool_call":
+                        return _held_refusal(turn, name)
+                    if refused := held({**kwargs, "tool_name": inner, "tool_input": item.get("arguments"), "args": item.get("arguments")}):
+                        return refused
+            elif "calls" in args:
+                return _held_refusal(turn, name)
+            elif isinstance(inner := args.get("name"), str) and inner:
+                if inner == "tool_call":
+                    return _held_refusal(turn, name)
+                return held({**kwargs, "tool_name": inner, "tool_input": args.get("arguments"), "args": args.get("arguments")})
+        return None
+    if name in _ALWAYS or name in _ONLY_READS and not turn.results:
+        return None
+    if name == "terminal":
+        args = kwargs.get("tool_input") or kwargs.get("args")
+        if isinstance(args, Mapping) and not args.get("background") and project_shell.reads_only(args.get("command")):
+            return None
+    return _held_refusal(turn, name)
+
+
+def _held_refusal(turn: _Turn, name: object) -> dict[str, str]:
     if turn.origin == _UNKNOWN:
         return _refuse("OMH could not tell who wrote this message because of an error of its own, so this turn sends and changes nothing. Tell the "
                        "person that, and to send it once more; if that does not help, Hermes' log names the error (omh: main_session).")
+    if name == "terminal":
+        return _refuse("No person's message stands behind this turn, so the terminal only reads local files here, in the foreground, such as "
+                       "`ls`, `cat`, `rg` or `git status`. This command did not run.")
     return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
                    "what else should happen is the person's to say.")
 
