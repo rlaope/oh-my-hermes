@@ -4,6 +4,7 @@
 import { useState } from "react";
 import type { CodeGraphNode } from "../lib/protocol";
 import { t } from "../i18n";
+import { languageLabel } from "./layoutCodeGraph";
 
 function compactPath(path: string): string {
   const parts = path.split("/");
@@ -52,7 +53,7 @@ export function CodeGraphInspector({
   };
 
   const askLabel = botLabel ? t("cg.askBot", { bot: botLabel }) : t("cg.askAbout");
-  const langLabel = node.kind === "typescript" ? "TypeScript" : "Python";
+  const langLabel = languageLabel(node.kind);
 
   return (
     <aside className="cg-insp" data-testid="cg-inspector" aria-label={t("cg.understanding")}>

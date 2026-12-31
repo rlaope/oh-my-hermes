@@ -55,6 +55,18 @@ def cmd_codegraph_summary(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_codegraph_status(args: argparse.Namespace) -> int:
+    # Only this command reads the chat hint's own checks; a build stays free of their imports.
+    from ..codegraph.status import codegraph_status, render_status_text
+
+    paths = _paths(args)
+    with command_errors(ValueError):
+        status = codegraph_status(args.repo, omh_home=paths.omh_home, hermes_home=paths.hermes_home)
+    if not _print_requested_json(args, status):
+        print(render_status_text(status))
+    return 0
+
+
 def cmd_codegraph_handoff(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         graph = build_codegraph(args.repo, omh_home=_paths(args).omh_home)
@@ -127,7 +139,7 @@ def cmd_codegraph_uml(args: argparse.Namespace) -> int:
 def _add_codegraph_commands(sub) -> None:
     codegraph_sub = add_group(sub, "codegraph", help="Build static local codegraph artifacts for prepared coding context.")
 
-    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Index Python, TypeScript, JavaScript, Rust and Go locally.")
+    build = add_command(codegraph_sub, "build", cmd_codegraph_build, "Index Python, TypeScript, JavaScript, Rust, Go and Dart locally.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     add_flag(build, "--write", "Write .omh/codegraph/codegraph.json.")
     add_flag(
@@ -140,6 +152,13 @@ def _add_codegraph_commands(sub) -> None:
     summary = add_command(codegraph_sub, "summary", cmd_codegraph_summary, "Print a compact static codegraph summary.")
     summary.add_argument("--repo", default=".", help="Repository root to scan.")
     add_flag(summary, "--json", "Print the summary payload as JSON.")
+
+    status = add_command(
+        codegraph_sub, "status", cmd_codegraph_status,
+        "Show whether the index is built and up to date, where it is, and which chat hints use it. Changes nothing.",
+    )
+    status.add_argument("--repo", default=".", help="Repository root to check.")
+    add_flag(status, "--json", "Print the status payload as JSON.")
 
     handoff = add_command(codegraph_sub, "handoff", cmd_codegraph_handoff, "Build compact prepared context for coding agents.")
     handoff.add_argument("--repo", default=".", help="Repository root to scan.")

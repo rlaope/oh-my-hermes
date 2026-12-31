@@ -5,6 +5,7 @@ import {
   filterCodeGraphNodes,
   formatAddToChatSnippet,
   formatAskAboutSnippet,
+  languageLabel,
   layoutCodeGraph,
 } from "./layoutCodeGraph";
 
@@ -132,4 +133,8 @@ describe("layoutCodeGraph", () => {
     expect(ask).toContain("src/core/engine.py");
     expect(ask).toContain("untouched co-change partner");
   });
+});
+
+it("names the language of a file, and never calls an unknown one Python", () => {
+  expect(["python", "typescript", "rust", "dart", "zig"].map(languageLabel)).toEqual(["Python", "TypeScript", "Rust", "Dart", "zig"]);
 });
