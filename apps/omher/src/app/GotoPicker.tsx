@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { createPortal } from "react-dom";
 import "./gotoPicker.css";
 import { t, type Key } from "../i18n";
-import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
+import { askFrom, botNames, botShown, chatTarget, getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { isTerminalRec, termDisplayTitle, termFallbackName, termMarkAgent, tildePath } from "../sessions/agents";
 import { isRemote } from "../sessions/rterm";
@@ -23,7 +23,7 @@ import { isMac } from "./shortcuts";
 import { composing } from "../lib/ime";
 import { jumpToSpaceCwd } from "../sidebar/SpaceRail";
 import { recordMru, useMru } from "./mru";
-import { buildGotoItems, filterGotoItems, groupGotoItems, type GotoItem, type GotoSection } from "./gotoModel";
+import { buildGotoItems, filterGotoItems, groupGotoItems, threadSubtitle, type GotoItem, type GotoSection } from "./gotoModel";
 
 const SECTION_KEY: Record<GotoSection, Key> = {
   needs: "goto.secNeeds",
@@ -162,7 +162,11 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
 
   const allItems = useMemo(() => {
     const bots = selectSidebarBots(s);
-    const botNames = new Map(bots.map((b) => [b.name, b.display_name || b.name]));
+    const known = botNames(s);
+    const threadOf = (bot: string, thread: string | null | undefined) => {
+      const row = thread ? s.threads[bot]?.find((r) => r.thread === thread) : undefined;
+      return row && { title: row.title || t("thread.untitled"), cwd: row.cwd, displayCwd: tildePath(row.cwd, ss.home) };
+    };
     const termRows = ss.list.filter((r) => isTerminalRec(ss.agents, r) && !isRemote(r));
     const askSet = new Set(tAsks.map((a) => a.session));
     const pendingSet = new Set(pendingReqs.map((p) => p.sessionId));
@@ -172,12 +176,17 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       ((rec.status === "running" || rec.status === "starting") && needsYou(agentStateOf(rec.id)));
 
     const asks = [
-      ...selectAsks(s).map((a) => ({
-        bot: a.bot,
-        id: a.item.id,
-        title: botNames.get(a.bot) ?? a.bot,
-        ts: a.ts,
-      })),
+      ...selectAsks(s).map((a) => {
+        const { bot, session } = chatTarget(a.bot, known);
+        const thread = threadOf(bot, session);
+        return {
+          bot: a.bot,
+          id: a.item.id,
+          title: thread?.title ?? askFrom(s, a.bot),
+          subtitle: thread && threadSubtitle(botShown(s, a.bot), thread.displayCwd),
+          ts: a.ts,
+        };
+      }),
       ...tAsks.map((a) => {
         const rec = ss.list.find((r) => r.id === a.session);
         const name = rec ? pickTitle(rec, termFallbackName(rec, ss.agents)).title : a.session;
@@ -220,6 +229,11 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       working: !!s.chats[b.name]?.turn,
     }));
 
+    const threads = mru.flatMap((e) => {
+      const row = e.kind === "bot" && threadOf(e.bot, e.thread);
+      return row ? [{ bot: e.bot, thread: e.thread!, ...row }] : [];
+    });
+
     const sessionInputs = ss.list.map((rec) => {
       const act = termActs.get(rec.id);
       return {
@@ -248,6 +262,7 @@ function GotoDialog({ onClose }: { onClose: (restore: boolean) => void }) {
       mru,
       spaces,
       bots: botInputs,
+      threads,
       sessions: sessionInputs,
       actionLabels: {
         autoSplit: t("goto.actAutoSplit"),
