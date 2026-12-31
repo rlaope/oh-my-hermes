@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
 
-from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by, inert_lines
+from .bot_board import (
+    MESSAGE_CHARS_READ, MESSAGE_ROWS_READ, BoardSnapshot, BoardView, MessageRow, Profile, SessionRow, _gateway_parts,
+    _served_by, inert_lines,
+)
 from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
@@ -83,6 +87,22 @@ class _Pane:
         elif (len(current.messages) > len(old.messages) and current.messages[:len(old.messages)] == old.messages
               or len(current.text) > len(old.text) and current.text.startswith(old.text)):
             self.new_below = True
+        if current is not None and current.messages and (old is None or old.id != current.id or not old.messages):
+            self.detail_top = 10**6  # a transcript opens on its newest message; drawing clamps this
+
+
+def _age(at: float) -> str:
+    seconds = max(0, int(time.time() - at))
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
+
+
+def _session_title(row: SessionRow) -> str:
+    if row.title:
+        return row.title
+    when = time.strftime(" · %m-%d %H:%M", time.localtime(row.last_activity)) if row.last_activity else ""
+    return f"Untitled session{when}"
 
 
 def _plain(text: str) -> str:
@@ -93,8 +113,11 @@ def _plain(text: str) -> str:
 
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
-    return _Item(entry.id, entry.job_name or entry.job_id, state, glyph, entry.preview,
-                 f"Session: {entry.session_id} · {entry.source}", entry)
+    # Runs of one job differ by when they landed and what they said first.
+    said = next((line.strip(" #*->`|") for line in entry.preview.splitlines() if line.strip(" #*->`|=_")), "")
+    title = " · ".join(filter(None, (entry.job_name or entry.job_id, _age(entry.delivered_at), said)))
+    return _Item(entry.id, title, state, glyph, entry.preview,
+                 f"{entry.source} · session …{entry.session_id[-8:]}", entry)
 
 
 def _artifact_item(entry: ArtifactEntry) -> _Item:
@@ -312,10 +335,10 @@ class PlacesHub(Pager):
         view = snapshot.view
         if view.session:
             session = next((row for row in snapshot.sessions if row.id == view.session), None)
-            rows = (_Item(view.session, (session.title or session.id) if session else view.session,
+            rows = (_Item(view.session, _session_title(session) if session else "Untitled session",
                           "Transcript", "·", meta=f"Profile: {view.profile}", messages=snapshot.messages),)
         elif view.profile:
-            rows = tuple(_Item(row.id, row.title or row.id, row.source, "·",
+            rows = tuple(_Item(row.id, _session_title(row), row.source, "·",
                                meta=f"{row.message_count} messages · {row.model}",
                                next_view=BoardView(view.profile, row.id)) for row in snapshot.sessions)
             if snapshot.unlisted:
@@ -395,6 +418,8 @@ class PlacesHub(Pager):
                     self._show_bots(row.next_view)
                 else:
                     pane.detail = True
+                    if row.messages:
+                        pane.detail_top = 10**6
                     if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
                         self.on_inbox_detail(row.target)
         elif char == "r":
@@ -506,12 +531,15 @@ class PlacesHub(Pager):
         if row.next_view is not None:
             body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
         body.extend(inert_lines(_plain(row.text), cols, theme.text) if row.text else [])
+        if len(row.messages) >= MESSAGE_ROWS_READ:
+            body.append((Span(f"Only the last {MESSAGE_ROWS_READ} messages are shown.", theme.muted),))
         for message in row.messages:
             role = sanitize_inline(message.role)
             if role == "tool":  # one line: the answer is what gets read
                 body.append(truncate_line((Span(f"tool {sanitize_inline(message.text)}", theme.muted),), cols))
                 continue
-            body += [(), (Span(role, theme.label),), *inert_lines(_plain(message.text), cols, theme.text)]
+            cut = "…" if len(message.text) >= MESSAGE_CHARS_READ else ""
+            body += [(), (Span(role, theme.label),), *inert_lines(_plain(message.text) + cut, cols, theme.text)]
         if row.detail_error:
             body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
         if not row.text and not row.messages and not row.detail_error and row.next_view is None:

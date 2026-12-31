@@ -50,7 +50,7 @@ class PlacesHubTests(unittest.TestCase):
         for label in ("[1] Inbox", "[2] Signals", "[3] Artifacts", "[4] Board", "[5] Bots"):
             self.assertIn(label, compact)
         self.assertIn("◆ Morning report", compact)
-        assert_excludes(self, compact, "Run preview", "│")
+        assert_excludes(self, compact, "│")
         hub.handle_key(Key(ENTER), 24)
         self.assertIn("Run preview", draw(hub))
         self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
@@ -107,6 +107,8 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
         self.assertTrue(hub.take_inbox_transcript(RUN, messages))
+        draw(hub)
+        press(hub, "g")
         draw(hub)
         hub.handle_key(Key(PAGE_DOWN), 24)
         before = draw(hub)
