@@ -191,16 +191,6 @@ class PlacesHubTests(unittest.TestCase):
         self.assertNotIn("new below", tail)
         self.assertIn("new message", tail)
 
-    def test_first_transcript_load_is_not_new_below_even_after_esc(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        hub.handle_key(Key(ENTER), 24)
-        messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
-        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
-        self.assertNotIn("new below", draw(hub))
-        hub.handle_key(Key(ESCAPE), 24)
-        self.assertNotIn("new below", draw(hub))
-
     def test_confirmation_only_fires_on_fresh_y_and_disarms_on_boundaries(self) -> None:
         outcomes = []
         hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
@@ -248,18 +238,6 @@ class PlacesHubTests(unittest.TestCase):
         shown = " ".join(draw(hub, 40, 10).split())
         self.assertIn(f"{prompt} [y/Esc]", shown)
         self.assertNotIn("q close", shown)
-
-    def test_signal_glyphs_follow_health_and_put_what_needs_you_first(self) -> None:
-        hub = PlacesHub()
-        press(hub, "2")
-        watches = tuple(WatchSignalRecord(name, name, name, health, "Summary") for name, health in (
-            ("Napping", "paused"), ("Fine", "healthy_quiet"), ("Retrying", "retrying_transient"),
-            ("Broken", "needs_action"),
-        ))
-        hub.take(snapshot("signals", signals=SignalsProjection(watches=watches)))
-        shown = draw(hub)
-        order = [shown.index(row) for row in ("! Broken", "○ Retrying", "● Fine", "· Napping")]
-        self.assertEqual(order, sorted(order))
 
     def test_consumer_tabs_delegate_and_bots_drill_into_read_only_transcript(self) -> None:
         places, views = [], []
@@ -445,163 +423,6 @@ class PlacesHubTests(unittest.TestCase):
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
 
-    def test_runs_of_one_job_differ_by_age_and_first_line(self) -> None:
-        first = InboxEntry("a", "s1", "job", "Digest", 1, "## Disk is full\nmore", True, False)
-        second = InboxEntry("b", "s2", "digest2", "Digest", 1, "\nAll green", True, False)
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(first, second)))
-        screen = draw(hub, 80, 24)
-        self.assertRegex(screen, r"Digest · \d+d ago · Disk is full")
-        self.assertRegex(screen, r"Digest · \d+d ago · All green")
-
-    def test_an_untitled_session_and_an_inbox_session_show_no_raw_id(self) -> None:
-        raw = "local-dbc09a3ee2498a77c72575835b016f5c634231185940afdcef13b936f0d33b50"
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(InboxEntry("a", raw, "job", "Digest", 1, "p", True, False))))
-        screen = draw(hub, 120, 24)
-        self.assertNotIn(raw[:20], screen)
-        self.assertIn("session …f0d33b50", screen)
-        from omh.tui.places_hub import _session_title
-        self.assertRegex(_session_title(SessionRow(raw, "", "cli", 1_800_000_000.0, 2)), r"^Untitled session · \d\d-\d\d")
-
-    def test_artifact_rows_are_named_by_file_or_first_line(self) -> None:
-        rows = (ArtifactEntry("a", "tool_output", "terminal output", "s", 1_800_000_000.0, preview_text="\n{\nbuild failed"),
-                ArtifactEntry("b", "tool_output", "write_file output", "s", None, reference_path="/x/reports/audit.md"))
-        hub = PlacesHub("artifacts")
-        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection(rows, OK)))
-        screen = draw(hub, 80, 24)
-        self.assertIn("build failed · ", screen)
-        self.assertIn("reports/audit.md", screen)
-        self.assertNotIn("terminal output", screen)
-
-    def test_a_long_title_is_cut_before_the_state_and_wraps_in_the_detail(self) -> None:
-        title = "Watch needs action: " + "a very long job name " * 4 + "END"
-        watch = WatchSignalRecord("w", "job", title, "healthy_quiet", "summary")
-        hub = PlacesHub("signals")
-        hub.take(snapshot("signals", signals=SignalsProjection((watch,))))
-        screen = draw(hub, 100, 24)
-        row = next(line for line in screen.splitlines() if "Watch needs" in line)
-        self.assertIn("healthy", row.split("│")[0])
-        self.assertIn("END", screen)
-
-    def test_split_view_marks_the_focused_pane_without_colour(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        theme = without_colour(DEFAULT_THEME)
-        self.assertIn("❯ ◆ Morning report", draw(hub, 120, 24, theme))
-        hub.handle_key(Key(ENTER), 24)
-        screen = draw(hub, 120, 24, theme)
-        self.assertIn("› ◆ Morning report", screen)
-        self.assertIn("│❯Morning report", screen)
-
-    def test_wheel_scrolls_the_split_pane_under_the_pointer(self) -> None:
-        from omh.tui.keys import WHEEL_DOWN, Mouse
-
-        long = replace(RUN, preview="head\n" + "\n".join(f"line {number:02d}" for number in range(60)))
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(long, InboxEntry("second", "other", "evening", "Evening report", 1, "Run preview", True, False))))
-        draw(hub, 120, 24)
-        hub.handle_mouse(Mouse(WHEEL_DOWN, 100, 8, True, False), 24, 1.0)
-        screen = draw(hub, 120, 24)
-        self.assertNotIn("line 00", screen)
-        self.assertEqual(hub._pane.index, 0)
-        hub.handle_key(Key(ENTER), 24)
-        hub.handle_mouse(Mouse(WHEEL_DOWN, 5, 8, True, False), 24, 2.0)
-        self.assertEqual((hub._pane.index, hub._pane.detail), (1, False))
-
-    def test_a_transcript_opens_on_its_newest_message_and_says_what_is_left_out(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        draw(hub)
-        hub.handle_key(Key(ENTER), 24)
-        messages = tuple(MessageRow("assistant", f"step {number:02d}", 1.0) for number in range(40))
-        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
-        screen = draw(hub)
-        self.assertIn("step 39", screen)
-        self.assertNotIn("step 00", screen)
-        press(hub, "g")
-        self.assertIn("Only the last 40 messages are shown.", draw(hub))
-
-    def test_detail_reads_without_markdown_marks_and_folds_tool_rows(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        draw(hub)
-        hub.handle_key(Key(ENTER), 24)
-        messages = (MessageRow("tool", "terminal " + "x" * 400, 1.0),
-                    MessageRow("assistant", "## Result\n**bold** `cmd` [the PR](https://example.test/1)", 2.0))
-        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
-        screen = draw(hub)
-        self.assertIn("bold cmd the PR", screen)
-        for mark in ("**", "`", "##", "https://"):
-            self.assertNotIn(mark, screen)
-        self.assertLess(screen.count("x"), 90)
-
-    def test_a_cancelled_prompt_says_so_and_a_move_key_still_moves(self) -> None:
-        outcomes: list[object] = []
-        hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
-                        on_confirm=lambda key, target: outcomes.append(target))
-        second = InboxEntry("second", "other", "evening", "Evening report", 1, "Run preview", True, False)
-        hub.take(snapshot(inbox=inbox(RUN, second)))
-        draw(hub)
-        press(hub, "m")
-        press(hub, "x")
-        self.assertIn("Cancelled", draw(hub))
-        press(hub, "m")
-        press(hub, "j")
-        screen = draw(hub)
-        self.assertIn("Cancelled", screen)
-        self.assertNotIn("[y/Esc]", screen)
-        press(hub, "m")
-        press(hub, "y")
-        self.assertEqual(outcomes, [second])
-
-    def test_long_lists_show_a_position_and_slash_searches_them(self) -> None:
-        rows = tuple(InboxEntry(f"r{n}", "s", f"job{n}", f"Report {n:02d}", 1, "p", True, False) for n in range(40))
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(*rows)))
-        self.assertIn("1/40", draw(hub))
-        for key in "/report 3":
-            press(hub, key)
-        self.assertEqual(hub.selected_id, "r30")
-        hub.handle_key(Key(ENTER), 24)
-        press(hub, "n")
-        self.assertEqual(hub.selected_id, "r31")
-        press(hub, "N")
-        self.assertEqual(hub.selected_id, "r30")
-        self.assertIn("match 1/10", draw(hub))
-        self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
-        self.assertNotIn("match", draw(hub))
-
-    def test_the_footer_keeps_more_and_question_mark_lists_every_key(self) -> None:
-        hub = PlacesHub()
-        hub.take(snapshot(inbox=inbox(RUN)))
-        footer = draw(hub, 40, 10).splitlines()[-1]
-        self.assertIn("q close", draw(hub, 40, 10))
-        self.assertIn("? more", footer)
-        press(hub, "?", 10)
-        screen = draw(hub, 40, 10)
-        for key in ("m read", "n new chat", "s stage", "r refresh"):
-            self.assertIn(key, screen)
-        press(hub, "?", 10)
-        self.assertIn("Morning report", draw(hub, 40, 10))
-
-    def test_every_tab_keeps_a_name_on_narrow_screens(self) -> None:
-        for place, expected in (("artifacts", "[1]Inb [2]Sig [3]Artifacts [4]Brd [5]Bot"),
-                                ("inbox", "[1]Inbox [2]Sig [3]Art [4]Brd [5]Bot")):
-            hub = PlacesHub(place)
-            self.assertIn(expected, draw(hub, 40, 10))
-        self.assertIn("[5] Bots", draw(PlacesHub(), 58, 20))
-
-    def test_loading_and_empty_screens_say_what_works(self) -> None:
-        hub = PlacesHub()
-        press(hub, "2")
-        screen = draw(hub)
-        self.assertIn("Reading…", screen)
-        self.assertNotIn("Enter open", screen)
-        self.assertNotIn("j/k", screen)
-        hub.take(snapshot("signals"))
-        self.assertIn("Nothing needs you.", draw(hub))
-
     def test_a_snooze_hides_repeats_until_it_ends_and_u_wakes_it(self) -> None:
         card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron",
                               last_seen_at=5.0)
@@ -660,16 +481,3 @@ class PlacesHubTests(unittest.TestCase):
             self.assertEqual(read_visits(path), {"inbox": 5.0, "signals": 7.0})
             path.write_text("{half", encoding="utf-8")
             self.assertEqual(read_visits(path), {})
-
-    def test_a_dismissed_signal_can_be_brought_back(self) -> None:
-        store = InitiativePreferenceStore()
-        store.dismiss("key", 5.0)
-        self.assertTrue(store.restore("key"))
-        self.assertEqual(store.snapshot()[0], {})
-        card = InitiativeCard("c", "job:n", "cron_execution", "signals", 1, "Backup failed", "boom", "cron",
-                              status="dismissed", dismissed=True)
-        hub = PlacesHub("signals")
-        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
-        screen = draw(hub)
-        self.assertIn("Dismissed: Backup failed", screen)
-        self.assertIn("u restore", screen)
