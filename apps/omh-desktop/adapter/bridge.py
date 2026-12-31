@@ -19,7 +19,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
+from environment import Environment, files, grep, preview, project_directory, project_fields, project_kind, rules, workspace  # noqa: E402
 from gateway_machines import MachineMonitor, MONITOR_READS  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
@@ -34,7 +34,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
-    "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
+    "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read",
     "model.context", "session.window", "providers.usage", "providers.spend",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
@@ -225,16 +225,24 @@ class Connection:
             if not in_sessions and not in_listed:
                 raise ValueError("Open this conversation in the connected profile first.")
             return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=in_sessions)
-        if method in ("workspace.files", "workspace.preview"):
+        if method in ("workspace.files", "workspace.preview", "workspace.grep", "workspace.rules"):
+            root = None
             if p.get("session_id"):
                 sid = self._live(p)
                 with self._lock:
                     cwd = self.sessions[sid]["info"].get("cwd")
-                root = workspace(cwd)
-            else:
+                if method == "workspace.rules" and (not cwd or project_kind(self.env, cwd) != "folder"):
+                    root = None
+                else:
+                    root = workspace(cwd)
+            elif method != "workspace.rules" or p.get("project") == "folder":
                 root = project_directory(self.env, p)
             if method == "workspace.files":
                 return files(root, str(p.get("query") or "")[:100])
+            if method == "workspace.grep":
+                return grep(root, str(p.get("query") or "")[:200])
+            if method == "workspace.rules":
+                return rules(root, Path(self.env["HERMES_HOME"]))
             return preview(root, rpc.text(p.get("path"), 4096))
         if method == "model.context":
             return self._context(p, write=False)

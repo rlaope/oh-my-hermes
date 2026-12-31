@@ -18,6 +18,9 @@ import { rememberTabs } from "../ui/recovery.js"
 import { replyActions, replyTelemetry } from "../ui/replyActions.js"
 import { memoryPage } from "../ui/memory.js"
 import { taskView } from "../ui/render.js"
+import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "../ui/richBlocks.js"
+import { automationFormHtml, nextCronRuns } from "../ui/cronBuilder.js"
+import { buildFileTree, collectArtifacts, composeReviewFeedback, formatLineCitation, workbenchPanel } from "../ui/workbenchPanel.js"
 
 const stripTags = html => html.replace(/<[^>]+>/g, "")
   .replaceAll("&lt;", "<").replaceAll("&gt;", ">")
@@ -331,4 +334,85 @@ test("context gauge, observed turn telemetry, DAG node IDs, memory graph links, 
     },
   })
   assert.doesNotMatch(memHtml, /memoryRecord:-1/)
+})
+
+test("Phase 2 rich blocks render Mermaid SVG, A2UI charts, and Math safely without matching currency", () => {
+  const flow = renderMermaidBlock("flowchart LR\nA[Input] --> B[Model]\nB -->|ok| C(Done)")
+  assert.match(flow, /<svg class="mmdSvg"/)
+  assert.match(flow, /Input/)
+  assert.match(flow, /mmdEdgeLabel">ok</)
+
+  const seq = renderMermaidBlock("sequenceDiagram\nUser->>Hermes: Hello\nHermes-->>User: Hi")
+  assert.match(seq, /<svg class="mmdSvg"/)
+  assert.match(seq, /mmdLifeline/)
+
+  const a2ui = renderA2uiBlock(JSON.stringify({
+    type: "bar",
+    title: "Latency",
+    items: [{ label: "p50", value: 120, unit: "ms" }, { label: "p95", value: 340, unit: "ms" }],
+  }))
+  assert.match(a2ui, /a2uiBars/)
+  assert.match(a2ui, /340 ms/)
+
+  assert.equal(looksLikeMath("100"), false)
+  assert.equal(looksLikeMath("1,200.50"), false)
+  assert.equal(looksLikeMath("x^2 + \\alpha"), true)
+  const mathHtml = renderMath("\\frac{a^2}{b_1} + \\pi", true)
+  assert.match(mathHtml, /class="mFrac"/)
+  assert.match(mathHtml, /<sup>2<\/sup>/)
+  assert.match(mathHtml, /<sub>1<\/sub>/)
+  assert.match(mathHtml, /π/)
+
+  const md = markdown("Price is $100 and $200, formula $x^2 + 1$.\n\n```mermaid\nflowchart TD\nA --> B\n```")
+  assert.match(md, /\$100 and \$200/)
+  assert.match(md, /class="mdMath"/)
+  assert.match(md, /class="mmdSvg"/)
+})
+
+test("Phase 2 visual cron builder computes upcoming runs and workbench panel renders tree, artifacts, and inline review feedback", () => {
+  const from = new Date("2026-12-31T08:30:00Z")
+  const daily = nextCronRuns("0 9 * * *", 5, from)
+  assert.equal(daily.valid, true)
+  assert.equal(daily.runs.length, 5)
+  assert.equal(nextCronRuns("invalid cron", 5, from).valid, false)
+  assert.match(automationFormHtml("*/15 * * * *"), /cronPreset:0/)
+
+  const tree = buildFileTree([{ path: "src/app.js", size: 120 }, { path: "src/ui/view.js", size: 80 }, { path: "README.md", size: 50 }])
+  assert.equal(tree.dirs.has("src"), true)
+  assert.equal(tree.files.length, 1)
+  assert.equal(formatLineCitation("src/app.js", 10, 24), "@src/app.js:L10-L24")
+  assert.equal(formatLineCitation("my dir/a.js", 5, 5), '@"my dir/a.js":L5')
+
+  const c = conversation({
+    session_id: "s1",
+    info: { cwd: "/repo" },
+    history: [
+      { role: "assistant", content: "# Implementation Plan\n\nStep 1: Add docked panel\n\nStep 2: Add inline review comments across plans and diffs so users can iterate cleanly with Hermes without modal switching." },
+      { role: "tool", name: "edit_file", args: '{"path":"src/app.js"}', content: '{"success":true,"diff":"--- a/src/app.js\\n+++ b/src/app.js\\n@@ -1 +1 @@\\n-old\\n+new"}' },
+    ],
+  })
+  const arts = collectArtifacts(c)
+  assert.equal(arts.length, 2)
+  assert.equal(arts[0].kind, "diff")
+  assert.equal(arts[1].kind, "plan")
+
+  const feedback = composeReviewFeedback([
+    { kind: "diff", title: "src/app.js", line: 4, excerpt: "+new", comment: "Use const here" },
+  ])
+  assert.match(feedback, /src\/app\.js \(line 4\)/)
+  assert.match(feedback, /Use const here/)
+
+  const s = {
+    connected: true,
+    profile: "default",
+    workbenchTab: "artifacts",
+    workbenchWidth: 380,
+    workbench: { artifactId: arts[0].id, expandedDirs: new Set() },
+    c,
+  }
+  const panel = workbenchPanel(s, "<div>overview</div>")
+  assert.match(panel, /id="workbenchGrip"/)
+  assert.match(panel, /style="width:380px"/)
+  assert.match(panel, /data-action="wbArtLine:1"/)
+  assert.match(panel, /data-action="wbApproveProceed"/)
 })
