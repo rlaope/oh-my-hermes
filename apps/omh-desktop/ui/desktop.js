@@ -578,13 +578,16 @@ async function loadCatalog(c = null) {
   }
 }
 
+// Hangul typed as NFC must find the same text stored as NFD, and the reverse.
+const searchText = value => value.normalize("NFC").toLowerCase()
+
 function filter() {
   const input = $("#query") || $("#modelQuery")
   if (!input) return
-  const value = input.value.trim().toLowerCase()
+  const value = searchText(input.value.trim())
   const root = input.closest(".dialog,.pop")
   root.querySelectorAll(".listitem,.choice").forEach((node) => {
-    node.hidden = !(node.textContent + " " + node.title).toLowerCase().includes(value)
+    node.hidden = !searchText(node.textContent + " " + node.title).includes(value)
   })
   root.querySelectorAll(".section").forEach((group) => {
     group.hidden = !group.querySelector(".listitem:not([hidden])")
@@ -1664,9 +1667,10 @@ function finder(label, groups, options = {}) {
     { wide: true, ...options },
   )
 }
-function highlightSnippet(text, query) {
+function highlightSnippet(raw, query) {
+  const text = raw.normalize("NFC")
   const safe = esc(text)
-  const q = String(query || "").trim()
+  const q = String(query || "").trim().normalize("NFC")
   if (!q) return safe
   const lower = text.toLowerCase()
   const idx = lower.indexOf(q.toLowerCase())
