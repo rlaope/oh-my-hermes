@@ -406,6 +406,18 @@ class PlacesHub(Pager):
             self.disarm()
             return True
         pane = self._pane
+        if self._confirmation is not None:
+            action, item, _ = self._confirmation
+            self.disarm()
+            if char == "y":
+                if self._still_selected(item) and self.on_confirm is not None:
+                    self.on_confirm(action, item.target if item else None)
+                return True
+            self.say("Cancelled")
+            # A key that moves still moves; every other key only cancels.
+            if not (list_nav_step(event) or event.name in (PAGE_UP, PAGE_DOWN, HOME, END)
+                    or (char and char in "12345[]jkgG b")):
+                return True
         if char and char in "12345[]":
             self.disarm()
             index = PLACES_ORDER.index(self.place)
@@ -413,11 +425,6 @@ class PlacesHub(Pager):
                               if char in "[]" else PLACES_ORDER[int(char) - 1])
         elif pane.loading and event.name not in (ESCAPE, LEFT) and char not in ("h", "r"):
             return True
-        elif self._confirmation is not None:
-            action, item, _ = self._confirmation
-            self.disarm()
-            if char == "y" and self._still_selected(item) and self.on_confirm is not None:
-                self.on_confirm(action, item.target if item else None)
         elif event.name in (ESCAPE, LEFT) or char == "h":
             if self.place == "bots" and self.bot_view.session:
                 self._show_bots(BoardView(self.bot_view.profile))
