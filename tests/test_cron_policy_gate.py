@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -488,7 +489,7 @@ class CronPolicyGateTests(unittest.TestCase):
 
         # Add failing executions DB and verify detection.
         db_path = self.hermes_home / "cron" / "executions.db"
-        with sqlite3.connect(db_path) as conn:
+        with closing(sqlite3.connect(db_path)) as conn, conn:
             conn.execute("CREATE TABLE executions (id TEXT, job_id TEXT, status TEXT, claimed_at TEXT)")
             conn.execute("INSERT INTO executions VALUES ('e1', 'job-bounded', 'failed', '2026-12-30T09:00:00Z')")
             conn.execute("INSERT INTO executions VALUES ('e2', 'job-bounded', 'failed', '2026-12-30T10:00:00Z')")

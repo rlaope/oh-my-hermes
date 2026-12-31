@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -117,7 +118,7 @@ class CronAuditCliAndDoctorTests(unittest.TestCase):
             json.dumps({"jobs": [{"id": "job-c", "name": "allowlisted-script", "allow_unbounded": True}]}),
             encoding="utf-8",
         )
-        with sqlite3.connect(self.hermes_home / "cron" / "executions.db") as conn:
+        with closing(sqlite3.connect(self.hermes_home / "cron" / "executions.db")) as conn, conn:
             conn.execute("CREATE TABLE executions (id TEXT, job_id TEXT, status TEXT, claimed_at TEXT)")
             conn.executemany(
                 "INSERT INTO executions VALUES (?, ?, ?, ?)",
