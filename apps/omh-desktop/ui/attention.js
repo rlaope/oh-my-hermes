@@ -28,7 +28,7 @@ export function attentionPanel(s) {
   const items = attentionItems(s)
   if (!items.length)
     return '<div class="emptyInbox">' + icon("done") + '<strong>All caught up</strong>' +
-      '<span>Approvals, interviews and interrupted turns appear here for this profile.</span></div>'
+      '<span>Approvals, interviews and failed requests appear here for this profile.</span></div>'
   return '<div class="requests">' + items.map(({ live, card, session, key, recovery }) => {
     const isInterview = card?.kind === "clarify"
     const label = recovery || (!card ? "Waiting" : isInterview ? "Interview" : "Approval")

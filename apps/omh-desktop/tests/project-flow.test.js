@@ -161,6 +161,9 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Restart Desktop\?"/)
   await click("close")
   assert.doesNotMatch(app.innerHTML, /data-action="showUpdatePrompt"/)
+  assert.doesNotMatch(app.innerHTML, /data-action="accountUsage"/)
+  await click("search")
+  assert.match(app.innerHTML, /data-action="accountUsage"/)
   await click("accountUsage")
   assert.match(app.innerHTML, /class="row usageSource".*data-action="providerUsage".*42% left/s)
   assert.doesNotMatch(app.innerHTML, /usagePage/)
@@ -493,6 +496,12 @@ test("a new chat can send directly or opt into a folder before its first send", 
   assert.equal(draftText(), "check @src/app.js ")
   type("")
 
+  await click("search")
+  for (const action of ["share", "fork", "gateway"])
+    assert.ok(app.innerHTML.includes('data-action="' + action + '"'))
+  await click("share")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Share conversation"/)
+  await click("close")
   const beforeQueue = paramsFor("prompt.submit").length
   incoming("message.start", { session_id: "new-s1", turn_id: "q-turn-1" })
   type("추가 지시")

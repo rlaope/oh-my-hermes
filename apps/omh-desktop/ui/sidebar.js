@@ -267,7 +267,6 @@ function profileFooter(s) {
   return '<div class="profile row">' +
     btn("profiles", avatar + '<span class="clip">' + esc(name) + "</span>" + mini(), "profileSwitch", label) +
     (version ? '<small class="runtimeVersion clip" title="' + version + '">' + version + '</small>' : "") +
-    (!s.offline ? ic("accountUsage", "usage", "Usage and limits", "usageLauncher") : "") +
     updateNotice(s) + ic("settings", "gear", "Settings and memory", inSettings ? "sel" : "") + "</div>"
 }
 

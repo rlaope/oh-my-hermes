@@ -302,6 +302,8 @@ test("observed turn telemetry, DAG node IDs, memory graph links, and mobile side
     c.info.approval_mode = "smart"
     for (const queueFollowups of [false, true]) {
       const view = body({ ...s, queueFollowups })
+      const actions = view.split("<main>")[1].split('<div class="deck">')[0].split('class="space" data-tauri-drag-region>')[1]
+      assert.deepEqual([...actions.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]), ["search", "overview"])
       const bar = view.split('<div class="row tools">')[1].split('<div id="popup">')[0]
       assert.deepEqual([...bar.matchAll(/data-action="([^"]+)"/g)].map(m => m[1]),
         ["add", "models", "mic", "send"])

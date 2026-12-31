@@ -243,7 +243,7 @@ function close() {
   s.mentionPick = null
   s.modal = null
   render()
-  if (returnToUsage) $('[data-action="accountUsage"]')?.focus({ preventScroll:true })
+  if (returnToUsage) $('.top [data-action="search"]')?.focus({ preventScroll:true })
   else if (returnToReview && $(returnToReview)) $(returnToReview).focus({ preventScroll: true })
   else if (returnToNotes) $('[data-action="whatsNew"]')?.focus({ preventScroll: true })
   else if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
@@ -2084,6 +2084,7 @@ function formatDiagnosticsText(info) {
 function palette(onlyCommands = false) {
   const rows = commands.filter(([key]) => {
     if (key === "commandHistory" && s.page) return false
+    if (key === "share") return s.c.id && !s.page
     if (key === "reopenTab") return s.closedTabs.length
     if (key === "interrupt") return s.c.id && s.c.running && !s.c.readOnly
     return key !== "fork" || (s.c.id && !s.c.readOnly)
@@ -2288,7 +2289,7 @@ async function act(element, shiftKey = false) {
     return m.confirm()
   }
   if (s.busy || loading) return
-  if (key === "share" && c.id && !m)
+  if (key === "share" && c.id && !s.page)
     return shareConversation(s, { id: c.stored || c.id, title: title(c) }, { modal, render, rpc, notify })
   if (m?.sharing && ["shareToggle", "shareLink", "shareMarkdown", "shareJson", "shareTitle", "shareRedact"].includes(key))
     return shareAction(s, key, idx, { render, notify })

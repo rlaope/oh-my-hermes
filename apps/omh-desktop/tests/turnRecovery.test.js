@@ -81,7 +81,9 @@ test("turn recovery is shown only on idle writable chats with no blocking reques
 })
 
 test("the recovery bar offers only manual actions appropriate for that turn", () => {
-  for (const reason of ["context", "quota", "rate", "connection", "interrupted", "failed"]) {
+  for (const turn of [{}, { text: "" }, { ambiguous: true }])
+    assert.equal(bar("interrupted", turn), "")
+  for (const reason of ["context", "quota", "rate", "connection", "failed"]) {
     const html = bar(reason)
     assert.match(html, /role="status"/)
     assert.deepEqual(actions(html), ["restorePrompt",

@@ -65,7 +65,7 @@ export function showRelease(s, storage, modal, automatic = false) {
     ["side", "Resize the sidebar",
       "Drag the right edge to fit longer titles or make room for chat. Desktop remembers the width after a restart."],
     ["usage", "Check limits and costs",
-      "Open the gauge beside your name for account limits and credits. Open Details at the top to compare providers and see costs by model."],
+      "Open Settings → Usage to compare provider limits, credits and costs by model."],
     ["keyboard", "Adjust the width from the keyboard",
       "Focus the divider and use the Left and Right arrow keys. Press Home or double-click the divider to restore the default width."],
     ["download", "Spot available updates",

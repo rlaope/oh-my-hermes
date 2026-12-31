@@ -54,8 +54,7 @@ const titles = {
   context: "This conversation is too long for the model.",
   quota: "Provider usage limit reached.",
   rate: "Rate limit reached.",
-  interrupted: "Reply interrupted.",
-  connection: "Connection interrupted.",
+  connection: "Connection lost.",
   failed: "Hermes couldn’t finish this turn.",
 }
 
@@ -66,9 +65,16 @@ function resetTime(ms) {
   return " Resets " + date.toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + "."
 }
 
+// Match only standalone gateway markers on typed failure rows. A real
+// assistant reply or a longer warning about unfinished work stays intact.
+export function stopMarker(row) {
+  return row?.display_kind === "failed_turn" &&
+    /^(?:(?:the )?(?:request|reply|response|turn)(?: was)? )?(?:interrupted|cancelled|canceled)\.?$/i.test(row.text?.trim())
+}
+
 export function recoveryLabel(c) {
   const turn = c?.interruption
-  if (!turn || c.running || c.pending || c.readOnly || c.gap || c.decisions?.length) return ""
+  if (!turn || turn.reason === "interrupted" || c.running || c.pending || c.readOnly || c.gap || c.decisions?.length) return ""
   return ["context", "rate", "quota"].includes(turn.reason) ? "Limit" : "Paused"
 }
 

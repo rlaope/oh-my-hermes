@@ -84,7 +84,7 @@ profile’s conversations. A fresh draft never selects a folder automatically.
 
 ## Usage and limits
 
-Select the gauge beside your name for a quick view. Choose an account at the
+Choose **Usage and limits** in the command palette for a quick view. Choose an account at the
 top to see its remaining limits, reset times and credit balances when Hermes
 reports them. This only changes the view. It keeps the chat and model unchanged.
 Use the refresh icon for a new reading. Expired readings disappear.
@@ -145,7 +145,7 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 
 ## Gateway across machines
 
-Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
+Choose **Gateway** in the command palette or press **⌘⇧G**. It opens on **Bots**.
 Escape clears a bot filter or search first, then returns to the previous
 view. Chat drafts and the selected Hermes profile stay in place.
 
@@ -285,7 +285,10 @@ also stores unsent text in local plaintext when enabled. Turning it off removes
 those saved drafts. File access and staged approvals do not survive a restart.
 A fresh draft needs an explicit project choice again.
 
-Interrupted turns appear under **Needs you** and in the Inbox. If the original
+Steering and stopping a reply leave the composer clear. Do not add a stop
+banner, a transcript notice or an attention badge for these actions. Earlier
+prompts remain available through Command history. Provider failures and limits
+appear under **Needs you** and in the Inbox. If the original
 prompt is available, **Restore prompt** puts its text back in the composer.
 Check the latest replies and terminal results before sending again. For a full
 context window, **Prepare /compress** stages the Hermes command for review.
@@ -456,6 +459,11 @@ Arrow keys move through suggestions and Tab completes one. The composer highligh
 Desktop asks Hermes to expand the selected skill in the active session.
 
 While Hermes works, Enter and the send arrow deliver text to the current turn. **Settings → General → Queue follow-ups** makes both actions hold messages above the composer instead. Cmd/Ctrl+Enter queues a message regardless of that setting. Choose **Send now** on any queued item to deliver it immediately. Other queued messages run in order after clean completions. A failed turn pauses automatic delivery. Command approval settings are in **Settings → General**.
+
+Keep the default right side of the chat header limited to search and overview.
+Use the conversation menu for sharing and forks, and the command palette for
+Gateway. Leave usage in Settings and the command palette. Keep the profile
+footer clear of additional launchers.
 
 Keep the composer toolbar limited to attachments, model selection, dictation when available, and the send arrow. Place optional controls in Settings and show queued rows only when a follow-up is waiting. The send arrow stays in place while a reply streams.
 

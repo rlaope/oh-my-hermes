@@ -17,6 +17,7 @@ import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
+import { stopMarker } from "./turnRecovery.js"
 import { revealedText } from "./textReveal.js"
 
 /** @type {Array<[RegExp, string]>} */
@@ -457,6 +458,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
+    if (stopMarker(r)) return ""
     if (r.role === "notice" || r.display_kind === "failed_turn")
       return '<div class="noticeRow">' + esc(r.text) + "</div>"
     if (r.role === "side")

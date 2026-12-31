@@ -1,6 +1,7 @@
 import { esc, ic, icon, spin } from "./art.js"
 import { conversationShelf } from "./conversationMenu.js"
 import { liveWorking } from "./inbox.js"
+import { recoveryLabel } from "./turnRecovery.js"
 import { title } from "./sidebar.js"
 
 export function tabStrip(s) {
@@ -13,7 +14,7 @@ export function tabStrip(s) {
       const alias = stored ? shelf.get(stored).alias : ""
       const label = alias || title(chat)
       const working = liveWorking(chat)
-      const waiting = !!(chat.decisions?.length || chat.interruption)
+      const waiting = !!(chat.decisions?.length || recoveryLabel(chat))
       const unread = !selected && stored && s.inbox?.unread(stored)
       const badge = waiting
         ? '<i class="status amber" aria-hidden="true"></i>'

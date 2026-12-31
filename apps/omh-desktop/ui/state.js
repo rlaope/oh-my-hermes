@@ -1,4 +1,5 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
+import { recoveryReason } from "./turnRecovery.js"
 import { imageList } from "./media.js"
 import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
@@ -254,9 +255,8 @@ export function observe(c, event, p) {
       }
       c.turnStartedAt = 0
       c.firstDeltaAt = 0
-      if (failed) {
-        const message = ["interrupted", "cancelled", "canceled"].includes(p.status) ? "Interrupted" :
-          textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")
+      if (failed && recoveryReason(p) !== "interrupted") {
+        const message = textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")
         if (row?.role !== "notice" || row.text !== message) rows.push({ role: "notice", text: message })
       }
       break

@@ -1,3 +1,4 @@
+import { stopMarker } from "./turnRecovery.js"
 import { conversation } from "./state.js"
 import { projectArgs } from "./project.js"
 import { activeChat, allChats } from "./tabs.js"
@@ -14,7 +15,7 @@ const recoveryKey = s => "omh.desktop.saveRecovery." + s.profileKey
 export function recoverHistory(c) {
   const last = c.messages.at(-1)
   if (c.running || c.readOnly || c.interruption?.text || last?.role !== "assistant" ||
-      last.display_kind !== "failed_turn") return
+      last.display_kind !== "failed_turn" || stopMarker(last)) return
   const index = c.messages.findLastIndex(row => row.role === "user")
   if (index < 0) return
   const [entry] = historyEntries({ messages: [c.messages[index]] })

@@ -59,6 +59,8 @@ export const commands = [
   ["models", "box", "Switch model"],
   ["interrupt", "close", "Stop response"],
   ["fork", "branch", "Fork conversation"],
+  ["share", "share", "Share conversation"],
+  ["accountUsage", "usage", "Usage and limits"],
   ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
@@ -144,9 +146,6 @@ function topbar(s) {
           c.collapsed ? "" : "sel",
         )
       : "") +
-    (c.id && !s.page ? ic("share", "share", "Share conversation") : "") +
-    (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
-    ic("gateway", "gateway", "Gateway (" + keys.gateway + ")") +
     ic("search", "search", "Find actions and work (" + keys.search + ")") +
     (s.offline
       ? '<small class="tag">Local history · Read only</small>'
