@@ -268,6 +268,29 @@ def _plural(count: int, one: str, many: str) -> str:
     return one if count == 1 else many
 
 
+def _non_kanban_agent_count(payload: Any) -> int:
+    """`agent_view_count(payload)` excluding Kanban board rows, which have their own Needs You chip."""
+    total = agent_view_count(payload)
+    if total <= 0 or not isinstance(payload, Mapping) or not payload.get("active"):
+        return total
+    subagents = payload.get("subagents")
+    rows = subagents.get("rows") if isinstance(subagents, Mapping) else None
+    visible_kanban = (
+        sum(1 for row in rows if isinstance(row, Mapping) and row.get("lane_backend") == "kanban")
+        if isinstance(rows, Sequence) and not isinstance(rows, (str, bytes))
+        else 0
+    )
+    kanban_meta = payload.get("kanban")
+    meta_total = (
+        kanban_meta.get("rows_total")
+        if isinstance(kanban_meta, Mapping)
+        and isinstance(kanban_meta.get("rows_total"), int)
+        and not isinstance(kanban_meta.get("rows_total"), bool)
+        else 0
+    )
+    return max(0, total - max(visible_kanban, meta_total))
+
+
 class AgentViewMixin:
     """`App`'s subagent view, list and log.
 
@@ -297,17 +320,20 @@ class AgentViewMixin:
         """
         self.listed = ()
         self.kanban_rows = ()
+        self.kanban_row_refs = {}
         self.kanban_room = 0
         self.tree_state = None
         self.dock_moved = self._dock_moves()
+        self._settle_kanban()
         view = self.kanban_focus
         if view is not None and room == 0 and not view.writing:
-            if not view.activity or view.has_active_draft:
-                self.kanban_suspended = view
+            self._suspend_kanban(view)
             self.kanban_focus = view = None
         if view is not None and self._kanban_available() and not view.activity:
             cap = self._inline_kanban_cap(rows, cols, room)
-            return view.board_lines(cols, cap, self.theme)
+            lines = view.board_lines(cols, cap, self.theme)
+            self.kanban_row_refs = dict(view.rendered_ticket_rows)
+            return lines
         payload = self.hud.payload if self.hud is not None else None
         valid = isinstance(payload, Mapping) and not payload.get("error")  # else the slot says the reader failed
         frame, now = self._spinner_frame(), self.clock()
@@ -347,6 +373,7 @@ class AgentViewMixin:
                 if view.has_controls:
                     cap = self._inline_kanban_cap(rows, cols, room)
                     return view.board_lines(cols, cap, self.theme)
+                view.stop_live_follow()
                 self.kanban_focus = None
             return []
         cap = self._view_cap(rows, cols, agent_view_keep(payload, cols), room)
@@ -651,6 +678,7 @@ class AgentViewMixin:
         def selected_rows(shown: Sequence[Mapping[str, Any]]) -> None:
             self._take_kanban_rows(shown)
             view.sync_activity(activity_tickets(self.kanban_rows))
+            view.rendered_ticket_rows = dict(self.kanban_row_refs)
 
         def decorate(row: Mapping[str, Any], line: Line) -> Line:
             nonlocal target_index, index
@@ -669,12 +697,18 @@ class AgentViewMixin:
         lines = self._hud_view(payload, cols, cap, on_rows=selected_rows, decorate=decorate)
         if not self.kanban_rows:
             view.sync_activity([])
+            view.rendered_ticket_rows.clear()
+            self.kanban_row_refs = {}
         target = view.target()
         if target is None:
+            view.stop_live_follow()
             self.kanban_focus = None
             return lines
         full = self._inline_kanban_cap(rows, cols, room)
         controls = view.inline_lines(cols, self.kanban_room, self.theme)
+        if view.has_controls:
+            view.rendered_ticket_rows.clear()
+            self.kanban_row_refs = {}
         if target_index < 0:
             if not view.has_controls or full < 1:
                 return lines
@@ -708,15 +742,76 @@ class AgentViewMixin:
         )
 
     def _take_kanban_rows(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        self.kanban_rows = tuple(row for row in rows if row.get("lane_backend") == "kanban" and row.get("full_task_id"))
+        from .kanban_view import activity_ticket
+
+        kept: list[Mapping[str, Any]] = []
+        refs: dict[int, Any] = {}
+        for index, row in enumerate(rows):
+            if row.get("lane_backend") == "kanban" and row.get("full_task_id"):
+                kept.append(row)
+                ticket = activity_ticket(row)
+                if ticket is not None:
+                    refs[index + 1] = ticket.ref
+        self.kanban_rows = tuple(kept)
+        self.kanban_row_refs = refs
+
+    def _kanban_needs_chip(self) -> str:
+        if self.kanban_focus is not None and self._kanban_available():
+            return ""
+        if not self.kanban_needs_known:
+            return ""
+        if self.kanban_needs_you is None:
+            return "Needs You ?"
+        if self.kanban_needs_you > 0:
+            return f"{self.kanban_needs_you:,} Needs You"
+        if self.kanban_needs_board_present or self.kanban_rows or self.kanban_suspended is not None:
+            return "0 Needs You"
+        return ""
+
+    def _kanban_hidden_by_agents(self, payload: Any) -> bool:
+        if self.kanban_focus is not None and not self.kanban_focus.activity:
+            return False
+        in_dag = isinstance(payload, Mapping) and not payload.get("error") and graph_is_dag(payload)
+        if in_dag:
+            graph = payload["delegation_graph"]
+            in_dag = not (dag_run_summary(graph) or self._run_gone(graph))
+        if not (self.roster.agents or in_dag):
+            return False
+        if self.kanban_suspended is not None or self._kanban_needs_chip():
+            return True
+        if isinstance(payload, Mapping) and not payload.get("error"):
+            kanban_meta = payload.get("kanban")
+            if (
+                isinstance(kanban_meta, Mapping)
+                and isinstance(kanban_meta.get("rows_total"), int)
+                and not isinstance(kanban_meta.get("rows_total"), bool)
+                and kanban_meta["rows_total"] > 0
+            ):
+                return True
+            subagents = payload.get("subagents")
+            rows = subagents.get("rows") if isinstance(subagents, Mapping) else None
+            if isinstance(rows, Sequence) and not isinstance(rows, (str, bytes)):
+                if any(isinstance(row, Mapping) and row.get("lane_backend") == "kanban" for row in rows):
+                    return True
+        return False
+
+    def _kanban_suspended_forms(self) -> tuple[str, ...]:
+        if self.kanban_suspended is None:
+            return ()
+        if self.kanban_suspended.has_active_draft:
+            return (
+                "Kanban draft saved · /kanban resume",
+                "Kanban saved · /kanban resume",
+                "/kanban resume",
+            )
+        return ("Kanban paused · /kanban resume", "/kanban resume")
 
     def _agent_chip(self, room: int) -> Line:
         """The info line's count of the agents the view under it stands for, in `room` cells: `3 agents · ↓ agents`
         while Down would open their list, else the count alone; nothing with no agent, or no room for the count.
 
-        During a dag run the count is the run's running lanes (`1,204 agents`), the lanes its tree draws as running,
-        and the chip goes once none runs or the run is over (`_run_gone`, the view drawing nothing then): the roster
-        holds every child the run ever started.
+        Kanban tickets carry their own board-scoped Needs You chip (with unavailable distinct from zero), and when
+        a DAG/roster hides Kanban or a Kanban form is suspended the chip discloses that with the way back.
         """
         payload = self.hud.payload if self.hud is not None else None
         if isinstance(payload, Mapping) and not payload.get("error") and graph_is_dag(payload):
@@ -729,20 +824,101 @@ class AgentViewMixin:
             if graph.get("dag_paused") is True and not gone:
                 # The person holds the run: the line says so, and the keys that resume it, while the tree lacks them.
                 opens = self._tree_available() and not self.composer.text and not self._menu_rows()
-                held = next((form for form in (PAUSED_CHIPS if opens else PAUSED_CHIPS[-1:])
-                             if cell_width(form) <= room), "")
+                paused_forms = list(PAUSED_CHIPS if opens else PAUSED_CHIPS[-1:])
+                if self.kanban_suspended is not None:
+                    suffixes = self._kanban_suspended_forms()
+                    paused_forms = [
+                        *(f"{base}{CHIP_SEPARATOR}{suffix}" for base in paused_forms for suffix in suffixes),
+                        *paused_forms,
+                    ]
+                elif self._kanban_hidden_by_agents(payload):
+                    paused_forms = [
+                        *(f"{base}{CHIP_SEPARATOR}Kanban hidden · /kanban" for base in paused_forms),
+                        *(f"{base}{CHIP_SEPARATOR}/kanban" for base in paused_forms),
+                        *paused_forms,
+                    ]
+                held = next((form for form in paused_forms if cell_width(form) <= room), "")
                 return (Span(held, self.theme.warn),) if held else ()
         else:
             count = self.roster.count_text()
         if not count and not graph_is_dag(payload):
-            number = agent_view_count(payload)
+            number = _non_kanban_agent_count(payload)
             count = f"{number:,} agent{'' if number == 1 else 's'}" if number else ""
-        if not count:
-            return (Span("↓ Kanban", self.theme.hint),) if self.kanban_rows and self._kanban_can_open() and room >= 8 else ()
         opens = (self._list_available() or self._tree_available()) and not self.composer.text and not self._menu_rows()
         kanban = bool(self.kanban_rows) and self._kanban_can_open()
-        forms = ([f"{count}{CHIP_SEPARATOR}{OPEN_MARK}", count] if opens else
-                 [f"{count}{CHIP_SEPARATOR}↓ Kanban", "↓ Kanban", count] if kanban else [count])
+        needs = self._kanban_needs_chip()
+        hidden = self._kanban_hidden_by_agents(payload)
+        suspended = self._kanban_suspended_forms()
+        forms: list[str] = []
+        if not count:
+            if suspended:
+                if needs:
+                    forms.extend(f"{needs}{CHIP_SEPARATOR}{form}" for form in suspended)
+                forms.extend(suspended)
+                if needs:
+                    forms.append(needs)
+            elif hidden:
+                if needs:
+                    forms.extend((
+                        f"{needs} (hidden · /kanban)",
+                        f"{needs}{CHIP_SEPARATOR}/kanban",
+                        needs,
+                    ))
+                else:
+                    forms.extend(("Kanban hidden · /kanban", "/kanban"))
+            elif needs and kanban:
+                forms.extend((f"{needs}{CHIP_SEPARATOR}↓ Kanban", needs, "↓ Kanban"))
+            elif needs:
+                forms.append(needs)
+            elif kanban:
+                forms.append("↓ Kanban")
+        else:
+            base = f"{count}{CHIP_SEPARATOR}{OPEN_MARK}" if opens else count
+            if suspended:
+                for form in suspended:
+                    if opens and needs:
+                        forms.append(f"{base}{CHIP_SEPARATOR}{needs}{CHIP_SEPARATOR}{form}")
+                    if opens:
+                        forms.append(f"{base}{CHIP_SEPARATOR}{form}")
+                    if needs:
+                        forms.append(f"{count}{CHIP_SEPARATOR}{needs}{CHIP_SEPARATOR}{form}")
+                    forms.append(f"{count}{CHIP_SEPARATOR}{form}")
+                if opens:
+                    forms.append(base)
+                forms.append(count)
+            elif hidden:
+                if needs:
+                    if opens:
+                        forms.append(f"{base}{CHIP_SEPARATOR}{needs} (hidden · /kanban)")
+                        forms.append(f"{base}{CHIP_SEPARATOR}{needs}{CHIP_SEPARATOR}/kanban")
+                    forms.append(f"{count}{CHIP_SEPARATOR}{needs} (hidden · /kanban)")
+                    forms.append(f"{count}{CHIP_SEPARATOR}{needs}{CHIP_SEPARATOR}/kanban")
+                    forms.append(f"{count}{CHIP_SEPARATOR}{needs}")
+                else:
+                    if opens:
+                        forms.append(f"{base}{CHIP_SEPARATOR}Kanban hidden · /kanban")
+                    forms.append(f"{count}{CHIP_SEPARATOR}Kanban hidden · /kanban")
+                    forms.append(f"{count}{CHIP_SEPARATOR}/kanban")
+                if opens:
+                    forms.append(base)
+                forms.append(count)
+            elif opens:
+                if needs:
+                    forms.append(f"{base}{CHIP_SEPARATOR}{needs}")
+                forms.extend((base, count))
+            elif needs and kanban:
+                forms.extend((
+                    f"{count}{CHIP_SEPARATOR}{needs}{CHIP_SEPARATOR}↓ Kanban",
+                    f"{count}{CHIP_SEPARATOR}{needs}",
+                    f"{count}{CHIP_SEPARATOR}↓ Kanban",
+                    count,
+                ))
+            elif needs:
+                forms.extend((f"{count}{CHIP_SEPARATOR}{needs}", count))
+            elif kanban:
+                forms.extend((f"{count}{CHIP_SEPARATOR}↓ Kanban", "↓ Kanban", count))
+            else:
+                forms.append(count)
         shown = next((form for form in forms if cell_width(form) <= room), "")
         return (Span(shown, self.theme.hint),) if shown else ()
 
@@ -777,6 +953,14 @@ class AgentViewMixin:
         # Counted up from the region's last row, the view's last.
         self.clickable = {budget.agents - 1 - index: (Hit(0, cols, row_id),)
                           for index, row_id in enumerate(shown)}
+        if self.slot is not None or self.pager is not None or budget.agents <= 0 or not self.kanban_row_refs:
+            self.kanban_clickable = {}
+        else:
+            self.kanban_clickable = {
+                budget.agents - 1 - index: ref
+                for index, ref in self.kanban_row_refs.items()
+                if 0 <= index < budget.agents
+            }
 
     def _list_available(self) -> bool:
         """Whether the agent list can be shown: agents to list, a terminal with room for the agent view (the info
@@ -1135,6 +1319,9 @@ class AgentViewMixin:
         above, column = last - (event.y - 1), event.x - 1  # a report counts from 1
         target = next((hit.subagent_id for hit in self.clickable.get(above, ()) if hit.start <= column < hit.end), None)
         if target is None:
+            kanban_ref = self.kanban_clickable.get(above) if 0 <= column < self.size[0] else None
+            if kanban_ref is not None and self._click_kanban_row(kanban_ref):
+                return
             self._screen_mouse(event)
             return
         if self.tree_selected is not None:  # a dag tree row: it takes the highlight, and a node's child its log opens

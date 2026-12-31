@@ -3065,8 +3065,17 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.tail_spacer = False  # `_tail` put a blank row above the working row, the first row to give way
         self.badge_cache: tuple[object, tuple[Line, ...]] = (None, ())  # `_badge_forms`' last forms and their key
         self.kanban_rows: tuple[Mapping[str, Any], ...] = ()
+        self.kanban_row_refs: dict[int, Any] = {}
+        self.kanban_clickable: dict[int, Any] = {}
         self.kanban_focus: KanbanView | None = None
         self.kanban_suspended: KanbanView | None = None
+        self.kanban_needs_you: int | None = None
+        self.kanban_needs_known = False
+        self.kanban_needs_board_present = False
+        self.kanban_needs_board = ""
+        self._kanban_needs_results: SimpleQueue[tuple[str, int | None, bool]] = SimpleQueue()
+        self._kanban_needs_pending = False
+        self._kanban_needs_at = -1e9
         self.watch_actions: WatchActionStrip | None = None
         self.kanban_room = 0
         self.pager: Pager | None = None
@@ -4093,6 +4102,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         with self.faults.contained() if self.contain_faults else nullcontext():
             self.wake = self.client.wake_fd()
             self.poller.start(self._wake_loop)  # a new HUD snapshot wakes the loop as gateway news does
+            self._poll_kanban_needs()
             if self.git is not None:
                 self.git.start(self._wake_loop)  # so does a branch or a file count that moved
             if self.watch_pulse is not None:
@@ -4168,9 +4178,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._take_diff()
         self._take_profile_sessions()
         self._take_persistent_background()
+        self._take_kanban_needs()
         if self.kanban_focus is not None and self.kanban_focus.take():
+            self._sync_kanban_needs_from_view(self.kanban_focus)
             self.dirty = True
         if self.kanban_suspended is not None and self.kanban_suspended.take():
+            self._sync_kanban_needs_from_view(self.kanban_suspended)
             self.dirty = True
         self._take_update_check()
         self._take_proofread()
@@ -4356,6 +4369,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 if self.watch_pulse is not None:
                     self.watch_pulse.stop()
                 self._stop_places()
+                if self.kanban_focus is not None:
+                    self.kanban_focus.stop_live_follow()
+                if self.kanban_suspended is not None:
+                    self.kanban_suspended.stop_live_follow()
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -13647,33 +13664,189 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.watch_pulse is not None and self.watch_pulse.take():
             self.dirty = True
 
-    def _kanban(self, arg: str) -> None:
-        from .kanban_actions import KanbanClient  # on demand: keep startup and bot_board lazy
+    def _kanban_help_text(self) -> str:
+        return "\n".join((
+            "Kanban commands:",
+            "  /kanban                     Open inline board workspace (or resume paused/saved workspace)",
+            "  /kanban needs               Open Needs You lens (keeps any saved draft)",
+            "  /kanban all                 Open read-only all-boards Needs You (/kanban needs all)",
+            "  /kanban ticket [BOARD/]ID   Inspect a ticket directly on its board",
+            "  /kanban board BOARD         Open and pin a board locally",
+            "  /kanban new [BOARD]         Open the inline ticket creation form",
+            "  /kanban resume              Resume the suspended workspace or saved draft",
+            "  /kanban help                Show this help",
+            "",
+            "Strip & workspace keys:",
+            "  Down (last composer line) enters Kanban keeping your chat draft and caret.",
+            "  w expands the strip on the same ticket; i stages BOARD/ID into the composer (never sends).",
+            "  Enter inspect · l Runs · J/K next/prev ticket · 1-6 lens · B previous board · N all boards · ? keys · Esc back.",
+        ))
 
-        mode = arg.strip().lower()
-        if mode not in ("", "needs", "resume"):
-            self.transcript.add_notice("Use /kanban, /kanban needs, or /kanban resume.")
+    def _activate_kanban_view(self, view: KanbanView) -> None:
+        previous = self.kanban_focus
+        if previous is not None and previous is not view:
+            self._suspend_kanban(previous)
+        if (
+            self.kanban_suspended is not None
+            and self.kanban_suspended is not view
+            and not self.kanban_suspended.has_active_draft
+        ):
+            self.kanban_suspended.stop_live_follow()
+            self.kanban_suspended = None
+        self.kanban_focus = view
+        self.escape_armed = None
+        self.dirty = True
+
+    def _expand_kanban_ticket(self, client: Any, ref: Any) -> None:
+        from .kanban_actions import Ticket
+
+        current = self.kanban_focus
+        if (
+            current is not None
+            and not current.activity
+            and current.page == "list"
+            and current.board == ref.board
+        ):
+            current._keep_selection(Ticket(ref, "", ""))
+            self.dirty = True
             return
+        seed = current.target() if current is not None else None
+        selected = seed if seed is not None and seed.ref == ref else Ticket(ref, "", "")
+        expanded = self._build_kanban_view(client, board=ref.board)
+        expanded.selected = selected
+        self._activate_kanban_view(expanded)
+
+    def _stage_kanban_ticket(self, ref: Any) -> None:
+        token = f"{ref.board}/{ref.id}"
+        view = self.kanban_focus
+        if self.composer.masked:
+            if view is not None:
+                view.message = "Cannot stage a ticket reference into a masked prompt."
+            return
+        existing = self.composer.text
+        prefix = " " if existing and not existing[-1].isspace() else ""
+        end = len(existing)
+        self.composer.replace(end, end, prefix + token)
+        if view is not None:
+            view.message = f"Staged {token} in composer (not sent)."
+        self.dirty = True
+
+    def _kanban(self, arg: str) -> None:
+        from .kanban_actions import SLUG, TASK_ID, KanbanClient, KanbanError, Ticket, TicketRef  # on demand
+
+        parts = arg.strip().split()
+        cmd = parts[0].lower() if parts else ""
+        usage = "Use /kanban [needs | all | ticket [BOARD/]ID | board BOARD | new [BOARD] | resume | help]."
+        if cmd in ("help", "?") and len(parts) == 1:
+            self._show_output("/kanban help", self._kanban_help_text(), whole=True)
+            return
+        valid = (
+            (cmd == "" and not parts)
+            or (cmd in ("needs", "resume", "all") and len(parts) == 1)
+            or (cmd == "needs" and len(parts) == 2 and parts[1].lower() == "all")
+            or (cmd in ("ticket", "board") and len(parts) == 2)
+            or (cmd == "new" and len(parts) in (1, 2))
+        )
+        if not valid:
+            self.transcript.add_notice(usage)
+            return
+        self._settle_kanban()
         if not self._kanban_available():
             self.transcript.add_notice("Kanban needs room beneath the composer.")
             return
-        if mode == "resume":
+        if cmd == "resume" or (cmd == "" and self.kanban_suspended is not None):
             if self.kanban_suspended is None:
                 self.transcript.add_notice("No suspended Kanban workspace to resume.")
                 return
-            self.kanban_focus = self.kanban_suspended
-            self.kanban_suspended = None
+            resumed = self.kanban_suspended
+            previous = self.kanban_focus
+            if previous is not None and previous is not resumed:
+                previous.stop_live_follow()
+                self.kanban_suspended = previous if previous.has_active_draft else None
+            else:
+                self.kanban_suspended = None
+            self.kanban_focus = resumed
             self.escape_armed = None
+            self.dirty = True
             return
-        if mode == "" and self.kanban_suspended is not None:
-            self.kanban_focus = self.kanban_suspended
-            self.kanban_suspended = None
-            self.escape_armed = None
-            return
-        self.kanban_suspended = None
         client = KanbanClient(self.environ)
-        self.kanban_focus = self._build_kanban_view(client, needs_you=mode == "needs")
-        self.escape_armed = None
+        if cmd == "all" or (cmd == "needs" and len(parts) == 2):
+            seed = Ticket(TicketRef("default", "t_00000000"), "", "")
+            view = self._build_kanban_view(client, (seed,), needs_you=True)
+            view.tickets.clear()
+            view.needs_you_count = None
+            view.total_matching = 0
+            view.board_total = 0
+            view._load_all_boards()
+            self._activate_kanban_view(view)
+            return
+        if cmd == "board":
+            board_slug = parts[1]
+            if not SLUG.fullmatch(board_slug):
+                self.transcript.add_notice("Invalid board name.")
+                return
+            self._activate_kanban_view(self._build_kanban_view(client, board=board_slug))
+            return
+        if cmd == "ticket":
+            raw_target = parts[1]
+            if "/" in raw_target:
+                board_slug, _, ticket_id = raw_target.partition("/")
+                if not SLUG.fullmatch(board_slug) or not TASK_ID.fullmatch(ticket_id):
+                    self.transcript.add_notice("Use /kanban ticket [BOARD/]ID with a valid board and ticket ID.")
+                    return
+            else:
+                ticket_id = raw_target
+                if not TASK_ID.fullmatch(ticket_id):
+                    self.transcript.add_notice("Use /kanban ticket [BOARD/]ID with a valid ticket ID.")
+                    return
+                board_slug = (
+                    (self.kanban_focus.board if self.kanban_focus is not None else "")
+                    or (self.kanban_suspended.board if self.kanban_suspended is not None else "")
+                )
+                if not board_slug:
+                    try:
+                        board_slug = client.board()
+                    except KanbanError as error:
+                        self.transcript.add_notice(str(error), NOTICE_WARN)
+                        return
+            ref = TicketRef(board_slug, ticket_id)
+            view = self._build_kanban_view(client, (Ticket(ref, ticket_id, ""),), board=board_slug)
+            view.tickets.clear()
+            view.needs_you_count = None
+            view.total_matching = 0
+            view.board_total = 0
+            view._load_inspector_board = True
+            view.open_inspector(ref)
+            self._activate_kanban_view(view)
+            return
+        if cmd == "new":
+            if len(parts) == 2:
+                board_slug = parts[1]
+                if not SLUG.fullmatch(board_slug):
+                    self.transcript.add_notice("Invalid board name.")
+                    return
+            else:
+                board_slug = (
+                    (self.kanban_focus.board if self.kanban_focus is not None else "")
+                    or (self.kanban_suspended.board if self.kanban_suspended is not None else "")
+                )
+            seed = Ticket(TicketRef(board_slug or "default", "t_00000000"), "", "")
+            view = self._build_kanban_view(client, (seed,), board=board_slug)
+            view.tickets.clear()
+            view.needs_you_count = None
+            view.total_matching = 0
+            view.board_total = 0
+            if view.on_create is None:
+                self.transcript.add_notice("Ticket creation is unavailable here.")
+                return
+            try:
+                view.on_create(view)
+            except KanbanError as error:
+                self.transcript.add_notice(str(error), NOTICE_WARN)
+                return
+            self._activate_kanban_view(view)
+            return
+        self._activate_kanban_view(self._build_kanban_view(client, needs_you=cmd == "needs"))
 
     def _build_kanban_view(
         self,
@@ -13682,11 +13855,24 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         *,
         activity: bool = False,
         needs_you: bool = False,
+        board: str = "",
     ) -> KanbanView:
         from .kanban_view import KanbanView
 
+        def on_expand(ref: Any) -> None:
+            self._expand_kanban_ticket(client, ref)
+
         if not hasattr(client, "root"):
-            return KanbanView(client, self._wake_loop, tickets, activity=activity, needs_you=needs_you)  # type: ignore[arg-type]
+            return KanbanView(
+                client,  # type: ignore[arg-type]
+                self._wake_loop,
+                tickets,  # type: ignore[arg-type]
+                activity=activity,
+                needs_you=needs_you,
+                board=board,
+                on_expand=on_expand,
+                on_stage_ticket=self._stage_kanban_ticket,
+            )
 
         from .kanban_guards import GuardedHermesClient, PreconditionPin
         from .kanban_lifecycle import GuardedLifecycleExecutor, make_lifecycle_action_provider
@@ -13735,9 +13921,26 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return (res.ticket, res.message)
 
         def on_operations(view: KanbanView) -> None:
-            selection = tuple(BulkTarget.from_ticket(ticket) for ticket in view.operation_tickets())
+            current = view.current()
+            focus_target = BulkTarget.from_ticket(current) if current is not None else None
+            if view.marked:
+                selection = tuple(BulkTarget.from_ticket(ticket) for ticket in view.operation_tickets())
+                source = "marked"
+            elif focus_target is not None:
+                selection = (focus_target,)
+                source = "focus"
+            else:
+                selection = ()
+                source = "none"
             board_slug = view.board or (client.board() if hasattr(client, "board") else "default")
-            open_operations_subpage(view, ops_service, board=board_slug, selection=selection)
+            open_operations_subpage(
+                view,
+                ops_service,
+                board=board_slug,
+                selection=selection,
+                focus_target=focus_target,
+                selection_source=source,
+            )
 
         return KanbanView(
             client,  # type: ignore[arg-type]
@@ -13745,12 +13948,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             tickets,  # type: ignore[arg-type]
             activity=activity,
             needs_you=needs_you,
+            board=board,
             action_provider=action_provider,  # type: ignore[arg-type]
             detail_loader=ticket_int.load_detail,
             on_create=ticket_int.on_create,
             on_action=on_action,
             action_executor=action_executor,  # type: ignore[arg-type]
             on_operations=on_operations,
+            on_expand=on_expand,
+            on_stage_ticket=self._stage_kanban_ticket,
         )
 
     def _kanban_available(self) -> bool:
@@ -13765,15 +13971,163 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 and self.rewind is None and not self.composer.visual and not self.composer.pending
                 and rows >= 7 and not is_tiny(rows, cols))
 
+    def _composer_down_would_move(self) -> bool:
+        """Whether plain Down would move within the composer (another visual/logical row) or step history."""
+        composer = self.composer
+        if not composer.masked and composer.history_index is not None:
+            return True
+        if not composer.text:
+            return False
+        from .composer import _cluster_index, _locate
+
+        if composer._avail is not None:
+            shape, rows = composer._rows(composer._avail)
+        else:
+            shape = composer._measured()
+            shape, rows = composer._rows(sum(width or 0 for width in shape.widths) + 1)
+        row, _col = _locate(rows, shape.widths, _cluster_index(shape.bounds, composer.caret))
+        return row + 1 < len(rows)
+
     def _kanban_can_open(self) -> bool:
-        return self.kanban_focus is None and not self.composer.text and self._kanban_available()
+        if self.kanban_focus is not None or not self._kanban_available():
+            return False
+        payload = self.hud.payload if self.hud is not None else None
+        if self.roster.agents or (
+            isinstance(payload, Mapping)
+            and not payload.get("error")
+            and graph_is_dag(payload)
+            and not (dag_run_summary(payload["delegation_graph"]) or self._run_gone(payload["delegation_graph"]))
+        ):
+            return False
+        return not self._composer_down_would_move()
+
+    @staticmethod
+    def _kanban_view_has_typed_draft(view: KanbanView) -> bool:
+        if view.page == "form" and view.form is not None:
+            return bool(view.form.text)
+        if view.page == "subpage" and view._subpage is not None:
+            for attr in ("title_composer", "body_composer", "composer"):
+                field = getattr(view._subpage, attr, None)
+                if field is not None and getattr(field, "text", ""):
+                    return True
+        return False
+
+    def _suspend_kanban(self, view: KanbanView) -> None:
+        view.stop_live_follow()
+        if not view.activity or view.has_active_draft:
+            keep_existing = (
+                self.kanban_suspended is not None
+                and self.kanban_suspended is not view
+                and self.kanban_suspended.has_active_draft
+                and (
+                    not view.has_active_draft
+                    or self._kanban_view_has_typed_draft(self.kanban_suspended)
+                    or not self._kanban_view_has_typed_draft(view)
+                )
+            )
+            if not keep_existing:
+                if self.kanban_suspended is not None and self.kanban_suspended is not view:
+                    self.kanban_suspended.stop_live_follow()
+                self.kanban_suspended = view
 
     def _settle_kanban(self) -> None:
         view = self.kanban_focus
         if view is not None and not view.writing and not self._kanban_available():
-            if not view.activity or view.has_active_draft:
-                self.kanban_suspended = view
+            self._suspend_kanban(view)
             self.kanban_focus = None
+
+    def _poll_kanban_needs(self, *, force: bool = False) -> None:
+        now = self.clock()
+        if self._kanban_needs_pending or (not force and now - self._kanban_needs_at < 2.0):
+            return
+        self._kanban_needs_pending = True
+        self._kanban_needs_at = now
+        environ = dict(self.environ)
+        pinned = ""
+        if self.kanban_focus is not None and self.kanban_focus.board:
+            pinned = self.kanban_focus.board
+        elif self.kanban_suspended is not None and self.kanban_suspended.board:
+            pinned = self.kanban_suspended.board
+        elif self.hud is not None and isinstance(self.hud.payload, Mapping):
+            kanban_meta = self.hud.payload.get("kanban")
+            if isinstance(kanban_meta, Mapping) and isinstance(kanban_meta.get("board"), str):
+                pinned = kanban_meta["board"].strip()
+        results = self._kanban_needs_results
+        wake = self._wake_loop
+
+        def read() -> None:
+            from .kanban_actions import KanbanClient, KanbanError
+
+            board = pinned
+            count: int | None = None
+            present = True
+            try:
+                client = KanbanClient(environ)
+                present = False
+                if not board:
+                    try:
+                        board = client.board()
+                    except KanbanError:
+                        board = ""
+                if board and not client.fenced:
+                    try:
+                        path = client._path(board)
+                        present = (
+                            not path.is_symlink()
+                            and not path.parent.is_symlink()
+                            and (path.is_file() or path.with_name("board.json").is_file())
+                        )
+                    except (KanbanError, OSError):
+                        present = False
+                count = client.needs_you_count(board or None)
+                if count is None:
+                    present = True
+            except (KanbanError, OSError):
+                count = None
+                present = True
+            finally:
+                results.put((board, count, present))
+                wake()
+
+        Thread(target=read, name="omh-kanban-needs", daemon=True).start()
+
+    def _take_kanban_needs(self) -> None:
+        latest: tuple[str, int | None, bool] | None = None
+        while True:
+            try:
+                latest = self._kanban_needs_results.get_nowait()
+            except Empty:
+                break
+        if latest is None:
+            return
+        self._kanban_needs_pending = False
+        board, count, present = latest
+        changed = (
+            not self.kanban_needs_known
+            or self.kanban_needs_board != board
+            or self.kanban_needs_you != count
+            or self.kanban_needs_board_present != present
+        )
+        self.kanban_needs_board = board
+        self.kanban_needs_you = count
+        self.kanban_needs_board_present = present
+        self.kanban_needs_known = True
+        if changed:
+            self.dirty = True
+
+    def _sync_kanban_needs_from_view(self, view: KanbanView) -> None:
+        if view.needs_you_count is not None:
+            self.kanban_needs_board = view.board or self.kanban_needs_board
+            self.kanban_needs_you = view.needs_you_count
+            self.kanban_needs_board_present = True
+            self.kanban_needs_known = True
+        elif not view.activity and view.problem:
+            self.kanban_needs_board = view.board or self.kanban_needs_board
+            self.kanban_needs_you = None
+            self.kanban_needs_board_present = True
+            self.kanban_needs_known = True
+        if view.message and view.activity:
+            self._poll_kanban_needs(force=True)
 
     def _kanban_display_key(self, event: Key | Paste) -> bool:
         """Ctrl+L and Ctrl+Z work over the Kanban strip as they do whatever has the keys (`_display_key`); Ctrl+O
@@ -13798,12 +14152,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if not self._kanban_available():
                 return False
             if not view.handle_key(event, max(self.kanban_room, 1)):
+                view.stop_live_follow()
                 self.kanban_focus = None
+                if not view.activity or view.message:
+                    self._poll_kanban_needs(force=True)
             return True
         if not isinstance(event, Key):
             return False
         enter = (event.name == DOWN and not event.ctrl and not event.alt and not event.shift) or (
-            event.char == "n" and list_nav_step(event) == 1
+            not self.composer.text and event.char == "n" and list_nav_step(event) == 1
         )
         if not enter or not self.kanban_rows or not self._kanban_can_open():
             return False
@@ -13815,6 +14172,33 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return False
         self.kanban_focus = self._build_kanban_view(KanbanClient(self.environ), tickets, activity=True)
         self.escape_armed = None
+        return True
+
+    def _click_kanban_row(self, ref: Any) -> bool:
+        self._settle_kanban()
+        if not self._kanban_available():
+            return False
+        view = self.kanban_focus
+        if view is not None:
+            if view.click_ticket(ref):
+                self.escape_armed = None
+                self.dirty = True
+                return True
+            return False
+        if not self.kanban_rows:
+            return False
+        from .kanban_actions import KanbanClient  # on demand
+        from .kanban_view import activity_tickets
+
+        tickets = activity_tickets(self.kanban_rows)
+        if not any(ticket.ref == ref for ticket in tickets):
+            return False
+        view = self._build_kanban_view(KanbanClient(self.environ), tickets, activity=True)
+        if not view.click_ticket(ref):
+            return False
+        self.kanban_focus = view
+        self.escape_armed = None
+        self.dirty = True
         return True
 
     def _take_board(self) -> None:
@@ -14494,6 +14878,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._retire_finished_plan()
             self._print_catches()
             self._take_background(snapshot)
+            self._poll_kanban_needs()
 
     def _print_catches(self) -> None:
         """One row per catch OMH made in this session since the last payload (`catch_lines`), as it happens.
@@ -15197,7 +15582,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             control, hits = chart.controls(cols, self.theme) if chart.dock_has_controls(room) else ((), ())
             if hits and frame.lines[frame.budget.slot_top] == control:
                 self.chart_clickable = chart, frame.budget.total - 1 - frame.budget.slot_top, hits
-        self._take_main_mouse(bool(self.clickable or self.chart_clickable))
+        self._take_main_mouse(bool(
+            self.clickable or self.chart_clickable or (self.kanban_clickable and self.kanban_focus is not None)
+        ))
         if self.launch_picker is not None:
             self._take_launch_clickable(frame.budget, cols, rows)
 
@@ -15359,9 +15746,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             say = ("Enter run · Tab complete · Esc cancel", "Enter run · Esc cancel")
         elif self._newline_keys_due():
             say = NEWLINE_KEYS
-        if not say and self.kanban_suspended is not None and self._kanban_available():
-            label = "/kanban resume · Kanban paused (draft kept)" if self.kanban_suspended.has_active_draft else "/kanban resume · Kanban paused"
-            say, say_style = (label, "/kanban resume"), self.theme.hint
         if not say and (dock := self._chart_dock()) is not None:
             chart, room = dock
             say = "← → range · ^O zoom · Esc closes" if chart.dock_has_controls(room) else "^O zoom · Esc closes"
