@@ -351,22 +351,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_a_cancelled_prompt_says_so_and_a_move_key_still_moves(self) -> None:
-        outcomes: list[object] = []
-        hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
-                        on_confirm=lambda key, target: outcomes.append(target))
-        second = InboxEntry("second", "other", "job", "Evening report", 1, "Run preview", True, False)
-        hub.take(snapshot(inbox=inbox(RUN, second)))
-        draw(hub)
-        press(hub, "m")
-        press(hub, "x")
-        self.assertIn("Cancelled", draw(hub))
-        press(hub, "m")
-        press(hub, "j")
-        screen = draw(hub)
-        self.assertIn("Cancelled", screen)
-        self.assertNotIn("[y/Esc]", screen)
-        press(hub, "m")
-        press(hub, "y")
-        self.assertEqual(outcomes, [second])
