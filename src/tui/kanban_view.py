@@ -334,6 +334,7 @@ class KanbanView:
         self.stop_live_follow()
         self._subpage = None
         self.page = self._subpage_back
+        self._load_if_unloaded()
         if self.page == "list":
             self._keep_selection(self.selected)
             self.selected = None
@@ -425,8 +426,12 @@ class KanbanView:
         self.index, self.first = self._all_before
         self.all_boards = None
         self.problem = ""
-        if load and self._board_unloaded:
-            self._board_unloaded = False
+        if load:
+            self._load_if_unloaded()
+
+    def _load_if_unloaded(self) -> None:
+        """A view opened on something other than its board reads that board on the way back to it."""
+        if self._board_unloaded and self.page == "list":
             self._load()
 
     def _open_cross_board(self, ticket: Ticket) -> None:
@@ -542,6 +547,7 @@ class KanbanView:
     def _load(self, *, append: bool = False) -> None:
         if not append:
             self.generation += 1
+            self._board_unloaded = False
         gen = self.generation
         pinned = self.board
         cursor = self.next_cursor if append else None
@@ -940,6 +946,7 @@ class KanbanView:
         self.refresh_required = False
         self.form_suspended_by_size = False
         self.draft_orphaned = False
+        self._load_if_unloaded()
 
     def _switch_tab(self, target: str) -> None:
         old = self.current()

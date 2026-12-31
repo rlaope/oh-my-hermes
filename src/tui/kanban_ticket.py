@@ -1615,6 +1615,7 @@ class TicketDrilldownSubpage(SubpageHandler):
         self._follow_stop: Event | None = None
         self._live_log: BoundedLog = evidence.log_tail
         self._follow_note = ""
+        self._tail = False  # stays on the log's end after a follow, until the person scrolls up
 
     def stop_follow(self) -> None:
         if self._follow_stop is not None:
@@ -1632,6 +1633,7 @@ class TicketDrilldownSubpage(SubpageHandler):
             self._follow_note = "No active run to follow."
             return
         stop = self._follow_stop = Event()
+        self._tail = True
         self._follow_note = "Following worker log…"
 
         def follow() -> None:
@@ -1781,12 +1783,13 @@ class TicketDrilldownSubpage(SubpageHandler):
         if tab != self.tab_index:
             self.stop_follow()
             self.tab_index = tab % len(_DRILLDOWN_TABS)
-            self.scroll = 0
+            self.scroll, self._tail = 0, False
             return True
         if event.name in (DOWN, PAGE_DOWN):
             self.scroll += 1 if event.name == DOWN else max(1, rows - 2)
             return True
         if event.name in (UP, PAGE_UP):
+            self._tail = self._follow_stop is not None
             self.scroll = max(0, self.scroll - (1 if event.name == UP else max(1, rows - 2)))
             return True
         return True
@@ -1804,8 +1807,9 @@ class TicketDrilldownSubpage(SubpageHandler):
         body = self._tab_lines(cols, theme)
         visible_room = max(0, room - len(header))
         max_scroll = max(0, len(body) - visible_room)
-        offset = max_scroll if self.active_tab == "runs" and self._follow_stop is not None else min(self.scroll, max_scroll)
-        return [*header, *body[offset:offset + visible_room]][:room]
+        tail = self.active_tab == "runs" and self._tail
+        self.scroll = max_scroll if tail else min(self.scroll, max_scroll)
+        return [*header, *body[self.scroll:self.scroll + visible_room]][:room]
 
     def hints(self) -> tuple[str, ...]:
         follow = " · f follow/stop" if self.active_tab == "runs" else " · l Runs"

@@ -13823,6 +13823,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             ref = TicketRef(board_slug, ticket_id)
             view = self._build_kanban_view(client, (Ticket(ref, ticket_id, ""),), board=board_slug)
             view.tickets.clear()
+            view._board_unloaded = True
             view.needs_you_count = None
             view.total_matching = 0
             view.board_total = 0
@@ -13850,6 +13851,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             seed = Ticket(TicketRef(board_slug, "t_00000000"), "", "")
             view = self._build_kanban_view(client, (seed,), board=board_slug)
             view.tickets.clear()
+            view._board_unloaded = True
             view.needs_you_count = None
             view.total_matching = 0
             view.board_total = 0

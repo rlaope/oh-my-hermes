@@ -17,9 +17,11 @@ from omh.tui.kanban_actions import UNBLOCK, TicketRef
 from omh.tui.kanban_lifecycle import WriteOutcomeError, make_lifecycle_action_provider
 from omh.tui.kanban_query import load_block_reasons_sqlite
 from omh.tui.kanban_view import ActionOption, KanbanView
-from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
+from omh.tui.keys import BUTTON_LEFT, CHAR, ENTER, ESCAPE, PAGE_DOWN, UP, Key, Mouse
 
-from test_tui_kanban_actions import BLOCKED, READY, RETRY, FixtureBoard, key, make_app, settled
+from test_tui_kanban_actions import BLOCKED, READY, RETRY, FixtureBoard, key, make_app, set_hud, settled
+from test_tui_choice_ui import drawn
+from omh.tui.kanban_ticket import BoundedLog, BoundedSlice, TicketDrilldownSubpage
 
 
 def _view(app, client, **kwargs):
@@ -204,6 +206,54 @@ class KanbanHardeningTests(unittest.TestCase):
         key(app, ESCAPE)
         settled(view, wake)
         self.assertEqual(("list", "demo", 3), (view.page, view.board, len(view.tickets)))
+
+    def test_click_targets_follow_rows_shifted_by_the_staging_notice(self) -> None:
+        app, _ = make_app(cols=100, rows=24)
+        key(app, CHAR, "l", ctrl=True)
+        set_hud(app, BLOCKED, READY, RETRY)
+        drawn(app)
+        above, ref = max(app.kanban_clickable.items())
+        app._on_mouse(Mouse(BUTTON_LEFT, 5, app.region.last_row(app.size[1]) - above + 1, pressed=True))
+        view = app.kanban_focus
+        view.page, view.selected = "list", None
+        view.activity, view.selected = True, BLOCKED
+        app._stage_kanban_ticket(BLOCKED.ref)
+        screen = drawn(app)
+        titles = {t.ref: t.title for t in (BLOCKED, READY, RETRY)}
+        self.assertTrue(app.kanban_clickable)
+        for above, ref in app.kanban_clickable.items():
+            self.assertIn(titles[ref], screen[app.region.last_row(app.size[1]) - above])
+
+    def test_a_finished_follow_stays_on_the_last_log_lines(self) -> None:
+        ref = TicketRef("demo", "t_2222bbbb")
+        log = BoundedLog("\n".join(f"line {n}" for n in range(60)), 600, False, True)
+        empty = BoundedSlice(items=(), total=0, limit=0, has_more=False)
+        evidence = SimpleNamespace(
+            snapshot=SimpleNamespace(ref=ref, current_run_id=1), log_tail=log, runs=empty)
+        woke = Event()
+        page = TicketDrilldownSubpage(evidence, tab="runs", poll=lambda *_: (log, False), wake=woke.set)
+        page.handle_key(Key(CHAR, "f"), 10)
+        assert woke.wait(2)
+        theme = make_app()[0].theme
+        text = lambda: "\n".join("".join(s.text for s in row) for row in page.render_lines(80, 10, theme))
+        self.assertIn("line 59", text())
+        for _ in range(30):
+            page.handle_key(Key(PAGE_DOWN), 10)
+        bottom = text()
+        page.handle_key(Key(UP), 10)
+        self.assertNotEqual(bottom, text())
+
+    def test_leaving_a_subpage_reads_a_board_that_was_never_loaded(self) -> None:
+        app, _ = make_app()
+        for leave in ("close_subpage", "_back_to_list"):
+            wake = Event()
+            view = KanbanView(FixtureBoard(), wake.set, (BLOCKED,))
+            view.tickets.clear()
+            view._board_unloaded = True
+            view.open_subpage(_Subpage())
+            getattr(view, leave)()
+            _drain(view, wake)
+            self.assertEqual(3, len(view.tickets), leave)
 
     def test_block_reason_read_returns_one_row_per_ticket(self) -> None:
         with closing(sqlite3.connect(":memory:")) as db:

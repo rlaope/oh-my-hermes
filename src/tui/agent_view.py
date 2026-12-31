@@ -725,6 +725,11 @@ class AgentViewMixin:
         else:
             start = 0
         head = lines[start:target_index + 1]
+        # The click targets move with their rows.
+        moved = ((index + (len(controls) if index > target_index else 0) - start, ref)
+                 for index, ref in self.kanban_row_refs.items())
+        self.kanban_row_refs = {index: ref for index, ref in moved if 0 <= index < full}
+        view.rendered_ticket_rows = dict(self.kanban_row_refs)
         return [*head, *controls, *lines[target_index + 1:]][:full]
 
     def _hud_view(self, payload: Mapping[str, Any], cols: int, cap: int, show_agents: bool = True, *,
