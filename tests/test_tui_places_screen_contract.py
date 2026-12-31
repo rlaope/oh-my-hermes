@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-import test_tui_places_app_integration as app_tests
+import test_tui_places_landing
 from omh.tui.keys import CHAR, DOWN, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, UP, Key, Mouse, WHEEL_DOWN
 from omh.tui.places_hub import PlacesHub
 from omh.tui.places_store import InboxEntry, SignalsProjection, SuggestionRecord, WatchSignalRecord
@@ -152,7 +152,7 @@ class KeyTests(unittest.TestCase):
         self.assertGreater(hub._pane.index, 1)
 
     def test_bare_places_lands_by_urgency(self) -> None:
-        case = app_tests.PlacesAppTests("test_bare_places_lands_by_urgency_like_ctrl_s")
+        case = test_tui_places_landing.LandingAppTests("test_bare_places_lands_by_urgency_like_ctrl_s")
         self.assertTrue(case.run().wasSuccessful())
 
 
