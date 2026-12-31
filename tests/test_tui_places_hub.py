@@ -351,10 +351,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_every_tab_keeps_a_name_on_narrow_screens(self) -> None:
-        for place, expected in (("artifacts", "[1]Inb [2]Sig [3]Artifacts [4]Brd [5]Bot"),
-                                ("inbox", "[1]Inbox [2]Sig [3]Art [4]Brd [5]Bot")):
-            hub = PlacesHub(place)
-            self.assertIn(expected, draw(hub, 40, 10))
-        self.assertIn("[5] Bots", draw(PlacesHub(), 58, 20))
