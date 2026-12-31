@@ -943,8 +943,11 @@ def _tool_names(tool_calls: Any) -> str:
     return ", ".join(names)
 
 
-def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any) -> str:
-    text = _text(content)
+def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any, keep_lines: bool = False) -> str:
+    text = (
+        "\n".join(map(_text, content.splitlines())).strip("\n")
+        if keep_lines and isinstance(content, str) else _text(content)
+    )
     if role == "tool" and _text(tool_name):
         return f"{_text(tool_name)}: {text}" if text else _text(tool_name)
     if not text and tool_calls:
@@ -953,7 +956,9 @@ def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any) -> s
     return text
 
 
-def read_messages(home: Path, session_id: str) -> tuple[tuple[MessageRow, ...], SessionRow | None, str]:
+def read_messages(
+    home: Path, session_id: str, *, keep_lines: bool = False,
+) -> tuple[tuple[MessageRow, ...], SessionRow | None, str]:
     """The session's last `MESSAGE_ROWS_READ` messages the model still sees, oldest of them first, and its row now."""
     opened = _open_store(home)
     if isinstance(opened, str):
@@ -974,7 +979,7 @@ def read_messages(home: Path, session_id: str) -> tuple[tuple[MessageRow, ...], 
     messages = []
     for row in reversed(rows):
         role = _text(row[0]) or "unknown"
-        messages.append(MessageRow(role, _message_text(role, row[1], row[2], row[3]), _number(row[4])))
+        messages.append(MessageRow(role, _message_text(role, row[1], row[2], row[3], keep_lines), _number(row[4])))
     return tuple(messages), _session_row(found) if found is not None else None, ""
 
 
