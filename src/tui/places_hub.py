@@ -24,7 +24,7 @@ from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sa
 from .session_picker import pointer
 from .style import Line, Span
 from .theme import DEFAULT_THEME, Theme
-from .width import line_width, truncate, truncate_line, wrap_line
+from .width import line_width, truncate, truncate_line, wrap, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
@@ -66,6 +66,7 @@ class _Pane:
     banner: str = "Reading…"
     notice: str = ""
     loading: bool = False
+    help: bool = False
 
     @property
     def selected(self) -> _Item | None:
@@ -448,6 +449,8 @@ class PlacesHub(Pager):
                         pane.detail_top = 10**6
                     if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
                         self.on_inbox_detail(row.target)
+        elif char == "?":
+            self._pane.help = not self._pane.help
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -525,6 +528,13 @@ class PlacesHub(Pager):
         if pane.loading:
             return header + [(Span("Reading…", theme.muted),)], ""
         room = self._room(rows)
+        if pane.help:
+            keys = ["q close", "Esc/h back", "1-5 [ ] change place", "j/k g/G PgUp/PgDn move", "Enter/l open", "r refresh",
+                    *self._action_keys(), "y confirm", "? close this"]
+            listed = [wrap_line((Span(key, theme.text),), cols)[0] for key in keys]
+            if len(listed) > room:  # a short screen gets them side by side
+                listed = [(Span(line, theme.text),) for line in wrap(" · ".join(keys), cols)][:room]
+            return header + listed, ""
         split = cols >= SPLIT_COLS
         left = cols * 37 // 100 if split else cols
         master = self._master(left, room, theme) if split or not pane.detail else []
@@ -624,9 +634,10 @@ class PlacesHub(Pager):
         step, move = ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
         # What acts on this row comes before what works everywhere; a key that does not fit goes whole, last first.
         named = ["q close", "1–5 place", step, *self._action_keys(), "r refresh", move]
-        while self._dimensions is not None and len(named) > 1 and len(" · ".join(named)) + 1 > self._dimensions[0]:
-            named.pop()
-        keys = " · ".join(named)
+        while self._dimensions is not None and len(named) > 1 and len(" · ".join((*named, "? more"))) + 1 > self._dimensions[0]:
+            # The place numbers are on the tabs, so their hint goes before a key that acts on the row.
+            named.remove("1–5 place") if "1–5 place" in named else named.pop()
+        keys = " · ".join((*named, "? more"))
         if self._dimensions is not None and not self.fits(*self._dimensions):
             return [(), (Span("q close", theme.status),)]
         return [(Span(f" {notice}", style),), (Span(f" {keys}", theme.status),)]
