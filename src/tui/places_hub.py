@@ -126,6 +126,13 @@ def _plain(text: str) -> str:
     return _MD_MARKS.sub("", text)
 
 
+def _age(at: float) -> str:
+    seconds = max(0, int(time.time() - at))
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
+
+
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
     # Runs of one job differ by when they landed and what they said first.
