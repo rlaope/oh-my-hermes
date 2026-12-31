@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import timezone
 import json
 import math
 from pathlib import Path
@@ -12,6 +12,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING
 
+from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from .fuzzy import search_key
 
 if TYPE_CHECKING:
@@ -161,7 +162,7 @@ def parse_timestamp(value: object) -> float | None:
             ts = float(raw)
         except ValueError:
             try:
-                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                parsed = strict_fromisoformat(raw.replace("Z", "+00:00"))
             except ValueError:
                 return None
             if parsed.tzinfo is None:
