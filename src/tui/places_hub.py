@@ -83,6 +83,13 @@ class _Pane:
             self.new_below = True
 
 
+def _age(at: float) -> str:
+    seconds = max(0, int(time.time() - at))
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago" if seconds < 86400 else f"{seconds // 86400}d ago"
+
+
 def _session_title(row: SessionRow) -> str:
     if row.title:
         return row.title
@@ -92,7 +99,10 @@ def _session_title(row: SessionRow) -> str:
 
 def _inbox_item(entry: InboxEntry) -> _Item:
     state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
-    return _Item(entry.id, entry.job_name or entry.job_id, state, glyph, entry.preview,
+    # Runs of one job differ by when they landed and what they said first.
+    said = next((line.strip(" #*->`|") for line in entry.preview.splitlines() if line.strip(" #*->`|=_")), "")
+    title = " · ".join(filter(None, (entry.job_name or entry.job_id, _age(entry.delivered_at), said)))
+    return _Item(entry.id, title, state, glyph, entry.preview,
                  f"{entry.source} · session …{entry.session_id[-8:]}", entry)
 
 
