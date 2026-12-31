@@ -125,8 +125,13 @@ test("hover Reply there → chip → send: the submitted text carries the target
   await shot(page, "T15-sent-dark.png");
 
   // no op in the log writes anywhere but the main chat
-  const ops = (await calls()).map((c) => c.op);
-  expect(ops.filter((op) => !ALLOWED.has(op))).toEqual([]);
+  const log = await calls();
+  // Reads and writes share an op. Only a read of this main chat belongs here.
+  const approvals = log.filter((c) => c.op === "chat.approval_mode");
+  expect(approvals.length).toBeGreaterThan(0);
+  for (const { params } of approvals) expect(params).toStrictEqual({ bot: "kami", session: "main-kami" });
+  const ops = log.map((c) => c.op);
+  expect(ops.filter((op) => op !== "chat.approval_mode" && !ALLOWED.has(op))).toEqual([]);
   expect(ops.some((op) => /send_message|post|slack|discord|telegram/i.test(op))).toBe(false);
 });
 

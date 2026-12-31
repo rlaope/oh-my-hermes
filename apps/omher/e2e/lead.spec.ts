@@ -214,3 +214,91 @@ test.describe("phone back", () => {
     await expect(draft).toHaveValue("Keep this draft");
   });
 });
+test("session YOLO targets the pinned chat and its open thread independently", async ({ page }) => {
+  const writes: unknown[] = [];
+  await page.routeWebSocket(url => url.port === String(MOCK), ws => {
+    const server = ws.connectToServer();
+    ws.onMessage(raw => {
+      const { id, op, ...params } = JSON.parse(String(raw));
+      if (op !== "chat.approval_mode") return server.send(raw);
+      if (params.yolo !== undefined) writes.push(params);
+      const result = { profile: "smart", yolo: params.yolo ?? false, conversation: `read:${params.session}` };
+      ws.send(JSON.stringify({ id, ok: true, result }));
+    });
+  });
+  const ids: string[] = [];
+  const main = (await start(page, ids)).getByTestId("approval-mode");
+  await expect(main).toHaveAttribute("aria-pressed", "false");
+  await page.getByTestId("lead-list").getByText("Web review", { exact: true }).click();
+  const thread = page.getByTestId("lead-peek").getByTestId("approval-mode");
+  await expect(thread).toHaveAttribute("aria-pressed", "false");
+  await main.click();
+  await page.getByRole("dialog", { name: "Enable YOLO for this conversation?" }).getByRole("button", { name: "Enable YOLO" }).click();
+  await expect(main).toHaveAttribute("aria-pressed", "true", { timeout: 5000 });
+  await expect(thread).toHaveAttribute("aria-pressed", "false");
+  await thread.click();
+  await page.getByRole("dialog", { name: "Enable YOLO for this conversation?" }).getByRole("button", { name: "Enable YOLO" }).click();
+  await expect(thread).toHaveAttribute("aria-pressed", "true");
+  expect(writes).toStrictEqual([
+    { bot: "default", session: "main-default", yolo: true, conversation: "read:main-default" },
+    { bot: "default", session: ids[0], thread: true, yolo: true, conversation: `read:${ids[0]}` },
+  ]);
+});
+
+for (const pane of ["settings", "small", "replace", "wide"] as const) {
+  test(`pinned YOLO confirmation follows the visible Lead pane: ${pane}`, async ({ page }) => {
+    const writes: unknown[] = [];
+    let reads = 0;
+    await page.routeWebSocket(url => url.port === String(MOCK), ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(raw => {
+        const { id, op, ...params } = JSON.parse(String(raw));
+        if (op !== "chat.approval_mode") return server.send(raw);
+        if (params.yolo !== undefined) writes.push(params);
+        else if (params.session === "main-default") reads++;
+        const result = { profile: "smart", yolo: params.yolo ?? false, conversation: `read:${params.session}` };
+        ws.send(JSON.stringify({ id, ok: true, result }));
+      });
+    });
+    if (pane === "small") await page.setViewportSize({ width: 900, height: 720 });
+    const main = (await start(page)).getByTestId("approval-mode");
+    if (pane === "replace") {
+      await page.getByTestId("nav-settings").click();
+      const single = page.getByRole("switch", { name: "Use a single pane" });
+      await single.click();
+      await expect(single).toBeChecked();
+      await page.getByTestId("lead-home").click();
+    }
+    await expect(main).toBeVisible();
+    await expect(main).toHaveAttribute("aria-pressed", "false");
+    await main.click();
+    const dialog = page.getByRole("dialog", { name: "Enable YOLO for this conversation?" });
+    await expect(dialog).toBeVisible();
+    const confirmations = await main.evaluate(async (button, pane) => {
+      const { getStore } = await import("/src/state/store.ts" as string);
+      const { flushSync } = await import("/e2e/agent-chat-harness.ts" as string);
+      const { actions } = getStore();
+      const seen: { connected: boolean; inert: boolean; visibility: string }[] = [];
+      const enable = document.querySelector<HTMLButtonElement>("dialog[open] .primary")!;
+      enable.addEventListener("click", () => {
+        flushSync(() => pane === "settings" ? actions.openSettings() : actions.setKanbanBoard(true));
+        seen.push({ connected: button.isConnected, inert: !!button.closest("[inert]"), visibility: getComputedStyle(button).visibility });
+      }, { once: true });
+      enable.click();
+      if (button.closest("[inert]")) button.click();
+      return seen;
+    }, pane);
+    await expect(dialog).toHaveCount(0);
+    const wide = pane === "wide";
+    await expect(page.getByTestId("lead-peek")).toBeVisible();
+    if (wide) await expect(main).toHaveAttribute("aria-pressed", "true");
+    // Wait for a subsequent read on the same socket before asserting no write was sent.
+    const before = reads;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    expect(writes).toStrictEqual(wide ? [
+      { bot: "default", session: "main-default", yolo: true, conversation: "read:main-default" },
+    ] : []);
+    expect(confirmations).toEqual([{ connected: true, inert: !wide, visibility: wide ? "visible" : "hidden" }]);
+  });
+}

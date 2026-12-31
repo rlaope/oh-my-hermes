@@ -54,6 +54,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "bots.list": ok("no fields"),
   "chat.open": ok("bot name only"),
   "chat.send": ok("text the person typed; reply_to is a session id the server listed"),
+  "chat.approval_mode": { send: "never", key: HERE, why: "local desktop session only" },
   "chat.persistent": { send: "never", key: HERE, why: "the local Bot Chat composer only" },
   "chat.interrupt": ok("bot and session ids"),
   "chat.discard": ok("bot and session ids"),

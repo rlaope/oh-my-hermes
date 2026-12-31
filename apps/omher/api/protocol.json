@@ -2490,6 +2490,31 @@
       "params": {},
       "result": "BotTemplates"
     },
+    "chat.approval_mode": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "conversation": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": false,
+          "type": "string"
+        },
+        "thread": {
+          "optional": true,
+          "type": "true"
+        },
+        "yolo": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "{ yolo: boolean; profile: \"manual\" | \"smart\" | \"off\"; conversation: string }"
+    },
     "chat.attach": {
       "params": {
         "bot": {

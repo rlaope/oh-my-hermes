@@ -54,6 +54,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
@@ -84,6 +85,7 @@ MAX_FOLDER_CHATS = 16
 THREAD_PREFIX = FOLDER_CHAT_PREFIX
 MAX_THREADS = 48
 THREAD_STORED_PAGES = 5  # at most 5 * 200 = 1000 stored sessions scanned per thread.list
+THREAD_DISPUTE_LIMIT = THREAD_STORED_PAGES * 200  # one full picker scan per conflicting field
 THREAD_TITLE = 40  # chars of the first message a new thread takes as its title
 _THREAD_PLACEHOLDER = re.compile(r"new thread (?:[0-9a-f]{6}|[0-9a-f]{32})")
 LOCAL_SOURCES = frozenset({"tui", "cli", "local", "desktop", "acp", "api_server", "omher"})
@@ -655,6 +657,17 @@ class BridgeError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class _OpenReplayGap(BridgeError):
+    """Only a replay gap can restart an open on the same attachment."""
+
+
+class _ArchivedThread(BridgeError):
+    """An explicit archive report invalidated a thread read after resume."""
+
+    def __init__(self):
+        super().__init__("not_found", "no such thread")
 
 
 class Reply:
@@ -16648,7 +16661,8 @@ def read_recorded_session_rows(profile_dir: Path, ids: list[str]) -> dict[str, d
             cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
             if "id" not in cols:
                 return {}
-            pick = [c for c in ("title", "started_at", "message_count", "cwd") if c in cols]
+            # Distinguish a confirmed restore from a legacy schema or NULL flags.
+            pick = [c for c in ("title", "started_at", "message_count", "cwd", "archived", "hidden") if c in cols]
             gone = " AND ".join(f"COALESCE({c}, 0) = 0" for c in ("archived", "hidden") if c in cols) or "1"
             found: dict[str, dict] = {}
             for i in range(0, len(ids), 500):
@@ -20706,6 +20720,38 @@ class DeferredModel:
         self.fields = {"request_id": uuid.uuid4().hex, "target_model": model, "target_provider": provider}
 
 
+class _ReplayGap:
+    """One attachment's recovery, including a newer snapshot accepted by a concurrent open."""
+
+    def __init__(self, conn: Conn, target: Conn | FolderChat):
+        self.dropped, self.client = conn.dropped, conn.client
+        self.epoch, self.reset_epoch = target.gap_epoch, target.reset_epoch
+        self.was_in_turn, self.prev_answer_id = target.in_turn, target.last_answer_id
+        # A delayed snapshot can retire only asks open at the gap. Keep their identities,
+        # not their contents: even the same id and generation can be used again after settlement.
+        self.prior_prompts = {pid: target.asked.get(pid) for pid in target.prompts}
+        self.prior_batches = target.batches.copy()
+        session = target.id if isinstance(target, FolderChat) else None
+        self.prior_secure = {rid: ask for rid, ask in conn.secure.items() if ask.session == session}
+        self.snapshot: dict | None = None
+        self.replay = None
+        self.deferred = False
+        self.reset_runtime: str | None = None
+
+    def same_attachment(self, conn: Conn, chat: FolderChat | None) -> bool:
+        return ((chat or conn).gap_epoch == self.epoch
+                and conn.dropped is self.dropped and not self.dropped.is_set() and conn.client is self.client
+                and (chat is None or conn.folders.get(chat.id) is chat))
+
+    def current(self, conn: Conn, chat: FolderChat | None) -> bool:
+        t = chat or conn
+        return t.replay_gap is self and t.reset_epoch == self.reset_epoch and self.same_attachment(conn, chat)
+
+    def after_reset(self, conn: Conn, chat: FolderChat | None) -> bool:
+        return (self.reset_runtime is not None and self.same_attachment(conn, chat)
+                and (chat or conn).reset_epoch == self.reset_epoch + 1)
+
+
 class FolderChat:
     """A Hermes chat this bridge created in a folder the person picked (SESSIONS `+` > oh-my-hermes)."""
 
@@ -20757,8 +20803,23 @@ class FolderChat:
         self.speed_offer = None  # last speed menu for this runtime and gateway
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.reset_epoch = 0
+        self.resets_in_flight = 0
+        self.reset_done = asyncio.Event()
+        self.approval_conversation: tuple[tuple, str] | None = None
+        self.gap_epoch = 0
+        self.replay_gap: _ReplayGap | None = None
+        self.reset_read: _ReplayGap | None = None
+        self.approval_uncertain = False
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
         self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
+
+    def remap_session(self, snap: dict) -> None:
+        runtime = str(snap.get("session_id") or self.runtime_id)
+        stored = str(snap.get("stored_session_id") or self.stored_id)
+        if (runtime, stored) != (self.runtime_id, self.stored_id):
+            self.approval_conversation = None  # even if a later resume restores both ids
+        self.runtime_id, self.stored_id = runtime, stored
 
     @property
     def ids(self) -> set[str]:
@@ -20963,6 +21024,7 @@ class Conn:
         # A committed main-chat pick and the profile target it was made against. Never persisted.
         self.main_pick: tuple[str, str, str, str, str] | None = None
         self.thread_create_lock = asyncio.Lock()
+        self.approval_locks = weakref.WeakValueDictionary()
         # Recent thread keys only: cwd, requested name, frozen route (possibly empty), returned thread id.
         self.thread_creates: dict[str, tuple[str | None, str, dict[str, str], str]] = {}
         self.generation = None
@@ -20993,7 +21055,14 @@ class Conn:
         self.main_lock = asyncio.Lock()  # finds or makes the Bot Chat one request at a time: never two of them
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
         self.projects: list[dict] | None = None  # Hermes projects listed for this bot profile (`projects.tree`)
-        self.archiving_threads: set[str] = set()  # refuse a stale open while its archive is being committed
+        # A retired resume can return another subscription while the archive is pending.
+        self.archiving_threads: dict[str, set[tuple[str, str]]] = {}
+        self.archived_threads: frozenset[str] = frozenset()  # positive archive reports on this attachment
+        self.thread_aliases: dict[str, dict[str, str]] = {}  # ids only, even when an archive evicts the listed row
+        self.thread_pending: dict[tuple[str, str], set[str] | None] = {}  # unconfirmed ids by thread and field
+        # Owner -> (rival, saved field) -> unresolved saved ids. None means overflow.
+        self.thread_disputes: dict[str, dict[tuple[str, str], set[str] | None]] = {}
+        self.thread_lists: dict[object, set[str]] = {}  # in start order; aliases superseded while each list waits
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.thread_ids: set[str] = set()  # the ids omher's record holds for this bot, plus the threads made this run
         self.split_done: set[str] = set()  # answers whose thread blocks were acted on (never twice)
@@ -21042,6 +21111,14 @@ class Conn:
         self.speed_offer = None  # last speed menu for this runtime and gateway
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.reset_epoch = 0
+        self.resets_in_flight = 0
+        self.reset_done = asyncio.Event()
+        self.approval_conversation: tuple[tuple, str] | None = None
+        self.gap_epoch = 0
+        self.replay_gap: _ReplayGap | None = None
+        self.reset_read: _ReplayGap | None = None
+        self.approval_uncertain = False
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
         self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
@@ -21274,6 +21351,7 @@ class Bridge:
         self.ops = {
             "updates.component": self.op_component_update,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
+            "chat.approval_mode": self.op_approval_mode,
             "chat.persistent": self.op_chat_persistent,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
@@ -21787,6 +21865,8 @@ class Bridge:
                 fn = self._peer_op
             if frame["op"] == "thread.handover":
                 out = await self.op_thread_handover(frame, ws)
+            elif frame["op"] == "chat.approval_mode":
+                out = await self.op_approval_mode(frame, ws)
             elif frame["op"] == "chat.persistent":
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
@@ -21804,7 +21884,13 @@ class Bridge:
             if after is not None:
                 await after()
         except BridgeError as e:
-            await self._send(ws, {"id": rid, "ok": False, "error": {"code": e.code, "message": e.message}})
+            error = {"code": e.code, "message": e.message}
+            # A phone or a removal can join the same resume. Narrow the hint per recipient.
+            if (isinstance(e, _ArchivedThread) and frame["op"] == "thread.open" and self.local_desktop
+                    and not self.read_only and ws in self.clients and not phone and not frame.get("phone")
+                    and isinstance(frame.get("bot"), str) and ":" not in frame["bot"]):
+                error["thread_archived"] = True
+            await self._send(ws, {"id": rid, "ok": False, "error": error})
         except asyncio.CancelledError:
             raise
         except Exception as e:  # never crash on one request
@@ -22054,6 +22140,8 @@ class Bridge:
         conn.in_turn = False
         conn.bg_waiting = 0
         conn.main_id = conn.main_stored = conn.generation = conn.revision = None
+        conn.approval_conversation = None
+        conn.replay_gap = None
         conn.main_pick = None
         conn.pending_model = None
         conn.speed_offer = None
@@ -22073,6 +22161,12 @@ class Bridge:
         conn.approval_jobs.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
+        conn.archiving_threads.clear()
+        conn.archived_threads = frozenset()
+        conn.thread_aliases.clear()
+        conn.thread_pending.clear()
+        conn.thread_disputes.clear()
+        conn.thread_lists.clear()
         for f in folders:
             f.speed_offer = None
             f.replying.clear()
@@ -22243,13 +22337,17 @@ class Bridge:
             if self._opening.get(key) is fut:
                 del self._opening[key]
 
-    async def _coalesce_chat_open(self, bot: str, existing_only: bool, work, *, budget: float | None = None) -> Reply:
+    async def _coalesce_chat_open(self, bot: str, existing_only: bool, work, *, budget: float | None = None,
+                                  phone: bool = False) -> Reply:
         """Coalesce ``chat.open`` for ``bot`` while keeping ``existing_only`` from creating a Bot Chat and letting a
         full open proceed if an overlapping ``existing_only`` peek answered ``not_found``."""
         epoch = self._chat_epochs.setdefault(bot, object())
         reply = await self._open_in_epoch(bot, epoch, existing_only, work, budget)
         if self._chat_epochs.get(bot) is not epoch:
             raise BridgeError("lost", "Chat read interrupted by reconnect")
+        # A phone can lead or join a desktop read. Filter only its own reply, never the shared result.
+        if (phone or ":" in bot) and isinstance(reply.result, dict):
+            return Reply({k: v for k, v in reply.result.items() if k not in ("persistent", "persistent_natural")}, reply.after)
         return reply
 
     async def _open_in_epoch(self, bot, epoch, existing_only, work, budget) -> Reply:
@@ -22510,6 +22608,9 @@ class Bridge:
                         quiet: bool = False, suggestion: dict | None = None, answer_id: int | None = None) -> None:
         """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
         t = chat or conn
+        if t.replay_gap is not None and t.replay_gap.snapshot is not None:
+            # The turn boundary clears the identities needed to expire missing pre-gap cards.
+            await self._expire_stale_asks(conn, chat, t.replay_gap)
         t.waking = False
         t.gap_cut = False
         t.next.reset()
@@ -22815,7 +22916,8 @@ class Bridge:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
-            was_gap_cut = t.gap_cut
+            # An outstanding gap owns the resync, even if the reset answers during completion.
+            was_gap_cut = t.gap_cut and t.replay_gap is None
             t.gap_cut = False
             t.prompt_replay.clear()  # the final answer can take several reads before _end_turn
             t.resume_admission = None
@@ -22943,24 +23045,26 @@ class Bridge:
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
 
-    async def _expire_stale_asks(self, conn: Conn, chat: FolderChat | None, *,
-                                 keep_prompts: frozenset[str], keep_batches: frozenset[str],
-                                 keep_secure: frozenset[str]) -> None:
+    async def _expire_stale_asks(self, conn: Conn, chat: FolderChat | None, gap: _ReplayGap) -> None:
         t = chat or conn
-        for pid in list(t.prompts):
-            if pid not in keep_prompts:
+        snap = gap.snapshot or {}
+        keep_prompts = {str(x["prompt_id"]) for x in (snap.get("prompts") or [])
+                        if isinstance(x, dict) and x.get("prompt_id")}
+        open_asks = self._open_asks(snap)
+        keep_batches = {x["id"] for x in open_asks if x.get("method") == "clarify"}
+        keep_secure = {x["id"] for x in open_asks if x.get("method") in SECURE_TIMEOUTS}
+        for pid, asked in gap.prior_prompts.items():
+            if pid not in keep_prompts and pid in t.prompts and t.asked.get(pid) is asked:
                 t.replying.pop(pid, None)
                 t.prompt_replay.pop(("prompt", pid), None)
                 await self._settle_prompt(conn, chat, pid, self.clock())
-        for rid in list(t.batches):
-            if rid not in keep_batches:
+        for rid, batch in gap.prior_batches.items():
+            if rid not in keep_batches and t.batches.get(rid) is batch:
                 t.batches.pop(rid, None)
                 t.prompt_replay.pop(("batch", rid), None)
                 await self._emit_expired(conn, rid, "cancelled", chat)
-        session_tag = chat.id if chat is not None else None
-        for rid in list(conn.secure):
-            ask = conn.secure.get(rid)
-            if ask is not None and ask.session == session_tag and rid not in keep_secure:
+        for rid, ask in gap.prior_secure.items():
+            if rid not in keep_secure and conn.secure.get(rid) is ask:
                 await self._secure_end(conn, rid, "cancelled")
 
     async def _handle_replay_gap(self, conn: Conn, chat: FolderChat | None) -> None:
@@ -22968,26 +23072,50 @@ class Bridge:
         re-attach with ``session.resume``, reconcile running turn / missed answer / open asks, and ask
         connected pages to reload so missed intermediate state is restored."""
         t = chat or conn
+        # A reset may be among the missing events. Revoke before yielding, even for the same IDs.
+        # Never wait on an approval RPC; a failed/cancelled resume needs a fresh open or recovery.
+        t.approval_conversation = None
+        t.approval_uncertain = True
+        t.gap_epoch += 1
+        t.replay_gap = None
         stored = (chat.stored_id or chat.runtime_id) if chat is not None else (conn.main_stored or conn.main_id)
         if not stored or not conn.connected:
             return
-        dropped, client = conn.dropped, conn.client
-        was_in_turn, prev_answer_id, reset_target = t.in_turn, t.last_answer_id, t.last_reset_target
+        gap = t.replay_gap = _ReplayGap(conn, t)
+        failure = None
+        try:
+            snap = await self._read_call(conn, "session.resume", session_id=stored)
+            if gap.snapshot is None:  # a concurrent open's accepted mapping takes precedence
+                gap.snapshot = snap
+        except asyncio.CancelledError:
+            if t.replay_gap is gap:
+                t.replay_gap = None
+            raise
+        except Exception as exc:
+            failure = exc
+        finally:
+            # A committed reset retired this gap. Only confirm the subscription, never
+            # apply old prompts or history. Revoke provisional reads even on cancellation.
+            if t.reset_read is gap:
+                t.reset_read = None
+            if gap.after_reset(conn, chat):
+                if (gap.snapshot and gap.snapshot.get("session_id") == gap.reset_runtime
+                        and gap.reset_runtime == (chat.runtime_id if chat else conn.main_id)):
+                    t.approval_uncertain = False
+                elif t.approval_uncertain:
+                    t.approval_conversation = None
+        if not gap.current(conn, chat):
+            return
 
         async def out(event, **fields):
             await self._chat_emit(conn, chat, event, **fields)
 
-        try:
-            snap = await self._read_call(conn, "session.resume", session_id=stored)
-        except Exception as exc:
-            if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
-                return
-            if chat is not None and conn.folders.get(chat.id) is not chat:
-                return
-            if t.last_reset_target != reset_target:
-                return
-            log.warning("session.replay_gap reattach failed bot=%s session=%s: %s", conn.name, stored, exc)
-            await self._expire_stale_asks(conn, chat, keep_prompts=frozenset(), keep_batches=frozenset(), keep_secure=frozenset())
+        was_in_turn, prev_answer_id = gap.was_in_turn, gap.prev_answer_id
+        snap = gap.snapshot
+        if snap is None:
+            t.replay_gap = None
+            log.warning("session.replay_gap reattach failed bot=%s session=%s: %s", conn.name, stored, failure)
+            await self._expire_stale_asks(conn, chat, gap)
             if t.in_turn:
                 if t.steered:
                     t.steered = False
@@ -22995,13 +23123,8 @@ class Bridge:
                 await self._end_turn(conn, "interrupted", "lost live event stream", chat=chat)
             return
 
-        if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
-            return
-        if chat is not None and conn.folders.get(chat.id) is not chat:
-            return
-        if t.last_reset_target != reset_target:
-            return
-
+        # Install the renewed stream in pump order. A reset may still be pending, but the
+        # next frame can already target a different runtime or belong to the next turn.
         info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
         if chat is None:
             conn.main_id = str(snap.get("session_id") or conn.main_id or stored)
@@ -23011,9 +23134,7 @@ class Bridge:
                 if conn.persistent_queued:
                     conn.persistent.hold("Another message is waiting")
         else:
-            chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
-            if snap.get("stored_session_id"):
-                chat.stored_id = str(snap["stored_session_id"])
+            chat.remap_session(snap)
             if snap.get("subscription_id"):
                 chat.subscription_id = str(snap["subscription_id"])
             if not chat.cwd and info.get("cwd"):
@@ -23040,15 +23161,6 @@ class Bridge:
                 if isinstance(r, dict) and isinstance(r.get("admission_id"), str) and isinstance(r.get("input_id"), str)
             ][:64])
 
-        live_prompts = frozenset(
-            str(x["prompt_id"]) for x in (snap.get("prompts") or [])
-            if isinstance(x, dict) and x.get("prompt_id")
-        )
-        open_asks = self._open_asks(snap)
-        live_batches = frozenset(x["id"] for x in open_asks if x.get("method") == "clarify")
-        live_secure = frozenset(x["id"] for x in open_asks if x.get("method") in SECURE_TIMEOUTS)
-        await self._expire_stale_asks(conn, chat, keep_prompts=live_prompts, keep_batches=live_batches, keep_secure=live_secure)
-
         running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
         if running:
             t.gap_cut = True
@@ -23056,9 +23168,6 @@ class Bridge:
                 await self._begin_turn(conn, chat, admission_id=_started_admission(snap))
             else:
                 t.turn_seen = self.clock()
-            replay = self._resume_prompts(conn, snap, chat)
-            if replay is not None:
-                await replay()
         else:
             t.gap_cut = False
             msgs = chat_messages(snap.get("messages"), watch_names, running=False, main=(chat is None))
@@ -23098,11 +23207,32 @@ class Bridge:
                     if bg_res > 0:
                         self._ensure_bg_watch(conn)
             t.last_answer_id = _latest_answer_id(msgs)
-            replay = self._resume_prompts(conn, snap, chat)
-            if replay is not None:
-                await replay()
 
-        await out("chat.resync")
+        if not gap.current(conn, chat):
+            return
+        if gap.snapshot is snap and gap.replay is None:
+            gap.replay = self._resume_prompts(conn, snap, chat)
+        if t.resets_in_flight:
+            # Live prompts and settlements consume the pending map while the reset waits.
+            gap.deferred = True
+            return
+        await self._finish_replay_gap(conn, chat, gap)
+
+    async def _finish_replay_gap(self, conn: Conn, chat: FolderChat | None, gap: _ReplayGap) -> None:
+        """Publish recovery once. Never reapply a snapshot over later stream events."""
+        t = chat or conn
+        if not gap.current(conn, chat):
+            return
+        await self._expire_stale_asks(conn, chat, gap)
+        if gap.current(conn, chat) and gap.replay is not None:
+            await gap.replay()
+        if not gap.current(conn, chat):
+            return
+        t.replay_gap = None
+        snap = gap.snapshot
+        if snap and isinstance(snap.get("session_id"), str) and snap["session_id"]:
+            t.approval_uncertain = False
+        await self._chat_emit(conn, chat, "chat.resync")
 
     def _bot_names(self) -> dict[str, str]:
         """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
@@ -23476,7 +23606,7 @@ class Bridge:
 
     # ------------------------------------------------------------ main chat
 
-    async def _ensure_main(self, conn: Conn, existing_only: bool = False) -> dict:
+    async def _ensure_main(self, conn: Conn, existing_only: bool = False, *, recovering: bool = False) -> dict:
         """Find (or create) the bot's ``Bot Chat`` and attach to it. Returns the session snapshot. With
         ``existing_only`` a bot that has no Bot Chat yet gets none and the op answers ``not_found``: a bot outside
         the sidebar list is asked for its waiting prompts this way, and asking must not make its Bot Chat. One at a
@@ -23484,18 +23614,44 @@ class Bridge:
         dropped = conn.dropped
         async with conn.main_lock:
             self._check_chat_connection(conn, dropped)
-            return await self._attach_main(conn, existing_only)
+            return await self._attach_main(conn, existing_only, recovering=recovering)
 
     def _check_chat_connection(self, conn: Conn, dropped: asyncio.Event) -> None:
         if dropped.is_set() or conn.dropped is not dropped or self.conns.get(conn.name) is not conn:
             raise BridgeError("lost", "Chat read interrupted by reconnect")
 
-    async def _attach_main(self, conn: Conn, existing_only: bool) -> dict:
+    @staticmethod
+    def _check_open_epochs(target: Conn | FolderChat, gap: int, reset: int, recovering: bool = False) -> None:
+        if reset != target.reset_epoch or (target.resets_in_flight and (recovering or gap != target.gap_epoch)):
+            raise BridgeError("lost", "Chat read interrupted by reset")
+        if gap != target.gap_epoch:
+            if target.approval_uncertain and target.replay_gap is None:
+                raise BridgeError("lost", "Chat recovery incomplete")
+            raise _OpenReplayGap("lost", "Chat read interrupted by replay gap")
+
+    async def _read_open(self, bot: str, read, *args) -> Reply:
+        # A resync can arrive before the first page is loaded. Refresh once inside the
+        # original coalesced read and its deadline; never reconnect or repeat a creation.
+        conn = await self._conn(bot)
+        try:
+            return await read(conn, False, *args)
+        except _OpenReplayGap:
+            return await read(conn, True, *args)
+
+    async def _attach_main(self, conn: Conn, existing_only: bool, *, recovering: bool = False) -> dict:
         dropped = conn.dropped
-        rows = (await self._read_call(conn, "session.list", title=BOT_CHAT_TITLE, include_hidden=True, limit=5)).get("sessions") or []
-        self._check_chat_connection(conn, dropped)
-        if rows:
-            stored = rows[0].get("resolved_id") or rows[0]["id"]
+        gap, reset = conn.gap_epoch, conn.reset_epoch
+        if recovering:
+            # Follow the renewed mapping, even if a newly created chat isn't listed yet.
+            stored = conn.main_stored or conn.main_id
+            if not stored:
+                raise BridgeError("lost", "Chat recovery incomplete")
+        else:
+            rows = (await self._read_call(conn, "session.list", title=BOT_CHAT_TITLE, include_hidden=True, limit=5)).get("sessions") or []
+            self._check_chat_connection(conn, dropped)
+            self._check_open_epochs(conn, gap, reset)
+            stored = (rows[0].get("resolved_id") or rows[0]["id"]) if rows else None
+        if stored:
             snap = await self._read_call(conn, "session.resume", session_id=stored)
             snap.setdefault("stored_session_id", stored)
         elif existing_only:
@@ -23511,6 +23667,7 @@ class Bridge:
                     raise
                 log.debug("naming the Bot Chat after create failed: %s", e)
         self._check_chat_connection(conn, dropped)
+        self._check_open_epochs(conn, gap, reset, recovering)
         if conn.persistent and (conn.main_id != snap["session_id"] or
                                 conn.main_stored != (snap.get("stored_session_id") or snap["session_id"])):
             conn.persistent.hold("Chat changed")
@@ -23518,10 +23675,15 @@ class Bridge:
         conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
         if conn.main_id != snap["session_id"] or conn.main_stored != (snap.get("stored_session_id") or snap["session_id"]):
             conn.last_reset_target = None
+            conn.approval_conversation = None
             conn.last_answer_id = None
             conn.gap_cut = False
         conn.main_id = snap["session_id"]
         conn.main_stored = snap.get("stored_session_id") or conn.main_id
+        conn.approval_uncertain = False
+        if conn.replay_gap is not None:
+            conn.replay_gap.snapshot = snap
+            conn.replay_gap.replay = None
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen, main=True)[0]
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
@@ -23560,7 +23722,7 @@ class Bridge:
         else:
             await self._secure_request(conn, ask, replay=True)
 
-    def _resume_prompts(self, conn: Conn, snap: dict, chat: FolderChat | None = None):
+    def _resume_prompts(self, conn: Conn, snap: dict, chat: FolderChat | None = None, *, recovering: bool = False):
         """Track the snapshot before history reads yield. Live events and responses can retire an ask
         until its turn to be sent, including while another ask is being delivered."""
         t = chat or conn
@@ -23570,11 +23732,22 @@ class Bridge:
                    if isinstance(x, dict) and x.get("prompt_id")}
         prompts.update({("batch", x["id"]): x for x in self._open_asks(snap)})
         pending = t.prompt_replay = {key: x.get("execution_generation", generation) for key, x in prompts.items()}
+        if recovering:
+            # The gap may already have broadcast these asks. Still deliver new asks
+            # found by the fresh read, including a reused id in a new generation.
+            for key in prompts:
+                kind, pid = key
+                if kind == "prompt" and pid in t.prompts and t.prompts[pid] == pending[key]:
+                    pending.pop(key)
+                elif kind == "batch" and (pid in t.batches or pid in conn.secure):
+                    pending.pop(key)
         admission = t.resume_admission = _started_admission(snap)
         if not pending:
             return None
 
         async def replay():
+            if t.resets_in_flight and t.replay_gap is not None and t.replay_gap.snapshot is snap:
+                return  # a concurrent open shares this replay with the pending reset's recovery
             for key, x in prompts.items():
                 if t.prompt_replay is not pending or (chat is not None and conn.folders.get(chat.id) is not chat):
                     return  # a later open or detach superseded this snapshot
@@ -23594,6 +23767,10 @@ class Bridge:
                         await self._emit_clarify(conn, pid, x, chat)
                     else:
                         await self._emit_approval(conn, pid, x, chat, admission=admission)
+        # Either the gap or the open reply can finish first (or history can time out).
+        # Share the pending map: each key is consumed before delivery, never rebuilt.
+        if t.replay_gap is not None and t.replay_gap.snapshot is snap:
+            t.replay_gap.replay = replay
         return replay
 
     @staticmethod
@@ -23620,18 +23797,25 @@ class Bridge:
         bot_name = self._bot(p.get("bot"))["name"]
         existing_only = p.get("existing_only") is True
 
-        async def run() -> Reply:
-            conn = await self._conn(bot_name)
+        async def read(conn, recovering) -> Reply:
             dropped = conn.dropped
-            snap = await self._ensure_main(conn, existing_only=existing_only)
+            gap, reset = conn.gap_epoch, conn.reset_epoch
+
+            def check_open():
+                self._check_chat_connection(conn, dropped)
+                self._check_open_epochs(conn, gap, reset, recovering)
+
+            snap = await self._ensure_main(conn, existing_only=existing_only, recovering=recovering)
+            check_open()
             info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             bot = conn.bot
             running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
             conn.in_turn = running
-            replay = self._resume_prompts(conn, snap)
+            replay = self._resume_prompts(conn, snap, recovering=recovering)
             conn.watch_names = self._watch_names(conn.name)
             conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen, main=True)
             waiting = await self._waiting_pictures(conn, snap, waiting, conn.watch_names, conn.queued_seen, main=True)
+            check_open()
             try:
                 async with asyncio.timeout(self.read_post_timeout):
                     bots = await asyncio.to_thread(self._bot_names)
@@ -23641,9 +23825,9 @@ class Bridge:
                     senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
                     acked: dict[str, str] = {}
                     sent: dict[str, str] = {}
-                    self._check_chat_connection(conn, dropped)
+                    check_open()
                     receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, conn.main_stored)
-                    self._check_chat_connection(conn, dropped)
+                    check_open()
                     active = _resumed_work(snap, receipts, timings) if running else {}
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
                                              acked=acked, sent=sent, work_receipts=receipts, work_timings=timings,
@@ -23658,9 +23842,9 @@ class Bridge:
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
                 raise BridgeError("timeout", "the gateway did not answer in time") from None
-            self._check_chat_connection(conn, dropped)
+            check_open()
             bg_res = 0 if running else await self._session_bg_waiting(conn, conn.main_id)
-            self._check_chat_connection(conn, dropped)
+            check_open()
             bg_waiting = conn.bg_waiting if bg_res is None else bg_res
             conn.bg_waiting = bg_waiting
             if bg_waiting > 0:
@@ -23671,21 +23855,28 @@ class Bridge:
                       "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                       "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
                       "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
-            if self.local_desktop and not self.read_only and not existing_only:
-                if conn.persistent:
-                    restore = conn.persistent.driver.state in ("armed", "active", "waiting", "paused")
+            # Recovery reopens an existing chat without permission to create one. It still needs
+            # the same read-only composer hints, scoped to the session that actually resumed.
+            if self.local_desktop and not self.read_only:
+                stored = conn.last_reset_target or conn.main_stored
+                mode = conn.persistent
+                if mode and mode.session == conn.main_id and mode.stored == stored:
+                    restore = mode.driver.state in ("armed", "active", "waiting", "paused")
                 else:
-                    restore = await asyncio.to_thread(_persistent_saved, Path(bot["path"]),
-                                                      conn.last_reset_target or conn.main_stored)
+                    restore = await asyncio.to_thread(_persistent_saved, Path(bot["path"]), stored)
                 if restore:
                     result["persistent"] = True
                 if await asyncio.to_thread(_persistent_natural, Path(bot["path"])):
                     result["persistent_natural"] = True
+                check_open()
+                if result["session_id"] != conn.main_id or stored != (conn.last_reset_target or conn.main_stored):
+                    raise BridgeError("lost", "Bot Chat changed")
             return Reply(result, replay)
 
         return await self._coalesce_chat_open(
-            bot_name, existing_only, run,
+            bot_name, existing_only, lambda: self._read_open(bot_name, read),
             budget=self.read_budget("chat.open", bot=bot_name, existing_only=existing_only),
+            phone=p.get("phone") is True,
         )
 
     async def _target(self, conn: Conn, p: dict) -> tuple[str, FolderChat | None]:
@@ -23711,6 +23902,117 @@ class Bridge:
             await self._call(conn, "session.interrupt", session_id=mode.session, execution_generation=conn.generation)
         except Exception:
             log.warning("The active Persistent Mode turn could not be interrupted", exc_info=True)
+
+    async def op_approval_mode(self, p, ws) -> dict:
+        """Rule 134: probe the session key before writing. Profile policy is display only."""
+        bot, session = p.get("bot"), p.get("session")
+        if (not self.local_desktop or self.read_only or ws not in self.clients or self._is_phone_ws(ws)
+                or not isinstance(bot, str) or ":" in bot):
+            raise BridgeError("unsupported", "Session YOLO requires the local desktop")
+        if (not isinstance(session, str) or not session or ("thread" in p and p["thread"] is not True)
+                or ("yolo" in p and not isinstance(p["yolo"], bool))):
+            raise BridgeError("bad_request", "Invalid session or YOLO setting")
+        conn = self.conns.get(bot)
+        if not conn or not conn.connected:
+            raise BridgeError("not_found", "Reopen this conversation")
+        client = conn.client
+        chat = conn.folders.get(session) if p.get("thread") else None
+        if p.get("thread") and (not chat or chat.kind != "thread"):
+            raise BridgeError("not_found", "Reopen this thread")
+        sid = chat.runtime_id if chat else session
+        target = chat or conn
+        writing = "yolo" in p
+        marker = p.get("conversation")
+        if writing and (not isinstance(marker, str) or not marker):
+            raise BridgeError("bad_request", "Read this conversation before changing session YOLO")
+        # session.updated can trigger a refresh before the matching reset RPC returns. Only a read
+        # may wait for it, outside the decision lock; a write must never follow a reset into a new chat.
+        gap = target.gap_epoch
+        while not writing and target.resets_in_flight:
+            await target.reset_done.wait()
+
+        def identity():
+            runtime, stored = (chat.runtime_id, chat.stored_id) if chat else (conn.main_id, conn.main_stored)
+            return bot, conn.attach_n, session, runtime, stored, target.reset_epoch
+
+        binding = identity()
+        conversation = target.approval_conversation
+
+        def check_target():
+            # A confirmed same-runtime reset can refresh the display immediately. No
+            # write (even with that new marker) until the subscription is confirmed.
+            pending = target.reset_read
+            if target.approval_uncertain and (writing or pending is None or pending.reset_runtime != sid
+                                              or not pending.after_reset(conn, chat)):
+                raise BridgeError("not_found", "Reopen this conversation")
+            if (not sid or ws not in self.clients or self.conns.get(bot) is not conn or not conn.connected
+                    or not self.local_desktop or self.read_only or conn.client is not client
+                    or target.gap_epoch != gap
+                    or target.resets_in_flight or identity() != binding or target.approval_conversation is not conversation
+                    or (chat is None and conn.main_id != sid)
+                    or (chat is not None and (session in conn.archiving_threads or not self._is_thread(conn, session)
+                                              or conn.folders.get(session) is not chat or chat.runtime_id != sid))):
+                raise BridgeError("not_found", "Reopen this conversation")
+            # A resumed session may alias another open conversation. Never use a
+            # shared runtime or stored id to read or change a session privilege.
+            ids = chat.ids | {session} if chat else conn.main_ids
+            if ((chat and not ids.isdisjoint(conn.main_ids))
+                    or any(key in ids or not ids.isdisjoint(other.ids)
+                           for key, other in conn.folders.items() if key != session or not chat)):
+                target.approval_conversation = None
+                raise BridgeError("not_found", "Reopen this conversation")
+
+        async def read(key):
+            check_target()
+            result = await self._call_optional_rpc(conn, "config.get", session_id=sid, key=key)
+            check_target()
+            scope = "session" if key == "yolo" else "profile"
+            if ("error" in result or result.get("key", key) != key or result.get("scope", scope) != scope
+                    or result.get("session_id", sid) != sid):
+                raise BridgeError("unsupported", "Setting unavailable")
+            return result.get("value")
+
+        async def flag():
+            value = await read("yolo")
+            if isinstance(value, bool):
+                return value
+            if value not in ("1", "0"):
+                raise BridgeError("unsupported", "Session YOLO unavailable")
+            return value == "1"
+
+        async def snapshot():
+            profile = await read("approval_mode")
+            if profile not in ("manual", "smart", "off"):
+                raise BridgeError("unsupported", "Profile policy unavailable")
+            # No intervening profile RPC between the session probe and decision.
+            return await flag(), profile
+
+        check_target()
+        # One opaque freshness marker on this live chat, shared by windows, never sent to Hermes.
+        if writing:
+            if conversation is None or conversation != (binding, marker):
+                raise BridgeError("not_found", "Reopen this conversation")
+        elif conversation is None or conversation[0] != binding:
+            conversation = target.approval_conversation = (binding, uuid.uuid4().hex)
+
+        # Serialize the whole decision so a later intent cannot skip a pending change.
+        async with conn.approval_locks.setdefault(sid, asyncio.Lock()):
+            enabled, profile = await snapshot()
+            if "yolo" in p and enabled != p["yolo"]:
+                value = "1" if p["yolo"] else "0"
+                saved = await self._call_optional_rpc(conn, "config.set", session_id=sid, key="yolo", value=value)
+                # Readback confirms current settings, not durable persistence.
+                try:
+                    enabled, profile = await snapshot()
+                except BridgeError as exc:
+                    if exc.code != "unsupported":
+                        raise
+                    raise BridgeError("unconfirmed", "Session YOLO could not be confirmed") from exc
+                if ("error" in saved or saved.get("session_id", sid) != sid
+                        or saved.get("key") != "yolo" or saved.get("scope") != "session"
+                        or saved.get("value") != value or enabled != p["yolo"]):
+                    raise BridgeError("unconfirmed", "Session YOLO could not be confirmed")
+            return {"yolo": enabled, "profile": profile, "conversation": conversation[1]}
 
     async def op_chat_persistent(self, p, ws) -> dict:
         """A local composer input or a foreground poll. Never attach, create a chat, or trust a supplied target."""
@@ -24184,10 +24486,12 @@ class Bridge:
 
     async def _mutate_session(self, conn: Conn, main: str, chat: FolderChat | None, operation: str, payload: dict) -> dict:
         """Revision- and generation-fenced canonical ``session.mutate`` call with one ``revision_conflict`` retry."""
+        t = chat or conn
+        if operation == "reset":
+            dropped, reset = conn.dropped, t.reset_epoch
         snap = await self._call_optional_rpc(conn, "session.resume", session_id=main, omit_messages=True)
         revision = snap.get("revision", chat.revision if chat is not None else 0)
         generation = snap.get("execution_generation", 0)
-        t = chat or conn
         if type(snap.get("revision")) is int:
             t.revision = snap["revision"]
             if chat is not None:
@@ -24213,10 +24517,15 @@ class Bridge:
                 if type(out.get("execution_generation")) is int:
                     t.generation = out["execution_generation"]
                 return out if isinstance(out, dict) else {}
-            except BridgeError:
-                raise
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
                 if not _named(e, "GatewayRPCError"):
+                    # Only a lost mutation reply leaves the reset outcome unknown. Neither
+                    # the initial resume nor a retry's resume after a refusal can commit it.
+                    if (operation == "reset" and not (isinstance(e, BridgeError) and e.code == "unsupported")
+                            and t.reset_epoch == reset and conn.dropped is dropped and not dropped.is_set()
+                            and (chat is None or conn.folders.get(chat.id) is chat)):
+                        t.approval_uncertain = True
+                        self._retire_reset_reads(conn, chat)
                     raise
                 data = getattr(e, "data", None) or {}
                 if str(e) == "unknown_method" or getattr(e, "code", None) == -32601:
@@ -24236,6 +24545,19 @@ class Bridge:
                 raise
         return {}
 
+    def _retire_reset_reads(self, conn: Conn, chat: FolderChat | None) -> None:
+        """Fence outstanding reads and their reply callbacks; a fresh open must not join them."""
+        t = chat or conn
+        t.reset_epoch += 1
+        t.replay_gap = None
+        t.prompt_replay.clear()
+        epoch = self._chat_epochs.get(conn.name)
+        if chat is None:
+            for peek in (False, True):
+                self._opening.pop(("chat", conn.name, peek, epoch), None)
+        elif chat.kind == "thread":
+            self._opening.pop(("thread", conn.name, chat.id, epoch), None)
+
     async def _apply_session_reset(self, conn: Conn, main: str, chat: FolderChat | None, res: dict) -> dict:
         """Apply a committed `session.mutate(operation='reset')` result (or `session.updated` event) and emit
         `chat.reset` once per target session so the UI clears its timeline and the next message re-sends hints."""
@@ -24249,6 +24571,18 @@ class Bridge:
         }
         if target_id and t.last_reset_target == target_id:
             return out
+        gap = t.replay_gap
+        # A committed reset supersedes the old prompts, not the renewed subscription.
+        # Trust only a completed reattach to the very runtime that was reset.
+        if (target_id and gap is not None and gap.current(conn, chat)
+                and main == (chat.runtime_id if chat else conn.main_id)):
+            if gap.snapshot is None:
+                gap.reset_runtime = main
+                if res.get("session_id") == main:
+                    t.reset_read = gap
+            elif gap.snapshot.get("session_id") == main:
+                t.approval_uncertain = False
+        self._retire_reset_reads(conn, chat)
         t.pending_model = None
         t.speed_offer = None
         if target_id:
@@ -24289,7 +24623,6 @@ class Bridge:
         t.in_turn = False
         t.prompts.clear()
         t.replying.clear()
-        t.prompt_replay.clear()
         t.resume_admission = None
         t.approval_targets.clear()
         t.approval_jobs.clear()
@@ -24324,8 +24657,25 @@ class Bridge:
             conn.persistent.hold("Session reset")
         if chat is not None and chat.kind == "her":
             raise BridgeError("bad_request", "reset is not supported in oh-my-her")
-        res = await self._mutate_session(conn, main, chat, "reset", {})
-        return await self._apply_session_reset(conn, main, chat, res)
+        # The gateway can switch conversations before the mutation reply. Don't wait on an approval RPC.
+        t = chat or conn
+        t.resets_in_flight += 1
+        t.reset_done.clear()
+        t.approval_conversation = None
+        dropped = conn.dropped
+        try:
+            res = await self._mutate_session(conn, main, chat, "reset", {})
+            self._check_chat_connection(conn, dropped)
+            if chat is not None and conn.folders.get(chat.id) is not chat:
+                raise BridgeError("lost", "Chat changed during reset")
+            return await self._apply_session_reset(conn, main, chat, res)
+        finally:
+            t.resets_in_flight -= 1
+            if not t.resets_in_flight:
+                t.reset_done.set()
+                gap = t.replay_gap
+                if gap is not None and gap.deferred:
+                    await self._finish_replay_gap(conn, chat, gap)
 
     async def op_chat_reset(self, p) -> dict:
         """Reset a bridge-owned chat to a fresh conversation via canonical Hermes `session.mutate` (`reset`, rule 86)."""
@@ -26141,6 +26491,7 @@ class Bridge:
         the older tui gateway) gets its own verb instead. Any other refusal is the caller's error."""
         legacy = {"rename": "session.title", "archive": "session.archive"}[operation]
         revision = chat.revision if chat is not None else 0
+        dropped = conn.dropped
         for attempt in range(2):
             try:
                 out = await self._call(conn, "session.mutate", session_id=session_id, request_id=uuid.uuid4().hex,
@@ -26151,6 +26502,8 @@ class Bridge:
             except Exception as e:
                 if not _named(e, "GatewayRPCError"):
                     raise
+                if operation == "archive":  # neither a retry nor the legacy fallback may cross a reconnect
+                    self._check_chat_connection(conn, dropped)
                 data = getattr(e, "data", None) or {}
                 if str(e) == "unknown_method":
                     return await self._call(conn, legacy, session_id=session_id, **payload) or {}
@@ -26367,6 +26720,89 @@ class Bridge:
             cursor = nxt
         return rows, complete
 
+    @staticmethod
+    def _thread_aliases(row: dict) -> dict[str, str]:
+        return {k: str(row[k]) for k in ("id", "stored_session_id", "resolved_id", "session_id") if row.get(k)}
+
+    @staticmethod
+    def _thread_owners(conn: Conn, folder_ids: set[str],
+                       claims: dict[str, set[tuple[str, str]]]) -> tuple[dict[str, str], set[str]]:
+        """A shared alias or another chat's own id is never proof of a restore."""
+        reserved = conn.main_ids | conn.thread_ids | set(conn.folders) | folder_ids
+        bindings = {tid: set(ids.values()) for tid, ids in conn.thread_aliases.items()}
+        saved: dict[str, set[str]] = {}
+        for tid, ids in conn.thread_aliases.items():
+            for key, alias in ids.items():
+                if key != "session_id":
+                    saved.setdefault(alias, set()).add(tid)
+        for chat in conn.folders.values():
+            if chat.kind == "thread":
+                bindings.setdefault(chat.id, set()).update(chat.ids)
+                saved.setdefault(chat.stored_id, set()).add(chat.id)
+            else:
+                reserved.update(chat.ids)
+        owners = {sid: sid for sid in reserved}
+        for tid, aliases in bindings.items():
+            for alias in aliases - reserved:
+                if owners.setdefault(alias, tid) != tid:
+                    owners[alias] = alias  # ambiguous: keep reports separate
+
+        def remember(reports, pair, alias):
+            ids = reports.setdefault(pair, set())
+            if ids is not None:
+                ids.add(alias)
+                if len(ids) > THREAD_DISPUTE_LIMIT:
+                    # Never evict an id and silently enable an ambiguous match.
+                    reports[pair] = None
+
+        # An incomplete or contradictory report can precede the other claimant.
+        # Keep rejected values as evidence against a match, never as bindings.
+        observed: dict[str, set[tuple[str, str]]] = {}
+        for tid, pairs in claims.items():
+            for key, alias in pairs:
+                if alias not in reserved:
+                    observed.setdefault(alias, set()).add((tid, key))
+                    if conn.thread_aliases.get(tid, {}).get(key) != alias:
+                        remember(conn.thread_pending, (tid, key), alias)
+        overflow: set[str] = set()
+        for pair, ids in list(conn.thread_pending.items()):
+            if pair[0] in conn.folders:
+                del conn.thread_pending[pair]
+            elif ids is None:
+                overflow.add(pair[0])
+            else:
+                for alias in ids - reserved:
+                    observed.setdefault(alias, set()).add(pair)
+        # Allocate pairwise disputes only for ids actually shared by rivals.
+        for alias, pairs in observed.items():
+            # A first accepted claim isn't pending. Keep its field as evidence
+            # against a later claimant too, until both rows separate the id.
+            for tid in saved.get(alias, ()):
+                for key, value in conn.thread_aliases.get(tid, {}).items():
+                    if key in ("stored_session_id", "resolved_id") and value == alias:
+                        pairs.add((tid, key))
+            candidates = {tid for tid, _ in pairs} | saved.get(alias, set())
+            for tid, key in pairs:
+                for owner in candidates - {tid}:
+                    remember(conn.thread_disputes.setdefault(owner, {}), (tid, key), alias)
+        if overflow:
+            # A saturated field can't exclude another owner until corrected.
+            for alias in saved.keys() - reserved:
+                if len(overflow) > 1 or owners[alias] not in overflow:
+                    owners[alias] = alias
+        for owner, reports in list(conn.thread_disputes.items()):
+            # An attached chat supplies its own binding above, replacing list evidence.
+            for pair in list(reports):
+                if pair[0] in conn.folders:
+                    del reports[pair]
+            if not reports:
+                del conn.thread_disputes[owner]
+                continue
+            for alias in bindings.get(owner, set()) - reserved:
+                if alias in saved and any(ids is None or alias in ids for ids in reports.values()):
+                    owners[alias] = alias
+        return owners, owners.keys() - reserved - saved.keys()
+
     async def op_thread_list(self, p) -> dict:
         """The bot's threads, newest first: the sessions omher's record holds (`threads.json`, `split-threads.json`)
         that Hermes still
@@ -26374,140 +26810,302 @@ class Bridge:
         plus the ones made in this run that have no saved message yet. Each once. Never a folder chat, never a
         session only its `omher · ` title names: an older session neither record file holds is never taken in."""
         conn = await self._conn(p.get("bot"))
-        conn.threads_shown = True  # this app shows the bot's threads: its main-chat turns carry the threads note
-        live_res, (stored_rows, stored_complete) = await asyncio.gather(
-            self._call(conn, "session.list", limit=200),
-            self._stored_thread_rows(conn),
-        )
-        live_rows = [r for r in (live_res.get("sessions") or []) if isinstance(r, dict)]
-        merged_rows: dict[str, dict] = {}
-        archived_ids: set[str] = set()
-        for r in stored_rows + live_rows:
-            sid = str(r.get("id") or r.get("session_id") or "")
-            if not sid:
-                continue
-            if bool(r.get("archived")):
-                archived_ids.add(sid)
-                merged_rows.pop(sid, None)
-                continue
-            if sid in archived_ids:
-                continue
-            existing = merged_rows.get(sid)
-            if existing is None:
-                merged_rows[sid] = dict(r)
-            else:
-                for k, v in r.items():
-                    if v is None:
-                        continue
-                    if k in ("preview", "title", "cwd", "started_at", "message_count") and not v and existing.get(k):
-                        continue
-                    existing[k] = v
-        for sid in archived_ids:
-            conn.threads.pop(sid, None)
-        out: dict[str, dict] = {}
-        # folder chats share the prefix: the ones attached now and every one folder.open recorded are left out
-        folder_ids = {f.stored_id for f in conn.folders.values() if f.kind == "folder"}
-        folder_ids |= await asyncio.to_thread(folder_chat_ids, self.omher_home, conn.name)
-        # the threads the bot opened: omher's own record (a thread made in this run is in it already)
-        conn.split_threads = {**await asyncio.to_thread(split_thread_records, self.omher_home, conn.name),
-                              **conn.split_threads}
-        # every thread omher made: its record, never the title (a folder chat shares the prefix)
-        recorded = await asyncio.to_thread(thread_record_ids, self.omher_home, conn.name)
-        conn.thread_ids |= recorded | set(conn.split_threads)
-        # Hermes' stored search matches the title: a recorded thread whose title lost the prefix (renamed in Hermes,
-        # or by its titler) is missing from it, so the record's ids are read back from the profile's state.db
-        missing = [sid for sid in conn.thread_ids
-                   if sid not in merged_rows and sid not in archived_ids and sid not in conn.main_ids]
-        if missing:
-            for sid, r in (await asyncio.to_thread(read_recorded_session_rows, conn.bot["path"], missing)).items():
-                merged_rows[sid] = {**r, "preview": ""}
-        for sid, r in merged_rows.items():
-            if sid not in conn.thread_ids or sid in conn.main_ids or sid in out or sid in folder_ids:
-                continue
-            conn.threads[sid] = r
-            live = conn.folders.get(sid)
-            split = sid in conn.split_threads
-            preview = r.get("preview") if isinstance(r.get("preview"), str) else ""
-            if split:  # Hermes' preview is the first user row: the task, its head taken off
-                preview = split_preview(preview)[0]
-            row_cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
-            out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r.get("title") or ""),
-                        "cwd": live.cwd if live and live.cwd else row_cwd, "started_at": float(r.get("started_at") or 0),
-                        "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
-                        "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
-                        "split": split or bool(live and live.split),
-                        **({"bg_waiting": live.bg_waiting} if live and not live.in_turn and live.bg_waiting > 0 else {})}
-        for chat in conn.folders.values():
-            if chat.kind == "thread" and chat.id not in out:
-                out[chat.id] = self._thread_row(chat)
-        if stored_complete and len(live_rows) < 200:
-            for sid in list(conn.threads):
-                if sid not in out:
-                    conn.threads.pop(sid, None)
-        # a thread not attached in this run (omher started again while Hermes ran on): what Hermes' gateway says that
-        # session is doing now (session.active_list, read only), so its row runs or waits on the person before any
-        # click; the app then opens it (thread.open), which replays its asks. A gateway that cannot tell: idle rows.
-        if any(sid not in conn.folders for sid in out):
-            try:
-                active = (await self._call(conn, "session.active_list")).get("sessions") or []
-            except Exception as e:
-                log.debug("thread.list active_list %s: %s", conn.name, e)
-                active = []
-            for r in active:
-                row = out.get(str(r.get("session_key") or "")) if isinstance(r, dict) else None
-                if row is None or row["thread"] in conn.folders:
+        token = object()
+        superseded: set[str] = set()
+        conn.thread_lists[token] = superseded
+        try:
+            dropped = conn.dropped
+            conn.threads_shown = True  # this app shows the bot's threads: its main-chat turns carry the threads note
+            live_res, (stored_rows, stored_complete) = await asyncio.gather(
+                self._call(conn, "session.list", limit=200),
+                self._stored_thread_rows(conn),
+            )
+            live_rows = [r for r in (live_res.get("sessions") or []) if isinstance(r, dict)]
+            merged_rows: dict[str, dict] = {}
+            self._check_chat_connection(conn, dropped)
+            # folder chats share the prefix: the ones attached now and every one folder.open recorded are left out
+            folder_ids = {f.stored_id for f in conn.folders.values() if f.kind == "folder"}
+            folder_ids |= await asyncio.to_thread(folder_chat_ids, self.omher_home, conn.name)
+            # the threads the bot opened: omher's own record (a thread made in this run is in it already)
+            conn.split_threads = {**await asyncio.to_thread(split_thread_records, self.omher_home, conn.name),
+                                  **conn.split_threads}
+            # every thread omher made: its record, never the title (a folder chat shares the prefix)
+            recorded = await asyncio.to_thread(thread_record_ids, self.omher_home, conn.name)
+            conn.thread_ids |= recorded | set(conn.split_threads)
+            self._check_chat_connection(conn, dropped)
+            # Keep only identity, not a resumable row. Stored and live scans can name
+            # different subsets of one thread, even before it has ever been opened.
+            rows = stored_rows + live_rows
+            complete = stored_complete and len(live_rows) < 200
+            saved_fields = ("stored_session_id", "resolved_id")
+            claims: dict[str, set[tuple[str, str]]] = {}
+            primary: dict[str, set[tuple[str, str]]] = {}
+            for r in rows:
+                sid = str(r.get("id") or r.get("session_id") or "")
+                if (sid in conn.thread_ids and sid not in conn.folders and sid not in folder_ids
+                        and sid not in conn.main_ids and sid not in superseded):
+                    aliases = self._thread_aliases(r)
+                    pairs = {(k, aliases[k]) for k in saved_fields if k in aliases}
+                    claims.setdefault(sid, set()).update(pairs)
+                    if "id" in aliases:
+                        primary.setdefault(sid, set()).update(pairs)
+                    if sid not in conn.archived_threads:
+                        binding = conn.thread_aliases.setdefault(sid, {})
+                        binding.update((k, v) for k, v in aliases.items() if k not in saved_fields)
+            # Collect both feeds before updating a field. Disagreement is not a
+            # last-writer-wins change, and a truncated scan cannot replace evidence.
+            for tid, pairs in claims.items():
+                if tid in conn.archived_threads:
                     continue
-                row["running"] = r.get("status") in ("starting", "working", "waiting", "streaming")
-                row["needs"] = r.get("status") == "waiting"
-                if row["running"] and row["thread"] in conn.threads:
-                    conn.threads[row["thread"]]["running"] = True
-        # a thread not attached in this run: the folder Hermes saved it with, so its terminal starts there
-        bare = [t["thread"] for t in out.values() if not t["cwd"]]
-        for sid, cwd in (await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare)).items():
-            out[sid]["cwd"] = cwd
-        # rule 100: probe running waiting background processes on newest idle live threads so the sidebar never shows
-        # a done check while a background job is still waiting to wake the thread
-        live_runtime: dict[str, str] = {}
-        for r in live_rows:
-            rid = str(r.get("session_id") or r.get("id") or "")
-            sid = str(r.get("id") or r.get("session_id") or "")
-            if sid and rid:
-                live_runtime[sid] = rid
-        ordered = sorted(out.values(), key=lambda t: -float(t["started_at"] or 0))
-        probes: list[tuple[str, str, FolderChat | None]] = []
-        for row in ordered:
-            sid = row["thread"]
-            if row["running"] or len(probes) >= BG_LIST_PROBE_MAX:
-                continue
-            live = conn.folders.get(sid)
-            if live is not None and live.runtime_id:
-                probes.append((sid, live.runtime_id, live))
-            elif sid in live_runtime:
-                probes.append((sid, live_runtime[sid], None))
-        if probes:
-            counts = await asyncio.gather(*(self._session_bg_waiting(conn, rid) for _, rid, _ in probes))
-            for (sid, _, live), n in zip(probes, counts):
-                if n is None:
+                binding = conn.thread_aliases[tid]
+                for key in saved_fields:
+                    values = {v for k, v in pairs if k == key}
+                    if len(values) == 1 and (complete or key not in binding):
+                        binding[key] = next(iter(values))
+            owners, runtime_only = self._thread_owners(conn, folder_ids, claims)
+            superseded.update(owners[s] for s in tuple(superseded) if s in owners)
+
+            prior = frozenset(owners.get(s, s) for s in conn.archived_threads)
+            # Older gateways omit the flag even on saved, non-archived picker rows.
+            # A live stub, a partial scan or a runtime alias alone is not that evidence.
+            archived: set[str] = set()
+            restored: set[str] = set()
+            if stored_complete:
+                for r in stored_rows:
+                    sid = str(r.get("id") or "")
+                    if (sid in conn.thread_ids and sid not in superseded and "archived" not in r
+                            and r.get("hidden", 0) == 0 and _nonneg_int(r.get("message_count")) > 0):
+                        restored.add(sid)
+            for index, r in enumerate(rows):
+                if r.get("archived") not in (0, 1):
                     continue
-                if live is not None:
-                    live.bg_waiting = n
-                if n > 0:
-                    out[sid]["bg_waiting"] = n
+                ids = self._thread_aliases(r)
+                # A reused runtime can appear even in `id`. With an explicit saved
+                # identity, don't let that runtime claim the row or its archive flag.
+                if stored := ids.get("stored_session_id") or ids.get("resolved_id"):
+                    ids = {k: v for k, v in ids.items() if v == stored or v not in runtime_only}
+                # A known primary id wins over a shared runtime. Otherwise keep all
+                # unbound evidence for the first resume, or use the one known owner.
+                if ids.get("id") in owners:
+                    targets = {owners[ids["id"]]}
                 else:
-                    out[sid].pop("bg_waiting", None)
-            if any(live is not None and live.bg_waiting > 0 for _, _, live in probes):
-                self._ensure_bg_watch(conn)
-        return {"threads": ordered}
+                    # A different stored row can reuse a known runtime. That alone
+                    # cannot change the archive state of its previous owner.
+                    # Without a primary id, retain possible archive evidence, but
+                    # don't infer a restore from the runtime against a different saved id.
+                    if ids.get("session_id") in owners and ("id" in ids or (len(ids) > 1 and not r["archived"])):
+                        ids.pop("session_id")
+                    known = {owners[s] for s in ids.values() if s in owners}
+                    if len(known) > 1:
+                        continue
+                    targets = known or set(ids.values())
+                if not targets.isdisjoint(superseded):
+                    continue
+                if r["archived"]:
+                    archived.update(targets)
+                elif r.get("hidden", 0) == 0:
+                    restored.update(targets)
+                    # Use the same unambiguous owner for status and listing. A gateway
+                    # row id can differ from both the recorded id and the stored alias.
+                    if len(targets) == 1:
+                        tid = next(iter(targets))
+                        # A complete scan can evict the row before the first reopen. Keep
+                        # matching its recorded or saved identity, never a runtime alone.
+                        binding = conn.thread_aliases.get(tid, {})
+                        saved_ids = {tid, binding.get("stored_session_id"), binding.get("resolved_id")}
+                        if tid in prior or tid in conn.threads or (tid in conn.thread_ids and not saved_ids.isdisjoint(ids.values())):
+                            rows[index] = {**r, "id": tid}
+            # An attached thread can share its stored id with a separately recorded
+            # row. Retire the same confirmations that _is_thread would reject.
+            if archived:
+                for chat in conn.folders.values():
+                    if chat.kind == "thread" and (chat.id in archived or not chat.ids.isdisjoint(archived)):
+                        chat.approval_conversation = None
+
+            def fence_older(reported: set[str]) -> None:
+                # Repeated reports count too; omissions say nothing about other threads.
+                for older in conn.thread_lists.values():
+                    if older is superseded:
+                        break
+                    older.update(reported)
+
+            # Only distinct, explicit primary rows can settle a shared saved alias.
+            # Wait for archive resolution: a returning sibling was still fenced above.
+            if complete:
+                settled = {tid: dict(pairs) for tid, pairs in primary.items()
+                           if pairs and tid in restored and tid not in archived and tid not in superseded
+                           and len({value for _, value in claims[tid]}) == 1}
+                confirmed = {value for ids in settled.values() for value in ids.values()}
+                # Only a confirmed return can change fields across an archive.
+                # Otherwise an omitted field says nothing about its last claim.
+                returning = prior & settled.keys()
+                for tid in returning:
+                    ids = settled[tid]
+                    binding = conn.thread_aliases.setdefault(tid, {})
+                    for key in saved_fields:
+                        if binding.get(key) in confirmed and binding[key] not in ids.values():
+                            del binding[key]
+                    binding.update(ids)
+                if returning:
+                    # A restored binding can make a saved id known for the first time.
+                    # Record competing claims from this scan before settling disputes.
+                    self._thread_owners(conn, folder_ids, claims)
+                # A correction can withdraw a lone claim. Once another thread
+                # claimed the id too, the dispute below still requires both rows.
+                for tid, key in list(conn.thread_pending):
+                    if tid in settled and (tid in prior or key in settled[tid]):
+                        del conn.thread_pending[tid, key]
+                for owner in settled.keys() & conn.thread_disputes.keys():
+                    reports = conn.thread_disputes[owner]
+                    owner_ids = set(settled[owner].values())
+                    for tid, key in list(reports):
+                        if (tid in settled and (tid in prior or key in settled[tid])
+                                and owner_ids.isdisjoint(settled[tid].values())):
+                            del reports[tid, key]
+                    if not reports:
+                        del conn.thread_disputes[owner]
+                # A prior archive may still be keyed by the disputed alias. Apply
+                # the newly unique binding now, before the first resume checks it.
+                if prior & confirmed:
+                    resolved, _ = self._thread_owners(conn, folder_ids, {})
+                    restored.update(alias for tid, ids in settled.items() for alias in ids.values()
+                                    if alias in prior and resolved.get(alias) == tid)
+            fence_older(archived | restored)
+            conn.archived_threads = archived_ids = (prior - restored) | archived
+            for r in rows:
+                sid = str(r.get("id") or r.get("session_id") or "")
+                if not sid or sid in archived_ids:
+                    continue
+                existing = merged_rows.get(sid)
+                if existing is None:
+                    merged_rows[sid] = dict(r)
+                else:
+                    for k, v in r.items():
+                        if v is None:
+                            continue
+                        if k in ("preview", "title", "cwd", "started_at", "message_count") and not v and existing.get(k):
+                            continue
+                        existing[k] = v
+            for sid in archived_ids:
+                conn.threads.pop(sid, None)
+            out: dict[str, dict] = {}
+            # Hermes' stored search matches the title: a recorded thread whose title lost the prefix (renamed in Hermes,
+            # or by its titler) is missing from it, so the record's ids are read back from the profile's state.db
+            # Recheck prior archives, never a positive archive from this scan.
+            missing = [sid for sid in conn.thread_ids if sid not in merged_rows and sid not in archived
+                       and sid not in conn.main_ids and sid not in folder_ids and sid not in superseded]
+            saved = await asyncio.to_thread(read_recorded_session_rows, conn.bot["path"], missing) if missing else {}
+            self._check_chat_connection(conn, dropped)
+            if saved:
+                visible = {sid for sid, r in saved.items() if sid not in superseded
+                           and r.get("archived") == 0 and r.get("hidden") == 0}
+                fence_older(visible)
+                conn.archived_threads -= visible
+                for sid, r in saved.items():
+                    merged_rows[sid] = {**r, "preview": ""}
+            for sid in superseded:
+                if sid in conn.threads:
+                    merged_rows[sid] = conn.threads[sid]
+                else:
+                    merged_rows.pop(sid, None)
+            for sid, r in merged_rows.items():
+                if sid not in conn.thread_ids or sid in conn.main_ids or sid in out or sid in folder_ids:
+                    continue
+                if sid in conn.archived_threads:
+                    continue
+                conn.threads[sid] = r
+                live = conn.folders.get(sid)
+                split = sid in conn.split_threads
+                preview = r.get("preview") if isinstance(r.get("preview"), str) else ""
+                if split:  # Hermes' preview is the first user row: the task, its head taken off
+                    preview = split_preview(preview)[0]
+                row_cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
+                out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r.get("title") or ""),
+                            "cwd": live.cwd if live and live.cwd else row_cwd, "started_at": float(r.get("started_at") or 0),
+                            "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
+                            "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
+                            "split": split or bool(live and live.split),
+                            **({"bg_waiting": live.bg_waiting} if live and not live.in_turn and live.bg_waiting > 0 else {})}
+            for chat in conn.folders.values():
+                if chat.kind == "thread" and chat.id not in out and chat.id not in conn.archived_threads:
+                    out[chat.id] = self._thread_row(chat)
+            if complete:
+                for sid in list(conn.threads):
+                    if sid not in out and sid not in superseded:
+                        conn.threads.pop(sid, None)
+            # a thread not attached in this run (omher started again while Hermes ran on): what Hermes' gateway says that
+            # session is doing now (session.active_list, read only), so its row runs or waits on the person before any
+            # click; the app then opens it (thread.open), which replays its asks. A gateway that cannot tell: idle rows.
+            def stale(sid: str) -> bool:
+                return sid in superseded or (sid in merged_rows and conn.threads.get(sid) is not merged_rows[sid])
+
+            if any(sid not in conn.folders for sid in out):
+                try:
+                    active = (await self._call(conn, "session.active_list")).get("sessions") or []
+                except Exception as e:
+                    log.debug("thread.list active_list %s: %s", conn.name, e)
+                    active = []
+                for r in active:
+                    row = out.get(str(r.get("session_key") or "")) if isinstance(r, dict) else None
+                    if row is None or row["thread"] in conn.folders:
+                        continue
+                    row["running"] = r.get("status") in ("starting", "working", "waiting", "streaming")
+                    row["needs"] = r.get("status") == "waiting"
+                    # A newer list may have replaced this row during the active-list RPC.
+                    sid = row["thread"]
+                    if row["running"] and sid in merged_rows and not stale(sid):
+                        conn.threads[sid]["running"] = True
+            # a thread not attached in this run: the folder Hermes saved it with, so its terminal starts there
+            bare = [t["thread"] for t in out.values() if not t["cwd"]]
+            for sid, cwd in (await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare)).items():
+                out[sid]["cwd"] = cwd
+            # rule 100: probe running waiting background processes on newest idle live threads so the sidebar never shows
+            # a done check while a background job is still waiting to wake the thread
+            live_runtime: dict[str, str] = {}
+            for r in live_rows:
+                rid = str(r.get("session_id") or r.get("id") or "")
+                sid = str(r.get("id") or r.get("session_id") or "")
+                if sid and rid:
+                    live_runtime[sid] = rid
+            ordered = sorted(out.values(), key=lambda t: -float(t["started_at"] or 0))
+            probes: list[tuple[str, str, FolderChat | None]] = []
+            for row in ordered:
+                sid = row["thread"]
+                if row["running"] or len(probes) >= BG_LIST_PROBE_MAX:
+                    continue
+                live = conn.folders.get(sid)
+                if live is not None and live.runtime_id:
+                    probes.append((sid, live.runtime_id, live))
+                elif sid in live_runtime:
+                    probes.append((sid, live_runtime[sid], None))
+            if probes:
+                counts = await asyncio.gather(*(self._session_bg_waiting(conn, rid) for _, rid, _ in probes))
+                for (sid, rid, live), n in zip(probes, counts):
+                    if n is None or stale(sid):
+                        continue
+                    if live is not None and (conn.folders.get(sid) is not live or live.runtime_id != rid):
+                        continue
+                    if live is not None:
+                        live.bg_waiting = n
+                    if n > 0:
+                        out[sid]["bg_waiting"] = n
+                    else:
+                        out[sid].pop("bg_waiting", None)
+                if any(live is not None and live.bg_waiting > 0 for _, _, live in probes):
+                    self._ensure_bg_watch(conn)
+            return {"threads": [row for row in ordered if self._is_thread(conn, row["thread"])]}
+        finally:
+            conn.thread_lists.pop(token, None)
 
     def _is_thread(self, conn: Conn, tid) -> bool:
         """The one judgement of what a thread is, for the threads note and every thread op alike: a thread attached
         in this bridge, or a session `thread.list` found that omher's record holds; never the main chat or a folder
         chat."""
-        if not isinstance(tid, str) or not tid or tid in conn.main_ids:
+        if not isinstance(tid, str) or not tid or tid in conn.main_ids or tid in conn.archived_threads:
             return False
         chat = conn.folders.get(tid)
         if chat is not None:
-            return chat.kind == "thread"
+            return chat.kind == "thread" and chat.ids.isdisjoint(conn.archived_threads)
         return tid in conn.threads and tid in conn.thread_ids
 
     def _thread_known(self, conn: Conn, tid) -> str:
@@ -26528,20 +27126,61 @@ class Bridge:
         tid_arg = p.get("thread")
         if not isinstance(tid_arg, str) or not tid_arg:
             raise BridgeError("bad_request", "missing thread")
+        # As for chat.open, the epoch spans a cold attach but ends immediately on _drop.
+        epoch = self._chat_epochs.setdefault(bot_name, object())
+        key = ("thread", bot_name, tid_arg, epoch)
 
-        async def run() -> Reply:
-            conn = await self._conn(bot_name)
+        async def read(conn, recovering, opening) -> Reply:
+            def check_opening():
+                if self._opening.get(key) is not opening:
+                    raise BridgeError("lost", "Thread read interrupted by archive or reset")
+
+            if self._chat_epochs.get(bot_name) is not epoch:
+                raise BridgeError("lost", "Thread read interrupted by reconnect")
+            check_opening()
+            dropped = conn.dropped
             tid = self._thread_known(conn, tid_arg)
             if tid in conn.archiving_threads:
                 raise BridgeError("busy", "this thread is being archived")
             chat = conn.folders.get(tid)
+            gap = chat.gap_epoch if chat else 0
+            reset = chat.reset_epoch if chat else 0
             snap = await self._read_call(conn, "session.resume", session_id=chat.stored_id if chat else tid)
-            if tid in conn.archiving_threads or not self._is_thread(conn, tid):
+            self._check_chat_connection(conn, dropped)
+            closing = tid in conn.archiving_threads or not self._is_thread(conn, tid)
+            # A refused archive must keep the live subscription. Save only the detach
+            # handles, never the retired snapshot, until the archive is confirmed.
+            pending = conn.archiving_threads.get(tid)
+            if pending is not None and tid in conn.folders:
+                if snap.get("session_id") and snap.get("subscription_id"):
+                    pending.add((str(snap["session_id"]), str(snap["subscription_id"])))
+                raise BridgeError("lost", "Thread read interrupted by archive")
+            if not closing or tid in conn.folders:
+                check_opening()
+            if chat is not None and not closing and conn.folders.get(tid) is chat:
+                self._check_open_epochs(chat, gap, reset, recovering)
+            aliases = self._thread_aliases(snap)
+            blocked = conn.archived_threads.intersection(aliases.values())
+            if self._opening.get(key) is opening and (tid in conn.archived_threads or blocked):
+                # A rejected first resume still proves the binding, not permission to attach.
+                # Never consume a different recorded conversation's archive report.
+                if (blocked - {tid}) & (conn.thread_ids | conn.main_ids | set(conn.folders)):
+                    raise BridgeError("not_found", "no such thread")
+                conn.thread_aliases[tid] = aliases
+                conn.archived_threads = (conn.archived_threads - blocked) | {tid}
+                conn.threads.pop(tid, None)
+                if chat is not None:
+                    chat.approval_conversation = None
+                raise _ArchivedThread()
+            if closing:
                 if snap.get("subscription_id") and snap.get("session_id"):
                     with contextlib.suppress(Exception):
                         await self._call(conn, "session.detach", session_id=snap["session_id"],
                                          subscription_id=snap["subscription_id"], end_reason="omher_archive")
                 raise BridgeError("not_found", "no such thread")
+            if conn.folders.get(tid) is not chat:
+                raise BridgeError("lost", "Thread changed while opening")
+            conn.thread_aliases.pop(tid, None)  # the attached chat now owns the live binding
             info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
             if chat is None:
@@ -26552,9 +27191,12 @@ class Bridge:
                 chat.started = float(row.get("started_at") or chat.started)
                 self._keep_chat(conn, chat)
             else:
-                chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
-                if snap.get("stored_session_id"):
-                    chat.stored_id = str(snap["stored_session_id"])
+                chat.remap_session(snap)
+                if isinstance(snap.get("session_id"), str) and snap["session_id"]:
+                    chat.approval_uncertain = False
+                    if chat.replay_gap is not None:
+                        chat.replay_gap.snapshot = snap
+                        chat.replay_gap.replay = None
                 if snap.get("subscription_id"):
                     chat.subscription_id = str(snap["subscription_id"])
                 if not chat.cwd and info.get("cwd"):
@@ -26568,15 +27210,30 @@ class Bridge:
             if chat.in_turn and not running:
                 chat.outcome = ""  # that turn's end was missed: how it ended is not known
             chat.in_turn = running
-            replay = self._resume_prompts(conn, snap, chat)
+            replay = self._resume_prompts(conn, snap, chat, recovering=recovering)
+
+            def check_open():
+                self._check_chat_connection(conn, dropped)
+                check_opening()
+                if conn.folders.get(tid) is not chat:
+                    raise BridgeError("lost", "Thread changed while opening")
+                if tid in conn.archived_threads:
+                    raise _ArchivedThread()
+                if tid in conn.archiving_threads or not self._is_thread(conn, tid):
+                    raise BridgeError("not_found", "no such thread")
+                self._check_open_epochs(chat, gap, reset, recovering)
+
             rec = conn.split_threads.get(tid)
             if rec is None:  # a thread this run did not open: omher's record says whether the bot opened it
                 rec = (await asyncio.to_thread(split_thread_records, self.omher_home, conn.name)).get(tid)
+                check_open()
                 if rec is not None:
                     conn.split_threads[tid] = rec
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec, thread_replies=True)
             waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen, split=rec, thread_replies=True)
+            check_open()
             receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, chat.stored_id)
+            check_open()
             active = _resumed_work(snap, receipts, timings) if running else {}
             messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts, work_timings=timings,
                                      active_steps=len(active.get("active_work", {}).get("steps", ())), thread_replies=True) + waiting
@@ -26588,6 +27245,7 @@ class Bridge:
                 chat.gap_cut = False
             chat.split = chat.split or rec is not None
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
+            check_open()
             bg_waiting = chat.bg_waiting if bg_res is None else bg_res
             chat.bg_waiting = bg_waiting
             if bg_waiting > 0:
@@ -26598,8 +27256,11 @@ class Bridge:
                       "lost": lost, **self._thread_model(conn, info)}
             return Reply(result, replay)
 
-        return await self._coalesce_open(("thread", bot_name, tid_arg), run,
-                                         budget=self.read_budget("thread.open", bot=bot_name))
+        reply = await self._coalesce_open(key, lambda: self._read_open(bot_name, read, self._opening[key]),
+                                          budget=self.read_budget("thread.open", bot=bot_name))
+        if self._chat_epochs.get(bot_name) is not epoch:
+            raise BridgeError("lost", "Thread read interrupted by reconnect")
+        return reply
 
     async def op_her_open(self, p) -> Reply:
         """Opens or resumes the bot's dedicated, separate oh-my-her KakaoTalk companion session (hidden local session,
@@ -27188,9 +27849,16 @@ class Bridge:
                 raise BridgeError("busy", "the running thread could not be attached")
         if tid in conn.archiving_threads:
             raise BridgeError("busy", "this thread is being archived")
-        conn.archiving_threads.add(tid)
+        subscriptions = conn.archiving_threads[tid] = set()
+        dropped = conn.dropped
+        archived_id = None
+        # Even a refused archive requires a fresh open. Retire only this attachment's read;
+        # its late reply must neither apply its snapshot nor clear a newer opening.
+        self._opening.pop(("thread", conn.name, tid, self._chat_epochs.get(conn.name)), None)
         try:
             chat = conn.folders.get(tid)
+            if chat is not None:
+                chat.approval_conversation = None
             if chat is not None and chat.in_turn:
                 await self._call(conn, "session.interrupt", session_id=chat.runtime_id,
                                  execution_generation=await self._generation(conn, chat.runtime_id, chat))
@@ -27203,23 +27871,50 @@ class Bridge:
                 chat.resume_admission = None
                 self._clear_batches(conn, chat)
                 chat.asked.clear()
-            await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
-            await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
-            await asyncio.to_thread(_update_durations, self.omher_home, conn.name, chat.stored_id if chat else tid)
+            self._check_chat_connection(conn, dropped)
+            stored = chat.stored_id if chat else tid
+            await self._set_meta(conn, stored, "archive", chat, archived=True)
+            archived_id = stored
+            self._check_chat_connection(conn, dropped)
+            # Commit before yielding to cleanup. A list started afterwards may already
+            # contain a restore, and must not lose its row to this older removal.
+            for pending in conn.thread_lists.values():
+                pending.add(tid)
+            conn.archived_threads |= {tid}
             conn.threads.pop(tid, None)
             if chat is not None:
+                conn.thread_aliases[tid] = {"stored_session_id": chat.stored_id, "session_id": chat.runtime_id}
                 conn.folders.pop(tid, None)
                 if chat.in_turn:
                     chat.in_turn = False
                     await self._chat_emit(conn, chat, "turn.end", outcome="interrupted")
-                if chat.subscription_id:  # Hermes lets go of the agent; the archived conversation stays saved
+                if chat.subscription_id:
+                    subscriptions.add((chat.runtime_id, chat.subscription_id))
+                for runtime, subscription in subscriptions:
+                    if dropped.is_set():
+                        break
                     with contextlib.suppress(Exception):
-                        await self._call(conn, "session.detach", session_id=chat.runtime_id,
-                                         subscription_id=chat.subscription_id, end_reason="omher_archive")
-            await self.emit("thread.removed", conn.name, thread=tid)
-            return {"thread": tid, "archived": True}
+                        await self._call(conn, "session.detach", session_id=runtime,
+                                         subscription_id=subscription, end_reason="omher_archive")
+            if not dropped.is_set() and tid in conn.archived_threads:
+                await self.emit("thread.removed", conn.name, thread=tid)
         finally:
-            conn.archiving_threads.discard(tid)
+            if conn.archiving_threads.get(tid) is subscriptions:
+                conn.archiving_threads.pop(tid, None)
+            if archived_id:
+                # After commit, shutdown can cancel detach or either disk update.
+                # Drain both for the archived id before propagating cancellation.
+                async def forget_history():
+                    await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, archived_id)
+                    await asyncio.to_thread(_update_durations, self.omher_home, conn.name, archived_id)
+
+                cleanup = asyncio.create_task(forget_history())
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await cleanup
+                    raise
+        return {"thread": tid, "archived": True}
 
     # ------------------------------------------------------------ models
 

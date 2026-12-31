@@ -804,6 +804,12 @@ export interface Chat {
   reasoningLevels?: string[];
   loaded: boolean;
   sessionId: string | null;
+  /** Both the bot name and thread id can contain colons. Keep the owner that actually opened the thread. */
+  threadOwner?: string;
+  /** A retry clears openError before the reply. Only a successful open restores session controls. */
+  openedOn?: number;
+  /** A gateway restart or replay gap can replace the conversation on the same socket and runtime id. */
+  approvalSeq?: number;
   persistent?: boolean;
   persistentNatural?: boolean;
   /** Foreground submits without an optimistic row. Never use this to drive or resume the controller. */
@@ -2100,7 +2106,7 @@ export type Action =
   | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
   | { type: "ui.kanbanBoard"; show: boolean }
   | { type: "chat.restored"; bot: string; now: number; before: ChatItem[] }
-  | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
+  | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean; threadOwner?: string; approvalSeq?: number; previewOnly?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
   | { type: "chat.resumedAnswer"; bot: string; turn: Turn | UnobservedEnd; messages: Msg[] }
@@ -2138,6 +2144,7 @@ export type Action =
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
   | { type: "chat.lost"; bot: string; lost: LostTurn[] }
   | { type: "event"; ev: BridgeEvent; now: number }
+  | { type: "approval.invalidate"; bot: string; previousSeq?: number }
   | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; include?: number[] }
   | { type: "approval.job"; bot: string; request_id: string; index: number; on: boolean }
   | { type: "secure.sending"; bot: string; request_id: string; on: boolean }
@@ -2285,6 +2292,7 @@ export function chatTarget(key: string, known: Iterable<string> = []): { bot: st
 }
 /** The bot names a chat key can start with: the listed bots and the bots whose threads are listed. */
 export const botNames = (s: AppState): string[] => [...s.bots.map((b) => b.name), ...Object.keys(s.threads)];
+const chatOwner = (key: string, chat: Chat, known: string[]) => chat.threadOwner ?? chatTarget(key, known).bot;
 /** The name a person knows the bot of a chat by. A thread's or a folder chat's key is never shown. */
 export function botShown(s: AppState, key: string): string {
   const { bot } = chatTarget(key, botNames(s));
@@ -2366,7 +2374,18 @@ function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: 
 /** Hermes compares delivered interim text without regard to whitespace. */
 const sameProgressText = (a: string, b: string) => a.trim().replace(/\s+/g, " ") === b.trim().replace(/\s+/g, " ");
 
+function invalidateApproval(chat: Chat, previousSeq = chat.approvalSeq ?? 0): Chat {
+  return { ...chat, openedOn: undefined, approvalSeq: previousSeq + 1 };
+}
+
+const canResync = (chat: Chat | undefined, bot: string) =>
+  chat?.loaded && (chat.threadOwner === undefined || chat.threadOwner === bot);
+
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
+  if (ev.event === "chat.resync") {
+    const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+    return canResync(state.chats[key], ev.bot) ? touchChat(state, key, invalidateApproval) : state;
+  }
   if (ev.event === "model.outcome") {
     const chat = state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot];
     const pick = chat?.modelDecision;
@@ -2395,6 +2414,17 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     return reduceEvent(state, { ...ev, bot: folderKey(ev.bot, ev.session), session: undefined }, now);
   }
   const bot = ev.bot;
+  if (ev.event === "bot.restarted" || (ev.event === "bot.status" && ev.status === "offline")) {
+    // Going online alone does not confirm the old conversation. Wait for each chat's own successful open.
+    const known = botNames(state);
+    let chats = state.chats;
+    for (const [key, chat] of Object.entries(state.chats)) {
+      if (chat.openedOn === undefined || chatOwner(key, chat, known) !== bot) continue;
+      if (chats === state.chats) chats = { ...chats };
+      chats[key] = invalidateApproval(chat);
+    }
+    if (chats !== state.chats) state = { ...state, chats };
+  }
   switch (ev.event) {
     // A turn starts only on turn.start (or a chat found running on open). Every other live event belongs to the
     // running turn and is dropped without one: an agent's own status after its turn ended (OmO's setStatus after
@@ -2911,9 +2941,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       const bots = state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b));
       if (ev.status !== "offline") return { ...state, bots };
       let chats = state.chats;
-      const prefix = `fold:${bot}:`;
+      const known = botNames(state);
       for (const [k, c] of Object.entries(state.chats)) {
-        if ((k === bot || k.startsWith(prefix)) && (c.bgWaiting ?? 0) > 0) {
+        if ((c.bgWaiting ?? 0) > 0 && chatOwner(k, c, known) === bot) {
           if (chats === state.chats) chats = { ...state.chats };
           chats[k] = { ...c, bgWaiting: 0, bgAt: now };
         }
@@ -2929,8 +2959,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       if (!ev.ok) return state;
       const { [bot]: _drop, ...models } = state.models;
       let next = bot in state.models ? { ...state, models } : state;
+      const known = botNames(state);
       for (const [key, chat] of Object.entries(state.chats)) {
-        if (chat.modelDecision && (key === bot || key.startsWith(`fold:${bot}:`)))
+        if (chat.modelDecision && chatOwner(key, chat, known) === bot)
           next = touchChat(next, key, (c) => ({ ...c, modelDecision: undefined }));
       }
       return next;
@@ -2938,7 +2969,6 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "elsewhere.update":
     case "bots.update":
     case "accounts.update":
-    case "chat.resync":
       return state; // the store refetches; nothing to change here
     case "routine.added": {
       const id = `routine-added-${ev.routine_id}`;
@@ -3136,7 +3166,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ownerScope: a.scope, ownerScopeSettled: a.settled };
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
-      return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
+      return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, openedOn: undefined, stale: false }));
     case "chat.retried":
       // read again after a failure: the old reason is not true any more; a chat never read says "Loading…" again
       return touchChat(state, a.bot, (c) => ({ ...c, loaded: !!c.sessionId, openError: null }));
@@ -3281,8 +3311,17 @@ function reduceAction(state: AppState, a: Action): AppState {
         const sent = ids.findIndex((id) => id.startsWith("local-") && !had.has(id));
         return { ...c, restored: { at: a.now, shown: new Set(ids.filter((id, at) => sent < 0 || at < sent || had.has(id))) } };
       });
+    case "approval.invalidate":
+      return touchChat(state, a.bot, c => invalidateApproval(c, a.previousSeq));
     case "chat.opened":
-      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
+      return touchChat(state, a.bot, (c) => ({
+        ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)),
+        threadOwner: a.threadOwner ?? c.threadOwner,
+        openError: null,
+        // A read already in flight at the gap can update history, but only the follow-up confirms approval.
+        openedOn: a.previewOnly ? undefined :
+          a.approvalSeq === undefined || a.approvalSeq === (c.approvalSeq ?? 0) ? state.connectionId : c.openedOn,
+      }));
     case "persistent.submit":
       if (state.chats[a.bot]?.sessionId !== a.session) return state;
       return touchChat(state, a.bot, c => {
@@ -4180,6 +4219,14 @@ export function mustHold(state: AppState, bot: string): boolean {
 
 // ---- selectors ------------------------------------------------------------------------------
 
+/** A reset can replace the conversation without changing its runtime id or running state. */
+export function approvalModeKey(state: AppState, key: string): string | null {
+  const chat = state.chats[key];
+  if (state.conn !== "open" || !chat?.loaded || !chat.sessionId || chat.stale || chat.openError ||
+      chat.openedOn !== state.connectionId) return null;
+  return JSON.stringify([state.connectionId, key, chat.sessionId, chat.approvalSeq ?? 0, chat.resetSeq ?? 0]);
+}
+
 /**
  * The bot's timeline: its chat rows in order. The bot's sessions elsewhere (Slack, Discord, cron) are not placed in
  * it: the header's "N other places" and the side panel show them (answers from other channels in this chat,
@@ -4392,6 +4439,7 @@ export interface Actions {
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string, opts?: VoiceSendOptions & { queue?: boolean }, targetBot?: string): Promise<void>;
+  approvalMode(params: OpMap["chat.approval_mode"]["params"], scope: string): Promise<OpMap["chat.approval_mode"]["result"]>;
   persistent(params: OpMap["chat.persistent"]["params"]): Promise<OpMap["chat.persistent"]["result"]>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
@@ -4980,18 +5028,72 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     else if (said)
       dispatch({ type: "thread.note", bot: ev.bot, message: ev.message, item: { kind: "threadRoute", id: `route-${ev.message}`, ts: now() / 1000, bot: ev.bot, thread: ev.thread, title: ev.title, text: said.text, ...(said.files?.length ? { files: said.files } : {}), ...(said.turnId ? { turnId: said.turnId } : {}) } });
   };
-  const dispatch = (a: Action) => {
+  // A first open has no loaded chat to resync. Remember the gap on that job only:
+  // the bridge normally repairs it itself. A lost reply or an archive crossing
+  // that same read can require one guarded replacement.
+  const firstGaps = new WeakSet<Promise<void>>();
+  // Only a matching list started after the omission (or the bridge's observation
+  // in another window) can confirm a restore. A cached row is not evidence.
+  type ArchiveEvidence = { thread: string; afterList: number; restored?: boolean };
+  const recoverFirstGap = (error: unknown, bot: string, thread?: string) => {
+    const key = thread ? threadKey(bot, thread) : bot;
+    const open = thread ? threadOpens.get(key) : reading.get(key);
+    if (!open || resetReads.has(key) || state.chats[key]?.loaded || goneThreads.has(key)) return false;
+    const { code, thread_archived } = (error ?? {}) as { code?: unknown; thread_archived?: unknown };
+    const gap = firstGaps.has(open.job);
+    if (thread && (code === "not_found" || thread_archived === true)) {
+      // The refusal can precede either signal. Keep the original owner even
+      // when chat.failed marks a never-opened conversation as loaded.
+      const archive = threadOpens.get(key)?.archive ?? (thread_archived === true ? { thread, afterList: listSeq } : undefined);
+      const restore = code === "not_found" ? { archive, gap } : "manual";
+      resetReads.set(key, { bot, thread, connection: state.connectionId, restore });
+      return restore !== "manual" && !!archive?.restored && gap;
+    }
+    if (code !== "lost" || !gap) return false;
+    resetReads.set(key, { bot, thread, connection: state.connectionId });
+    return true;
+  };
+  // A reset or replay may need a replacement read. Keep its owner even for a first
+  // open (no threadOwner yet), across further resets while hidden.
+  const resetReads = new Map<string, { bot: string; thread?: string; connection: number; restore?: { archive?: ArchiveEvidence; gap: boolean } | "manual" }>();
+  // A missing row is not a deletion. Remember it until the next open so a replay
+  // just after the row returns obeys the same visibility checks as one just before.
+  const unlistedThreads = new Set<string>();
+  type OpenIntent = "automatic" | "select" | "preview";
+  const canResumeReset = (key: string, bot: string, intent: OpenIntent = "automatic") => {
+    const pending = resetReads.get(key);
+    if (!pending) return true;
+    // ThreadNotes can deliberately read from the main chat without selecting
+    // the thread. Unlike a selection, a preview still needs a listed row.
+    if (pending.bot !== bot || state.conn !== "open" || pending.connection !== state.connectionId ||
+        !state.bots.some(b => b.name === bot && b.status === "online")) return false;
+    if (pending.thread && intent !== "select" && !state.threads[bot]?.some(row => row.thread === pending.thread)) return false;
+    const { restore } = pending;
+    if (restore && intent !== "select") {
+      if (intent === "preview" && openChatKey(state) === bot)
+        return restore === "manual" || !restore.archive || !!restore.archive.restored;
+      if (restore === "manual" || !restore.archive?.restored || !restore.gap) return false;
+    }
+    return (state.selectedBot === bot && openChatKey(state) === key) || (!pending.thread && leadFocus?.name === bot);
+  };
+  const dispatch = (a: Action) => { tryDispatch(a); };
+  const tryDispatch = (a: Action, resume?: () => void): boolean => {
     if (a.type === "local.user" && !a.silent) forgetScroll(chatScrollKey(a.bot));
     if (a.type === "thread.gone" || a.type === "chat.forget") {
       const key = a.type === "thread.gone" ? threadKey(a.bot, a.thread) : a.bot;
       modelWrites.delete(key);
+      resetReads.delete(key);
+      unlistedThreads.delete(key);
       forgetScroll(chatScrollKey(key));
     }
+    if (a.type === "chat.opened" && a.threadOwner) unlistedThreads.delete(a.bot);
+    if (a.type === "approval.invalidate") resetReads.delete(a.bot);
     const next = reduce(state, a);
-    if (next === state) return;
+    if (next === state) return false;
     const was = state;
-    // a form with typed text on the Settings page asks first; the action comes again after a yes
-    if (was.ui.view === "settings" && (next.ui.view !== "settings" || next.ui.settingsPage !== was.ui.settingsPage) && heldBack(() => dispatch(a))) return;
+    // A form with typed text asks first. Resume the whole selection when it has work beyond dispatch.
+    if (was.ui.view === "settings" && (next.ui.view !== "settings" || next.ui.settingsPage !== was.ui.settingsPage) &&
+        heldBack(resume ?? (() => dispatch(a)))) return false;
     if (a.type === "select" || a.type === "ui.thread" || a.type === "ui.session" || a.type === "ui.rooms" || was.ui.view !== next.ui.view) navigation++;
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
@@ -5009,6 +5111,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       views.notify(continuing ? "append" : "first");
     } else views.notify("now");
     opts.onAction?.(a, state);
+    // A view change bypasses selectBot/openThread. On a new bridge, wait for
+    // discovery again: only thread.list makes a thread id known to that bridge.
+    if (resetReads.size && state.conn === "open" && (openChatKey(was) !== openChatKey(state) ||
+        a.type === "bots" || a.type === "threads" || (a.type === "event" &&
+          (a.ev.event === "chat.reset" || (a.ev.event === "bot.status" && a.ev.status === "online"))))) {
+      for (const [key, pending] of resetReads) {
+        const { bot, thread } = pending;
+        if (thread && a.type === "threads" && a.bot === bot) {
+          if (a.threads.some(row => row.thread === thread)) pending.connection = state.connectionId;
+          // Absence suspends automatic recovery, not the question or a deliberate open.
+          else if (!threadOpens.get(key)?.explicit) retireThreadOpen(key);
+        }
+        if (!thread && a.type === "bots" && a.bots.some(b => b.name === bot)) pending.connection = state.connectionId;
+        if (!canResumeReset(key, bot)) continue;
+        if (!thread) void readChat(bot).catch(() => {});
+        else if (!cachedThread(bot, thread)) void openOnce(bot, thread);
+      }
+    }
     if (a.type === "chat.opened") chatReads.set(a.bot, (chatReads.get(a.bot) ?? 0) + 1);
     // no answer, but the link is up: the chat says whether Hermes took it
     if (a.type === "send.failed" && a.unsure) reread(a.bot);
@@ -5020,6 +5140,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Text and thinking chunks cannot release a queue or alter its persisted rows.
     // The bridge still resets this chat's quiet timer on every event.
     if (!restoringQueue && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
+    return true;
   };
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn
@@ -5409,20 +5530,34 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const rereadPending = new Set<string>();
   const chatEpochs = new Map<string, symbol>();
   const peeking = new Map<string, symbol>();
+  const retireThreadOpen = (key: string) => {
+    const open = threadOpens.get(key);
+    threadResyncPending.delete(key);
+    threadOpenGen.delete(key);
+    threadOpens.delete(key);
+    open?.retire();
+  };
+  const retireMainOpen = (bot: string) => {
+    newestRead.delete(bot);
+    rereadPending.delete(bot);
+    const pending = reading.get(bot);
+    reading.delete(bot);
+    pending?.retire();
+    return !!pending;
+  };
   const invalidateChat = (bot: string, offline: boolean) => {
     chatEpochs.set(bot, Symbol());
     peeking.delete(bot);
-    newestRead.delete(bot);
-    rereadPending.delete(bot);
     herResyncPending.delete(bot);
-    for (const k of [...threadResyncPending]) {
-      if (k.startsWith(`fold:${bot}:`)) threadResyncPending.delete(k);
+    // A new gateway must not join (or accept the answer of) the previous gateway's thread.open.
+    for (const [key, open] of threadOpens) {
+      if (open.bot !== bot) continue;
+      retireThreadOpen(key);
+      // A first open also needs to join rereadThreads after reattachment, not stay on Loading.
+      if (!state.chats[key]?.loaded && !goneThreads.has(key) && !resetReads.has(key)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
     }
-    const pending = reading.get(bot);
-    if (!pending) return false;
-    reading.delete(bot);
-    pending.retire();
-    if (offline && !state.chats[bot]?.loaded) dispatch({ type: "chat.failed", bot, message: READ_LOST });
+    if (!retireMainOpen(bot)) return false;
+    if (offline && !state.chats[bot]?.loaded && !resetReads.has(bot)) dispatch({ type: "chat.failed", bot, message: READ_LOST });
     return true;
   };
   let reads = 0;
@@ -5431,6 +5566,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  read with no reply after CHAT_READ_MS is given up (rejects `timeout`) and frees the chat for the next read; its
    *  late reply is dropped when a newer read of the chat has started. */
   const readChat = (key: string): Promise<void> => {
+    const existingOnly = resetReads.has(key);
+    if (existingOnly && !canResumeReset(key, key)) return Promise.resolve();
     const on = reading.get(key);
     if (on) return on.job;
     const n = ++reads;
@@ -5438,11 +5575,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const target = key.startsWith("fold:") ? chatTarget(key, botNames(state)) : null;
     const isHer = !!target?.session && state.herSession[target.bot] === target.session;
     const failed = !!state.chats[key]?.openError; // loadChat clears it as this read starts
+    // A gap during reset recovery supersedes this reply, including a failure. Keep the
+    // guard until the last read settles: a queued read may have to wait for the view.
+    const superseded = () => existingOnly && rereadPending.has(key);
     const work = target
       ? isHer
         ? actions.openHer(target.bot).then(() => {})
         : rereadThreads(target.bot)
-      : loadChat(key, () => newestRead.get(key) === n);
+      : loadChat(key, () => newestRead.get(key) === n && !superseded(), existingOnly);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retire!: () => void;
     const job = new Promise<void>((resolve, reject) => {
@@ -5453,7 +5593,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           newestRead.delete(key);
           // a chat never read would say "Loading…" for good, and one whose error went as this read started would look
           // read: it says why, and a click reads it again
-          if (!key.startsWith("fold:") && (failed || !state.chats[key]?.loaded)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+          if (!superseded() && !key.startsWith("fold:") && (failed || !state.chats[key]?.loaded)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
         }
         reject({ code: "timeout", message: READ_LOST });
       }, CHAT_READ_MS);
@@ -5462,9 +5602,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       clearTimeout(timer);
       if (reading.get(key)?.n === n) {
         reading.delete(key);
-        if (rereadPending.delete(key) && state.chats[key]?.loaded) {
+        if ((rereadPending.delete(key) && state.chats[key]?.loaded) || (!existingOnly && resetReads.has(key))) {
           void readChat(key).catch(() => {});
-        }
+        } else if (existingOnly) resetReads.delete(key);
       }
     });
     reading.set(key, { job, n, retire });
@@ -5616,22 +5756,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     opts.onWatchMissed?.(bot, rows, state);
   };
   /** `current`: false once a newer read of the chat has started (readChat), and then this read's answer is dropped. */
-  const loadChat = async (bot: string, current: () => boolean = () => true) => {
+  const loadChat = async (bot: string, current: () => boolean, existingOnly: boolean) => {
     let res: ChatOpenResult;
     const since = now();
     if (state.chats[bot]?.openError) dispatch({ type: "chat.retried", bot });
     const previous = state.chats[bot];
     try {
-      res = await bridge.request("chat.open", { bot });
+      res = await bridge.request("chat.open", existingOnly ? { bot, existing_only: true } : { bot });
     } catch (e) {
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
-      if (!current()) return;
+      if (!current() || recoverFirstGap(e, bot)) return;
       dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
     if (!current()) return;
     catchUpWatch(bot, res.messages);
-    dispatch({ type: "chat.opened", bot, res, now: now(), since });
+    dispatch({ type: "chat.opened", bot, res, now: now(), since, approvalSeq: previous?.approvalSeq ?? 0 });
     reconcileCrossedEnd(bot, undefined, previous, res);
     restoreHeldQueue(bot);
   };
@@ -5793,7 +5933,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (threadJob) jobs.push(threadJob);
     else if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
-    if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
+    const chat = state.chats[bot];
+    if (!chat?.loaded || chat.openError || resetReads.has(bot)) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
 
@@ -6028,42 +6169,60 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   /** A thread's open (thread.open) in flight, per chat key: a click while the automatic open runs waits for it,
    *  never a second open (two session.resume of one thread at once). */
-  const threadOpens = new Map<string, Promise<void>>();
+  const threadOpens = new Map<string, { bot: string; explicit: boolean; archive?: ArchiveEvidence; job: Promise<void>; retire: () => void }>();
   const threadResyncPending = new Set<string>();
   /** Per thread chat: the number of the open whose answer still counts (a given-up open's late answer is dropped). */
   const threadOpenGen = new Map<string, number>();
   let threadOpenSeq = 0;
-  const openOnce = (bot: string, thread: string): Promise<void> => {
+  const openOnce = (bot: string, thread: string, intent: OpenIntent = "automatic"): Promise<void> => {
     const key = threadKey(bot, thread);
-    let run = threadOpens.get(key);
+    // A resync during archive must not register a job that the reopen on refusal would join.
+    if (goneThreads.has(key) || !canResumeReset(key, bot, intent)) return Promise.resolve();
+    const explicit = intent === "select";
+    const opening = threadOpens.get(key);
+    if (opening && opening.bot !== bot) return Promise.resolve();
+    // Selecting the row can itself start recovery in dispatch. The click owns that
+    // same read, but not a subsequent automatic replay.
+    if (opening && explicit) opening.explicit = true;
+    let run = opening?.job;
     if (!run) {
       // an open with no answer after CHAT_READ_MS is given up like a chat read: it frees the thread for the next
       // open (the quiet watch, a reconnect or a click ask again) and its late answer is dropped
       const n = ++threadOpenSeq;
       threadOpenGen.set(key, n);
-      const current = () => threadOpenGen.get(key) === n;
+      const recovering = resetReads.get(key);
+      // Spend the one archive retry at dispatch: going offline or disappearing
+      // from a later list can retire this job before its finally runs.
+      if (recovering?.restore) recovering.restore = "manual";
+      const current = () => threadOpenGen.get(key) === n && !(recovering && threadResyncPending.has(key));
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let retire!: () => void;
       const job: Promise<void> = new Promise<void>((resolve) => {
+        retire = resolve;
         timer = setTimeout(() => {
-          if (current()) {
+          if (threadOpenGen.get(key) === n) {
+            const report = current() && !state.chats[key]?.loaded;
             threadOpenGen.delete(key);
             // a thread never read would say "Loading…" for good: it says why, and a click opens it again
-            if (!state.chats[key]?.loaded) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+            if (report) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
           }
           resolve();
         }, CHAT_READ_MS);
         loadThread(bot, thread, current).then(resolve, resolve);
       }).finally(() => {
         clearTimeout(timer);
-        if (threadOpens.get(key) === job) {
+        if (threadOpens.get(key)?.job === job) {
           threadOpens.delete(key);
-          if (threadResyncPending.delete(key) && state.chats[key]?.loaded) {
+          if ((threadResyncPending.delete(key) && state.chats[key]?.loaded) || (!recovering && resetReads.has(key))) {
             void openOnce(bot, thread).catch(() => {});
+          } else if (recovering && (!recovering.restore || state.chats[key]?.openedOn !== undefined)) {
+            // A refusal or history-only preview still needs an explicit selection for approval.
+            resetReads.delete(key);
           }
         }
       });
       run = job;
-      threadOpens.set(key, run);
+      threadOpens.set(key, { bot, explicit, job, retire });
     }
     return run;
   };
@@ -6112,7 +6271,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
   };
+  // An older list arriving late cannot reinstate a missing row or hide a restored one.
+  const acceptedList = new Map<string, number>();
+  let listSeq = 0;
   const readThreads = async (bot: string) => {
+    const seq = ++listSeq;
     threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
     void loadProjects(bot);
     try {
@@ -6126,9 +6289,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         throw e;
       }
       const { connection, result: r } = reply;
-      if (connection !== state.connectionId || revision !== archiveRevision.get(bot)) return;
+      if (connection !== state.connectionId || revision !== archiveRevision.get(bot) || seq < (acceptedList.get(bot) ?? 0)) return;
+      acceptedList.set(bot, seq);
+      const liveThreads = new Set(r.threads.map((row) => threadKey(bot, row.thread)));
+      for (const { thread } of state.threads[bot] ?? []) {
+        const key = threadKey(bot, thread);
+        const chat = state.chats[key];
+        if (liveThreads.has(key) || goneThreads.has(key)) continue;
+        const open = threadOpens.get(key);
+        const pending = resetReads.get(key);
+        if (pending?.bot === bot && pending.restore && pending.restore !== "manual") pending.restore.archive = { thread, afterList: listSeq };
+        if (!chat?.loaded) {
+          // The omission can precede both the gap and the refusal.
+          if (open?.bot === bot && !pending) open.archive = { thread, afterList: listSeq };
+          continue;
+        }
+        if (chat.threadOwner !== bot) continue;
+        unlistedThreads.add(key);
+        // The omission may also cross an automatic resync already reading history.
+        // Let the list dispatch retire it, just like a second omission during recovery.
+        if (open?.bot === bot && !open.explicit && chat.openedOn === undefined && !resetReads.has(key))
+          resetReads.set(key, { bot, thread, connection });
+      }
       for (const row of r.threads) {
         const key = threadKey(bot, row.thread);
+        const restore = resetReads.get(key)?.restore;
+        const archive = restore && restore !== "manual" ? restore.archive : threadOpens.get(key)?.archive;
+        if (archive?.thread === row.thread && seq > archive.afterList) archive.restored = true;
         if (!archiving.has(key)) goneThreads.delete(key);
       }
       const selected = state.selectedBot === bot && state.ui.view === "chat" && state.ui.thread && cachedThread(bot, state.ui.thread)
@@ -6138,7 +6325,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "threads", bot, threads: r.threads });
       for (const row of r.threads) threadRoute(bot, row.thread);
       // Drop any saved held-queue entries for threads of this bot that were archived/deleted during reload.
-      const liveThreads = new Set(r.threads.map((row) => threadKey(bot, row.thread)));
       const known = botNames(state);
       let prunedThreads = false;
       for (const key of [...pendingRestoredQueues.keys()]) {
@@ -6181,22 +6367,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else threadsInFlight.set(bot, left);
     }
   };
-  /** `current`: false once this open was given up (openOnce), and then its answer is dropped. */
-  const loadThread = async (bot: string, thread: string, current: () => boolean = () => true) => {
+  /** Drop answers after openOnce gave up or the gateway changed, including reads after discard. */
+  const loadThread = async (bot: string, thread: string, active: () => boolean = () => true) => {
     const key = threadRoute(bot, thread);
+    if (goneThreads.has(key)) return;
+    const epoch = chatEpochs.get(bot);
     const since = now();
     const previous = state.chats[key];
+    const current = () => active() && chatEpochs.get(bot) === epoch && !goneThreads.has(key) &&
+      state.chats[key]?.resetSeq === previous?.resetSeq;
     try {
       const res = await threadReq("thread.open", { bot, thread });
-      if (!current() || goneThreads.has(key)) return;
-      dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since, thread: true });
+      if (!current()) return;
+      // Settings and Kanban can cover a selected thread while its retry completes.
+      // Preserve that read for the return; approvalMode still requires a visible composer.
+      const previewOnly = !!resetReads.get(key)?.restore && (state.selectedBot !== bot || state.ui.thread !== thread);
+      dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since,
+        thread: true, threadOwner: bot, approvalSeq: previous?.approvalSeq ?? 0, previewOnly });
       reconcileCrossedEnd(bot, thread, previous, res);
-      restoreHeldQueue(key);
+      if (!previewOnly) restoreHeldQueue(key);
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
-      if (current()) dispatch({ type: "chat.failed", bot: key, message: errText(e) });
+      if (current() && previous?.approvalSeq === state.chats[key]?.approvalSeq && !recoverFirstGap(e, bot, thread))
+        dispatch({ type: "chat.failed", bot: key, message: errText(e) });
     }
   };
   /** The thread a `session`-tagged event belongs to, when it is one of the bot's threads. */
@@ -6222,7 +6417,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const at = now() / 1000;
       const row: ThreadRow = { thread: temp, title: title ?? "", cwd: cwd ?? "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
       dispatch({ type: "thread.upsert", bot, row });
-      dispatch({ type: "chat.opened", bot: threadRoute(bot, temp), res: { session_id: temp, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: now() });
+      dispatch({ type: "chat.opened", bot: threadRoute(bot, temp), threadOwner: bot, res: { session_id: temp, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: now() });
       dispatch({ type: "ui.thread", bot, thread: temp });
     }
     try {
@@ -6243,7 +6438,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } else dispatch({ type: "thread.upsert", bot, row: real });
       if (cwd || projectId !== undefined) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
-      dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
+      dispatch({ type: "chat.opened", bot: ck, threadOwner: bot, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
@@ -6358,7 +6553,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           rereadPending.clear();
           threadResyncPending.clear();
           herResyncPending.clear();
-          for (const bot of new Set([...reading.keys(), ...peeking.keys(), ...Object.keys(state.chats)])) {
+          // A disconnect can beat the archive refusal. Leave a manual retry,
+          // not an automatic re-read of that id on the replacement bridge.
+          for (const [key, open] of threadOpens) {
+            if (open.archive) resetReads.set(key, { bot: open.bot, thread: open.archive.thread, connection: state.connectionId, restore: "manual" });
+          }
+          for (const [key, pending] of resetReads) {
+            if (!pending.restore) continue;
+            pending.restore = "manual";
+            if (!state.chats[key]?.loaded) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+          }
+          // A first thread.open need not have a main chat or even a thread chat in state yet.
+          const openingBots = [...threadOpens.values()].map(open => open.bot);
+          for (const bot of new Set([...reading.keys(), ...peeking.keys(), ...Object.keys(state.chats), ...openingBots])) {
             if (!bot.startsWith("fold:")) invalidateChat(bot, true);
           }
         }
@@ -6390,29 +6597,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           elsewhereReads.delete(ev.bot);
           interrupted = invalidateChat(ev.bot, ev.event !== "bot.restarted" || !ev.ok);
         }
-        if (ev.event === "chat.resync") {
-          if (!ev.session) {
-            if (state.chats[ev.bot]?.loaded) {
-              if (reading.has(ev.bot)) rereadPending.add(ev.bot);
-              else void readChat(ev.bot).catch(() => {});
+        const askedIn = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+        if (ev.event === "chat.resync" && ev.session) {
+          const pending = resetReads.get(askedIn);
+          // A failed first read has no confirmed scope to invalidate. Coalesce
+          // repeated gaps into the same guarded read, even while it is in flight.
+          if (pending?.restore) {
+            if (pending.bot === ev.bot && pending.thread === ev.session && pending.restore !== "manual") {
+              pending.restore.gap = true;
+              void openOnce(ev.bot, ev.session);
             }
-          } else if (state.herSession[ev.bot] === ev.session) {
-            if (state.chats[folderKey(ev.bot, ev.session)]?.loaded) {
-              if (herOpens.has(ev.bot)) herResyncPending.add(ev.bot);
-              else void actions.openHer(ev.bot).catch(() => {});
-            }
-          } else if (state.threads[ev.bot]?.some((r) => r.thread === ev.session)) {
-            const key = threadKey(ev.bot, ev.session);
-            if (state.chats[key]?.loaded) {
-              if (threadOpens.has(key)) threadResyncPending.add(key);
-              else void openOnce(ev.bot, ev.session).catch(() => {});
-            }
+            return;
           }
         }
         if (ev.event === "chat.reset") {
-          const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
-          modelWrites.delete(key);
-          forgetScroll(chatScrollKey(key));
+          let resetRead = false;
+          // Like the bridge, retire only this conversation, including any queued replay-gap read.
+          // A sibling thread (or the pinned main chat) may still have a valid open in flight.
+          if (ev.session) {
+            const owner = state.chats[askedIn]?.threadOwner ?? threadOpens.get(askedIn)?.bot ?? resetReads.get(askedIn)?.bot;
+            if (owner !== undefined && owner !== ev.bot) return;
+            resetRead = threadOpens.get(askedIn)?.bot === ev.bot;
+            if (resetRead) retireThreadOpen(askedIn);
+          } else resetRead = retireMainOpen(ev.bot);
+          if (resetRead && state.chats[askedIn]?.openedOn !== state.connectionId && !goneThreads.has(askedIn))
+            resetReads.set(askedIn, { bot: ev.bot, thread: ev.session, connection: state.connectionId });
+          modelWrites.delete(askedIn);
+          forgetScroll(chatScrollKey(askedIn));
         }
         if (ev.event === "model.outcome") {
           // The gateway stream can beat the request's readback. Keep early decisions only for the
@@ -6422,9 +6633,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         const ending = ev.event === "turn.end" && ev.outcome === "done" && !ev.quiet
           ? state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot]?.turn : null;
-        const askedIn = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
         const carded = ev.event === "approval.request" && !!approvalOf(askedIn, ev.request_id);
         dispatch({ type: "event", ev, now: now() });
+        // Invalidate the old approval scope before starting the read that can confirm the new one.
+        if (ev.event === "chat.resync" && !state.chats[askedIn]?.loaded) {
+          const open = ev.session ? threadOpens.get(askedIn) : reading.get(ev.bot);
+          if (open && (!ev.session || threadOpens.get(askedIn)?.bot === ev.bot)) firstGaps.add(open.job);
+        } else if (ev.event === "chat.resync" && canResync(state.chats[askedIn], ev.bot)) {
+          if (!ev.session) {
+            if (reading.has(ev.bot)) rereadPending.add(ev.bot);
+            else void readChat(ev.bot).catch(() => {});
+          } else if (state.herSession[ev.bot] === ev.session) {
+            if (herOpens.has(ev.bot)) herResyncPending.add(ev.bot);
+            else void actions.openHer(ev.bot).catch(() => {});
+          } else if (!goneThreads.has(askedIn)) {
+            const listed = state.threads[ev.bot]?.some((r) => r.thread === ev.session);
+            if ((!listed || unlistedThreads.has(askedIn)) && state.chats[askedIn]?.threadOwner === ev.bot && !resetReads.has(askedIn))
+              resetReads.set(askedIn, { bot: ev.bot, thread: ev.session, connection: state.connectionId });
+            if (listed) {
+              if (threadOpens.has(askedIn)) threadResyncPending.add(askedIn);
+              else void openOnce(ev.bot, ev.session).catch(() => {});
+            }
+          }
+        }
         if (ev.event === "prompt.expired") saveJobsOff(ev.request_id);
         if (ev.event === "approval.request") {
           const card = approvalOf(askedIn, ev.request_id);
@@ -6479,6 +6710,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             if (open && !goneThreads.has(key)) openThreadLost(tev.bot, tev.thread); // not this window's own x
             noteArchive(tev.bot);
             goneThreads.add(key);
+            if (threadOpens.get(key)?.bot === tev.bot) retireThreadOpen(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
           } else if (tev.event === "thread.moved") {
@@ -6711,6 +6943,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     selectBot,
     setKanbanBoard: (show) => dispatch({ type: "ui.kanbanBoard", show }),
+    async approvalMode(params, scope) {
+      const { bot, session, thread, yolo, conversation } = params;
+      const key = thread ? threadKey(bot, session) : bot;
+      if (yolo === undefined ? conversation !== undefined :
+          typeof yolo !== "boolean" || typeof conversation !== "string" || !conversation.trim()) {
+        throw new Error(tr("chat.connecting"));
+      }
+      // The conversation can change inside confirmation, before React unmounts the old button.
+      // Lead keeps its main composer mounted while selection follows the adjacent pane.
+      const pinnedMain = !thread && leadFocus?.name === bot;
+      const selected = state.selectedBot === bot && openChatKey(state) === key;
+      if (!scope || approvalModeKey(state, key) !== scope || (!pinnedMain && !selected) || state.chats[key]?.sessionId !== session) {
+        throw new Error(tr("chat.connecting"));
+      }
+      // Reads may wait for a wake probe. Never queue a confirmed write for later dispatch.
+      return bridge.request("chat.approval_mode", params, params.yolo === undefined ? undefined : { immediate: true, timeoutMs: CHAT_READ_MS });
+    },
     async persistent(params) {
       const { bot, session, action, text } = params;
       const chat = state.chats[bot];
@@ -7409,13 +7658,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return thread;
     },
     async openThread(bot, thread) {
-      if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
       if (!thread) return selectBot(bot);
-      dispatch({ type: "ui.thread", bot, thread });
+      const nav = navigation, connection = state.connectionId, page = state.ui.settingsPage;
+      if (!tryDispatch({ type: "ui.thread", bot, thread }, () => {
+        // A late yes must not reopen a removed thread or replace a newer selection.
+        if (nav !== navigation || page !== state.ui.settingsPage || connection !== state.connectionId ||
+            goneThreads.has(threadKey(bot, thread))) return;
+        void actions.openThread(bot, thread);
+      })) return;
+      if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
       if (cachedThread(bot, thread)) return loadThreads(bot);
-      // a thread whose open failed (an automatic open refused by the 48-open cap, a gateway timeout) opens again
+      // A refused archive can leave a loaded question in a background thread without a confirmed conversation.
       const c = state.chats[threadKey(bot, thread)];
-      if (!c?.loaded || c.openError) await openOnce(bot, thread);
+      if (!c?.loaded || c.openError || c.openedOn === undefined) await openOnce(bot, thread, "select");
     },
     async peekThread(bot, thread) {
       const key = threadKey(bot, thread);
@@ -7429,7 +7684,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (!threadKeys.has(key) || state.chats[key]?.loaded) return done();
       }
       const c = state.chats[key];
-      if (!c?.loaded || c.openError) await openOnce(bot, thread);
+      if (!c?.loaded || c.openError) await openOnce(bot, thread, "preview");
       return done();
     },
     async threadSend(bot, thread, text, opts) {
@@ -7555,10 +7810,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // An archive can end a turn. Drop held rows before that event can drain them, but keep live
       // questions until prompt.expired or thread.gone: a busy refusal does not answer them.
       goneThreads.add(key);
-      const queue = state.chats[key]?.queue ?? [];
+      retireThreadOpen(key);
+      const chat = state.chats[key];
+      const queue = chat?.queue ?? [];
       const texts = queue.map((id) => held.get(id)?.text).filter((t): t is string => !!t);
       for (const [id, p] of held) if (p.bot === key) held.delete(id);
-      if (askingIn(state, key)) {
+      const keep = askingIn(state, key);
+      if (keep) {
+        // The bridge retires the approval conversation before it attempts the interrupt.
+        dispatch({ type: "approval.invalidate", bot: key });
         for (const id of queue) dispatch({ type: "queue.drop", bot: key, id });
       } else dispatch({ type: "chat.forget", bot: key });
       try {
@@ -7567,9 +7827,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
+        // Even if the chat was forgotten, reopening the same id must not reuse its old key.
+        if (!keep && chat) dispatch({ type: "approval.invalidate", bot: key, previousSeq: chat.approvalSeq });
         const typed = getDraft(key).trim();
         if (texts.length) dispatch({ type: "ui.draft", bot: key, text: [...texts, ...(typed ? [typed] : [])].join("\n") });
-        if (state.selectedBot === bot && state.ui.thread === thread) void loadThread(bot, thread);
+        if (state.selectedBot === bot && state.ui.thread === thread) void openOnce(bot, thread);
         throw e;
       } finally {
         archiving.delete(key);
