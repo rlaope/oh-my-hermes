@@ -2337,7 +2337,9 @@ while keeping underlying reports readable, persisted off the render thread under
 `y` confirmation and disarm on `Esc`, resize, focus loss, selection change,
 Place switch, or a refresh that changed the item. A muted rule that hides
 something stays as one `Muted:` row at the end of Signals; `u` there takes the
-mute back. TUIs open side by side share these choices. The footer lists the
+mute back. On a `Dismissed:` row, `u` restores that occurrence. TUIs open
+side by side share these choices. Press `?` to open the shortcut list and
+`?` or Esc to return to the selected row. The footer lists the
 keys that act on the selected row, and says why when one cannot.
 
 The standalone bot board (`/bots` or `/watches`; `Space b` / `Space w` in Vim

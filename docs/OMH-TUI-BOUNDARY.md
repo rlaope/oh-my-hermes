@@ -1067,7 +1067,10 @@ counts as a watch only, not as a signal too.
   job or run shows again; and `u` mutes an active signal's profile-scoped rule
   locally while keeping underlying reports readable. Each muted rule that hides
   something is one `Muted:` row at the end of Signals, where `u` takes the mute
-  back. Places adds
+  back. A `Dismissed:` row offers `u` to restore that occurrence, leaving newer
+  dismissals alone. The Signals worker reads the board for the prompt and the
+  promotion worker rechecks it before creating a ticket. The shortcut list
+  (`?`) blocks actions on hidden rows until closed with `?` or Esc. Places adds
   zero Hermes-core edits, zero lifecycle-hook edits (`kanban_lifecycle.py`,
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries.

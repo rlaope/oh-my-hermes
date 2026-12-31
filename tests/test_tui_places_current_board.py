@@ -81,21 +81,22 @@ class CurrentBoardAppTests(unittest.TestCase):
         def broken():
             self._select_board("gone")
 
+        def bad_workdir():
+            self._board("team", default_workdir="~omh_unknown_user_0302/missing")
+            self._select_board("team")
+
         def fenced():
             self._board("team", default_workdir=str(self.home))
             self._select_board("team")
             self.app.environ = {**self.app.environ, "HERMES_KANBAN_TASK": "t_12345678"}
 
-        for name, arrange in (("archived", archived), ("broken", broken), ("fenced", fenced)):
+        for name, arrange in (("archived", archived), ("broken", broken), ("bad_workdir", bad_workdir),
+                              ("fenced", fenced)):
             with self.subTest(name):
                 self.setUp()
                 arrange()
                 with patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket") as create:
                     self._diagnosed_signal()
-                    for thread in threading.enumerate():
-                        if thread.name == "omh-places-ticket-board":
-                            thread.join(3)
-                    self.app._take_places()
                     self.assertIn("s stage", self._screen())
                     self.assertNotIn("p ticket", self._screen())
                     self.key("p")
@@ -103,6 +104,25 @@ class CurrentBoardAppTests(unittest.TestCase):
                     self.key("y")
                     self.assertFalse(self.app._places_promotion)
                 create.assert_not_called()
+
+    def test_ticket_checks_run_on_the_signal_reader_and_promotion_workers_only(self):
+        calls = []
+
+        def probe():
+            calls.append(threading.current_thread().name)
+            return "team"
+
+        with (patch("omh.tui.kanban_actions.KanbanClient.ticket_board", side_effect=probe),
+              patch("omh.tui.kanban_actions.KanbanClient.create_triage_worktree_ticket",
+                    return_value={"task_id": "test-123"}) as create):
+            self._diagnosed_signal()
+            self.key("p")
+            self.assertIn("Board team:", self._screen())
+            self.assertEqual(calls, ["omh-places-reader"])
+            self.key("y")
+            self.until(lambda: not self.app._places_promotion)
+            self.assertEqual(calls, ["omh-places-reader", "omh-places-promote"])
+            create.assert_called_once()
 
     def test_board_with_no_repository_still_offers_the_key(self):
         self._board("team")
@@ -121,8 +141,8 @@ class CurrentBoardAppTests(unittest.TestCase):
             self.key("p")
             self._select_board("other")
             self.key("y")
-            self.assertFalse(self.app._places_promotion)
-            self.assertIn("Something changed, so nothing was done.", self._screen())
+            self.until(lambda: not self.app._places_promotion)
+            self.assertIn("no longer current", self._promotion_notices()[-1])
         create.assert_not_called()
 
     def test_promotion_creates_the_ticket_through_stock_hermes_on_a_temporary_home(self):

@@ -157,6 +157,7 @@ class PlacesReader:
         db_timeout: float = DB_BUSY_TIMEOUT_SECONDS,
         inbox_limit: int = DEFAULT_INBOX_LIMIT,
         call_soon: Callable[[Callable[[], None]], None] | None = None,
+        ticket_board: Callable[[], str | None] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._home = home
@@ -185,6 +186,7 @@ class PlacesReader:
         self._hold_reason: str = ""
         self._threads: set[threading.Thread] = set()
         self._call_soon = call_soon
+        self._ticket_board = ticket_board
         self._local_signals: tuple[ReaderFence, InspectionVerdict, SignalsProjection] | None = None
         self._plugin: dict[str, tuple[Mapping[str, Any] | None, SourceState]] = {}
         self._plugin_in_flight: dict[str, int] = {}
@@ -715,7 +717,7 @@ class PlacesReader:
             source_states=signals.source_states,
             fetched_at=time.time(),
         )
-        return self._commit_locked(fence, snapshot, ("signals", status, initiatives, signals.source_states))
+        return self._commit_locked(fence, snapshot, ("signals", status, initiatives, signals.source_states, signals.ticket_board))
 
     def _dispatch_fetch(self, fence: ReaderFence) -> None:
         with self._lock:
@@ -877,6 +879,9 @@ class PlacesReader:
             if path is not None:
                 store.sync(path)  # another open TUI may have dismissed or muted something since
             signals = read_signals_local(root, profile=fence.profile, timeout=self._db_timeout)
+            if self._ticket_board is not None:
+                # Use the same bounded worker and generation fence as the signal it can promote.
+                signals = replace(signals, ticket_board=self._ticket_board())
             with self._lock:
                 owned = self._release_slot_locked(fence)
                 committed = None

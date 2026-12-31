@@ -95,6 +95,8 @@ class _Pane:
 
 
 def _age(at: float) -> str:
+    if not at:  # No delivery timestamp from the host.
+        return ""
     seconds = max(0, int(time.time() - at))
     if seconds < 3600:
         return f"{seconds // 60}m ago"
@@ -117,7 +119,7 @@ def _artifact_item(entry: ArtifactEntry) -> _Item:
     text = "\n\n".join(filter(None, (entry.reference_path, entry.preview_text)))
     # The tool's name says nothing: name the file, else what the output starts with.
     said = next((line.strip(" #*->`|") for line in entry.preview_text.splitlines() if line.strip(" #*->`|=_{}[],")), "")
-    name = "/".join(entry.reference_path.rstrip("/").split("/")[-2:]) if entry.reference_path else said
+    name = "/".join(entry.reference_path.replace("\\", "/").rstrip("/").split("/")[-2:]) if entry.reference_path else said
     age = ""
     if entry.created_at:
         age = time.strftime("%m-%d %H:%M", time.localtime(entry.created_at))
@@ -412,6 +414,12 @@ class PlacesHub(Pager):
             self.disarm()
             return True
         pane = self._pane
+        if pane.help:
+            # Never move or confirm against a row hidden behind the shortcut list.
+            if char in ("?", "h") or event.name in (ESCAPE, LEFT):
+                pane.help = False
+                self.clear_selection()
+            return True
         if self._confirmation is not None:
             action, item, _ = self._confirmation
             self.disarm()
@@ -455,7 +463,8 @@ class PlacesHub(Pager):
                     if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
                         self.on_inbox_detail(row.target)
         elif char == "?":
-            self._pane.help = not self._pane.help
+            self.clear_selection()
+            pane.help = True
         elif char == "r":
             if self.on_refresh is not None:
                 self.on_refresh(self.place)
@@ -502,7 +511,7 @@ class PlacesHub(Pager):
     def _scroll(self, step: int, rows: int) -> None:
         # Pager delegates wheel input here. Split view scrolls the pane under the pointer.
         pane = self._pane
-        if pane.loading:
+        if pane.loading or pane.help:
             return
         self.disarm()
         detail = pane.detail
@@ -624,6 +633,8 @@ class PlacesHub(Pager):
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
         pane = self._pane
+        if pane.help:
+            return [(), (Span(" ? / Esc back · q close", theme.status),)]
         if self._confirmation is not None:
             hint = " [y/Esc]"
             notice = sanitize_inline(self._confirmation[2])

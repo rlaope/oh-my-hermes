@@ -8,12 +8,40 @@ from test_tui_modes import make_app
 from test_tui_muscle_memory import send
 import test_tui_places_app_integration as app_integration_tests
 
+from omh.tui.kanban_actions import KanbanClient
 from omh.tui.keys import ENTER, Key
 
 
 class TicketPreviewAppTests(unittest.TestCase):
     setUp = app_integration_tests.PlacesAppTests.__dict__["setUp"]
     until = app_integration_tests.PlacesAppTests.__dict__["until"]
+
+    def test_older_board_still_lists_without_preview_tables(self):
+        db = sqlite3.connect(self.home / "kanban.db")
+        try:
+            db.executescript("""
+                CREATE TABLE tasks (id TEXT, title TEXT, status TEXT, assignee TEXT, block_kind TEXT,
+                    claim_lock TEXT, worker_pid INTEGER, current_run_id INTEGER, model_override TEXT,
+                    provider_override TEXT, priority INTEGER, created_at INTEGER);
+                INSERT INTO tasks (id, title, status) VALUES ('t_1234abcd', 'Old ticket', 'todo');
+            """)
+        finally:
+            db.close()
+        client = KanbanClient({"HERMES_HOME": str(self.home)})
+        self.assertEqual([row.title for row in client.list("default", details=True)], ["Old ticket"])
+        db = sqlite3.connect(self.home / "kanban.db")
+        try:
+            db.executescript("""
+                ALTER TABLE tasks ADD COLUMN body TEXT;
+                ALTER TABLE tasks ADD COLUMN result TEXT;
+                ALTER TABLE tasks ADD COLUMN last_failure_error TEXT;
+                CREATE TABLE task_runs (id INTEGER, task_id TEXT, started_at INTEGER, metadata TEXT);
+                CREATE TABLE task_comments (id INTEGER, task_id TEXT, author TEXT, body TEXT, created_at INTEGER);
+                CREATE TABLE task_events (id INTEGER, task_id TEXT, kind TEXT, payload TEXT);
+            """)
+        finally:
+            db.close()
+        self.assertEqual([row.title for row in client.list("default", details=True)], ["Old ticket"])
 
     def test_board_preview_shows_the_ticket_body_and_comments(self):
         with sqlite3.connect(self.home / "kanban.db") as db:

@@ -209,6 +209,7 @@ class SignalsProjection:
     plugin_work_board: Mapping[str, Any] | None = None
     source_states: tuple[SourceState, ...] = ()
     profile: str = "default"
+    ticket_board: str | None = None
 
 
 @dataclass(frozen=True)

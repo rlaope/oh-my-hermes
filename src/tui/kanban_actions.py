@@ -172,7 +172,8 @@ class KanbanClient:
             except UnanchoredBoard:
                 pass  # a plain triage ticket needs no repository
             return board
-        except (KanbanError, sqlite3.Error, *IO_ERRORS):
+        except (RuntimeError, ValueError, *IO_ERRORS):
+            # A malformed or unexpandable project path must not hide unrelated Signals.
             return None
 
     def _path(self, board: str) -> Path:
@@ -219,6 +220,16 @@ class KanbanClient:
             }
             has_runs = "task_runs" in tables
             has_events = "task_events" in tables
+            # A board readable before previews were added must still list on older schemas.
+            if details and ticket_id is None:
+                details = (
+                    has_runs and has_events and "task_comments" in tables
+                    and {"body", "result", "last_failure_error"} <= columns
+                    and {"id", "task_id", "summary", "started_at", "ended_at"}
+                    <= {col[1] for col in db.execute("PRAGMA table_info(task_runs)")}
+                    and {"id", "task_id", "author", "body", "created_at"}
+                    <= {col[1] for col in db.execute("PRAGMA table_info(task_comments)")}
+                )
             tickets = []
             for row in rows:
                 if not TASK_ID.fullmatch(row["id"]):

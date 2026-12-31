@@ -2755,7 +2755,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._places_prefs: dict[tuple[Path | None, str], InitiativePreferenceStore] = {}
         self._places_seen_inbox: set[str] | None = None
         self._places_promotion = False
-        self._places_ticket_board = ""  # the board the open `p` question names
         self._places_promotion_receipt: SimpleQueue[str] = SimpleQueue()
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
@@ -13039,10 +13038,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             callbacks.put(callback)
             self._wake_loop()
 
+        def ticket_board() -> str | None:
+            from .kanban_actions import KanbanClient
+
+            return KanbanClient(self.environ).ticket_board()
+
         # Only this alternate screen owns these callbacks. Closing drops the queue and fences off pending RPCs.
         reader = PlacesReader(home=home, profile=profile, principal=principal, connection_epoch=epoch,
                               session_id=self.sid, rpc_request=self.request_places if self.shared_gateway else None,
-                              preferences=prefs, preferences_path=prefs_path,
+                              preferences=prefs, preferences_path=prefs_path, ticket_board=ticket_board,
                               expected_inode=next((s.inspection.root_inode for s in previous.values()
                                                    if s.inspection.ok), None),
                               call_soon=soon, on_snapshot=lambda snap: soon(lambda: accept(snap)))
@@ -13113,18 +13117,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else:
                     self._places_bots.refresh()
             elif snap.view == "signals":
-                from .kanban_actions import KanbanClient
-
-                def offer_ticket(board: str | None) -> None:
-                    if self.pager is hub:
-                        hub.ticket_board_ok = board is not None
-                        self.dirty = True
-
-                def read_ticket_board() -> None:
-                    board = KanbanClient(self.environ).ticket_board()
-                    soon(lambda: offer_ticket(board))
-
-                Thread(target=read_ticket_board, name="omh-places-ticket-board", daemon=True).start()
+                hub.ticket_board_ok = bool(snap.signals and snap.signals.ticket_board)
             elif snap.view == "board":
                 if board_busy:
                     board_again = True
@@ -13372,12 +13365,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         if target.source == "suggestion"
                         else "Mute this signal rule here? Underlying reports stay readable.")
             if key == "p" and target.structured_diagnosis and not self._places_promotion:
-                from .kanban_actions import KanbanClient
-
-                if board := KanbanClient(self.environ).ticket_board():
-                    self._places_ticket_board = board
-                    # The board comes first so a narrow screen that cuts the question still shows it.
-                    return f"Board {board}: create a triage ticket from this verified signal?"
+                if snap.signals is not None and snap.signals.ticket_board:
+                    return f"Board {snap.signals.ticket_board}: create a triage ticket from this verified signal?"
         return None
 
     @staticmethod
@@ -13497,7 +13486,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         body = self._places_draft_text(target, snap)
         key = "places-" + sha256(durable_card_key(target).encode()).hexdigest()
         client = KanbanClient(self.environ)
-        board = self._places_ticket_board
+        board = snap.signals.ticket_board if snap.signals else None
+        if not board:
+            return
         self._places_promotion = True
 
         def promote() -> None:

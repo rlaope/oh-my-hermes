@@ -4,10 +4,24 @@ import unittest
 
 from test_tui_places_hub import RUN, draw, inbox, press, snapshot
 
+from omh.tui.keys import ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
 
 
 class HelpFooterTests(unittest.TestCase):
+    def test_help_cannot_act_on_a_hidden_row(self) -> None:
+        calls = []
+        hub = PlacesHub(prepare_action=lambda key, row: calls.append((key, row)) or "Mark read?",
+                        on_confirm=lambda key, row: calls.append((key, row)))
+        hub.take(snapshot(inbox=inbox(RUN)))
+        draw(hub)
+        for char in "?my":
+            press(hub, char)
+        self.assertEqual(calls, [])
+        self.assertIn("Esc back", draw(hub))
+        self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
+        self.assertIn("Morning report", draw(hub))
+
     def test_the_footer_keeps_more_and_question_mark_lists_every_key(self) -> None:
         hub = PlacesHub()
         hub.take(snapshot(inbox=inbox(RUN)))
