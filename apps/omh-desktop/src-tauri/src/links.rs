@@ -219,10 +219,9 @@ fn open_external(url: &Url, aside: bool) -> Result<(), &'static str> {
     {
         // Do not wait for xdg-open; on desktop environments that spawn a new
         // browser process, waiting blocks until the user closes the browser.
-        return open
-            .spawn()
+        open.spawn()
             .map(|_| ())
-            .map_err(|_| "Could not open the selected browser. Check your link settings.");
+            .map_err(|_| "Could not open the selected browser. Check your link settings.")
     }
     #[cfg(target_os = "macos")]
     if open.status().is_ok_and(|exit| exit.success()) {
