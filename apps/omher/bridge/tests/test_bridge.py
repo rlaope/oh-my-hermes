@@ -3401,6 +3401,32 @@ class Skills(BridgeCase):
             again = {x["name"] for x in (await s.req("skills.list", bot="kami"))["result"]["skills"]}
             self.assertEqual(again, {"omh-model-setup", "plan"})
 
+    async def test_template_skill_is_discovered_only_in_the_profiles_that_register_it(self):
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            omh = env.home / ".omh" / "skills"
+            reviewer = omh / "reviewer" / "omh-doctor"
+            reviewer.mkdir(parents=True)
+            (reviewer / "SKILL.md").write_text('---\nname: "omh-doctor"\n---\n')
+            cfg = prof / "config.yaml"
+            cfg.write_text(cfg.read_text() + f"skills:\n  external_dirs:\n  - '{omh.as_posix()}'\n")
+            s = await self.open(env)
+
+            async def names(bot):
+                reply = await s.req("skills.list", bot=bot)
+                self.assertTrue(reply["ok"], reply)
+                return {x["name"] for x in reply["result"]["skills"]}
+
+            self.assertEqual(await names("kami"), {"omh-doctor"})
+            template = omh / "guide" / "omh-bot-template"
+            template.mkdir(parents=True)
+            (template / "SKILL.md").write_text('---\nname: "omh-bot-template"\n---\n')
+            before = self._tree(env.home)
+            self.assertEqual(await names("kami"), {"omh-doctor", "omh-bot-template"})
+            self.assertNotIn("omh-bot-template", await names("default"))
+            self.assertEqual(self._tree(env.home), before)
+            self.assertEqual(env.connects, [])
+
     async def test_no_skills_folder_and_unknown_bot(self):
         async with self.connected(Env()) as (env, s):
             self.assertEqual((await s.req("skills.list", bot="kami"))["result"], {"skills": []})

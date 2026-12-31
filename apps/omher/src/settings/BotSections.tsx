@@ -84,7 +84,7 @@ export function BotSections({ bot }: { bot: Bot }) {
         </button>
       </div>
 
-      <PendingTemplate bot={bot} />
+      {!remote && <PendingTemplate key={bot.name} bot={bot.name} />}
       <PendingSteps bot={bot} />
 
       <PlatformsSection bot={bot} />

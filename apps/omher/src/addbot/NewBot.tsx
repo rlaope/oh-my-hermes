@@ -4,7 +4,7 @@
 // reads back the folder Hermes made; omher writes nothing in the profile but the picture the person picked (rule 9's
 // `bots.set_avatar`), and the bridge has OMH turn itself on there (`omh apply --profile <name>`). Then the new bot's main
 // chat gets one message (firstMessage): a template's apply line, and the role and style for the bot to write into its
-// own SOUL.md with its own tools and approvals. A bot that cannot see the template skill yet (that run failed) waits for
+// own SOUL.md with its own tools and approvals. A bot that cannot send its template request yet waits for
 // the person's Apply template, here or on its page. Logins stay shared (Hermes' default; the page never sends
 // `--isolated-auth`), and connecting a messenger lives on the bot's page, not here (owner, 2026-11-30).
 // "Create and make another" keeps role and style, clears the name and picks the next unused face.
@@ -34,7 +34,8 @@ import {
   type NameCheck,
   type Style,
 } from "./templates";
-import { applyTemplate, hasApplySkill, sendOnce, setPendingTemplate } from "./pending";
+import { applyTemplate, sendOnce, setPendingTemplate, type TemplateIssue } from "./pending";
+import { TemplateIssueLine } from "./TemplateIssueLine";
 import { defaultFace, facePicture, facesInUse, nextFace } from "./faces";
 import { addPendingStep, type PendingStep } from "../bots/spec";
 
@@ -46,12 +47,14 @@ const LIST_CMD = "hermes profile list";
 /** Hermes' own command for the `<name>` wrapper `--no-alias` left out (hermes_cli/subcommands/profile.py `alias`). */
 const aliasCmd = (bot: string) => `hermes profile alias ${bot}`;
 
+type Setup = { bot: string; notes: string[]; picture?: string; omhOff?: boolean };
+type Waiting = Setup & { kind: "waiting"; template: string; issue: TemplateIssue; again: boolean };
 type Step =
   | { kind: "form"; line?: string; made?: string }
   | { kind: "creating" }
-  | { kind: "done"; bot: string; applied: boolean; sent?: boolean; notes: string[]; held?: boolean; picture?: string; omhOff?: boolean }
+  | (Setup & { kind: "done"; applied: boolean; sent?: boolean; held?: boolean })
   | { kind: "unconfirmed"; line: string }
-  | { kind: "waiting"; bot: string; template: string; again?: boolean };
+  | Waiting;
 
 const NAME_LINE: Record<Exclude<NameCheck, "ok" | "empty">, Key> = {
   rule: "ab.nameRule",
@@ -213,20 +216,15 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         setStep({ kind: "done", bot, applied: false, notes, held: true, picture, omhOff: r.omh_off });
         return;
       }
-      const skill = !!template && (await hasApplySkill(bot).catch(() => false));
-      await addToList(getStore(), bot, { open: !again && (!template || skill) });
-      // exactly one first message: the apply line with the role and style after it, or the role and style alone (a
-      // template the bot cannot see yet waits for Apply template, which sends its line by itself later)
-      let sent = false;
-      if (template && skill) sent = await applyTemplate(bot, template, text);
-      else {
-        if (template) setPendingTemplate(bot, template);
-        if (text) sent = await sendOnce(bot, text);
-      }
+      await addToList(getStore(), bot, { open: !again && !template });
+      // The send opens the chat. Send the role by itself only if no template message was attempted.
+      const result = template ? await applyTemplate(bot, template, text) : null;
+      const applied = result === "sent";
+      const sent = applied || (!!text && result !== "sendFailed" && await sendOnce(bot, text));
       if (text && !sent) addPendingStep(bot, message);
-      const applied = skill && sent;
-      if (template && !applied && !again) {
-        setStep({ kind: "waiting", bot, template });
+      if (result && result !== "sent") {
+        // A failed template still belongs to the bot just made, even on “Create and make another”.
+        setStep({ kind: "waiting", bot, template, issue: result, again, notes, picture, omhOff: r.omh_off });
         return;
       }
       if (again && !r.omh_off && !r.incomplete) return reset(bot); // a warning about this bot shows before the next one
@@ -253,13 +251,17 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
     if (made) nameField.current?.focus();
   }, [made]);
 
-  const applyNow = async (bot: string, template: string) => {
+  const applyNow = async (waiting: Waiting) => {
+    const { bot, template } = waiting;
     if (applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     try {
-      if (await applyTemplate(bot, template)) onDone();
-      else setStep({ kind: "waiting", bot, template, again: true });
+      const result = await applyTemplate(bot, template);
+      if (result === "sent") {
+        if (waiting.again) reset(bot);
+        else onDone();
+      } else setStep({ ...waiting, issue: result });
     } finally {
       applyingRef.current = false;
       setApplying(false);
@@ -298,6 +300,16 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
     );
   }
 
+  const warnings = ({ bot, notes, picture, omhOff }: Setup, issue?: TemplateIssue) => (
+    <>
+      {notes.length > 0 && <div className="ab-err" data-testid="addbot-notes">{notes.join("\n")}</div>}
+      {picture && <div className="ab-err">{picture}</div>}
+      {omhOff && issue !== "missing" && (
+        <div className="ab-err">{tx("ab.omhSetupFailed", { name: bot, cmd: <code>{skillSyncCmd(bot)}</code> })}</div>
+      )}
+    </>
+  );
+
   if (step.kind === "done") {
     return (
       <div className="ab-new" data-testid="addbot-done">
@@ -305,13 +317,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         <div className="ab-line">
           {t(step.held ? "ab.held" : step.applied ? "ab.createdApplied" : step.sent ? "nb.createdSent" : "ab.created", { name: step.bot })}
         </div>
-        {step.notes.length > 0 && (
-          <div className="ab-err" data-testid="addbot-notes">
-            {step.notes.join("\n")}
-          </div>
-        )}
-        {step.picture && <div className="ab-err">{step.picture}</div>}
-        {step.omhOff && <div className="ab-err">{tx("ab.stillNoSkill", { name: step.bot, cmd: <code>{skillSyncCmd(step.bot)}</code> })}</div>}
+        {warnings(step)}
         <div className="ab-hint" data-testid="addbot-reply-note">
           {t("nb.connectLater")}
         </div>
@@ -331,8 +337,9 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
       <div className="ab-new" data-testid="addbot-waiting">
         <div className="ab-h">{t("ab.new")}</div>
         <div className="ab-line">
-          {tx(step.again ? "ab.stillNoSkill" : "ab.needOmh", { name: bot, cmd: <code>{skillSyncCmd(bot)}</code> })}
+          <TemplateIssueLine bot={bot} issue={step.issue} />
         </div>
+        {warnings(step, step.issue)}
         <div className="ab-hint">{t("ab.later")}</div>
         <div className="ab-hint">{tx("ab.orSend", { msg: <code>{applyMessage(template)}</code> })}</div>
         {alias(bot)}
@@ -345,7 +352,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
             className="ab-btn ab-primary"
             data-testid="addbot-apply"
             disabled={applying}
-            onClick={() => void applyNow(bot, template)}
+            onClick={() => void applyNow(step)}
           >
             {t("ab.apply")}
           </button>
