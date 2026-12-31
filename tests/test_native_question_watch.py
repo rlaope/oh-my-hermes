@@ -18,6 +18,7 @@ kbc, kbn = getattr(goals, "kbc", None), getattr(goals, "kbn", None)
 
 class NativeQuestionWatchTests(goals.GoalCase):
     def native(self, *, platform="local", goal=True):
+        self._opt_in_loop()  # the watch runs in the goals job, which only an opted-in profile makes
         self.person("hello")
         with kbc.connect_closing() as conn:
             tid = kb.create_task(conn, title="Native goal", body="Find the answer", goal_mode=goal, assignee="default")

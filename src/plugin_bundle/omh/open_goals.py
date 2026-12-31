@@ -19,11 +19,14 @@ import sys
 import time
 from typing import Any
 
-from . import card_contract, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, native_question_watch, outcome_card, persistent_input, runtime_paths, stewardship
+from . import card_contract, cron_policy_gate, cron_repair, kanban_board_reader, kanban_lifecycle, main_session, native_question_watch, outcome_card, persistent_input, runtime_paths, stewardship
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
 LOOP = "omh-goals"
+LOOP_OPT_IN_SETTING = "open_goals_cron"
+_OPT_IN_ON = frozenset({"1", "true", "on", "yes"})
+_OPT_IN_OFF = frozenset({"0", "false", "off", "no"})
 RUN_SECONDS = 3600
 _EVERY, _DAY, _WEEK, _RUNS_A_DAY = 1800, 86400, 7 * 86400, 6
 _MUTE = 2 ** 62  # a subscription that has seen every event there will be
@@ -61,6 +64,20 @@ def _on(home: Path) -> bool:
     return card_contract.setting(home, "main_session") == "free"
 
 
+def loop_opt_in(home: Path, omh_home: Path | None = None) -> bool:
+    """Return True only when automatic ``omh-goals`` cron creation is explicitly opted in or allowlisted."""
+    setting = card_contract.setting(home, LOOP_OPT_IN_SETTING)
+    if setting in _OPT_IN_ON:
+        return True
+    if setting in _OPT_IN_OFF:
+        return False
+    try:
+        resolved_omh = Path(omh_home) if omh_home is not None else runtime_paths.plugin_homes(None, home)[0]
+    except (OSError, ValueError, RuntimeError):
+        resolved_omh = runtime_paths.standalone_default_omh_home(home)
+    return cron_policy_gate.is_allowlisted(resolved_omh, name=LOOP)
+
+
 def _at(when: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(when))
 
@@ -69,16 +86,21 @@ def _at(when: float) -> str:
 
 
 def person_wrote(home: Path) -> None:
-    """A person's turn: it makes the loop when there is none, and it answers the last message nobody asked for."""
+    """A person's turn: it makes the loop only when explicitly opted in, and answers the last message nobody asked for."""
     script, bundle, new, now = home / "scripts" / _FILE, str(Path(__file__).resolve().parent), False, int(time.time())
     if home not in _loops or not script.exists():
-        script.parent.mkdir(parents=True, exist_ok=True)
-        with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, home=str(home)), encoding="utf-8")
-            if (new := not _loop()) and not _cron(
-                    action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
-                raise RuntimeError("the scheduler did not take the loop")
-        _loops.add(home)
+        allowed = loop_opt_in(home)
+        body = _SCRIPT.format(bundle=bundle, file=_FILE, home=str(home))
+        # A loop made earlier keeps a current script; only making one needs the opt-in.
+        if allowed or (script.exists() and script.read_text(encoding="utf-8") != body):
+            script.parent.mkdir(parents=True, exist_ok=True)
+            with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
+                script.write_text(body, encoding="utf-8")
+                if allowed and (new := not _loop()) and not _cron(
+                        action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
+                    raise RuntimeError("the scheduler did not take the loop")
+            if allowed:
+                _loops.add(home)
     if _SAID not in (told := main_session._told()):  # nothing was ever said, or the record was lost: then count from now
         main_session._mark(told := {_SAID: 0 if new else now})
     if told.get(_HEARD, 0) <= told[_SAID]:

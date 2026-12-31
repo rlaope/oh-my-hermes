@@ -345,10 +345,10 @@ class ToolTests(HostCase):
         self.open("people stay logged in too long")
         self.assertNotIn("omh_next", seen("read_file", found), "before the chat is known to be free")
         self.names()
-        for tool in ("read_file", "search_files"):
-            note = json.loads(seen(tool, found))
-            self.assertEqual(note["content"], "1|import os")
-            self.assertIn("kanban_create", note["omh_next"])
+        note = json.loads(seen("read_file", found))
+        self.assertEqual(note["content"], "1|import os")
+        self.assertIn("kanban_create", note["omh_next"])
+        self.assertNotIn("omh_next", seen("search_files", found), "said once a turn")
         for tool, result in (("web_search", found), ("read_file", "no json"), ("read_file", "[1]"), ("kanban_list", found)):
             self.assertNotIn("omh_next", seen(tool, result))
         self.before("kanban_create", {"title": "t", "body": CARD})
@@ -356,6 +356,8 @@ class ToolTests(HostCase):
 
     def test_what_was_saved_is_not_looked_after(self) -> None:
         def after(tool: str, args: dict, answer: dict) -> str:
+            if turn := main_session._turns.get(f"turn-{self.turns}"):
+                turn.nudged = False  # each answer is asked about on its own; once a turn is test_routine_read_quiet's
             result = result_transforms.transform_tool_result(tool_name=tool, args=args, result=json.dumps(answer), session_id=SESSION,
                                                              tool_call_id="c9", turn_id=f"turn-{self.turns}", hermes_home=str(self.home))
             return json.loads(result or "{}").get("omh_next", "")
@@ -672,8 +674,9 @@ class ToolTests(HostCase):
         for args in (None, "text", 7):
             for tool in ("kanban_complete", "kanban_block", "kanban_unblock"):
                 with self.subTest(args=args, tool=tool), mock.patch.object(tool_hooks, "_pre_tool_call", return_value=gate) as gates:
-                    self.assertEqual(tool_hooks.pre_tool_call(tool_name=tool, args=args, session_id=SESSION, turn_id="turn-1",
-                                                              hermes_home=str(self.home)), gate)
+                    answer = tool_hooks.pre_tool_call(tool_name=tool, args=args, session_id=SESSION, turn_id="turn-1",
+                                                      hermes_home=str(self.home))
+                    self.assertEqual((answer["action"], answer["message"].partition("\n[omh_denial/v1] ")[0]), ("block", "a gate"))
                     gates.assert_called_once()
                 main_session.after_tool({"tool_name": tool, "turn_id": "turn-1", "result": '{"ok": true}'}, args)
         with mock.patch.object(main_session, "_answer", side_effect=OSError):

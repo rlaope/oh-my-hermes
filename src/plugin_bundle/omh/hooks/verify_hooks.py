@@ -9,7 +9,7 @@ from threading import Lock
 import time
 from typing import Final, TypeGuard
 
-from .. import cache_breaks, change_checks, persistent_worker, run_reliability, runtime_paths, test_run_evidence
+from .. import cache_breaks, change_checks, claim_guard, persistent_worker, run_reliability, runtime_paths, test_run_evidence
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
@@ -139,11 +139,17 @@ def pre_verify(
     dag_message = ""
     if attempt_value is not None and str(platform) not in _NO_CHECKLIST_PLATFORMS and not _kwargs.get("parent_session_id"):
         dag_message = _settlement_message(_kwargs, session_id)
+    claim_message = (
+        claim_guard.pre_verify_nudge(session_id=session_id, reply_text=final_response, attempt=attempt_value)
+        if attempt_value is not None
+        else ""
+    )
     if attempt_value is None or not paths:
         if attempt_value == 0:
             # A stop with no edited path still ends the turn: its snapshots are not kept to the next one.
             discard_snapshots(session_id)
-        return {"action": "continue", "message": dag_message} if dag_message else None
+        early = [text for text in (claim_message, dag_message) if text]
+        return {"action": "continue", "message": "\n".join(early)} if early else None
     # The opt-in cross-file impact check (`impact_check`) answers once per
     # turn, at the first stop, and does not depend on the coding posture: it
     # has a baseline only when this turn edited a Python file, which is the
@@ -259,12 +265,12 @@ def pre_verify(
         # its full answer, never a sentinel, so nothing is stashed for it.
         # A broken call is a change the turn still has to make, so no
         # "nothing more changed" line is offered beside the caller note.
-        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message or feedback \
+        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message or feedback or claim_message \
                 or not _stash_answer(session_id, final_response):
             closing = ROUND_END_CLOSING_UNSTASHED
         else:
             closing = ROUND_END_CLOSING
-    messages = [text for text in (feedback, local_message, surface_message, impact_message, export_message, test_message, caller_message,
+    messages = [text for text in (feedback, local_message, claim_message, surface_message, impact_message, export_message, test_message, caller_message,
                                   checklist_message, plan_message, dag_message, closing) if text]
     if not messages:
         return None
