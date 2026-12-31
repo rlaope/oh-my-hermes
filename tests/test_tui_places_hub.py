@@ -108,6 +108,8 @@ class PlacesHubTests(unittest.TestCase):
         messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
         self.assertTrue(hub.take_inbox_transcript(RUN, messages))
         draw(hub)
+        press(hub, "g")
+        draw(hub)
         hub.handle_key(Key(PAGE_DOWN), 24)
         before = draw(hub)
         self.assertNotIn("old message 0", before)
