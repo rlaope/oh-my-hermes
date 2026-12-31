@@ -7,6 +7,8 @@ import {
   formatAskAboutSnippet,
   languageLabel,
   layoutCodeGraph,
+  pickInitialNode,
+  placeNonOverlappingLabels,
 } from "./layoutCodeGraph";
 
 function makeNode(path: string, extra: Partial<CodeGraphNode> = {}): CodeGraphNode {
@@ -137,4 +139,28 @@ describe("layoutCodeGraph", () => {
 
 it("names the language of a file, and never calls an unknown one Python", () => {
   expect(["python", "typescript", "rust", "dart", "zig"].map(languageLabel)).toEqual(["Python", "TypeScript", "Rust", "Dart", "zig"]);
+});
+
+it("picks the strongest architectural hub on initial load instead of a 1-dependent leaf", () => {
+  const leaf = makeNode("src/ui/leaf.ts", { changed: true, imported_by_count: 1, rank: 0.05 });
+  const hub = makeNode("src/core/protocol.ts", {
+    changed: true,
+    imported_by_count: 95,
+    rank: 0.92,
+    cochange: [{ path: "bridge.py", count: 10, ratio: 0.7, changed: false }],
+  });
+  expect(pickInitialNode([leaf, hub])).toBe("src/core/protocol.ts");
+  expect(pickInitialNode([])).toBeNull();
+});
+
+it("culls colliding screen-space labels while keeping the highest-priority anchor", () => {
+  const placed = placeNonOverlappingLabels(
+    [
+      { id: "a", text: "protocol.ts", x: 100, y: 100, width: 80, height: 16, priority: 1000, kind: "selected" },
+      { id: "b", text: "overlap.ts", x: 112, y: 102, width: 80, height: 16, priority: 500, kind: "neighbor" },
+      { id: "c", text: "clear.ts", x: 260, y: 100, width: 64, height: 16, priority: 400, kind: "hub" },
+    ],
+    10,
+  );
+  expect(placed.map((p) => p.id)).toEqual(["a", "c"]);
 });

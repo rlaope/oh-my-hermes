@@ -47,6 +47,10 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             }
         }
         WindowEvent::Destroyed => {
+            window
+                .app_handle()
+                .state::<crate::preview::PreviewState>()
+                .shutdown();
             for (label, preview) in window.webview_windows() {
                 if label.starts_with(PREVIEW) {
                     let _ = preview.destroy();

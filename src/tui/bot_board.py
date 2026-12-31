@@ -943,8 +943,11 @@ def _tool_names(tool_calls: Any) -> str:
     return ", ".join(names)
 
 
-def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any) -> str:
-    text = _text(content)
+def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any, keep_lines: bool = False) -> str:
+    text = (
+        "\n".join(map(_text, content.splitlines())).strip("\n")
+        if keep_lines and isinstance(content, str) else _text(content)
+    )
     if role == "tool" and _text(tool_name):
         return f"{_text(tool_name)}: {text}" if text else _text(tool_name)
     if not text and tool_calls:
@@ -953,14 +956,40 @@ def _message_text(role: str, content: Any, tool_name: Any, tool_calls: Any) -> s
     return text
 
 
-def read_messages(home: Path, session_id: str) -> tuple[tuple[MessageRow, ...], SessionRow | None, str]:
+def places_visible_session(columns: set[str]) -> str:
+    """Filter sessions aliased as s for Places artifacts and their source transcripts, including cron runs."""
+    # The picker itself imports the board's store helpers, so load its predicate only when reading a source.
+    from .profile_sessions import visible_session
+
+    shown = visible_session(columns)
+    # Older delegated sessions can lack _delegate_from. A chat the person adopted or continued is their own.
+    sources = [f"NULLIF(s.{name}, '')" for name in ("created_source", "source") if name in columns]
+    if sources:
+        source = f"COALESCE({', '.join(sources)}, '')"
+        own = " AND ".join(
+            "json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, "
+            f"'$.{marker}') IS NULL" for marker in ("_reset_from", "_chat_adopted")
+        ) if "model_config" in columns else "1"
+        shown += f" AND NOT ({source} = 'subagent' AND {own})"
+    return shown
+
+
+def read_messages(
+    home: Path, session_id: str, *, keep_lines: bool = False, visible_only: bool = False,
+) -> tuple[tuple[MessageRow, ...], SessionRow | None, str]:
     """The session's last `MESSAGE_ROWS_READ` messages the model still sees, oldest of them first, and its row now."""
     opened = _open_store(home)
     if isinstance(opened, str):
         return (), None, opened
     try:
+        shown = ""
+        if visible_only:
+            opened.execute("BEGIN")  # Session visibility and message content must share the same snapshot.
+            shown = places_visible_session(_columns(opened, "sessions"))
         select, _activity_expression = _session_select(opened)
-        found = opened.execute(f"{select} WHERE id = ?", (session_id,)).fetchone()
+        found = opened.execute(f"{select} s WHERE s.id = ?{shown}", (session_id,)).fetchone()
+        if visible_only and found is None:
+            return (), None, ""
         live = " AND active = 1" if "active" in _columns(opened, "messages") else ""
         rows = opened.execute(
             "SELECT role, substr(content, 1, ?), tool_name, substr(tool_calls, 1, ?), timestamp FROM messages "
@@ -974,7 +1003,7 @@ def read_messages(home: Path, session_id: str) -> tuple[tuple[MessageRow, ...], 
     messages = []
     for row in reversed(rows):
         role = _text(row[0]) or "unknown"
-        messages.append(MessageRow(role, _message_text(role, row[1], row[2], row[3]), _number(row[4])))
+        messages.append(MessageRow(role, _message_text(role, row[1], row[2], row[3], keep_lines), _number(row[4])))
     return tuple(messages), _session_row(found) if found is not None else None, ""
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from typing import Any
 
@@ -26,7 +27,10 @@ from omh.tui.places_initiatives import (
     preferences_path,
     project_initiatives,
     rank_ctrl_s_landing,
+    read_visits,
     scoped_card_id,
+    visits_path,
+    write_visits,
 )
 from omh.tui.places_reader import (
     PlacesReader,
@@ -228,6 +232,27 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(second, third)
         self.assertTrue(all(card.occurrences == 1 for card in third))
         self.assertEqual(len(third), 4)
+
+    def test_cron_cards_are_titled_by_job_name_and_time_not_job_id(self) -> None:
+        incidents = tuple(
+            IncidentRecord(
+                id=f"inc-{n}", job_id="287ccfaf17ea", error_sig=f"sig-{n}", state="detected",
+                failure_type="agent", first_seen_at=at, last_seen_at=at, error="HTTP 429\ndetail",
+            )
+            for n, at in ((1, 1_750_000_100.0), (2, 1_750_086_500.0))
+        )
+        signals = SignalsProjection(
+            incidents=incidents,
+            executions=(ExecutionRecord(execution_id="e1", job_id="3607d5fd94e4", status="failed", source="cron",
+                                        started_at=1_750_000_100.0, ended_at=None, error="boom"),),
+            watches=(WatchSignalRecord(id="w", job_id="287ccfaf17ea", job_name="Mail monitor",
+                                       health="healthy", summary=""),),
+        )
+        titles = [card.title for card in project_initiatives(signals, connection_epoch="e1")]
+        self.assertEqual(len(set(titles)), 3)
+        self.assertEqual(sum(t.startswith("Mail monitor · ") and t.endswith(" · HTTP 429") for t in titles), 2)
+        self.assertEqual(sum(t.startswith("Unnamed cron job · ") for t in titles), 1)
+        self.assertFalse([t for t in titles if "287ccfaf17ea" in t or "3607d5fd94e4" in t])
 
     def test_distinct_execution_ids_with_identical_error_never_collapse(self) -> None:
         signals = SignalsProjection(
@@ -439,6 +464,87 @@ class TestPlacesInitiatives(unittest.TestCase):
         self.assertEqual(card.summary, "ERROR raw stderr line\nsecond line")
         self.assertNotIn("\x1b", card.summary)
         self.assertNotIn("\u202e", card.summary)
+
+    def test_late_and_concurrent_visits_preserve_the_latest_time_of_each_place(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with temporary_root() as root:
+            path = visits_path(root / "work.json")
+            sibling = root / "work.visits.json"
+            sibling.write_text('{"muted_keys": ["mine"]}', encoding="utf-8")
+            barrier = threading.Barrier(3)
+
+            def record(place: str, at: float) -> None:
+                barrier.wait(timeout=10)
+                write_visits(path, {place: at})
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                writes = [pool.submit(record, place, at) for place, at in (("signals", 4), ("signals", 7), ("inbox", 5))]
+                for write in writes:
+                    write.result()
+            write_visits(path, {"signals": 3, "board": 9})
+            self.assertEqual(read_visits(path), {"signals": 7, "inbox": 5, "board": 9})
+            self.assertEqual(_saved(sibling)[1], {"mine"})
+
+    def test_visits_refuse_bad_stamps_links_and_an_unsafe_lock(self) -> None:
+        with temporary_root() as root:
+            path = visits_path(root / "work.json")
+            bad = {"board": True, "inbox": -1, "signals": 10**400, "bots": float("inf"),
+                   "artifacts": float("nan"), "unknown": 123}
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            self.assertEqual(read_visits(path), {})
+            write_visits(path, {**bad, "inbox": 12})
+            write_visits(path, {"inbox": time.time() + 3600, "bots": "99"})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"inbox": 12})
+            path.write_text('{"inbox": 7}' + " " * 4096, encoding="utf-8")
+            self.assertEqual(read_visits(path), {})
+            target = root / "target"
+            path.rename(target)
+            path.symlink_to(target)
+            write_visits(path, {"signals": 20})
+            self.assertTrue(path.is_symlink())
+            path.unlink()
+            sidecar = path.with_name(f".{path.name}.lock")
+            sidecar.unlink()
+            sidecar.symlink_to(target)
+            write_visits(path, {"signals": 20})
+            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"inbox": 7})
+
+    def test_snoozes_ignore_bad_epochs_choose_the_latest_and_expire_at_the_deadline(self) -> None:
+        now = int(time.time())
+        (card,) = project_initiatives(_incident(now))
+        key = durable_card_key(card)
+        invalid = {"²", "9" * 5000, "9999999999", "NaN", "-1", str(now + 90000)}
+        muted = {f"snooze:{stamp}:{key}" for stamp in invalid | {str(now - 10), str(now + 5), str(now + 20)}}
+        for offset, expected in ((0, now + 20), (6, now + 20), (20, 0)):
+            (projected,) = project_initiatives(previous=(card,), muted_keys=muted, now=now + offset)
+            self.assertEqual(projected.snoozed_until, expected)
+            self.assertEqual(projected.status, "dismissed" if expected else "active")
+        store = InitiativePreferenceStore()
+        for until in (True, now - 1, now + 90000, 10**400, float("nan"), float("inf")):
+            self.assertFalse(store.snooze(key, until))
+        self.assertEqual(store.snapshot()[1], set())
+
+    def test_a_stale_wake_spares_newer_snoozes_and_dismissals(self) -> None:
+        with temporary_root() as root:
+            path = root / "work.json"
+            first, second = InitiativePreferenceStore(), InitiativePreferenceStore()
+            now = int(time.time())
+            key = "incident:nightly"
+            first.dismiss(key, now - 2)
+            first.snooze(key, now + 600)
+            self.assertTrue(first.save(path))
+            second.sync(path)
+            self.assertTrue(first.restore(key))
+            second.dismiss(key, now - 1)
+            second.snooze(key, now + 900)
+            self.assertTrue(second.save(path))
+            self.assertTrue(first.save(path))
+            self.assertEqual(_saved(path), ({key: now - 1}, {f"snooze:{now + 900}:{key}"}))
+            self.assertTrue(first.restore(key))
+            self.assertTrue(first.save(path))
+            self.assertEqual(_saved(path), ({}, set()))
 
     def test_preference_save_refuses_a_file_load_would_discard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

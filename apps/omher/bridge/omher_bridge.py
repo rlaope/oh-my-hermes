@@ -28504,8 +28504,8 @@ class Bridge:
 
     async def op_files_codegraph(self, p) -> dict:
         root = await asyncio.to_thread(self._files_resolve_root, p)
-        max_nodes = p.get("max_nodes", 180)
-        if not isinstance(max_nodes, int) or isinstance(max_nodes, bool) or max_nodes < 10 or max_nodes > 400:
+        max_nodes = p.get("max_nodes", 480)
+        if not isinstance(max_nodes, int) or isinstance(max_nodes, bool) or max_nodes < 10 or max_nodes > 1200:
             raise BridgeError("bad_request", "invalid max_nodes")
         include_cochange = p.get("include_cochange", True)
         if not isinstance(include_cochange, bool):

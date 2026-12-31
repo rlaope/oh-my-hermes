@@ -32,6 +32,17 @@ import {
   persistPanelWidth,
   savedPanelWidth,
 } from "./workbenchPanel.js"
+import {
+  applyBridgeEvent,
+  createPreviewState,
+  extractObservedLocalUrls,
+  formatDiagnosticsForChat,
+  formatElementCitation,
+  formatElementPrompt,
+  formatSnapshotForChat,
+  normalizeLocalUrl,
+  VIEWPORT_PRESETS,
+} from "./previewPanel.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -122,6 +133,7 @@ const s = {
     rulesLoading: false,
     ruleDocKey: "",
   },
+  preview: createPreviewState(),
   modal: null,
   menu: "",
   models: null,
@@ -376,11 +388,12 @@ function render() {
     ".wbCode",
     ".wbArtBody",
     ".wbRuleText",
+    ".wbPrevLogList",
   ].map((key) => {
     const node = $(key)
     return [key, node?.scrollTop || 0, node?.scrollLeft || 0]
   })
-  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt", "wbFileQuery", "wbCommentInput"].map((k) => [k, $("#" + k)?.value])
+  const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt", "wbFileQuery", "wbCommentInput", "wbPreviewUrl", "wbControlSelector", "wbControlValue"].map((k) => [k, $("#" + k)?.value])
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -475,6 +488,7 @@ function render() {
   if ($("#query") || $("#modelQuery")) filter()
   if (s.chatSearch?.open && !s.page) syncChatSearch()
   textReveal.wake()
+  syncPreviewHost()
 }
 function fit() {
   const el = $("#draft")
@@ -488,9 +502,156 @@ function fit() {
 }
 
 let wbGrepTimer = null
+let draggingWorkbench = false
+let previewReqSeq = 0
+
+function previewHostEl() {
+  return typeof document !== "undefined" ? document.getElementById?.("previewHost") || null : null
+}
+
+function previewFrameEl() {
+  return typeof document !== "undefined" ? document.getElementById?.("wbPreviewFrame") || null : null
+}
+
+function syncPreviewHost() {
+  const host = previewHostEl()
+  if (!host) return
+  const p = s.preview
+  const slot = $("#wbPreviewSlot")
+  const visible = !!(
+    s.connected &&
+    !s.page &&
+    s.drawer &&
+    s.workbenchTab === "preview" &&
+    p?.active &&
+    p.proxyUrl &&
+    slot
+  )
+  if (!visible) {
+    host.hidden = true
+    return
+  }
+  const rect = slot.getBoundingClientRect?.()
+  if (!rect || rect.width < 20 || rect.height < 20) {
+    host.hidden = true
+    return
+  }
+  host.hidden = false
+  host.style.left = Math.round(rect.left) + "px"
+  host.style.top = Math.round(rect.top) + "px"
+  host.style.width = Math.round(rect.width) + "px"
+  host.style.height = Math.round(rect.height) + "px"
+  host.classList.toggle("blocked", !!(s.modal || s.menu || draggingWorkbench))
+
+  let frame = previewFrameEl()
+  if (!frame) {
+    frame = document.createElement("iframe")
+    frame.id = "wbPreviewFrame"
+    frame.className = "wbPreviewFrame"
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms")
+    frame.setAttribute("referrerpolicy", "no-referrer")
+    frame.title = "Localhost live preview"
+    host.replaceChildren(frame)
+  }
+  if (frame.dataset.session !== String(p.sessionId)) {
+    frame.dataset.session = String(p.sessionId)
+    frame.src = p.proxyUrl
+  }
+  const preset = VIEWPORT_PRESETS.find(v => v.id === p.viewport) || VIEWPORT_PRESETS[0]
+  if (preset.width > 0 && preset.height > 0) {
+    const scale = Math.min(rect.width / preset.width, rect.height / preset.height, 1)
+    frame.style.width = preset.width + "px"
+    frame.style.height = preset.height + "px"
+    frame.style.transform = "scale(" + scale.toFixed(4) + ")"
+    frame.style.left = Math.max(0, Math.floor((rect.width - preset.width * scale) / 2)) + "px"
+    frame.style.top = "0px"
+  } else {
+    frame.style.width = "100%"
+    frame.style.height = "100%"
+    frame.style.transform = ""
+    frame.style.left = "0px"
+    frame.style.top = "0px"
+  }
+}
+
+function postToPreview(msg) {
+  const p = s.preview
+  const frame = previewFrameEl()
+  if (!p?.active || !p.token || !p.proxyOrigin || !frame?.contentWindow) return false
+  try {
+    frame.contentWindow.postMessage({ ...msg, token: p.token }, p.proxyOrigin)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function startLocalPreview(rawUrl) {
+  const normalized = normalizeLocalUrl(rawUrl)
+  s.drawer = true
+  s.workbenchTab = "preview"
+  if (s.workbenchWidth < 440) {
+    s.workbenchWidth = persistPanelWidth(480, localStorage)
+  }
+  if (!normalized) {
+    s.preview.urlInput = String(rawUrl || "")
+    s.preview.error = "Enter a local HTTP address (e.g. localhost:5173, 127.0.0.1:3000, or [::1]:8080)."
+    render()
+    return
+  }
+  const epoch = s.epoch
+  s.preview.loading = true
+  s.preview.error = ""
+  s.preview.urlInput = normalized
+  render()
+  try {
+    const res = await window.__TAURI__.core.invoke("desktop_preview_start", { url: normalized })
+    if (epoch !== s.epoch) return
+    if (!res?.ok || !res.proxyUrl || !res.token) throw Error("Preview proxy failed to start.")
+    const prevViewport = s.preview.viewport || "fit"
+    s.preview = {
+      ...createPreviewState(),
+      active: true,
+      urlInput: res.targetUrl || normalized,
+      proxyOrigin: res.proxyOrigin,
+      proxyUrl: res.proxyUrl,
+      targetOrigin: res.targetOrigin,
+      targetUrl: res.targetUrl || normalized,
+      currentUrl: res.targetUrl || normalized,
+      token: res.token,
+      sessionId: Number(res.sessionId) || Date.now(),
+      viewport: prevViewport,
+    }
+  } catch (err) {
+    if (epoch !== s.epoch) return
+    s.preview.error = err?.message || String(err)
+  } finally {
+    if (epoch === s.epoch) {
+      s.preview.loading = false
+      render()
+    }
+  }
+}
+
+async function stopLocalPreview(silent = false) {
+  const frame = previewFrameEl()
+  if (frame) {
+    frame.dataset.session = ""
+    frame.src = "about:blank"
+  }
+  const host = previewHostEl()
+  if (host) host.hidden = true
+  const wasActive = !!s.preview?.active
+  s.preview = createPreviewState()
+  if (wasActive && window.__TAURI__?.core?.invoke) {
+    try { await window.__TAURI__.core.invoke("desktop_preview_stop") } catch { /* ignore */ }
+  }
+  if (!silent) render()
+}
 
 function resetWorkbench() {
   clearTimeout(wbGrepTimer)
+  void stopLocalPreview(true)
   const wb = s.workbench
   wb.files = []
   wb.filesKey = ""
@@ -2308,7 +2469,22 @@ async function act(element, shiftKey = false) {
   if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
     return dagAction(s, key, idx, { call, modal, render, notify })
   if (key === "openAddress" && m?.browser) return openLink($("#webAddress")?.value, s.linkTarget)
-  if (key === "visit" && m?.url) return openLink(m.url, idx)
+  if (key === "openLocalPreview" && m?.browser) {
+    const raw = $("#webAddress")?.value?.trim() || ""
+    s.modal = null
+    if (raw) return startLocalPreview(raw)
+    s.drawer = true
+    s.workbenchTab = "preview"
+    return render()
+  }
+  if (key === "visit" && m?.url) {
+    if (idx === "preview") {
+      const target = m.url
+      s.modal = null
+      return startLocalPreview(target)
+    }
+    return openLink(m.url, idx)
+  }
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
@@ -2786,7 +2962,7 @@ async function act(element, shiftKey = false) {
       }
       break
     case "wbTab":
-      s.workbenchTab = ["overview", "files", "artifacts", "rules"].includes(idx) ? idx : "overview"
+      s.workbenchTab = ["overview", "files", "artifacts", "preview", "rules"].includes(idx) ? idx : "overview"
       s.drawer = true
       if (s.workbenchTab === "overview") activity(c)
       else if (s.workbenchTab === "files") loadWorkbenchFiles()
@@ -2902,6 +3078,78 @@ async function act(element, shiftKey = false) {
     case "wbInsertSkill": {
       const name = decodeURIComponent(idx || "").replace(/^\//, "")
       if (name) appendToDraft("$" + name)
+      return
+    }
+    case "prevGo": {
+      const raw = $("#wbPreviewUrl")?.value ?? s.preview.urlInput
+      return startLocalPreview(raw)
+    }
+    case "prevStop":
+      return stopLocalPreview()
+    case "prevQuick": {
+      const found = extractObservedLocalUrls(c)[Number(idx)]
+      if (found) return startLocalPreview(found.url)
+      return
+    }
+    case "prevQuickUrl": {
+      const target = decodeURIComponent(idx || "")
+      if (target) return startLocalPreview(target)
+      return
+    }
+    case "prevNav":
+      postToPreview({ type: "omh:navCmd", cmd: idx })
+      return
+    case "prevPick":
+      postToPreview({ type: "omh:picker", enabled: !s.preview.pickerOn })
+      return
+    case "prevSnapshot":
+      postToPreview({ type: "omh:snapshot", reqId: "snap-" + (++previewReqSeq) })
+      return
+    case "prevViewport":
+      s.preview.viewport = VIEWPORT_PRESETS.some(v => v.id === idx) ? idx : "fit"
+      break
+    case "prevSub":
+      s.preview.subTab = ["element", "console", "network", "control"].includes(idx) ? idx : "element"
+      break
+    case "prevClearLogs":
+      if (idx === "console") s.preview.consoleEntries = []
+      else if (idx === "network") s.preview.networkEntries = []
+      break
+    case "prevCiteElem":
+      if (s.preview.selectedElement) appendToDraft(formatElementCitation(s.preview.selectedElement))
+      return
+    case "prevAskElem":
+      if (s.preview.selectedElement) appendToDraft(formatElementPrompt(s.preview.selectedElement))
+      return
+    case "prevSendDiag":
+      appendToDraft(formatDiagnosticsForChat(s.preview))
+      return
+    case "prevSendSnap":
+      appendToDraft(formatSnapshotForChat(s.preview))
+      return
+    case "prevDomAct": {
+      const selector = ($("#wbControlSelector")?.value ?? s.preview.controlSelector ?? s.preview.selectedElement?.selector ?? "").trim()
+      const value = $("#wbControlValue")?.value ?? s.preview.controlValue ?? ""
+      s.preview.controlSelector = selector
+      s.preview.controlValue = value
+      postToPreview({ type: "omh:domAction", reqId: "act-" + (++previewReqSeq), action: idx, selector, value })
+      return
+    }
+    case "prevScroll":
+      postToPreview({ type: "omh:domAction", reqId: "act-" + (++previewReqSeq), action: "scroll", direction: idx })
+      return
+    case "prevUseSnap": {
+      const itemEl = s.preview.snapshot?.elements?.[Number(idx)]
+      if (!itemEl) return
+      s.preview.controlSelector = itemEl.selector
+      postToPreview({ type: "omh:domAction", reqId: "act-" + (++previewReqSeq), action: "highlight", selector: itemEl.selector })
+      break
+    }
+    case "prevSnapClick": {
+      const itemEl = s.preview.snapshot?.elements?.[Number(idx)]
+      if (!itemEl) return
+      s.preview.controlSelector = itemEl.selector
+      postToPreview({ type: "omh:domAction", reqId: "act-" + (++previewReqSeq), action: "click", selector: itemEl.selector })
       return
     }
     case "cronPreset": {
@@ -3148,15 +3396,20 @@ app.addEventListener("pointerdown", (e) => {
   e.preventDefault()
   const startX = e.clientX
   const startW = s.workbenchWidth
+  draggingWorkbench = true
+  syncPreviewHost()
   const onMove = (moveEvent) => {
     const next = Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Math.round(startW + (startX - moveEvent.clientX))))
     s.workbenchWidth = next
     aside.style.width = next + "px"
+    syncPreviewHost()
   }
   const onUp = () => {
+    draggingWorkbench = false
     window.removeEventListener("pointermove", onMove)
     window.removeEventListener("pointerup", onUp)
     persistPanelWidth(s.workbenchWidth, localStorage)
+    syncPreviewHost()
   }
   window.addEventListener("pointermove", onMove)
   window.addEventListener("pointerup", onUp)
@@ -3223,6 +3476,12 @@ app.addEventListener("input", (e) => {
     }
   } else if (e.target.id === "wbCommentInput" && s.workbench.commentDraft) {
     s.workbench.commentDraft.text = e.target.value
+  } else if (e.target.id === "wbPreviewUrl") {
+    s.preview.urlInput = e.target.value
+  } else if (e.target.id === "wbControlSelector") {
+    s.preview.controlSelector = e.target.value
+  } else if (e.target.id === "wbControlValue") {
+    s.preview.controlValue = e.target.value
   } else if (e.target.id === "schedule") {
     const previewEl = $("#cronPreview")
     if (previewEl) previewEl.innerHTML = cronPreviewHtml(e.target.value)
@@ -3420,6 +3679,11 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) $('[data-action="wbSaveComment"]')?.click()
     return
   }
+  if (e.target.id === "wbPreviewUrl" && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) action(() => startLocalPreview(e.target.value))
+    return
+  }
   if (e.target.id === "draft" && navigateSuggestions(e, key)) return
   if (e.target.id === "draft" && !s.menu && !s.modal && !s.page && !dictating() &&
       (key === "arrowup" || key === "arrowdown")) {
@@ -3477,6 +3741,15 @@ function focusChanged() {
   render()
 }
 window.addEventListener("focus", focusChanged)
+window.addEventListener("resize", syncPreviewHost)
+window.addEventListener("message", (event) => {
+  const p = s.preview
+  const frame = previewFrameEl()
+  if (!p?.active || !frame || event.source !== frame.contentWindow) return
+  if (event.origin !== p.proxyOrigin) return
+  if (!event.data || typeof event.data !== "object" || event.data.token !== p.token) return
+  if (applyBridgeEvent(p, event.data)) renderSoft()
+})
 window.addEventListener("online", () => { probe(true); void checkForUpdates() })
 window.addEventListener("pageshow", () => probe())
 // A lid wake may deliver no focus or online event. Detect timer drift without

@@ -13,7 +13,7 @@ Invariants enforced here:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import IntEnum
@@ -24,9 +24,10 @@ import re
 import secrets
 import stat
 import threading
+import time
 from typing import Literal
 
-from ..system.local_store import file_lock
+from ..system.local_store import atomic_write_json, file_lock, is_directory_link
 from .places_store import (
     MAX_LINES,
     MAX_PENDING_SUGGESTIONS,
@@ -41,6 +42,8 @@ from .places_store import (
 )
 
 MAX_PREFERENCES_BYTES = 256 * 1024
+MAX_VISITS_BYTES = 4096
+SNOOZE_SECONDS = 24 * 3600
 PREFERENCES_LOCK_SECONDS = 2.0  # another TUI holds it for one small read and write
 DEFAULT_PREFERENCES_SUBDIR = "tui"
 PREFERENCES_DIR_NAME = "places-preferences"
@@ -92,6 +95,7 @@ class InitiativeCard:
     last_seen_at: float | None = None
     dismissed: bool = False
     muted: bool = False
+    snoozed_until: float = 0.0
     session_id: str = ""
     job_id: str = ""
 
@@ -145,19 +149,21 @@ def preferences_path(omh_home: Path | str | None, profile: str) -> Path | None:
 
 
 def _has_symlink_boundary(path: Path) -> bool:
-    if path.is_symlink() or path.parent.is_symlink():
+    if path.is_symlink() or is_directory_link(path.parent):
         return True
-    if path.parent.name == PREFERENCES_DIR_NAME and path.parent.parent.is_symlink():
+    if path.parent.name == PREFERENCES_DIR_NAME and is_directory_link(path.parent.parent):
         return True
     return False
 
 
-def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "refused"], dict[str, float], set[str]]:
-    """The saved dismissals and mutes. ``damaged`` is a regular file this cannot read as preferences (or one past the
-    size cap); ``refused`` is a link, something that is no regular file, or a file that cannot be opened."""
+_ReadState = Literal["ok", "absent", "damaged", "refused"]
+
+
+def _read_metadata(path: Path, limit: int) -> tuple[_ReadState, dict[str, object]]:
+    """Bound the read itself, even if a writer replaces a small file during the open."""
     try:
         if _has_symlink_boundary(path):
-            return "refused", {}, set()
+            return "refused", {}
         # Nonblocking: a named pipe put here would hold a plain open until something wrote to it.
         flags = os.O_RDONLY
         for name in ("O_NOFOLLOW", "O_BINARY", "O_NONBLOCK"):
@@ -165,18 +171,25 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
         fd = os.open(path, flags)
         with os.fdopen(fd, "rb") as handle:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return "refused", {}, set()
-            raw = handle.read(MAX_PREFERENCES_BYTES + 1)
+                return "refused", {}
+            raw = handle.read(limit + 1)
     except FileNotFoundError:
-        return "absent", {}, set()
+        return "absent", {}
     except OSError:
-        return "refused", {}, set()
+        return "refused", {}
     try:
-        data = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_PREFERENCES_BYTES else None
+        data = json.loads(raw.decode("utf-8")) if len(raw) <= limit else None
     except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
-        return "damaged", {}, set()
+        return "damaged", {}
+    return "ok", data
+
+
+def _read_preferences(path: Path) -> tuple[_ReadState, dict[str, float], set[str]]:
+    state, data = _read_metadata(path, MAX_PREFERENCES_BYTES)
+    if state != "ok":
+        return state, {}, set()
     saved, keys = data.get("dismissed"), data.get("muted_keys")
     dismissed = {key: parse_strict_iso_timestamp(seen) for key, seen in saved.items()} if isinstance(saved, dict) else {}
     muted = {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else set()
@@ -186,6 +199,71 @@ def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "r
 @dataclass(frozen=True)
 class _Restore:
     through: float
+
+
+def visits_path(preferences: Path) -> Path:
+    # A profile can be named "work.visits", but cannot start with a dot.
+    return preferences.with_name(f".{preferences.stem}.visits.json")
+
+
+def _visit_stamps(data: Mapping[str, object]) -> dict[str, float]:
+    now = time.time()
+    return {place: float(at) for place, at in data.items()
+            if place in PLACES_ORDER and type(at) in (int, float) and 0 < at <= now}
+
+
+def read_visits(path: Path) -> dict[str, float]:
+    """Invalid or missing visits leave the corresponding Place without a baseline."""
+    _, data = _read_metadata(path, MAX_VISITS_BYTES)
+    return _visit_stamps(data)
+
+
+def write_visits(path: Path, stamps: Mapping[str, float]) -> None:
+    """Merge under the same cross-process lock as preferences. A late save cannot move a visit back."""
+    incoming = _visit_stamps(stamps)
+    if not incoming:
+        return
+    with suppress(OSError):
+        sidecar = path.with_name(f".{path.name}.lock")
+        if _has_symlink_boundary(path) or sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+            return
+        with file_lock(path, private=True, timeout_seconds=PREFERENCES_LOCK_SECONDS) as lock:
+            if not lock["enforced"]:
+                return
+            state, data = _read_metadata(path, MAX_VISITS_BYTES)
+            if state == "refused":
+                return
+            visits = _visit_stamps(data)
+            for place, at in incoming.items():
+                visits[place] = max(visits.get(place, 0.0), at)
+            atomic_write_json(path, visits, private=True)
+
+
+def _snooze(entry: str) -> tuple[str, float] | None:
+    """Read only the ASCII epoch seconds this store writes and the clock can display."""
+    head, _, rest = entry.partition(":")
+    at, _, key = rest.partition(":")
+    if head != "snooze" or not key or len(at) > 10 or not at.isascii() or not at.isdecimal():
+        return None
+    until = parse_strict_iso_timestamp(int(at))
+    if not until:
+        return None
+    try:
+        time.localtime(until)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return key, until
+
+
+def _active_snoozes(muted: AbstractSet[str], now: float) -> dict[str, float]:
+    """Two open windows may snooze the same card independently. Keep the later expiry."""
+    snoozes: dict[str, float] = {}
+    for entry in muted:
+        if found := _snooze(entry):
+            key, until = found
+            if now < until <= now + SNOOZE_SECONDS:
+                snoozes[key] = max(snoozes.get(key, 0.0), until)
+    return snoozes
 
 
 class InitiativePreferenceStore:
@@ -215,12 +293,39 @@ class InitiativePreferenceStore:
             return True
 
     def restore(self, key: str) -> bool:
-        """Take a dismissal back."""
+        """Take a dismissal or a snooze back."""
         with self._lock:
+            woken = self._drop_snoozes(lambda named, _at: named == key)
             if key not in self._dismissed:
-                return False
+                return woken
             self._unsaved_dismissed[key] = _Restore(self._dismissed.pop(key))
             return True
+
+    def snooze(self, key: str, until: float) -> bool:
+        """Hide ``key``, new occurrences included, until ``until``. Kept beside the mutes as
+        ``snooze:<until>:<key>``, which no rule key matches, so the file's shape does not change."""
+        now = time.time()
+        if not key or type(until) not in (int, float) or not now < until <= now + SNOOZE_SECONDS:
+            return False
+        deadline = int(until)
+        entry = f"snooze:{deadline}:{key}"
+        if deadline <= now or not _snooze(entry):
+            return False
+        with self._lock:
+            if _active_snoozes(self._muted, now).get(key, 0.0) >= deadline:
+                return False
+            self._drop_snoozes(lambda named, at: named == key or at <= now)
+            self._muted.add(entry)
+            self._unsaved_muted[entry] = True
+            return True
+
+    def _drop_snoozes(self, gone: Callable[[str, float], bool]) -> bool:
+        """Drop the snoozes ``gone`` picks; the caller holds ``_lock``."""
+        found = [entry for entry in self._muted if (snooze := _snooze(entry)) and gone(*snooze)]
+        for entry in found:
+            self._muted.discard(entry)
+            self._unsaved_muted[entry] = False
+        return bool(found)
 
     def mute(self, key: str) -> bool:
         with self._lock:
@@ -287,6 +392,9 @@ class InitiativePreferenceStore:
                 dismissed, muted = dict(self._dismissed), set(self._muted)
             taken_dismissed, taken_muted = dict(self._unsaved_dismissed), dict(self._unsaved_muted)
             self._lay_unsaved_over(dismissed, muted)
+        snoozes = _active_snoozes(muted, time.time())
+        muted = {entry for entry in muted if not entry.startswith("snooze:")}
+        muted.update(f"snooze:{int(until)}:{key}" for key, until in snoozes.items())
         payload = {"version": 1, "dismissed": dismissed, "muted_keys": sorted(muted)}
         encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
         if len(encoded) > MAX_PREFERENCES_BYTES:
@@ -337,6 +445,21 @@ def scoped_card_id(
 def durable_card_key(card: InitiativeCard) -> str:
     """The card's identity without the connection epoch: a dismissal under this survives a reconnect."""
     return f"{card.profile}|{card.canonical_lineage}|{card.source}|{card.incident_key}"
+
+
+def cron_job_names(signals: SignalsProjection) -> dict[tuple[str, str], str]:
+    """``(profile, job_id)`` to the job's name, for the jobs that have one."""
+    return {(w.profile, w.job_id): w.job_name for w in signals.watches if w.job_name != w.job_id}
+
+
+def cron_title(names: Mapping[tuple[str, str], str], profile: str, job_id: str, at: float | None, error: str) -> str:
+    """Job name, time, first error line. The time leads: many runs of a job share that line."""
+    when = ""
+    if at:
+        with suppress(OverflowError, OSError, ValueError):
+            when = time.strftime("%m-%d %H:%M", time.localtime(at))
+    line = sanitize_inline(error.strip().partition("\n")[0], max_chars=80)
+    return " · ".join(filter(None, (names.get((profile, job_id), "Unnamed cron job"), when, line)))
 
 
 def mute_rule_key(card: InitiativeCard) -> str:
@@ -579,6 +702,7 @@ def project_initiatives(
     profile: str = "default",
     connection_epoch: str = "",
     canonical_lineage: str = "",
+    now: float | None = None,
 ) -> tuple[InitiativeCard, ...]:
     """Deterministically project signals + previous state into deduplicated, replay-safe initiative cards."""
     by_id: dict[str, InitiativeCard] = {card.id: card for card in previous}
@@ -594,6 +718,7 @@ def project_initiatives(
             by_id[incoming.id] = _merge_in_place(existing, incoming)
 
     if signals is not None:
+        names = cron_job_names(signals)
         # 1. Watch alerts (`needs_action`) -> UrgencyTier.FAILURE_OR_WATCH
         for watch in signals.watches:
             if watch.health != "needs_action":
@@ -649,7 +774,7 @@ def project_initiatives(
                     source="cron_incident",
                     place="signals",
                     urgency=int(UrgencyTier.FAILURE_OR_WATCH),
-                    title=f"Cron incident ({inc.failure_type}): {inc.job_id}",
+                    title=cron_title(names, inc.profile, inc.job_id, inc.last_seen_at or inc.first_seen_at, inc.error),
                     summary=inc.error or f"Incident {inc.state} for {inc.job_id}",
                     attribution=f"cron_incidents/{i_profile}/{inc.job_id}/{inc.id}",
                     profile=i_profile,
@@ -688,7 +813,7 @@ def project_initiatives(
                     source="cron_execution",
                     place="signals",
                     urgency=int(UrgencyTier.FAILURE_OR_WATCH),
-                    title=f"Cron execution {exe.status}: {exe.job_id}",
+                    title=cron_title(names, exe.profile, exe.job_id, seen_ts, exe.error),
                     summary=summary,
                     attribution=f"cron_executions/{e_profile}/{exe.job_id}/{exe.execution_id}",
                     profile=e_profile,
@@ -845,9 +970,13 @@ def project_initiatives(
 
     # 9. Apply local dismiss/mute preferences without erasing underlying identity.
     final_cards: list[InitiativeCard] = []
+    now = time.time() if now is None else now
+    snoozes = _active_snoozes(muted_keys, now)
     for card in by_id.values():
         hidden_until = (dismissed or {}).get(durable_card_key(card))
         is_dismissed = hidden_until is not None and (card.last_seen_at or 0.0) <= hidden_until
+        snoozed_until = snoozes.get(durable_card_key(card), 0.0)
+        is_dismissed = is_dismissed or bool(snoozed_until)
         is_muted = any(key in muted_keys for key in mute_keys(card))
         if card.status == "resolved":
             status: InitiativeStatus = "resolved"
@@ -863,6 +992,7 @@ def project_initiatives(
                 status=status,
                 dismissed=is_dismissed,
                 muted=is_muted,
+                snoozed_until=snoozed_until,
             )
         )
 

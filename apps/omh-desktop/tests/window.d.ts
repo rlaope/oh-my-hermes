@@ -4,6 +4,9 @@ interface Window {
     core: {
       invoke(name: "send", params: { request: { id: number, method: string, params: object } }): Promise<void>
       invoke(name: "desktop_open_link", params: {url: string, target: string}): Promise<{ok: boolean}>
+      invoke(name: "desktop_preview_start", params: {url: string}): Promise<{ok: boolean, proxyOrigin: string, proxyUrl: string, targetOrigin: string, targetUrl: string, token: string, sessionId: number}>
+      invoke(name: "desktop_preview_stop"): Promise<{ok: boolean}>
+      invoke(name: "desktop_preview_status"): Promise<{active: boolean, proxyOrigin?: string, proxyUrl?: string, targetOrigin?: string, targetUrl?: string, sessionId?: number}>
       invoke(name: "desktop_close_window"): Promise<void>
       invoke(name: "desktop_update", params: {target: "hermes" | "omh" | "both" | "desktop", confirmed: boolean}): Promise<{steps: Array<{target: "hermes" | "omh" | "desktop", ok: boolean, activated: boolean, message: string, elapsedSeconds?: number}>}>
       invoke(name: "desktop_check_updates", params: {refresh: boolean, versions: {hermes: string, omh: string}}): Promise<{hermes: string, omh: string, desktop: string, unavailable: string[], currentDesktop: string, disabled?: boolean}>

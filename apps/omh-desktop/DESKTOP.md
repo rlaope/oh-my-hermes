@@ -559,10 +559,11 @@ thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
 reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
-The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with four tabs:
+The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with five tabs:
 - **Overview** groups session tool output, subagents and background jobs when returned, plus Review, Terminal activity, Browser activity, Plugins and the official Hermes Plugin shop (**Copy install** copies a command for review in your terminal; only running that command installs a plugin; **Marketplace** opens the official site).
 - **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
 - **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
+- **Preview** runs an on-demand loopback-only HTTP proxy (`127.0.0.1` ephemeral port) for a user-selected local development server (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or `http://[::1]:<port>`), with responsive viewport presets (`Fit`, `1280`, `768`, `390`), WebSocket HMR tunneling, a **Pick** Design Mode DOM element inspector, live **Console** and **Network** error capture, and structured DOM controls (**Snapshot**, **Highlight**, **Click**, **Fill**, **Query**, **Scroll**). Captured element citations, DOM snapshots, and errors can be inserted into the composer draft for review before sending.
 - **Rules** previews discovered project (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `REVIEW.md`, `CONTRIBUTING.md`) and profile instruction files alongside session skills for quick insertion.
 
 Chat replies render fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
@@ -571,9 +572,15 @@ Chat replies render fenced `mermaid` flowcharts and sequence diagrams as inline 
 
 ## Runtime boundary
 
-- The Rust host serves bundled files with a local-only content security policy and
+- The Rust host serves bundled files with a local-only content security policy (`frame-src` restricted strictly to `http://127.0.0.1:*` for the opt-in localhost preview iframe) and
   opens native file dialogs. It starts one installed OMH Python interpreter using
   `-I -B -u` and the bundled adapter on private JSON-line pipes.
+- The docked **Preview** loopback proxy starts only on explicit user request, binds solely
+  to `127.0.0.1:0`, enforces `Host` and `Origin` checks, blocks redirects off the selected
+  localhost origin, serves its same-origin inspector script under a per-session 256-bit
+  random token, authenticates every `postMessage` command with that token without exposing
+  `eval`, never grants Desktop IPC access to the sandboxed iframe, and tears down cleanly
+  when stopped or when Desktop exits.
 - The default interpreter comes from the installed `omh` entry point or the managed
   OMH environment. Set `OMH_DESKTOP_PYTHON` to an absolute interpreter path to select
   another installation. Hermes discovery uses its packaged Python launcher or virtualenv,

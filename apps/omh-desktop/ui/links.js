@@ -1,5 +1,6 @@
 import { btn, esc, icon } from "./art.js"
 import { linkService } from "./serviceLinks.js"
+import { isLoopbackHttpUrl } from "./previewPanel.js"
 
 export const destinations = {
   internal: "In Desktop",
@@ -44,6 +45,7 @@ export function chatLink(raw, label) {
 
 export function linkMenu(url, mac) {
   return '<div class="linkMenu"><pre dir="ltr">' + esc(url.href) + "</pre>" +
+    (isLoopbackHttpUrl(url.href) ? btn("visit:preview", icon("panel") + "Open in live Preview", "wide") : "") +
     btn("visit:internal", icon("panel") + "Open in Desktop", "wide") +
     btn("visit:system", icon("globe") + "Open in default browser", "wide") +
     (mac ? btn("visit:aside", icon("globe") + "Open in Aside", "wide") : "") +
@@ -53,8 +55,9 @@ export function linkMenu(url, mac) {
 export function addressBar(target) {
   const label = destinations[linkTarget(target)]
   return '<div class="addressBar row"><input id="webAddress" type="text" inputmode="url" spellcheck="false" ' +
-    'autocomplete="off" autocapitalize="off" placeholder="https://…" aria-label="Web address">' +
+    'autocomplete="off" autocapitalize="off" placeholder="https://… or http://localhost:5173" aria-label="Web address">' +
     btn("openAddress", "Open", "primary", "Open web address") +
+    btn("openLocalPreview", "Live Preview", "soft", "Open localhost server in docked Workbench Preview") +
     '</div><p class="browserHint">' + label + ' · Change in Settings → General</p>'
 }
 

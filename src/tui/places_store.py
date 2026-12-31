@@ -27,10 +27,9 @@ from ..maintenance.cron_proof import cron_proof_payload
 from ..maintenance.watch_view import build_watches_view
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
-from .bot_board import _no_connection_open
+from .bot_board import _no_connection_open, places_visible_session
 from .escapes import strip_escapes
 from .markdown import clean_text
-from .profile_sessions import visible_session
 
 DB_BUSY_TIMEOUT_SECONDS: float = 0.25
 MAX_TEXT: int = 4096
@@ -532,7 +531,7 @@ def parse_inbox_rpc_result(
         if not session_id:
             continue
         job_id = sanitize_inline(raw.get("job_id"), max_chars=160)
-        job_name = sanitize_inline(raw.get("job_name") or job_id or session_id, max_chars=160)
+        job_name = sanitize_inline(raw.get("job_name") or "Unnamed cron job", max_chars=160)
         delivered_at = parse_strict_iso_timestamp(raw.get("delivered_at"))
         preview, _ = sanitize_inert_text(raw.get("preview"), max_chars=MAX_TEXT, max_lines=MAX_LINES)
         unread = bool(raw.get("unread"))
@@ -687,7 +686,7 @@ def read_inbox_sqlite(
 
         delivered_ts = parse_strict_iso_timestamp(marker.get("delivered_at"))
         job_id = sanitize_inline(marker.get("job_id"), max_chars=160)
-        job_name = sanitize_inline(marker.get("job_name") or job_id or session_id, max_chars=160)
+        job_name = sanitize_inline(marker.get("job_name") or "Unnamed cron job", max_chars=160)
         preview, _ = sanitize_inert_text(marker.get("preview"), max_chars=MAX_TEXT, max_lines=MAX_LINES)
         running = ended_raw is None and not continued
 
@@ -1212,18 +1211,7 @@ def read_transcript_artifacts(
         if "active" in cols:
             where_parts.append("active = 1")
         where_parts.append("(role = 'tool' OR content LIKE '%MEDIA:%')")
-        # What the session picker hides stays out of here too. Its source list does not apply: a scheduled run's
-        # output belongs in Places.
-        session_cols = _table_columns(conn, "sessions")
-        shown = visible_session(session_cols)
-        if "created_source" in session_cols:
-            # Hermes' `_DELEGATE_CHILD_SQL`: an older subagent row has this and no `_delegate_from`. One the person
-            # switched onto or continued with /new is their own chat.
-            own = " AND ".join(
-                "json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, "
-                f"'$.{marker}') IS NULL" for marker in ("_reset_from", "_chat_adopted")
-            ) if "model_config" in session_cols else "1"
-            shown += f" AND NOT (COALESCE(s.created_source, '') = 'subagent' AND {own})"
+        shown = places_visible_session(_table_columns(conn, "sessions"))
         where_parts.append(f"EXISTS (SELECT 1 FROM sessions s WHERE s.id = messages.session_id{shown})")
         sql = (
             f"SELECT {', '.join(select_cols)} FROM messages "

@@ -20,14 +20,14 @@ from .schema import (
 )
 from .selection import _is_test_module, _reverse_closure, _reverse_import_index
 
-DEFAULT_VIEW_MAX_NODES = 240
-MAX_VIEW_NODES = 600
-MAX_VIEW_EDGES = 2400
+DEFAULT_VIEW_MAX_NODES = 480
+MAX_VIEW_NODES = 1200
+MAX_VIEW_EDGES = 6000
 MAX_NODE_SYMBOLS = 12
 MAX_NODE_IMPORTS = 40
 MAX_NODE_IMPORTED_BY = 60
 MAX_AFFECTED_TESTS = 8
-MAX_LINE_COUNT_BYTES = 512 * 1024
+MAX_LINE_COUNT_BYTES = 4 * 1024 * 1024
 
 
 def group_for_path(rel_path: str) -> str:
