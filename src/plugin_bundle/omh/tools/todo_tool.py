@@ -86,7 +86,8 @@ OMH_TODO_SCHEMA = {
     "name": "omh_todo",
     "description": (
         "Declare, advance, clear, or read this session's metadata-only plan todo list (the OMH HUD "
-        "draws it above the prompt). "
+        "draws it above the prompt). advance requires item_text, a non-empty prefix of the current "
+        "item text; if unsure, read the plan with action=show. "
         f"Keep steps in ONE tool, never both: {OMH_TODO_HELD_PLANS} keeps them here "
         "(clear it before unrelated work; a deferred_reason only pauses it); "
         f"otherwise, when {native_tool_presence_clause(NATIVE_TODO_TOOL)}, keep them in {NATIVE_TODO_TOOL} "
@@ -106,8 +107,9 @@ OMH_TODO_SCHEMA = {
             **_COMPLETION_FIELDS,
             "action": _string_choice(
                 ["set", "advance", "clear", "show", "checkpoint", "record", "recall"],
-                "set writes the whole list: items left out are dropped. advance changes one item; "
-                "clear removes the list; show reads it. Change a state with advance, not set. "
+                "set writes the whole list: items left out are dropped. advance requires item_text "
+                "to change one item; clear removes the list; show reads it. "
+                "Change a state with advance, not set. "
                 "checkpoint freezes the accepted scope; record appends a result declaration; "
                 "recall reads scope and declarations across sessions without resuming work, "
                 "and comes before reporting completion."
@@ -147,8 +149,8 @@ OMH_TODO_SCHEMA = {
             },
             "item_text": _parameter(
                 "string",
-                "For action=advance: the start of that item's current text; a mismatch "
-                "(stale index) is refused."
+                "Required for advance: copy a non-empty prefix of the current text at item. "
+                "If unsure, read the current plan with action=show. A stale prefix is refused."
             ),
             "state": _string_choice(list(TODO_ITEM_STATES), "For action=advance: the item's new state."),
             "blocked_reason": _parameter(
@@ -197,6 +199,9 @@ OMH_TODO_SCHEMA = {
             "observation": OBSERVATION_SCHEMA,
         },
         "required": ["action"],
+        # Stock Hermes strips root allOf/anyOf/oneOf before building requests.
+        "if": {"properties": {"action": {"type": "string", "enum": ["advance"]}}},
+        "then": {"properties": {"item_text": {"type": "string", "minLength": 1}}, "required": ["item_text"]},
     },
 }
 
