@@ -176,6 +176,8 @@ export function observe(c, event, p) {
       c.turn = turn
       if (turn && c.checkpoint && !c.checkpoint.admission) c.checkpoint.admission = turn
       c.timingLive = (!c.running || c.timingLive) && !p.replay && !p.replayed
+      c.turnStartedAt = c.timingLive ? Date.now() : 0
+      c.firstDeltaAt = 0
       c.running = true
       c.activity = ""
       break
@@ -184,6 +186,7 @@ export function observe(c, event, p) {
       // Newer gateways stamp offsets in UTF-16 code units, including on replay.
       if (p.turn_id && row?.streaming && Number.isInteger(p.offset) && p.offset < row.text.length)
         return false
+      if (c.timingLive && c.turnStartedAt > 0 && !c.firstDeltaAt) c.firstDeltaAt = Date.now()
       c.activity = ""
       c.running = true
       if (row?.streaming) row.text += p.text || ""
@@ -237,9 +240,19 @@ export function observe(c, event, p) {
         // Only the final assistant address identifies a reply. The receipt's
         // other row IDs can belong to prompts, tool calls or compacted turns.
         if (answer?.role === "assistant" && !answer.history && rows.length > (c.turnStart ?? 0) &&
-            (!p.response_reused || !p.text || textOf(p.text) === answer.text))
+            (!p.response_reused || !p.text || textOf(p.text) === answer.text)) {
           replyMetadata(answer, p, c.timingLive, p.unsaved ? null : p.persisted_turn?.final_assistant_row_id ?? p.row_id)
+          if (c.timingLive && c.turnStartedAt > 0) {
+            const elapsedMs = Math.max(1, Date.now() - c.turnStartedAt)
+            const ttftMs = c.firstDeltaAt >= c.turnStartedAt ? c.firstDeltaAt - c.turnStartedAt : 0
+            const outputTokens = Number.isFinite(p.usage?.output_tokens) && p.usage.output_tokens > 0
+              ? Math.round(p.usage.output_tokens) : 0
+            answer.telemetry = { elapsedMs, ...(ttftMs > 0 && { ttftMs }), ...(outputTokens > 0 && { outputTokens }) }
+          }
+        }
       }
+      c.turnStartedAt = 0
+      c.firstDeltaAt = 0
       if (failed) {
         const message = ["interrupted", "cancelled", "canceled"].includes(p.status) ? "Interrupted" :
           textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")

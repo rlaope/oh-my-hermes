@@ -84,12 +84,13 @@ function neighborhood(graph, record) {
   return { root, links }
 }
 
-function diagram(g, record) {
+function diagram(g, record, showAll = false) {
   const { root, links } = neighborhood(g, record)
-  const selectedIndex = links.findIndex(link => link.id === record.id)
-  const shown = links.slice(0, 6)
-  if (selectedIndex >= shown.length) shown[shown.length - 1] = links[selectedIndex]
-  const perSide = Math.ceil(shown.length / 2)
+  const validLinks = links.filter(link => g.records.some(r => r.id === link.id))
+  const selectedIndex = validLinks.findIndex(link => link.id === record.id)
+  const shown = showAll ? validLinks.slice(0, 24) : validLinks.slice(0, 6)
+  if (!showAll && selectedIndex >= shown.length && shown.length) shown[shown.length - 1] = validLinks[selectedIndex]
+  const perSide = Math.max(1, Math.ceil(shown.length / 2))
   const height = Math.max(150, perSide * 62 + 30)
   let paths = "", leaves = ""
   shown.forEach((leaf, i) => {
@@ -108,10 +109,13 @@ function diagram(g, record) {
       '<small class="clip">' + esc(leaf.relation) + '</small><span class="clip">' + esc(leaf.label) +
       "</span></button>"
   })
+  const more = validLinks.length > 6
+    ? btn("memoryShowAll", showAll ? "Show fewer" : "Show all " + validLinks.length + " links", "memMore")
+    : ""
   return '<div class="memDiagram" role="group" aria-label="Memory connections" style="height:' + height +
     'px"><svg aria-hidden="true" viewBox="0 0 100 ' + height + '" preserveAspectRatio="none">' + paths +
     '</svg><div class="memCenter clip" title="' + esc(root) + '">' + esc(root) + '</div>' +
-    leaves + (links.length > shown.length ? '<small class="memMore">6 of ' + links.length + " links</small>" : "") + "</div>"
+    leaves + more + "</div>"
 }
 
 function graphPanel(panel) {
@@ -136,7 +140,7 @@ function graphPanel(panel) {
   const pager = g.records.length > 1 ? '<div class="row end memPager">' +
     ic("memoryPrev", "left", "Previous approved memory") + '<small>' + (index + 1) + ' / ' +
     g.records.length + '</small>' + ic("memoryNext", "right", "Next approved memory") + '</div>' : ""
-  return header + '<div class="memBox">' + diagram(g, record) +
+  return header + '<div class="memBox">' + diagram(g, record, !!panel.showAllLinks) +
     '<section class="memSource" aria-live="polite"><div class="row"><small>' + esc(record.kind) +
     ' · ' + (record.automatic ? "Auto-approved" : "Reviewed") + ' · ' + esc(record.date) + '</small>' +
     pager + '</div><p>' + esc(record.summary) + '</p></section></div>'
@@ -274,6 +278,12 @@ export async function memoryAction(s, key, idx, { rpc, render, notify }) {
     return
   }
   if (key === "memoryClose") return
+  if (key === "memoryShowAll" && current) {
+    current.showAllLinks = !current.showAllLinks
+    render()
+    restoreButton("memoryShowAll", "")
+    return
+  }
   const g = current?.graph
   if (["memoryRecord", "memoryNext", "memoryPrev"].includes(key)) {
     const length = g?.records?.length

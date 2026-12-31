@@ -64,7 +64,15 @@ def _read(root: Path, relative: Path, *, retained=False, capture_window=None) ->
             os.close(directory)
     else:
         target = root / relative
-        if target.resolve(strict=True) != target or not target.is_file():
+        reparse = 0x0400
+        cursor = root
+        for part in (None, *relative.parts):
+            if part is not None:
+                cursor = cursor / part
+            meta = os.lstat(cursor)
+            if stat.S_ISLNK(meta.st_mode) or bool(getattr(meta, "st_file_attributes", 0) & reparse):
+                raise ValueError(_UNAVAILABLE)
+        if not target.is_file():
             raise ValueError(_UNAVAILABLE)
         fd = os.open(target, flags | getattr(os, "O_BINARY", 0))
     with os.fdopen(fd, "rb") as f:

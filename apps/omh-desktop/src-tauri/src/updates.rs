@@ -167,13 +167,30 @@ impl Installation {
             bins.push(root.join("System32"));
             settings.push(("SystemRoot", root));
             settings.push(("USERPROFILE", home.clone()));
-            for key in ["LOCALAPPDATA", "APPDATA", "TEMP", "TMP"] {
+            for key in ["LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "WINDIR", "COMSPEC"] {
                 if let Some(dir) = env_path(key)? {
                     settings.push((key, dir));
                 }
             }
             if let Some(base) = env_path("ProgramFiles")? {
                 bins.push(base.join("Git/cmd"));
+            }
+        }
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
+            if let Some(value) = env::var_os(key) {
+                let text = value.to_string_lossy();
+                if !text.is_empty() && !text.chars().any(char::is_control) {
+                    settings.push((key, PathBuf::from(value)));
+                }
             }
         }
         let path =

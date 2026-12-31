@@ -202,6 +202,32 @@ class TestWorkbenchAdapter(unittest.TestCase):
             }),
         )
 
+    def test_provider_usage_parses_numeric_unix_timestamps_and_memory_history_skips_corrupted_old_snapshots(self):
+        import memory_history
+        import provider_usage
+
+        self.assertEqual(provider_usage._time(1_800_000_000), 1_800_000_000)
+        self.assertEqual(provider_usage._time(1_800_000_000_000), 1_800_000_000)
+        self.assertIsNone(provider_usage._time(-10))
+        self.assertIsNone(provider_usage._time(float("nan")))
+
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            history_dir = home / ".omh-desktop-memory"
+            history_dir.mkdir(mode=0o700)
+            # Create 22 snapshots where the oldest one is corrupted with NUL bytes;
+            # preserving a new snapshot must prune cleanly without raising.
+            base_ns = 1_700_000_000_000_000_000
+            for i in range(22):
+                payload = f"entry-{i}".encode("utf-8")
+                checksum = memory_history.digest(payload)
+                snap = history_dir / f"MEMORY.md.{base_ns + i:019d}-{checksum}"
+                snap.write_bytes(b"\x00corrupt" if i == 0 else payload)
+            with memory_history.directory(home, ".omh-desktop-memory") as folder:
+                kept = memory_history._save(folder, "MEMORY.md", b"fresh-entry")
+            self.assertEqual(len(kept), memory_history._KEEP)
+            self.assertTrue(kept[0].endswith(memory_history.digest(b"fresh-entry")))
+
 
 if __name__ == "__main__":
     unittest.main()

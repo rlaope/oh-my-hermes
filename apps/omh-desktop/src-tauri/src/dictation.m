@@ -109,7 +109,13 @@ static OMHRecorder *current;
                 if (result.isFinal) {
                     [weak complete:Final text:result.bestTranscription.formattedString];
                 } else if (error) {
-                    [weak fail:@"Could not transcribe speech on this Mac. Check the Dictation language in System Settings → Keyboard."];
+                    BOOL silent = ([error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110)
+                        || (error.localizedDescription && [error.localizedDescription rangeOfString:@"No speech" options:NSCaseInsensitiveSearch].location != NSNotFound);
+                    if (silent) {
+                        [weak complete:Cancelled text:nil];
+                    } else {
+                        [weak fail:@"Could not transcribe speech on this Mac. Check the Dictation language in System Settings → Keyboard."];
+                    }
                 }
             });
         }];

@@ -3,6 +3,7 @@ import { projectArgs } from "./project.js"
 import { activeChat, allChats } from "./tabs.js"
 import { commandSnapshot, historyEntries } from "./commandHistory.js"
 import { readRecovery, savedRecovery } from "./turnJournal.js"
+import { hasSecret } from "./share.js"
 
 const storeKey = s => "omh.desktop.reopen.v1." + s.profileKey
 const preference = s => "omh.desktop.saveDrafts." + s.profileKey
@@ -50,7 +51,7 @@ export function rememberTabs(s, storage) {
   const start = Math.max(0, s.tabs.indexOf(s.c) - 11)
   const tabs = s.tabs.slice(start, start + 24).map(c => ({
     id: c.stored || "",
-    ...(s.saveDrafts && c.draft && c.draft !== c.submittedDraft && { draft: c.draft }),
+    ...(s.saveDrafts && c.draft && c.draft !== c.submittedDraft && !hasSecret(c.draft) && { draft: c.draft }),
     ...(s.saveRecovery && { recovery: savedRecovery(c) }),
   }))
   const value = JSON.stringify({ active: s.tabs.indexOf(s.c) - start, tabs })

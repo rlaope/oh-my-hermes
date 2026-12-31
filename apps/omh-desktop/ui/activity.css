@@ -1,11 +1,11 @@
 .toolFlow {
-  --tool-glyph: #a8a8a8;
+  --tool-glyph: var(--dim);
   color: var(--dim);
   font-size: 13px;
   line-height: 1.55;
   margin-block: -4px;
 }
-[data-palette="light"] .toolFlow { --tool-glyph: #5a5a5a; }
+[data-palette="light"] .toolFlow { --tool-glyph: var(--subtle-ink); }
 .toolFlow summary {
   display: flex;
   align-items: center;
