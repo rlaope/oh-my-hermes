@@ -87,6 +87,14 @@ describe("buildGotoItems", () => {
     expect(toggleSide?.shortcut).toBe("Ctrl+Shift+B");
     expect(autoSplit?.shortcut).toBe("Ctrl+Shift+\\");
   });
+
+  it("keeps a Space's id when another Space moves above it", () => {
+    const input = sampleInput();
+    const id = (spaces: GotoBuildInput["spaces"]) =>
+      buildGotoItems({ ...input, spaces }).find((i) => i.target.kind === "space" && i.target.cwd === "/work/oh-my-hermes")?.id;
+    const [first, second] = input.spaces;
+    expect(id([{ ...second, index: 0 }, { ...first, index: 1 }])).toBe(id(input.spaces));
+  });
 });
 
 describe("filterGotoItems", () => {
