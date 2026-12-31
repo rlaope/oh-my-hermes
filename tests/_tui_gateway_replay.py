@@ -49,6 +49,7 @@ FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "tui_gateway"
 SCENARIO_FILE = "scenario.json"
 CLIENT_LOG_FILE = "client_frames.jsonl"
 MISMATCH_EXIT = 3
+BOOTED_FILE = "booted"  # written beside the fake once it is running
 
 # What the fake does once its frames run out.
 WAIT_EOF = "wait_eof"  # read stdin until EOF, then exit with `exit_code`; any further client frame is a mismatch
@@ -217,6 +218,7 @@ def _check_client_frame(recorded: dict[str, Any], ids: dict[int, int], answers: 
 
 
 def main() -> int:
+    Path(__file__).with_name(BOOTED_FILE).touch()
     plan = json.loads(Path(__file__).with_name(SCENARIO_FILE).read_text(encoding="utf-8"))
     if plan["ignore_sigterm"]:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
