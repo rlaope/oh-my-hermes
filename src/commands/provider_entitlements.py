@@ -25,6 +25,7 @@ from ..plugin_bundle.omh.hermes_delegation import (
     load_provider_entitlements,
     parse_provider_entitlements,
     provider_entitlements_path,
+    provider_id_spellings,
 )
 
 PROVIDER_RECORD_SCHEMA_VERSION = "provider_entitlement_record/v1"
@@ -50,13 +51,10 @@ def write_provider_entitlements(omh_home, document: dict[str, Any]) -> str:
 def record_provider_kind(omh_home, provider_id: str, kind: str | None) -> dict[str, Any]:
     """Set (``kind``), leave out (`EXCLUDED`) or clear (``None``) one provider, leaving the rest alone.
 
-    The record is read, one key changed, and the whole document written back,
-    so `subscription_clis` and every other provider survive. Setting a kind
-    also drops the id from `excluded_providers`: the operator naming what a
-    provider serves and the record saying they cleared that same row are
-    contradictory, and the recorded entry wins anyway. Clearing drops both the
-    record and an exclusion: the row goes back to being whatever detection
-    finds.
+    Both spellings of one provider block share the operator's decision.
+    Setting a kind drops its exclusion, excluding drops the recorded kind,
+    and clearing returns the block to detection. Other providers and
+    subscriptions survive.
 
     Idempotent: a `set` that changes nothing and a `clear` of an id that is
     not recorded both report `unchanged` and write no bytes, so an install
@@ -80,12 +78,16 @@ def record_provider_kind(omh_home, provider_id: str, kind: str | None) -> dict[s
     clis = list(existing["subscription_clis"]) if existing else []
     excluded = list(existing.get("excluded_providers", [])) if existing else []
 
-    wanted = None if kind == EXCLUDED else kind
-    if providers.get(provider_id) == wanted and (provider_id in excluded) == (kind == EXCLUDED):
+    spellings = provider_id_spellings(provider_id)
+    current = [providers[key] for key in spellings if key in providers]
+    wanted = [] if kind in (None, EXCLUDED) else [kind]
+    is_excluded = any(key in excluded for key in spellings)
+    if current == wanted and is_excluded == (kind == EXCLUDED):
         payload["status"] = "unchanged"
         return payload
-    providers.pop(provider_id, None)
-    excluded = [entry for entry in excluded if entry != provider_id]
+    for key in spellings:
+        providers.pop(key, None)
+    excluded = [entry for entry in excluded if entry not in spellings]
     if kind == EXCLUDED:
         excluded.append(provider_id)
     elif kind is not None:
