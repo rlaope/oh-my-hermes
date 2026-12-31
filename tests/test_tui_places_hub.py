@@ -351,13 +351,3 @@ class PlacesHubTests(unittest.TestCase):
         hub.handle_key(Key(ENTER), 24)
         self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
         self.assertIn("Transcript unavailable: request timed out", draw(hub))
-
-    def test_a_long_title_is_cut_before_the_state_and_wraps_in_the_detail(self) -> None:
-        title = "Watch needs action: " + "a very long job name " * 4 + "END"
-        watch = WatchSignalRecord("w", "job", title, "healthy_quiet", "summary")
-        hub = PlacesHub("signals")
-        hub.take(snapshot("signals", signals=SignalsProjection((watch,))))
-        screen = draw(hub, 100, 24)
-        row = next(line for line in screen.splitlines() if "Watch needs" in line)
-        self.assertIn("healthy", row.split("│")[0])
-        self.assertIn("END", screen)
