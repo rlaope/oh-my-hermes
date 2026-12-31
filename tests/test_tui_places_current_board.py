@@ -13,8 +13,11 @@ from unittest.mock import patch
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 from test_tui_muscle_memory import send
 import test_tui_places_app_integration as app_integration_tests
+from test_tui_places_hub import draw, snapshot
 
+from omh.tui.places_hub import PlacesHub
 from omh.tui.places_initiatives import InitiativeCard
+from omh.tui.places_store import SignalsProjection
 
 
 class CurrentBoardAppTests(unittest.TestCase):
@@ -161,6 +164,17 @@ class CurrentBoardAppTests(unittest.TestCase):
         self.assertEqual(
             [(t["title"], t["status"], t["assignee"], t["workspace_kind"]) for t in tasks],
             [("Watch failed", "triage", None, workspace)])
+
+
+class CurrentBoardFooterTests(unittest.TestCase):
+    def test_footer_drops_the_ticket_key_without_a_usable_board(self):
+        card = InitiativeCard("c", "job:nightly", "cron_execution", "signals", 1, "Nightly", "boom", "cron",
+                              status="active", structured_diagnosis=True)
+        hub = PlacesHub("signals")
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        self.assertIn("p ticket", draw(hub, 120, 40))
+        hub.ticket_board_ok = False
+        self.assertNotIn("p ticket", draw(hub, 120, 40))
 
 
 if __name__ == "__main__":

@@ -334,8 +334,6 @@ class PlacesHubTests(unittest.TestCase):
         hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
         self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
         self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
-        hub.ticket_board_ok = False
-        self.assertNotIn("p ticket", draw(hub, 120, 40))
 
     def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
         from omh.tui.keys import BUTTON_LEFT, Mouse
