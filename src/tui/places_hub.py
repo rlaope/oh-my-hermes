@@ -77,8 +77,9 @@ class _Pane:
             self.detail_top = 0
             self.new_below = False
             self.detail = False
-        elif (len(current.messages) > len(old.messages) and current.messages[:len(old.messages)] == old.messages
-              or len(current.text) > len(old.text) and current.text.startswith(old.text)):
+        elif ((old.messages and len(current.messages) > len(old.messages)
+               and current.messages[:len(old.messages)] == old.messages)
+              or (old.text and len(current.text) > len(old.text) and current.text.startswith(old.text))):
             self.new_below = True
 
 
