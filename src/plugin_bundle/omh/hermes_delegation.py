@@ -1082,17 +1082,22 @@ def effective_provider_entitlements(
     """
     recorded, status = load_provider_entitlements(omh_home)
     excluded = set(recorded.get("excluded_providers", [])) if recorded is not None else set()
-    recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
+    # An older writer could record one spelling and exclude the other. Keep the exclusion
+    # without discarding the rest of that document or counting both names for a block.
+    recorded_providers: dict[str, str] = {
+        pid: kind for pid, kind in (recorded or {}).get("providers", {}).items() if not _spelled_in(pid, excluded)
+    }
     detected = detect_linked_providers(hermes_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
         for row in detected
-        if not _spelled_in(row["id"], excluded) and not env_row_is_covered(row, recorded_providers)
+        if not _spelled_in(row["id"], excluded) and not _spelled_in(row["id"], recorded_providers)
+        and not env_row_is_covered(row, recorded_providers)
     }
     excluded_kinds = {row["id"]: row["kind"] for row in detected if _spelled_in(row["id"], excluded)}
     clis: list[str] = []
     if recorded is not None:
-        for provider_id, kind in recorded["providers"].items():
+        for provider_id, kind in recorded_providers.items():
             rows[provider_id] = {
                 "id": provider_id,
                 "kind": kind,
@@ -1109,7 +1114,7 @@ def effective_provider_entitlements(
     route_only_ids = {pid for pid in route_only_provider_ids(hermes_home) if not _spelled_in(pid, excluded)}
     for block in local_route_provider_ids(hermes_home):
         if not _spelled_in(block, excluded):
-            route_only_ids.update(_provider_id_spellings(block))
+            route_only_ids.update(provider_id_spellings(block))
     route_only = sorted(route_only_ids)
     if route_only:
         entitlements["route_only_providers"] = route_only
@@ -1301,17 +1306,19 @@ def provider_family_for(provider_id: str, entitlements: Mapping[str, Any] | None
         # interview record the bare block name. Both spellings are one
         # provider, so each is looked up under the other too; without this a
         # session on `custom:<name>` read as a provider nothing records.
-        for spelling in _provider_id_spellings(key):
+        for spelling in provider_id_spellings(key):
             recorded = providers.get(spelling)
             if isinstance(recorded, str) and recorded:
                 return recorded
     return key if key in PROVIDER_FAMILY_VOCABULARY else ""
 
 
-def _provider_id_spellings(provider_id: str) -> tuple[str, ...]:
+def provider_id_spellings(provider_id: str) -> tuple[str, ...]:
     """``provider_id`` first, then its other `custom:` spelling, if it has one."""
-    if provider_id.startswith("custom:") and len(provider_id) > len("custom:"):
-        return (provider_id, provider_id[len("custom:"):])
+    # Only a plain block name has an alternate spelling. Never peel nested namespaces.
+    block = provider_id.removeprefix("custom:")
+    if block != provider_id and block and ":" not in block:
+        return (provider_id, block)
     if provider_id and ":" not in provider_id:
         return (provider_id, f"custom:{provider_id}")
     return (provider_id,)
@@ -1319,7 +1326,7 @@ def _provider_id_spellings(provider_id: str) -> tuple[str, ...]:
 
 def _spelled_in(provider_id: str, ids: Container[str]) -> bool:
     """Whether ``ids`` names this provider under either `custom:` spelling."""
-    return any(spelling in ids for spelling in _provider_id_spellings(provider_id))
+    return any(spelling in ids for spelling in provider_id_spellings(provider_id))
 
 
 def provider_block_name(provider_id: str) -> str:

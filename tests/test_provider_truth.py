@@ -28,6 +28,7 @@ from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, tr  # noqa: E402
 from omh.commands.model_chains import _print_state, _state  # noqa: E402
+from omh.commands.provider_entitlements import EXCLUDED, record_provider_kind  # noqa: E402
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import (  # noqa: E402
@@ -40,6 +41,7 @@ from omh.plugin_bundle.omh.hermes_delegation import (  # noqa: E402
     chains_with_overrides,
     effective_mixture_category_chains,
     load_mixture_chain_overrides,
+    load_provider_entitlements,
     model_provider_routes_path,
     provider_entitlements_path,
     routes_to_unknown_providers,
@@ -132,6 +134,49 @@ class UnknownRouteRuleTests(unittest.TestCase):
                 _write_record(paths, {"openai-codex": "openai-codex"}, excluded=[excluded])
                 entitlements, _, _ = effective_provider_entitlements(paths.omh_home, paths.hermes_home)
                 routes = {"glm-5.3": ("custom:relay", "glm-5.3")}
+                self.assertFalse(alias_is_served("glm-5.3", entitlements, routes))
+
+    def test_recorded_kind_exclude_and_clear_follow_the_same_block(self) -> None:
+        for first, other in (("relay", "custom:relay"), ("custom:relay", "relay")):
+            with self.subTest(first=first), TemporaryDirectory() as tmp:
+                paths = _paths(Path(tmp))
+                _write_config(paths, "providers:\n  relay:\n    base_url: https://relay.example/v1\n")
+                home = paths.omh_home
+                _write_record(paths, {"other:relay": "gateway"})
+                record_provider_kind(home, first, "anthropic")
+                entitlements, _, rows = effective_provider_entitlements(home, paths.hermes_home)
+                self.assertEqual(entitlements["providers"], {"other:relay": "gateway", first: "anthropic"})
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(record_provider_kind(home, other, "anthropic")["status"], "unchanged")
+
+                record_provider_kind(home, other, EXCLUDED)
+                self.assertEqual(record_provider_kind(home, first, EXCLUDED)["status"], "unchanged")
+                entitlements, _, _ = effective_provider_entitlements(home, paths.hermes_home)
+                self.assertEqual(entitlements["providers"], {"other:relay": "gateway"})
+                routes = {"glm-5.3": (first, "glm-5.3")}
+                self.assertFalse(alias_is_served("glm-5.3", entitlements, routes))
+                self.assertEqual(routes_to_unknown_providers(routes, entitlements)[0]["provider"], first)
+
+                record_provider_kind(home, first, "gateway")
+                record, _ = load_provider_entitlements(home)
+                self.assertEqual(record["excluded_providers"], [])
+                self.assertEqual(record["providers"], {first: "gateway", "other:relay": "gateway"})
+                self.assertEqual(record_provider_kind(home, other, None)["status"], "cleared")
+                record, _ = load_provider_entitlements(home)
+                self.assertEqual(record["providers"], {"other:relay": "gateway"})
+                record_provider_kind(home, other, EXCLUDED)
+                self.assertEqual(record_provider_kind(home, first, None)["status"], "cleared")
+                self.assertEqual(load_provider_entitlements(home)[0]["excluded_providers"], [])
+
+    def test_legacy_cross_spelling_exclusion_wins_without_losing_other_providers(self) -> None:
+        for held, excluded in (("relay", "custom:relay"), ("custom:relay", "relay")):
+            with self.subTest(held=held), TemporaryDirectory() as tmp:
+                paths = _paths(Path(tmp))
+                _write_record(paths, {held: "gateway", "other:relay": "anthropic"}, excluded=[excluded])
+                entitlements, status, _ = effective_provider_entitlements(paths.omh_home, paths.hermes_home)
+                self.assertEqual(status, "applied")
+                self.assertEqual(entitlements["providers"], {"other:relay": "anthropic"})
+                routes = {"glm-5.3": ("custom:other:relay", "glm-5.3")}
                 self.assertFalse(alias_is_served("glm-5.3", entitlements, routes))
 
     def test_a_key_the_serving_rule_never_reaches_is_dispatch_only(self) -> None:
