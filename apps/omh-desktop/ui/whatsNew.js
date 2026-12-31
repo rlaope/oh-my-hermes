@@ -4,7 +4,7 @@ import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.25"
+export const desktopRelease = "0.1.26"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -34,13 +34,21 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["chat", "Keep typing as replies arrive",
+      "Desktop updates the part of a reply that’s still streaming and spends less time refreshing inactive views."],
+    ["refresh", "Keep your draft through a reconnect",
+      "If the connection drops, Desktop keeps your edits and reconnects without resending earlier messages."],
+    ["clock", "Queue a follow-up",
+      "While Hermes is working, type a text message and select Queue. Select a queued message to edit it before it sends."],
+  ]
+  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
+    "Mac builds through 0.1.26 use ad hoc signing without Apple notarization."])
+  highlights.push(["download", "Check your download",
+    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
+  const projects = [
     ["folder", "Choose a project before you type",
       "Open the project menu above your first message to pick a recent folder, start a New Project or work with No Project."],
   ]
-  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
-    "Mac builds through 0.1.25 use ad hoc signing without Apple notarization."])
-  highlights.push(["download", "Check your download",
-    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
   const archive = [
     ["archive", "Archive in one click",
       "Hover over an idle conversation in the sidebar or focus it with Tab, then select Archive. Running conversations stay in place."],
@@ -98,8 +106,8 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
-    earlier("0.1.24", archive) + earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) +
-    earlier("0.1.21", edits) + earlier("0.1.20", prior) +
+    earlier("0.1.25", projects) + earlier("0.1.24", archive) + earlier("0.1.23", sidebar) +
+    earlier("0.1.22", conversations) + earlier("0.1.21", edits) + earlier("0.1.20", prior) +
     '<div class="row">' + btn("close", "Got it", "primary end") +
     '</div></div>', { releaseNotes: true })
   try {
