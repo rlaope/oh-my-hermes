@@ -171,6 +171,27 @@ def _execution_glyph(status: str, error: str, delivery: str) -> str:
     return {"claimed": "○", "running": "○", "completed": "●"}.get(status, "·")
 
 
+_URGENT_FIRST = "✗!◆○●·"
+
+
+def _card_glyph(card: InitiativeCard) -> str:
+    if card.status == "resolved":
+        return "●"
+    if card.urgency == UrgencyTier.FAILURE_OR_WATCH:
+        return "✗" if card.source in ("cron_incident", "cron_execution") else "!"
+    return "!" if card.urgency == UrgencyTier.WAITING_OR_REVIEW else "·"
+
+
+def _watch_glyph(health: str) -> str:
+    return {"needs_action": "!", "retrying_transient": "○", "healthy_quiet": "●"}.get(health, "·")
+
+
+def _execution_glyph(status: str, error: str, delivery: str) -> str:
+    if error or status in _FAILURE_EXECUTION_STATUSES or delivery.strip().lower() in _FAILED_DELIVERY_OUTCOMES:
+        return "✗"
+    return {"claimed": "○", "running": "○", "completed": "●"}.get(status, "·")
+
+
 def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
     covered = {(card.source, card.incident_key) for card in snapshot.initiatives if card.place == "signals"}
     rows = [_Item(card.id, card.title, card.status, _card_glyph(card), card.summary, card.attribution, card)
