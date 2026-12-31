@@ -103,11 +103,18 @@ def _inbox_item(entry: InboxEntry) -> _Item:
 
 
 def _artifact_item(entry: ArtifactEntry) -> _Item:
-    state = "Oversized" if entry.oversized else "Preview clipped" if entry.preview_truncated else "Read-only"
+    state = "Oversized" if entry.oversized else "Preview clipped" if entry.preview_truncated else ""
     size = f" · {entry.size_bytes:,} bytes" if entry.size_bytes is not None else ""
     meta = f"{entry.kind.replace('_', ' ')} · {entry.content_type}{size} · {entry.source}"
     text = "\n\n".join(filter(None, (entry.reference_path, entry.preview_text)))
-    return _Item(entry.id, entry.title, state, "!" if entry.oversized else "·", text, meta, entry)
+    # The tool's name says nothing: name the file, else what the output starts with.
+    said = next((line.strip(" #*->`|") for line in entry.preview_text.splitlines() if line.strip(" #*->`|=_{}[],")), "")
+    name = "/".join(entry.reference_path.rstrip("/").split("/")[-2:]) if entry.reference_path else said
+    age = ""
+    if entry.created_at:
+        age = time.strftime("%m-%d %H:%M", time.localtime(entry.created_at))
+    title = " · ".join(filter(None, (name or entry.title, age)))
+    return _Item(entry.id, title, state, "!" if entry.oversized else "·", text, meta, entry)
 
 
 _URGENT_FIRST = "✗!◆○●·"
