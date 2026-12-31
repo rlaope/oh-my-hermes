@@ -33,7 +33,7 @@ PAGERANK_TOLERANCE = 1e-12
 # uniform (unseeded) handoff ranking sort production paths ahead of test paths;
 # inside each group the order stays the existing deterministic one. The
 # `omh codegraph tests --changed` selection rule is separate and unchanged.
-TEST_PATH_SEGMENTS = frozenset({"tests", "test", "e2e"})
+TEST_PATH_SEGMENTS = frozenset({"tests", "test", "e2e", "integration_test"})
 
 
 def _is_test_record(record: dict[str, Any]) -> bool:
@@ -45,7 +45,7 @@ def _is_test_record(record: dict[str, Any]) -> bool:
         return True
     return bool(parts) and (
         (parts[-1].startswith("test_") and parts[-1].endswith(".py"))
-        or parts[-1].endswith("_test.go") or ".test." in parts[-1] or ".spec." in parts[-1]
+        or parts[-1].endswith(("_test.go", "_test.dart")) or ".test." in parts[-1] or ".spec." in parts[-1]
     )
 
 
@@ -124,7 +124,7 @@ def render_summary_text(summary: dict[str, Any]) -> str:
         f"  Files: {stats['file_count']} ({stats['python_file_count']} Python, "
         f"{stats.get('typescript_file_count', 0)} TypeScript, "
         f"{stats.get('javascript_file_count', 0)} JavaScript, {stats.get('rust_file_count', 0)} Rust, "
-        f"{stats.get('go_file_count', 0)} Go, "
+        f"{stats.get('go_file_count', 0)} Go, {stats.get('dart_file_count', 0)} Dart, "
         f"{stats['parsed_file_count']} parsed, {stats['parse_error_count']} parse errors)",
         f"  Symbols: {stats['symbol_count']}",
         f"  Edges: {stats['edge_count']} ({stats['internal_import_edge_count']} internal imports)",

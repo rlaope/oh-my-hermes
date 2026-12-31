@@ -3922,7 +3922,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - If the codegraph command is unavailable, route to `doctor` or `toolbelt-readiness` before claiming freshness.
   - If no task focus is supplied, prepare build/summary guidance and ask for focus only when a handoff pack would otherwise be misleading.
   - If the index is stale or missing, report the stale/missing state and next safe command rather than treating prior summaries as current.
-  - The codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust and Go. TypeScript links cover static relative imports and re-exports. If `omh codegraph summary` finds no supported files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.
+  - The codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go and Dart. `omh codegraph status` says whether its index is built and current without changing it. TypeScript links cover static relative imports and re-exports. If `omh codegraph summary` finds no supported files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.
 - Required inputs:
   - repo root or current workspace
   - refresh depth: build, summary, write artifact, or task-scoped handoff
@@ -3992,7 +3992,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - The legend's omissions were read back to the user in the reply.
   - Follow-up exploration used narrower generated views, not recollection of the first picture.
 - Recovery notes:
-  - The underlying codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust and Go. Check `omh codegraph summary` against the tracked source first. TypeScript links cover static relative imports and re-exports only. If the model is empty or covers little of the requested source, explain the gap, stop, and attach nothing. A picture drawn from a description is a separate request.
+  - The underlying codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go and Dart. Check `omh codegraph summary` against the tracked source first. TypeScript links cover static relative imports and re-exports only. If the model is empty or covers little of the requested source, explain the gap, stop, and attach nothing. A picture drawn from a description is a separate request.
   - If the render plan is blocked, send the PlantUML source path plus the install hint; do not attach a stale or hand-drawn image.
   - If the picture is still unreadable, lower `--max-nodes`, narrow `--focus`, or raise `--depth` by one, and say which knob changed.
   - If Graphviz `dot` is missing, rerun with `--layout smetana`; the layout differs but the content is identical.

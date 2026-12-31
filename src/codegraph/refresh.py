@@ -18,6 +18,7 @@ from .cache import (
     CACHE_FILE_NAME, CODEGRAPH_CACHE_SCHEMA_VERSION, cache_entry_matches,
     scan_looks_truncated, write_private, write_private_parts,
 )
+from .dart import DART_SUFFIX, dart_packages
 from .native import go_packages
 from .schema import utc_now
 
@@ -49,11 +50,12 @@ def _publish(directory: Path, index: dict[str, Any]) -> None:
 
 
 def remember_overview(directory: Path, summary: dict, entries: dict, scripts: dict,
-                      package_dirs: dict, packages: dict) -> None:
+                      package_dirs: dict, packages: dict, pubspecs: dict) -> None:
     try:
         _publish(directory, {
             "version": _VERSION, "cache": CODEGRAPH_CACHE_SCHEMA_VERSION,
             "summary": summary, "scripts": scripts, "package_dirs": package_dirs, "go": packages,
+            "dart": pubspecs,
             "sources": {p: [row[k] for k in _STAMPS] for p, row in entries.items()},
         })
     except (OSError, ValueError):
@@ -140,7 +142,8 @@ def try_overview(directory: Path, root: Path, paths: dict, scripts: dict, packag
                 or summary["repo_root"] != str(root) or sources.keys() != paths.keys()
                 or scripts != index["scripts"] or package_dirs != index["package_dirs"]
                 or index["files"] != [file_stamp(directory / name) for name in _FILES]
-                or go_packages(root, {p for p in paths if p.endswith(".go")}) != index["go"]):
+                or go_packages(root, {p for p in paths if p.endswith(".go")}) != index["go"]
+                or dart_packages(root, {p for p in paths if p.endswith(DART_SUFFIX)}) != index["dart"]):
             return None
         changes = []
         for name, info in paths.items():

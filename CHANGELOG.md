@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh codegraph` now reads Dart.** Flutter projects get their classes,
+  functions and links between files, including `package:` imports of packages
+  in the same repository, and `omh codegraph tests` finds their `_test.dart`
+  files.
+- **See whether the code graph is built and current.** `omh codegraph status`
+  shows when it was built, where it is, which files changed since, and whether
+  your chats can use it. It changes nothing.
 - **omher can show the OMH version even without a default plugin record.**
   Settings checks the installer's local package when the default Hermes profile
   has no plugin manifest. If the version is unclear, Settings explains how to
