@@ -44,6 +44,8 @@ import {
   normalizeLocalUrl,
   VIEWPORT_PRESETS,
 } from "./previewPanel.js"
+import { collectPullRequests, prIconName, renderPrCard } from "./pullRequests.js"
+import { stripModelTokens } from "./render.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -512,6 +514,42 @@ function previewHostEl() {
 
 function previewFrameEl() {
   return typeof document !== "undefined" ? document.getElementById?.("wbPreviewFrame") || null : null
+}
+
+function prHoverEl() {
+  return typeof document !== "undefined" ? document.getElementById?.("prHoverCard") || null : null
+}
+
+let prHoverTimer = null
+
+function hidePrHoverCard() {
+  clearTimeout(prHoverTimer)
+  const card = prHoverEl()
+  if (card) card.hidden = true
+}
+
+function showPrHoverCard(target) {
+  const card = prHoverEl()
+  if (!card || !target || s.modal) return
+  const key = target.dataset?.prKey
+  if (!key) return
+  const pr = collectPullRequests(s.c).find(p => p.key === key)
+  if (!pr) return
+  const rect = target.getBoundingClientRect?.()
+  if (!rect || (!rect.width && !rect.height)) return
+  card.innerHTML = renderPrCard(pr)
+  card.hidden = false
+  const cardW = 320
+  const cardH = Math.min(260, card.offsetHeight || 180)
+  const vw = globalThis.innerWidth || 1280
+  const vh = globalThis.innerHeight || 800
+  const inAside = !!target.closest?.(".workbenchAside")
+  const left = inAside
+    ? Math.max(12, rect.left - cardW - 12)
+    : Math.max(12, Math.min(vw - cardW - 12, rect.left))
+  const top = Math.max(12, Math.min(vh - cardH - 12, inAside ? rect.top - 12 : rect.bottom + 8))
+  card.style.left = Math.round(left) + "px"
+  card.style.top = Math.round(top) + "px"
 }
 
 function syncPreviewHost() {
@@ -3096,6 +3134,46 @@ async function act(element, shiftKey = false) {
       if (name) appendToDraft("$" + name)
       return
     }
+    case "wbJumpArt": {
+      s.drawer = true
+      s.workbenchTab = "artifacts"
+      s.workbench.artifactId = idx || ""
+      s.workbench.commentDraft = null
+      break
+    }
+    case "wbOpenCite": {
+      const rel = element?.dataset?.path || ""
+      const line = Number(element?.dataset?.line || 0)
+      if (!rel) return
+      s.drawer = true
+      s.workbenchTab = "files"
+      await openWorkbenchFile(rel, line)
+      return
+    }
+    case "prOpen": {
+      const url = decodeURIComponent(idx || "")
+      hidePrHoverCard()
+      if (url) return openLink(url, s.linkTarget)
+      return
+    }
+    case "prListAll": {
+      hidePrHoverCard()
+      const prs = collectPullRequests(c)
+      return modal(
+        "Pull Requests (" + prs.length + ")",
+        prs.length
+          ? '<div class="prModalList">' +
+            prs.map(pr =>
+              '<button type="button" class="wide listitem row" data-action="prOpen:' + encodeURIComponent(pr.url) + '" data-pr-key="' + esc(pr.key) + '">' +
+              icon(prIconName(pr.state), "prGlyph " + pr.state) +
+              '<span class="ovPrNum">#' + pr.number + "</span>" +
+              '<span class="clip space">' + esc(pr.title || pr.key) + "</span>" +
+              '<span class="prStatePill ' + esc(pr.state) + '">' + esc(pr.state === "unknown" ? "PR" : pr.state) + "</span></button>"
+            ).join("") + "</div>"
+          : "<p>No pull requests observed in this conversation.</p>",
+        { wide: true },
+      )
+    }
     case "prevGo": {
       const raw = $("#wbPreviewUrl")?.value ?? s.preview.urlInput
       return startLocalPreview(raw)
@@ -3372,7 +3450,7 @@ async function act(element, shiftKey = false) {
         key === "copyLink"
           ? m.url
           : key === "copy"
-            ? c.messages[idx].text
+            ? stripModelTokens(c.messages[idx].text)
             : element.closest(".codeblock, .richDiagram")?.querySelector("code")?.textContent || ""
       await navigator.clipboard.writeText(value)
       notify("Copied")
@@ -3386,6 +3464,21 @@ async function act(element, shiftKey = false) {
 
 app.addEventListener("pointerover", e => {
   if (e.target.closest('[data-action="models"]')) prefetchModels(s.c)
+  const prEl = e.target.closest?.("[data-pr-key]")
+  if (prEl) {
+    clearTimeout(prHoverTimer)
+    prHoverTimer = setTimeout(() => showPrHoverCard(prEl), 120)
+  } else if (!e.target.closest?.("#prHoverCard")) {
+    clearTimeout(prHoverTimer)
+    prHoverTimer = setTimeout(hidePrHoverCard, 180)
+  }
+})
+app.addEventListener("focusin", e => {
+  const prEl = e.target.closest?.("[data-pr-key]")
+  if (prEl) showPrHoverCard(prEl)
+})
+app.addEventListener("focusout", e => {
+  if (e.target.closest?.("[data-pr-key]")) hidePrHoverCard()
 })
 app.addEventListener("contextmenu", (e) => {
   if (rowMenu.context(e)) return
@@ -3395,7 +3488,9 @@ app.addEventListener("contextmenu", (e) => {
   action(() => openLink(link.dataset.url, "ask"))
 })
 app.addEventListener("click", (e) => {
+  hidePrHoverCard()
   const el = e.target.closest("button[data-action]")
+  if (el?.dataset.action === "review" && el.closest?.("summary")) e.preventDefault()
   if (el?.dataset.action === "threadArchive") return rowMenu.quickArchive(el.dataset, e.detail === 0)
   if (el?.dataset.action.startsWith("threadMenu:")) return rowMenu.open(e, el.dataset.action.split(":")[1])
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
@@ -3453,7 +3548,7 @@ app.addEventListener("input", (e) => {
     const field = e.target, key = field.dataset.adjust
     looks.adjust(key, field.value)
     const readout = field.parentElement.querySelector("output,.mono")
-    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%"}[key] || "")
+    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%",fontSize:"px"}[key] || "")
     return
   }
   if (e.target.id === "draft") {
@@ -3583,6 +3678,26 @@ document.addEventListener("keydown", (e) => {
   if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
+  if (command && !e.altKey && (key === "=" || key === "+" || key === "-" || key === "0") && !s.modal) {
+    if (key === "0") {
+      e.preventDefault()
+      looks.change("fontSize", 14)
+      notify("Text size 14px")
+      return
+    }
+    if (key === "=" || key === "+") {
+      e.preventDefault()
+      looks.change("fontSize", (s.appearance?.fontSize || 14) + 1)
+      notify("Text size " + s.appearance.fontSize + "px")
+      return
+    }
+    if (key === "-") {
+      e.preventDefault()
+      looks.change("fontSize", (s.appearance?.fontSize || 14) - 1)
+      notify("Text size " + s.appearance.fontSize + "px")
+      return
+    }
+  }
   if (promptKey(s, e, edit, fit)) return
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))

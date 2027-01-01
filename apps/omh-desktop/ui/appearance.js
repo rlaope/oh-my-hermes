@@ -16,10 +16,20 @@ export const backgrounds = {
 }
 // AppKit fades text as well as the background. Keep this limit in sync with appearance.m.
 export const maxTransparency = 15
+export const DEFAULT_FONT_SIZE = 14
+export const MIN_FONT_SIZE = 12
+export const MAX_FONT_SIZE = 20
+export const FONT_SIZE_PRESETS = [12, 13, 14, 15, 16, 18]
 
 const storeKey = "omh.desktop.appearance.v1"
 const oneOf = (item, choices, fallback) => typeof item === "string" && choices.includes(item) ? item : fallback
 const bound = (value, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(0, Math.round(value))) : fallback
+const fontBound = (value, fallback = DEFAULT_FONT_SIZE) => {
+  const n = Number(value)
+  return Number.isFinite(n) && value !== null && value !== "" && typeof value !== "boolean"
+    ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(n)))
+    : fallback
+}
 const color = value => typeof value === "string" && /^#[a-f0-9]{6}$/i.test(value) ? value : "#7646a9"
 
 export function appearanceValues(raw) {
@@ -28,6 +38,7 @@ export function appearanceValues(raw) {
     theme: oneOf(v.theme, [...Object.keys(themes), "system"], "dark"),
     icon: oneOf(v.icon, [...Object.keys(icons), "match"], "classic"),
     background: oneOf(v.background, Object.keys(backgrounds), "plain"),
+    fontSize: fontBound(v.fontSize, DEFAULT_FONT_SIZE),
     transparency: Number.isInteger(v.transparency) && v.transparency >= 0 && v.transparency <= maxTransparency
       ? v.transparency : 0,
     strength: bound(v.strength, 100, 40), blur: bound(v.blur, 32, 0),
@@ -115,6 +126,7 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   function surface() {
     if (!root?.style) return
     if (root.dataset) root.dataset.translucent = String(state.transparency > 0)
+    root.style.setProperty("--chat-font-size", state.fontSize + "px")
     root.style.setProperty("--window-blend", String(state.transparency / maxTransparency))
     root.style.setProperty("--wall-strength", String(state.strength / 100))
     root.style.setProperty("--wall-blur", state.blur + "px")
@@ -191,6 +203,8 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
       const number = Number(value)
       if (!Number.isFinite(number)) return
       state[key] = bound(number, key === "strength" ? 100 : 32, state[key])
+    } else if (key === "fontSize") {
+      state.fontSize = fontBound(value, state.fontSize)
     } else if (key === "tint") state.tint = color(value)
     else return
     surface()
@@ -215,7 +229,9 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
     else if (key === "homeOnly") state.homeOnly = !state.homeOnly
     else if (key === "system") state.theme = state.theme === "system" ? state.resolved : "system"
     else if (key === "match") state.icon = state.icon === "match" ? state.resolvedIcon : "match"
-    else if (["theme", "background", "icon", "fit", "position"].includes(key)) {
+    else if (key === "fontSize") {
+      state.fontSize = fontBound(value, state.fontSize)
+    } else if (["theme", "background", "icon", "fit", "position"].includes(key)) {
       const valid = appearanceValues({...state, [key]:value})[key]
       if (valid !== value) return
       state[key] = value

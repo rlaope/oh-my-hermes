@@ -450,6 +450,10 @@ On macOS, **Window transparency** lets the desktop behind the main window
 show through. It starts at 0% and fades the entire window, including text,
 by up to 15%. Reduce Transparency in macOS keeps the window opaque.
 
+Under **Text size**, adjust the chat and composer font size from `12px` to `20px`
+(default `14px`) via the slider, preset chips, or `Cmd/Ctrl + = / - / 0`. The
+saved size is applied before first paint on startup.
+
 Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
 photo on Mac. Change **Opacity** independently and switch between **New chat**
 and **Conversation** to preview the result. Photos also have blur, fit and
@@ -585,13 +589,13 @@ reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
 The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with five tabs:
-- **Overview** groups session tool output, subagents and background jobs when returned, plus Review, Terminal activity, Browser activity, Plugins and the official Hermes Plugin shop (**Copy install** copies a command for review in your terminal; only running that command installs a plugin; **Marketplace** opens the official site).
+- **Overview** groups session tool output, observed Pull Requests (with state icons and hover detail cards strictly from session records), subagents, background jobs, and artifact shortcuts alongside Review (`+added -removed` diff stats), Files, Terminal, Browser, and Plugins.
 - **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
 - **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
 - **Preview** runs an on-demand loopback-only HTTP proxy (`127.0.0.1` ephemeral port) for a user-selected local development server (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or `http://[::1]:<port>`), with responsive viewport presets (`Fit`, `1280`, `768`, `390`), WebSocket HMR tunneling, a **Pick** Design Mode DOM element inspector, live **Console** and **Network** error capture, and structured DOM controls (**Snapshot**, **Highlight**, **Click**, **Fill**, **Query**, **Scroll**). Captured element citations, DOM snapshots, and errors can be inserted into the composer draft for review before sending.
 - **Rules** previews discovered project (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `REVIEW.md`, `CONTRIBUTING.md`) and profile instruction files alongside session skills for quick insertion.
 
-Chat replies render fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
+Chat replies strip internal private-use model citation markers (`\uE200…\uE201`) while preserving entity names, render rounded GFM tables with column alignment, GitHub Alert callouts (`[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), semantic badges for GitHub PRs/issues/commits/releases, GitLab MRs, Linear/Jira issues, clickable workspace `file://` line citations, fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
 
 **Automations** lists Hermes jobs including paused ones and offers confirmed creation (with quick cron presets and a live **Next 5 runs** local-time preview), pause and resume.
 

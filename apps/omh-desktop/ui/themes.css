@@ -11,7 +11,7 @@
   color-scheme: dark;
   --bg: #0d0e11; --side: #131418; --tile: #191b20; --pop: #1b1d23; --raise: #23252c; --line: #2b2d36;
   --ink: #f3f4f6; --body: #d6d9e0; --dim: #a4a8b3; --faint: #969aa7;
-  --pink: #ed8cca; --violet: #c9a3ff; --cyan: #76d6ec;
+  --pink: #ed8cca; --violet: #c9a3ff; --pr-merged: #a371f7; --cyan: #76d6ec;
   --green: #76deb2; --amber: #ebba7b; --red: #eb8e97;
   --brand: linear-gradient(120deg, #9842b4, #b62b75 55%, #b73660);
   --wordmark: linear-gradient(90deg, #be79d0, #f07bc4 52%, #f492a8);
@@ -22,7 +22,7 @@
   --thread-cap: .09;
   --bg: #ffffff; --side: #f4f4f7; --tile: #f9f9fb; --pop: #ffffff; --raise: #eaebf0; --line: #d9d9e1;
   --ink: #191921; --body: #32323e; --dim: #565765; --faint: #646573;
-  --pink: #a1266b; --violet: #6b3baf; --cyan: #006880;
+  --pink: #a1266b; --violet: #6b3baf; --pr-merged: #8250df; --cyan: #006880;
   --green: #126c50; --amber: #905405; --red: #ad303b;
   --brand: linear-gradient(120deg, #8739ac, #b72c73 55%, #af3457);
   --wordmark: linear-gradient(90deg, #8d409f, #bd327d 52%, #bd405a);

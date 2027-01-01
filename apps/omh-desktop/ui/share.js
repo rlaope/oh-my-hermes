@@ -1,6 +1,6 @@
 import { btn, esc, icon } from "./art.js"
 import { conversation } from "./state.js"
-import { historyWorkflow } from "./render.js"
+import { historyWorkflow, stripModelTokens } from "./render.js"
 
 const viewer = "https://omher.app/share/#"
 const maxBytes = 1024 * 1024
@@ -51,7 +51,7 @@ export function snapshot(title, rows) {
   for (const row of rows) {
     if (row.role !== "user" && row.role !== "assistant") continue
     if (row.streaming || row.display_kind === "failed_turn" || typeof row.text !== "string") continue
-    let text = row.text
+    let text = stripModelTokens(row.text)
     if (row.role === "user" && row.history) {
       const workflow = historyWorkflow(text)
       if (!workflow && text.startsWith("[IMPORTANT: The user has invoked the ")) continue

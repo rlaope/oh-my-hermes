@@ -539,5 +539,38 @@ class GrowingLineTests(unittest.TestCase):
         self.assertLess(sum(wrapped), 600, wrapped)  # the last frame wrapped a few rows' text, not the paragraph
 
 
+class ModelAnnotationTests(unittest.TestCase):
+    """OpenAI/search PUA markers (`\ue200cite...\ue201`, `\ue200entity...\ue201`) must never render as tofu boxes."""
+
+    def test_strips_citations_and_preserves_entity_names_in_prose_and_tables(self) -> None:
+        source = (
+            "링크의 곡은 \ue200entity\ue202[\"person\",\"Toby Fox\"]\ue201의 곡입니다. "
+            "\ue200cite\ue202turn700821search8\ue201"
+        )
+        rows = render(source, width=80)
+        self.assertEqual(lines_text(rows), ["링크의 곡은 Toby Fox의 곡입니다."])
+
+        table = "| 곡 | 출처 |\n| --- | --- |\n| Dark Sanctuary | 공식 \ue200cite\ue202turn1search0\ue201 |"
+        table_text = "\n".join(lines_text(render(table, width=60)))
+        self.assertIn("Dark Sanctuary", table_text)
+        self.assertIn("공식", table_text)
+        self.assertNotIn("turn1search0", table_text)
+        self.assertNotIn("\ue200", table_text)
+
+    def test_streaming_incomplete_tail_matches_whole_render_and_fences_stay_verbatim(self) -> None:
+        memo = GrowingLine()
+        state = MarkdownState()
+        for partial in ("확인했습니다.", "확인했습니다. \ue200cite\ue202turn7", "확인했습니다. \ue200cite\ue202turn7\ue201"):
+            self.assertEqual(
+                render_growing(partial, state, 60, THEME, memo),
+                render_line(partial, state, 60, THEME),
+            )
+            self.assertEqual(lines_text(render_growing(partial, state, 60, THEME, memo)[0]), ["확인했습니다."])
+
+        code = "```text\nraw \ue200cite\ue202turn1\ue201\n```"
+        rendered_code = "\n".join(lines_text(render(code, width=60)))
+        self.assertIn("turn1", rendered_code)
+
+
 if __name__ == "__main__":
     unittest.main()

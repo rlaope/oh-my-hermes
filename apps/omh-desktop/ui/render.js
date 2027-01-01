@@ -17,6 +17,7 @@ import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
+import { collectPullRequests } from "./pullRequests.js"
 import { stopMarker } from "./turnRecovery.js"
 import { revealedText } from "./textReveal.js"
 
@@ -56,27 +57,73 @@ export function mark(model, provider = "") {
   return brand ? '<img class="modelmark" alt="" src="./assets/' + brand + '.svg">' : icon("box", "violet")
 }
 
-function renderInline(line, rich, plain) {
+// Strip OpenAI/search private-use citation & annotation markers (\ue200...\ue201)
+// while preserving visible display names from \ue200entity\ue202["type","Name",...]\ue201.
+export function stripModelTokens(raw) {
+  const text = String(raw ?? "")
+  if (!/[\ue200-\ue20f]/.test(text)) return text
+  let out = text.replace(/\ue200entity\ue202(\[[^\ue201\n]{2,400}\])\ue201/g, (_m, json) => {
+    try {
+      const parsed = JSON.parse(json)
+      if (Array.isArray(parsed) && typeof parsed[1] === "string") return parsed[1]
+    } catch { /* fall through */ }
+    return ""
+  })
+  // Remove complete citation/nav/filecite/image/turn blocks and incomplete streaming tails.
+  out = out.replace(/[ \t]*\ue200[^\ue201\n]*\ue201/g, "")
+  out = out.replace(/[ \t]*\ue200[^\ue201\n]*$/g, "")
+  out = out.replace(/[\ue200-\ue20f]+/g, "")
+  return out
+}
+
+function workspaceCite(rawUrl, label, cwd) {
+  if (!cwd || typeof rawUrl !== "string" || !rawUrl.startsWith("file://")) return null
+  try {
+    const parsed = new URL(rawUrl)
+    let filePath = decodeURIComponent(parsed.pathname || "")
+    if (/^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
+    const root = String(cwd).replace(/[\\/]+$/, "")
+    const normRoot = root.replace(/\\/g, "/")
+    const normPath = filePath.replace(/\\/g, "/")
+    if (!normRoot || !normPath.startsWith(normRoot + "/")) return null
+    const rel = normPath.slice(normRoot.length + 1)
+    if (!rel || rel.split("/").includes("..")) return null
+    const lineMatch = /^#L(\d+)/i.exec(parsed.hash || "")
+    const line = lineMatch ? Number(lineMatch[1]) : 0
+    return '<button type="button" class="link fileCiteLink" data-action="wbOpenCite" data-path="' +
+      esc(rel) + '"' + (line ? ' data-line="' + line + '"' : "") + ' title="' + esc(rel + (line ? ":" + line : "")) + '">' +
+      icon("file", "entityGlyph file") + esc(label || rel) + "</button>"
+  } catch {
+    return null
+  }
+}
+
+function renderInline(line, rich, plain, prsByKey = null, cwd = "") {
   const tokens =
-    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|(?<![\\\w$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
+    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|(?<![\\\w$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\[([^\]]+)\]\(((?:https?|file):\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
   let text = "", cursor = 0
   for (const match of line.matchAll(tokens)) {
     const [raw, code, bold, strike, italic, math, label, url, shared, caption, bare] = match
     text += plain(line.slice(cursor, match.index))
     if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
     else if (bold) {
-      const inner = renderInline(bold, rich, plain)
+      const inner = renderInline(bold, rich, plain, prsByKey, cwd)
       text += rich ? "<strong>" + inner + "</strong>" : "**" + inner + "**"
     } else if (strike) {
-      const inner = renderInline(strike, rich, plain)
+      const inner = renderInline(strike, rich, plain, prsByKey, cwd)
       text += rich ? "<del>" + inner + "</del>" : "~~" + inner + "~~"
     } else if (italic) {
-      const inner = renderInline(italic, rich, plain)
+      const inner = renderInline(italic, rich, plain, prsByKey, cwd)
       text += rich ? "<em>" + inner + "</em>" : "*" + inner + "*"
     } else if (math) {
       text += rich && looksLikeMath(math) ? renderMath(math, false) : esc(raw)
-    } else if (url) text += chatLink(url, label)
-    else if (shared) text += chatLink(shared, caption)
+    } else if (url) {
+      if (url.startsWith("file://")) {
+        text += workspaceCite(url, label, cwd) || esc(label)
+      } else {
+        text += chatLink(url, label, prsByKey)
+      }
+    } else if (shared) text += chatLink(shared, caption, prsByKey)
     else {
       let address = bare.replace(/[.,;:!?。，、！？]+$/u, "")
       const closing = address.match(/\)+$/)?.[0].length || 0
@@ -84,11 +131,21 @@ function renderInline(line, rich, plain) {
         const extra = (address.match(/\)/g) || []).length - (address.match(/\(/g) || []).length
         if (extra > 0) address = address.slice(0, -Math.min(extra, closing))
       }
-      text += chatLink(address, "") + esc(bare.slice(address.length))
+      text += chatLink(address, "", prsByKey) + esc(bare.slice(address.length))
     }
     cursor = match.index + raw.length
   }
   return text + plain(line.slice(cursor))
+}
+
+function tableAlignments(sepLine) {
+  return splitTableCells(sepLine).map(cell => {
+    const t = cell.trim()
+    if (t.startsWith(":") && t.endsWith(":")) return "align-center"
+    if (t.endsWith(":")) return "align-right"
+    if (t.startsWith(":")) return "align-left"
+    return ""
+  })
 }
 
 function splitTableCells(line) {
@@ -177,9 +234,20 @@ function userMessage(message, catalog, plain) {
 }
 
 // Tokenize GFM Markdown with syntax highlighting. All model, terminal and file text is inert.
+const ALERTS = {
+  NOTE: { cls: "note", label: "Note", glyph: "alertNote" },
+  TIP: { cls: "tip", label: "Tip", glyph: "alertTip" },
+  IMPORTANT: { cls: "important", label: "Important", glyph: "alertImportant" },
+  WARNING: { cls: "warning", label: "Warning", glyph: "alertWarning" },
+  CAUTION: { cls: "caution", label: "Caution", glyph: "alertCaution" },
+}
+
 export function markdown(text, key = "", images = [], chat = undefined, index = undefined) {
   const plain = idFormatter(chat, index)
-  const inline = line => renderInline(line, true, plain)
+  const prsList = chat ? collectPullRequests(chat) : []
+  const prsByKey = prsList.length ? new Map(prsList.map(p => [p.key, p])) : null
+  const cwd = chat?.cwd || chat?.info?.cwd || ""
+  const inline = line => renderInline(line, true, plain, prsByKey, cwd)
   const photos = [...images]
   return splitFences(String(text))
     .map((segment) => {
@@ -208,7 +276,7 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
           "</code></pre></div>"
         )
       }
-      let block = segment.text
+      let block = stripModelTokens(segment.text)
       const out = []
       if (key && block.includes("![")) {
         const parts = imageMarkdown(block)
@@ -227,19 +295,39 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
           idx--
           const isSep = row => /^\s*\|[:|\s-]+\|\s*$/.test(row)
           const hasHeader = tableLines.length >= 2 && !isSep(tableLines[0]) && isSep(tableLines[1])
+          const aligns = hasHeader ? tableAlignments(tableLines[1]) : []
+          const cellAttr = i => aligns[i] ? ' class="' + aligns[i] + '"' : ""
           let html = '<div class="table"><table>'
           if (hasHeader) {
-            html += "<thead><tr>" + splitTableCells(tableLines[0]).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
+            html += "<thead><tr>" + splitTableCells(tableLines[0]).map((c, i) => "<th" + cellAttr(i) + ">" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
             for (const row of tableLines.slice(2)) {
-              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
+              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map((c, i) => "<td" + cellAttr(i) + ">" + inline(c) + "</td>").join("") + "</tr>"
             }
             html += "</tbody>"
           } else {
+            html += "<tbody>"
             for (const row of tableLines) {
               if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
             }
+            html += "</tbody>"
           }
           out.push(html + "</table></div>")
+          continue
+        }
+        const alertMatch = line.match(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i)
+        if (alertMatch) {
+          const meta = ALERTS[alertMatch[1].toUpperCase()]
+          const bodyLines = []
+          while (idx + 1 < lines.length && /^>\s?/.test(lines[idx + 1])) {
+            idx++
+            bodyLines.push(lines[idx].replace(/^>\s?/, ""))
+          }
+          out.push(
+            '<div class="mdAlert ' + meta.cls + '"><div class="mdAlertHead row">' +
+            icon(meta.glyph) + "<span>" + meta.label + "</span></div>" +
+            (bodyLines.length ? '<div class="mdAlertBody">' + bodyLines.map(l => l.trim() ? "<div>" + inline(l) + "</div>" : '<div class="breath"></div>').join("") + "</div>" : "") +
+            "</div>",
+          )
           continue
         }
         const heading = line.match(/^(#{1,6}) (.+)$/)
@@ -300,7 +388,7 @@ function proseBoundary(text) {
         const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
         if (open) {
           fence = { marker: open[1][0], len: open[1].length }
-        } else if (i > 0 && /^[^\s|`~$]/.test(line)) {
+        } else if (i > 0 && /^[^\s|`~$>]/.test(line)) {
           cut = offset
         }
       }

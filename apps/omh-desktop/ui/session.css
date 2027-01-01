@@ -261,28 +261,78 @@ nav .profile .clip {
 }
 .table {
   max-width: 100%;
-  overflow: auto;
+  overflow-x: auto;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tile) 45%, var(--bg));
 }
 /* Let the table size columns to whole words before wrapping. Very long
    tokens can scroll inside this table without widening the transcript. */
+.prose .table th,
 .prose .table td,
 .prose .table td code {
   word-break: normal;
   overflow-wrap: break-word;
 }
 table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   width: 100%;
-  font-size: 0.91em;
+  font-size: 0.9em;
+  line-height: 1.55;
 }
-td {
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-}
-tr:first-child {
+.table thead th {
+  padding: 10px 14px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.88em;
   color: var(--ink);
   background: var(--tile);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
+.table tbody td {
+  padding: 10px 14px;
+  color: var(--body);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  vertical-align: top;
+}
+.table th + th,
+.table td + td {
+  border-left: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+}
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.table tbody tr:hover td {
+  background: color-mix(in srgb, var(--raise) 42%, transparent);
+}
+.table .align-left { text-align: left; }
+.table .align-center { text-align: center; }
+.table .align-right { text-align: right; }
+.mdAlert {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--alert-tone, var(--violet)) 30%, var(--line));
+  border-left: 3px solid var(--alert-tone, var(--violet));
+  background: color-mix(in srgb, var(--alert-tone, var(--violet)) 8%, var(--tile));
+}
+.mdAlert.note { --alert-tone: var(--cyan); }
+.mdAlert.tip { --alert-tone: var(--green); }
+.mdAlert.important { --alert-tone: var(--pr-merged, var(--violet)); }
+.mdAlert.warning { --alert-tone: var(--amber); }
+.mdAlert.caution { --alert-tone: var(--red); }
+.mdAlertHead {
+  gap: 7px;
+  margin-bottom: 5px;
+  font-size: 0.86em;
+  font-weight: 600;
+  color: var(--alert-tone, var(--ink));
+}
+.mdAlertHead svg { width: 15px; height: 15px; flex: none; }
+.mdAlertBody { font-size: 0.94em; color: var(--body); }
 .copyrow {
   margin-top: 5px;
   display: flex;
