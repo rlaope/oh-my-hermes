@@ -695,6 +695,17 @@ if kb is not None and base is not None:
             )
             self.assertEqual(done, {"acme/app#42"})
 
+        def test_a_just_closed_card_waits_a_day_before_its_pr_is_chased(self) -> None:
+            with kbc.connect_closing() as conn:
+                card = kb.create_task(conn, title="Fix", body="Goal: x", assignee="default", initial_status="running")
+                kb.complete_task(conn, card, summary="https://github.com/acme/app/pull/7 opened, CI failed.")
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (self.clock.now - 60, card))
+            self.look()
+            self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#7:"), [])
+            self.look(stewardship_wip.DAY)
+            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#7:")), 1)
+
         def test_long_tool_turn_and_compacted_todo_deferral(self) -> None:
             self.session("long-turn", "desktop", title="Long turn", idle=2 * stewardship_wip.DAY)
             self.add_msg("long-turn", "user", "Rebuild the index")

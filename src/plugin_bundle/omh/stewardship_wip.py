@@ -831,7 +831,8 @@ def _open_prs(
             tid = str(card["id"])
             if stewardship.is_diagnosis_key(card["idempotency_key"]) or tid in board.active_parent_ids:
                 continue
-            if _card_paused(conn, tid):
+            # Just closed: its owner was woken with it and has not had a day to act.
+            if _card_paused(conn, tid) or now - float(card["completed_at"]) < DAY:
                 continue
             text, meta = _done_card_text(card)
             tail = _tail(text)
