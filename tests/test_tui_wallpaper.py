@@ -693,6 +693,21 @@ class AppWallpaperTests(unittest.TestCase):
                 self.assertEqual(reset in written, program == "omher")
                 self.assertEqual(background_set(ANSWERED) in written, program != "omher")
 
+    def test_omher_gets_its_picture_back_on_every_way_out_of_a_look_with_a_background(self) -> None:
+        reset = "\x1b]111\x1b\\"
+        ways = {"exit": lambda app: app._shutdown(), "stop": lambda app: app._suspend(),
+                "wallpaper off": lambda app: app._wallpaper_command("off")}
+        for extra in ({}, {"CURSOR_TRACE_ID": "1"}):  # omher opened from Cursor inherits Cursor's variable
+            for way, leave in ways.items():
+                with self.subTest(way=way, extra=extra):
+                    app, _clock = self.app(environ={**WALLPAPER_ON, "TERM_PROGRAM": "omher", **extra})
+                    app.launch_look = "moonlit"
+                    app._render()
+                    with mock.patch.object(app_module.signal, "SIGTSTP", 20, create=True):
+                        leave(app)
+                    self.assertEqual(self.writes(app).count(reset), 1)
+                    self.assertNotIn(background_set(ANSWERED), self.writes(app))
+
     def test_a_crash_in_the_loop_puts_the_background_back_on_the_way_out(self) -> None:
         app, _clock = self.app()
         app.launch_look = "moonlit"

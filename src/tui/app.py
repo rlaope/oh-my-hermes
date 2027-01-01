@@ -14856,7 +14856,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region.set_ground(None)  # the rows still to come (the last ones at exit) erase on the terminal's own
         if self.ground_set is not None and self.background_answered is not None:
             self.ground_set = None
-            self.terminal.write(background_restore(self.background_answered, terminal_name(self.environ)))
+            self.terminal.write(background_restore(self.background_answered, self.environ.get("TERM_PROGRAM", "")))
 
     def _ambient(self) -> tuple[Cell, ...] | None:
         """The wallpaper's lit cells on the whole screen at the clock's time, still at one moment with reduced

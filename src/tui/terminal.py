@@ -163,9 +163,9 @@ FALLBACK_SIZE = (80, 24)
 # answers if there are any, so its answer ends the wait.
 BACKGROUND_QUERY = "\x1b]11;?\x07"
 # The living wallpaper's background (`App._sync_ground`): OSC 11 sets the terminal's default background, and on the
-# way out the colour the startup query read is set back. Not OSC 111 (reset to the profile's default) after it: a
-# background set at runtime before the TUI started (base16-shell and the like) is the one the person had, and 111
-# would drop it for the profile's.
+# way out the colour the startup query read is set back. Not OSC 111 (reset to the profile's default), except on
+# `BACKGROUND_RESET_TERMINALS`: a background set at runtime before the TUI started (base16-shell and the like) is the
+# one the person had, and 111 would drop it for the profile's.
 OSC_TERMINATOR = "\x1b\\"
 
 
