@@ -22,7 +22,7 @@ SUMMARY_FORMAT_VERSION = 1
 MAX_AGE = 24 * 60 * 60
 MAX_BYTES = 8192
 HEADER = "Codegraph (static_analysis_hint; navigation only, not execution, review or test evidence): "
-_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|[jt]sx?|[mc]js|rs|go|dart)")
+_PATH = re.compile(r"[\w@+-][\w@./+-]{0,155}\.(?:py|[jt]sx?|[mc]js|rs|go|dart|cs|c|h|cc|hh|[ch]pp|[ch]xx|inl|[it]pp)")
 
 
 def impact_bucket(path: str) -> int:

@@ -18,6 +18,7 @@ from .cache import (
     CACHE_FILE_NAME, CODEGRAPH_CACHE_SCHEMA_VERSION, cache_entry_matches,
     scan_looks_truncated, write_private, write_private_parts,
 )
+from .csharp import CSHARP_SUFFIX, csharp_projects
 from .dart import DART_SUFFIX, dart_packages
 from .native import go_packages
 from .schema import utc_now
@@ -25,6 +26,8 @@ from .schema import utc_now
 _INDEX = "overview.idx"
 _VERSION = "omh_codegraph_overview/v1"
 _STAMPS = ("size", "mtime_ns", "ctime_ns")
+# These languages link by the names that other files declare, not by imports alone.
+_LINKED_BY_NAME = {"csharp", "cpp"}
 _FILES = (CACHE_FILE_NAME, IMPACT_INDEX, SUMMARY_NAME)
 
 
@@ -50,12 +53,13 @@ def _publish(directory: Path, index: dict[str, Any]) -> None:
 
 
 def remember_overview(directory: Path, summary: dict, entries: dict, scripts: dict,
-                      package_dirs: dict, packages: dict, pubspecs: dict) -> None:
+                      package_dirs: dict, packages: dict, pubspecs: dict,
+                      projects: dict) -> None:
     try:
         _publish(directory, {
             "version": _VERSION, "cache": CODEGRAPH_CACHE_SCHEMA_VERSION,
             "summary": summary, "scripts": scripts, "package_dirs": package_dirs, "go": packages,
-            "dart": pubspecs,
+            "dart": pubspecs, "csharp": projects,
             "sources": {p: [row[k] for k in _STAMPS] for p, row in entries.items()},
         })
     except (OSError, ValueError):
@@ -82,6 +86,10 @@ def _impact_lines(data: bytes, changed: str, stamp: list[int]) -> tuple[dict, li
     return header, lines
 
 
+def _names(symbols: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    return {(item["qualified_name"], item["kind"]) for item in symbols}
+
+
 def _refresh_one(directory: Path, root: Path, index: dict, changed: str, stamp: list[int],
                  extractors: dict, parsed: dict) -> bool:
     data = _read(directory / CACHE_FILE_NAME, 128 << 20)
@@ -96,10 +104,12 @@ def _refresh_one(directory: Path, root: Path, index: dict, changed: str, stamp: 
     if (not isinstance(primary, str) or old["ctime_ns"] != ctime or not cache_entry_matches(
             old, size=size, mtime_ns=mtime, rel_path=changed, primary_module=primary)):
         return False
-    _, scan = extractors[changed.rpartition(".")[2]]
+    language, scan = extractors[changed.rpartition(".")[2]]
     result = scan(root / changed, rel_path=changed, primary_module=primary)
     imports, symbols, error = parsed[changed] = result
     if error or imports != old["imports"]:
+        return False
+    if language in _LINKED_BY_NAME and _names(symbols) != _names(old["symbols"]):
         return False
 
     # Import sites (including TS call lines), resolution and entrypoints are
@@ -143,7 +153,8 @@ def try_overview(directory: Path, root: Path, paths: dict, scripts: dict, packag
                 or scripts != index["scripts"] or package_dirs != index["package_dirs"]
                 or index["files"] != [file_stamp(directory / name) for name in _FILES]
                 or go_packages(root, {p for p in paths if p.endswith(".go")}) != index["go"]
-                or dart_packages(root, {p for p in paths if p.endswith(DART_SUFFIX)}) != index["dart"]):
+                or dart_packages(root, {p for p in paths if p.endswith(DART_SUFFIX)}) != index["dart"]
+                or csharp_projects(root, {p for p in paths if p.endswith(CSHARP_SUFFIX)}) != index["csharp"]):
             return None
         changes = []
         for name, info in paths.items():

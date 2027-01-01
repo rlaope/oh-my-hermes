@@ -138,7 +138,7 @@ describe("layoutCodeGraph", () => {
 });
 
 it("names the language of a file, and never calls an unknown one Python", () => {
-  expect(["python", "typescript", "rust", "dart", "zig"].map(languageLabel)).toEqual(["Python", "TypeScript", "Rust", "Dart", "zig"]);
+  expect(["python", "typescript", "rust", "dart", "csharp", "cpp", "zig"].map(languageLabel)).toEqual(["Python", "TypeScript", "Rust", "Dart", "C#", "C/C++", "zig"]);
 });
 
 it("picks the strongest architectural hub on initial load instead of a 1-dependent leaf", () => {

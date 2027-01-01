@@ -1,7 +1,7 @@
 import "./chat.css";
 import "./phone.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { askingIn, selectAsks, useStore, type MessageItem } from "../state/store";
+import { approvalModeKey, askingIn, selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline, type TimelineUpdates } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
@@ -16,6 +16,7 @@ import { slots } from "../features";
 import { Pill } from "../ui";
 import { reasoningPill } from "./model/levels";
 import { ThreadChat } from "../threads/ThreadChat";
+import { ApprovalMode } from "./parts/ApprovalMode";
 import { phonePage, useServerMode } from "../app/remote";
 import { useNarrow } from "../app/narrow";
 import { getDraft, setDraft } from "../app/drafts";
@@ -105,6 +106,7 @@ export function Chat({ botName, role, Updates }: { botName?: string; role?: "lea
   if (role !== "lead" && s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} peek={role === "peek"} />;
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
+  const approvalKey = approvalModeKey(s, bot.name);
   const Picker = slots.modelPicker;
   const fallbackModel = chat?.model || bot.model;
   const fallbackReasoning = reasoningPill(chat?.reasoning ?? "", chat?.reasoningWire);
@@ -172,7 +174,12 @@ export function Chat({ botName, role, Updates }: { botName?: string; role?: "lea
           offlineText={away ? t("chat.connecting") : undefined}
           skills
           plugins
-          modelControl={modelControl}
+          modelControl={<>
+            {modelControl}
+            {approvalKey && !remote && !bot.host && bot.status === "online" && chat?.sessionId &&
+              <ApprovalMode key={approvalKey} scope={approvalKey} bot={bot.name} session={chat.sessionId}
+                running={!!chat.turn} request={s.approvalMode} />}
+          </>}
           onBtw={narrow ? openBotSideQuestion : undefined}
           onSend={(text) => void s.send(text, undefined, bot.name)}
           onDirectSend={persistent.input}

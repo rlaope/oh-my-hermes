@@ -26,6 +26,8 @@ from .cache import (
     write_private,
 )
 from .sources import BinarySource, MAX_SOURCE_BYTES, IgnoreRules, ignore_rules, read_source, read_source_bytes, sensitive
+from .cpp import CPP_SUFFIXES, CppLinks, is_cpp_source, scan_cpp_file
+from .csharp import CSHARP_SUFFIX, CSharpLinks, csharp_projects, is_csharp_source, published_imports, scan_csharp_file
 from .dart import DART_SUFFIX, dart_packages, is_dart_source, resolve_dart, scan_dart_file
 from .impact import refresh_impact_index
 from .native import go_packages, resolve_go, resolve_rust, scan_native_file
@@ -69,7 +71,7 @@ EXCLUDED_RELATIVE_DIRS = {(".omh", "codegraph")}
 # Every language the scanner reads, in the order the text output lists them.
 LANGUAGE_LABELS = {
     "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript", "rust": "Rust", "go": "Go",
-    "dart": "Dart",
+    "dart": "Dart", "csharp": "C#", "cpp": "C/C++",
 }
 
 
@@ -217,7 +219,7 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
             continue
 
         parsed_file_count += 1
-        record["imports"] = imports
+        record["imports"] = published_imports(imports) if language == "csharp" else imports
         record["defines"] = entry["defines"] if entry is not None else [sym["qualified_name"] for sym in file_symbols]
         files.append(record)
         symbols.extend(sorted(file_symbols, key=lambda sym: (sym["line"], sym["qualified_name"])))
@@ -241,6 +243,9 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     native_paths = fresh_entries.keys() - python_modules.keys() - web_paths
     packages = go_packages(repo_root, native_paths)
     pubspecs = dart_packages(repo_root, native_paths)
+    projects = csharp_projects(repo_root, native_paths)
+    csharp = CSharpLinks(fresh_entries, projects)
+    cpp = CppLinks(fresh_entries)
     ts_sites: dict[tuple[str, str], dict[str, Any]] = {}
     edges: list[dict[str, str]] = []
     # Both private projections need only internal imports. Keep references
@@ -253,6 +258,8 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
         for item in record["imports"]:
             module = str(item["module"])
             imports_to.add(_import_edge_target(item))
+            if language in {"csharp", "cpp"}:
+                continue  # linked below, for the whole file at once
             if language == "python":
                 internal.update(module_to_paths.get(module, ()))
                 name = item.get("name")
@@ -271,6 +278,15 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
             elif target := resolve_typescript_import(rel_path, module, web_paths):
                 internal.add(target)
                 ts_sites.setdefault((rel_path, target), item)
+
+        links: dict[str, dict[str, Any]] = {}
+        if language == "cpp":
+            links = cpp.targets(rel_path)
+        elif language == "csharp" and rel_path in fresh_entries:
+            links = csharp.targets(rel_path, fresh_entries[rel_path]["imports"])
+        for target, item in links.items():
+            internal.add(target)
+            ts_sites[rel_path, target] = item
 
         # Emit in (source, kind, target) order. Repeated imports or aliases
         # collapse to one edge, not one import record.
@@ -360,7 +376,8 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     if overview:
         result = summarize_codegraph(graph)
         if cache_dir is not None and not warnings and fresh_entries and len(paths) == len(fresh_entries):
-            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages, pubspecs)
+            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages, pubspecs,
+                              projects)
         return result
     return graph
 
@@ -374,6 +391,8 @@ def _extractors():
         "rs": ("rust", scan_native_file),
         "go": ("go", scan_native_file),
         DART_SUFFIX[1:]: ("dart", scan_dart_file),
+        CSHARP_SUFFIX[1:]: ("csharp", scan_csharp_file),
+        **{ext[1:]: ("cpp", scan_cpp_file) for ext in CPP_SUFFIXES},
     }
 
 
@@ -435,6 +454,10 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
                 if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
                     continue
                 if name.endswith(DART_SUFFIX) and not is_dart_source(name):
+                    continue
+                if name.endswith(CSHARP_SUFFIX) and not is_csharp_source(name, parts):
+                    continue
+                if name.endswith(CPP_SUFFIXES) and not is_cpp_source(name):
                     continue
                 if rules.ignored((*parts, name), False):
                     continue

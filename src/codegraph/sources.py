@@ -19,8 +19,8 @@ class BinarySource(ValueError):
     """Excluded rather than a parser error."""
 
 
-def read_source(path: Path) -> str:
-    return read_source_bytes(path).decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+def read_source(path: Path, *, errors: str = "strict") -> str:
+    return read_source_bytes(path).decode("utf-8-sig", errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def read_source_bytes(path: Path) -> bytes:

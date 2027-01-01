@@ -303,6 +303,11 @@ export function useShortcuts(closePeek?: (event: KeyboardEvent) => void): void {
       const hit = shortcutFor(e, mac);
       if (!hit) return;
 
+      // Capture runs before the YOLO dialog can stop bubbling shortcuts. Leave native Escape alone.
+      if ((e.target as HTMLElement | null)?.closest?.("dialog.session-yolo-dialog[open]")) {
+        if (hit.kind !== "stop") e.preventDefault();
+        return;
+      }
       // Always-capture global chords (both macOS and Win/Linux, including inside focused terminals)
       if (hit.kind === "goto-picker") {
         e.preventDefault();

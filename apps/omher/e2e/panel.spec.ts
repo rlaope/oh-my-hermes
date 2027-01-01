@@ -176,10 +176,11 @@ test("Worktrees and Diff share one worktree list; Terminal reads once on open", 
 test("the closed panel takes no focus; it comes after the chat in tab order", async ({ page }) => {
   await openKami(page);
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
-  // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone, voice call, voice call mode),
-  // then leaves the page instead of entering the hidden panel
-  for (const id of ["composer", "attach", "model-pill", "mic", "voice-call", "voice-call-mode"]) {
-    await expect(page.getByTestId(id)).toBeFocused();
+  // The mock lacks session YOLO: both its status and retry are keyboard stops.
+  const retry = page.getByRole("button", { name: "Check again", exact: true });
+  await expect(retry).toBeVisible();
+  for (const id of ["composer", "attach", "model-pill", "approval-mode", "retry", "mic", "voice-call", "voice-call-mode"]) {
+    await expect(id === "retry" ? retry : page.getByTestId(id)).toBeFocused();
     await page.keyboard.press("Tab");
   }
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);

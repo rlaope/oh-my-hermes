@@ -107,6 +107,15 @@ class UmlModelTests(unittest.TestCase):
         self.assertEqual(model["layout"]["direction"], "top to bottom")
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", model["claim_boundary"])
 
+    def test_methods_stay_out_of_the_interface_and_types_are_no_calls(self) -> None:
+        with temporary_root() as root:
+            _write(root / "shop" / "Cart.cs", "namespace Shop;\ninterface ICart { void Add(); }\nclass Cart { void Run() { } }\n")
+            _write(root / "core" / "cart.h", "struct Line { int price(); };\nint total();\n")
+            _write(root / "core" / "cart.cpp", "int Line::price() { return 1; }\nint total() { return 2; }\n")
+            model = build_uml_model(self._graph(root))
+        interfaces = {node["id"]: node["interface"] for node in model["nodes"]}
+        self.assertEqual(interfaces, {"shop": ["Cart", "ICart"], "core": ["Line", "total()"]})
+
     def test_include_tests_keeps_test_units(self) -> None:
         with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), include_tests=True)

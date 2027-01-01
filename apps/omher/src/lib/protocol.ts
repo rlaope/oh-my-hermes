@@ -1351,6 +1351,11 @@ export interface OpMap {
     };
     result: { input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
+  /** Local Bot Chat or thread (rule 134). Only writes include yolo and the opaque conversation from the read. */
+  "chat.approval_mode": {
+    params: { bot: string; session: string; thread?: true; yolo?: boolean; conversation?: string };
+    result: { yolo: boolean; profile: "manual" | "smart" | "off"; conversation: string };
+  };
   /** Only the local, visible Bot Chat composer drives persistent work (rule 108). */
   "chat.persistent": {
     params: {

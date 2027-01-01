@@ -147,8 +147,8 @@ OMH_TODO_SCHEMA = {
             },
             "item_text": _parameter(
                 "string",
-                "For action=advance: the start of that item's current text; a mismatch "
-                "(stale index) is refused."
+                "Required for advance: non-empty prefix of that item's current text "
+                "(show if unsure) or refused."
             ),
             "state": _string_choice(list(TODO_ITEM_STATES), "For action=advance: the item's new state."),
             "blocked_reason": _parameter(

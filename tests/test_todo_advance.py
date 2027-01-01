@@ -678,6 +678,32 @@ class ToolSurfaceTest(_TodoHomeTest):
             ["pending", "active", "done"],
         )
 
+    def test_advance_requires_current_item_text_in_model_contract(self):
+        self.assertEqual(self.declare()["status"], "written")
+        self.assertEqual(self.call({"action": "show"})["status"], "read")
+        before = self.raw_bytes()
+        untouched = self.stored()["items"][1]
+        advance = {"action": "advance", "item": 1, "state": "done"}
+        for guard in ({}, {"item_text": ""}, {"item_text": "open the PR"}):
+            with self.subTest(guard=guard):
+                result = self.call({**advance, **guard})
+                self.assertEqual(result["status"], "invalid_todo")
+                self.assertIn("item_text", result["error"])
+                self.assertEqual(self.raw_bytes(), before)
+
+        self.assertEqual(self.call({**advance, "item_text": "land the"})["status"], "written")
+        first, second = self.stored()["items"]
+        self.assertEqual((first["text"], first["state"]), ("land the fix", "done"))
+        self.assertEqual(second, untouched)
+
+        # Prose, not JSON Schema keywords: provider adapters drop if/then and
+        # root combinators, while a property description reaches every one.
+        params = OMH_TODO_SCHEMA["parameters"]
+        self.assertEqual(params["required"], ["action"])
+        description = params["properties"]["item_text"]["description"]
+        self.assertIn("Required for advance: non-empty prefix", description)
+        self.assertIn("show if unsure", description)
+
     def test_a_tick_through_the_tool_writes_and_reports_the_new_projection(self):
         _ = self.declare()
 

@@ -130,8 +130,9 @@ execution, review, CI, merge-readiness, or merge evidence.
 
 Hermes and maintainers can use the local `omh codegraph` commands below.
 The scanner uses Python's built-in AST and standard-library lexical readers
-for TypeScript/TSX, JavaScript/JSX, Rust, Go and Dart. These commands need
-neither the Node tool above nor a compiler, language server or network access.
+for TypeScript/TSX, JavaScript/JSX, Rust, Go, Dart, C# and C/C++. These
+commands need neither the Node tool above nor a compiler, language server or
+network access.
 Every subcommand accepts `--repo` (default `.`) and `--json`.
 
 | Command | Output |
@@ -196,8 +197,8 @@ builds the index or writes a file. The index is one of:
 - `unusable`: another OMH version or package layout wrote it.
 
 The freshness check compares source paths, sizes and timestamps only. A
-manifest-only change, such as renaming a Dart package in `pubspec.yaml`,
-can leave the index marked `current`. Run `omh codegraph build` after
+manifest-only change, such as renaming a Dart package in `pubspec.yaml` or
+adding a `.csproj`, can leave the index marked `current`. Run `omh codegraph build` after
 changing a manifest so the graph reflects the new package relationships.
 
 Status also reports whether the profile's project overview is on and ready
@@ -257,6 +258,37 @@ evidence. This option does not control the separate pre-edit hint below.
   `final a = 1, b = 2;` and `part of` with a library name are not read.
   Generated `.g.dart`, `.gr.dart`, `.freezed.dart`, `.mocks.dart` and
   protobuf files and `.dart_tool` are skipped. Tests are `_test.dart` files.
+- C# (`.cs`): namespace-level types and delegates. A C# file names types, not
+  files, so a link goes from a file that writes a type's name to every file
+  that declares it, parts of a `partial` type included. Names resolve through
+  the enclosing namespaces, `using`, `global using`, `using static` and
+  aliases. Every branch of an `#if` is read. The nearest `.csproj` or `.asmdef`
+  marks a project: its own type wins, and a name that several other projects
+  declare links to none. `Box` and `Box<T>` are two types. A call such as
+  `text.Shorten()` links to the extension method of that name in an open
+  namespace, unless the repository also has an ordinary method, or .NET a
+  well-known one, of that name. What a file uses in no such way has no link,
+  such as a member of a `var` whose type is never named. Nested types and
+  methods are listed, overloads once; fields and properties are not. A type
+  name that starts with a lowercase letter counts only in a declaration.
+  `.g.cs`, `.Designer.cs` and `.generated.cs` files and C# files in `bin` and
+  `obj` are skipped. Tests are `*Test.cs` and `*Tests.cs` files.
+- C and C++ (`.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp`, `.hxx`, `.inl`,
+  `.ipp`, `.tpp`): namespace-level types, functions, variables and concepts,
+  nested types and methods, and macros with a value. The include paths of the
+  build are not known. An `#include` links to the file beside the including
+  one, else below a directory such as `include`, `src` or `Public` around it,
+  else to the nearest file whose path ends that way; two equally near ones link
+  to neither. `<string.h>` and other system headers link only to a file in an
+  `include` directory. A header also links to the sources that implement it, so
+  a change to a source reaches what includes its header: the source of the same
+  name, and up to four that define a function the header declares. A header
+  that more sources implement, such as one `server.h` for everything, links
+  only to the source of its own name. Macros are not expanded, the second name
+  in `int a, b;` is not read, and every branch of an `#if` is, except `#if 0`.
+  `.pb.h`, `.pb.cc`, `.generated.h`, `.gen.cpp` and `moc_` files are skipped.
+  Tests are files such as `cart_test.cc`, `test_cart.c`, `CartTest.cpp` and
+  `Cart.spec.cpp`.
 
 These are static candidates, not compiler results. Unusual syntax, grouped
 bindings and shadowing can hide definitions or produce false positives.
@@ -271,14 +303,14 @@ It checks metadata for the cached generation and every file supporting
 the hint. It never scans the workspace, reads source, or rebuilds the
 index during the turn.
 
-The hint names up to two possible uses and one nearby test, within four
-import steps. For TypeScript, line numbers are candidate call or JSX sites,
-falling back to the import line. For Dart they are the import line. A missing
-or stale dependency, a failed scan, unsupported or ambiguous target, or
-oversized record suppresses the hint. New importers elsewhere can remain
-undiscovered until the next build. Use `omh codegraph build --force` to
-replace a damaged index. Treat these paths as leads and keep the full
-verification suite.
+The hint names up to two possible uses and one nearby test, within four import
+steps. For TypeScript, line numbers are candidate call or JSX sites, falling
+back to the import line. For Dart they are the import line, for C# the line
+that first names the type, for C and C++ the `#include`. A missing or stale
+dependency, a failed scan, unsupported or ambiguous target, or oversized record
+suppresses the hint. New importers elsewhere can remain undiscovered until the
+next build. Use `omh codegraph build --force` to replace a damaged index. Treat
+these paths as leads and keep the full verification suite.
 
 The TypeScript reader resolves static relative imports and re-exports,
 including renamed bindings, directory indexes and `.js` or `.jsx`

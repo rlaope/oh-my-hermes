@@ -1165,6 +1165,62 @@
 .composer-left {
   flex: 1 1 auto;
 }
+/* A docked sidebar otherwise leaves only 72px for chat at 320px. */
+@media (max-width: 540px) {
+  .window:not(.narrow, [data-sidebar-hidden="true"], [data-space-rail="true"]):has(.session-yolo) {
+    grid-template-columns: minmax(0, 1fr) 0px;
+    grid-template-rows: 35% minmax(0, 1fr);
+  }
+  .window:not(.narrow, [data-sidebar-hidden="true"], [data-space-rail="true"]):has(.session-yolo) .side-wrap {
+    display: block;
+    grid-column: 1 / -1;
+    overflow: auto;
+  }
+}
+.composer-bar:has(.session-yolo),
+.composer-left:has(.session-yolo),
+.composer-left .session-yolo {
+  flex-wrap: wrap;
+}
+.composer-bar:has(.session-yolo) .composer-right {
+  margin-left: auto;
+}
+.composer-left .session-yolo {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.session-yolo-dialog {
+  margin: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.session-yolo-dialog .upd-dlg-f {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.session-yolo-dialog label {
+  width: fit-content;
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.session-yolo button {
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 1em;
+  padding: 3px 6px;
+}
+.session-yolo [aria-pressed="true"] {
+  color: var(--danger);
+  font-weight: 600;
+}
 .composer-left .mp-wrap {
   min-width: 0;
   max-width: 100%;
