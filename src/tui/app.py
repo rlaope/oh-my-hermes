@@ -15282,10 +15282,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return look_ground(look, self._ground_light()) if look in SCENES else self.background_answered
 
     def _sync_ground(self) -> None:
-        """Set the terminal's background to the wallpaper's ground where that changed (OSC 11), or put the terminal's
-        own back where the wallpaper went (`_restore_ground`)."""
+        """Set the terminal's background to the ground of a look with a scene where that changed (OSC 11), or put the
+        terminal's own back where the wallpaper went or the look has no scene (`_restore_ground`). The default look's
+        ground is the terminal's own, and it is never written: a terminal that draws a picture or a see-through window
+        behind its text (omher) takes any OSC 11, its own colour too, as a solid background over it."""
         ground = self._ground()
-        if ground is None:
+        if ground is None or self._shown_look() not in SCENES:
             self._restore_ground()
             return
         if ground != self.ground_set:
@@ -15330,7 +15332,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region.set_ground(None)  # the rows still to come (the last ones at exit) erase on the terminal's own
         if self.ground_set is not None and self.background_answered is not None:
             self.ground_set = None
-            self.terminal.write(background_restore(self.background_answered))
+            self.terminal.write(background_restore(self.background_answered, self.environ.get("TERM_PROGRAM", "")))
 
     def _ambient(self) -> tuple[Cell, ...] | None:
         """The wallpaper's lit cells on the whole screen at the clock's time, still at one moment with reduced

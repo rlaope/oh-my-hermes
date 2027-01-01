@@ -163,9 +163,9 @@ FALLBACK_SIZE = (80, 24)
 # answers if there are any, so its answer ends the wait.
 BACKGROUND_QUERY = "\x1b]11;?\x07"
 # The living wallpaper's background (`App._sync_ground`): OSC 11 sets the terminal's default background, and on the
-# way out the colour the startup query read is set back. Not OSC 111 (reset to the profile's default) after it: a
-# background set at runtime before the TUI started (base16-shell and the like) is the one the person had, and 111
-# would drop it for the profile's.
+# way out the colour the startup query read is set back. Not OSC 111 (reset to the profile's default), except on
+# `BACKGROUND_RESET_TERMINALS`: a background set at runtime before the TUI started (base16-shell and the like) is the
+# one the person had, and 111 would drop it for the profile's.
 OSC_TERMINATOR = "\x1b\\"
 
 
@@ -174,8 +174,16 @@ def background_set(colour: str) -> str:
     return f"\x1b]11;{colour}{OSC_TERMINATOR}"
 
 
-def background_restore(original: str) -> str:
-    """The terminal's background put back: `original`, the colour it reported at start."""
+# Terminals whose own background can be a picture or a gradient, which no colour names: theirs is put back with OSC 111,
+# the reset to what the person set. Elsewhere OSC 111 would drop a background another program set before the TUI.
+BACKGROUND_RESET_TERMINALS = frozenset({"omher"})
+
+
+def background_restore(original: str, terminal: str = "") -> str:
+    """The terminal's background put back: `original`, the colour it reported at start, or a reset (OSC 111) on a
+    `terminal` (its `TERM_PROGRAM`) whose background may be more than a colour (`BACKGROUND_RESET_TERMINALS`)."""
+    if terminal in BACKGROUND_RESET_TERMINALS:
+        return f"\x1b]111{OSC_TERMINATOR}"
     return background_set(original)
 
 
