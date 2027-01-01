@@ -570,9 +570,10 @@ else
   interpreter() {
     [ "$(wc -c < "$1")" -le 4194304 ] || return
     if [ "$2" = exe ]; then
-      # Split CR, LF and CRLF records even on awk implementations with a one-byte RS.
-      tr "$(awk 'BEGIN {printf "%c",13}')" "
-" < "$1" | LC_ALL=C awk '
+      # macOS awk truncates records at NUL. Map it to a non-path control byte,
+      # and CR to LF. Build tr octal escapes without backslashes in the SSH word.
+      octal() { awk -v n="$1" 'BEGIN { printf "%c%03o",92,n }'; }
+      LC_ALL=C tr "$(octal 0)$(octal 13)" "$(octal 1)$(octal 10)" < "$1" | LC_ALL=C awk '
         BEGIN { marker=sprintf("%c%c",35,33); zip=sprintf("PK%c%c",3,4) }
         {
           if (path && index($0,zip)==1 && tolower(path) ~ /[.]exe$/) { print path; exit }
