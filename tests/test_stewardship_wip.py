@@ -8,10 +8,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
+
+from _module_patch import patch_module_stubs
 
 from omh.plugin_bundle.omh import card_contract, pr_delivery, stewardship, stewardship_wip, todo_store
 
@@ -217,7 +219,7 @@ def _setup_standalone_hermes_shim(home: Path, now_box: list[float]):
     }, mod_db, mod_conn, mod_notify
 
 
-def test_unfinished_work_without_goal_files_one_card() -> None:
+def _unfinished_work_without_goal_files_one_card() -> None:
     """Done-when acceptance proof: an idle desktop session without /goal files one card, wakes owner, and never duplicates."""
     now = 1_800_000_000.0
     now_box = [now]
@@ -256,15 +258,15 @@ def test_unfinished_work_without_goal_files_one_card() -> None:
         db.close()
 
         saved_env = {k: os.environ.get(k) for k in (*_ISOLATED_ENV_KEYS, "HOME", "HERMES_HOME", "HERMES_KANBAN_HOME", "OMH_HOME")}
-        shim_modules = None
+        patcher = None
         try:
             for k in _ISOLATED_ENV_KEYS:
                 os.environ.pop(k, None)
             os.environ.update(_clean_env_overrides(home))
             if kb is None:
                 shim_modules, mod_db, mod_conn, mod_notify = _setup_standalone_hermes_shim(home, now_box)
-                for name, mod in shim_modules.items():
-                    sys.modules[name] = mod
+                patcher = patch_module_stubs(shim_modules)
+                patcher.start()
             else:
                 mod_db, mod_conn, mod_notify = kb, kbc, notify
 
@@ -305,14 +307,100 @@ def test_unfinished_work_without_goal_files_one_card() -> None:
                 assert len(cards_after) == 1
         finally:
             stewardship._briefed.clear()
-            if shim_modules is not None:
-                for name in shim_modules:
-                    sys.modules.pop(name, None)
+            if patcher is not None:
+                patcher.stop()
             for k, v in saved_env.items():
                 if v is None:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+class StewardshipAcceptanceTests(unittest.TestCase):
+    def test_unfinished_work_without_goal_files_one_card(self) -> None:
+        _unfinished_work_without_goal_files_one_card()
+
+
+class LocalEvidenceTests(unittest.TestCase):
+    """Use the same SQLite fixtures with and without a Hermes checkout."""
+
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".hermes"
+        self.home.mkdir()
+        self.omh = self.home / "omh"
+        self.omh.mkdir()
+        self.now = 1_800_000_000.0
+        self.enterContext(mock.patch.dict(os.environ, _clean_env_overrides(self.home)))
+        self.enterContext(mock.patch.object(stewardship_wip, "_omh_home", return_value=self.omh))
+        _, self.board, connection, _ = _setup_standalone_hermes_shim(self.home, [self.now])
+        self.conn = self.enterContext(connection.connect_closing())
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.executescript("""
+                CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, source TEXT, parent_session_id TEXT,
+                                       model_config TEXT, ended_at REAL, end_reason TEXT, last_activity_at REAL,
+                                       session_key TEXT, origin_json TEXT);
+                CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT);
+                CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);
+            """)
+        db.close()
+
+    def chat(self, sid, reply, *, tools=0, parent="", model_config=None):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("INSERT INTO sessions VALUES (?, ?, 'desktop', ?, ?, NULL, NULL, ?, NULL, NULL)",
+                       (sid, sid, parent, json.dumps(model_config or {}), self.now - 2 * stewardship_wip.DAY))
+            db.executemany("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
+                           [(sid, "user", "Status?"), *[(sid, "tool", "OK")] * tools, (sid, "assistant", reply)])
+        db.close()
+
+    def keys(self):
+        return [finding[0].rsplit(":", 1)[0] for _, run in stewardship_wip.checks(self.conn, self.home, self.now) for finding in run()]
+
+    def done(self, summary, **metadata):
+        task = self.board.create_task(self.conn, title="Status", body="")
+        self.board.complete_task(self.conn, task, summary=summary, metadata=metadata)
+
+    def test_distinct_actions_survive_coverage_and_release_in_one_session(self):
+        self.chat("long", "acme/app#42 has failing CI and acme/app#43 needs rebase. "
+                  "acme/app#44 merged to main, but not yet released. acme/app#45 has changes requested.", tools=30)
+        self.board.create_task(self.conn, title="Monitor acme/app#42", body="")
+        self.assertCountEqual(self.keys(), ["wip:pr:acme/app#43", "wip:pr:acme/app#45", "wip:release:acme/app#44"])
+
+    def test_summary_status_only_applies_to_the_corresponding_pr(self):
+        self.done("acme/app#42 released in v1. acme/app#43 merged to main, not yet released. "
+                  "acme/app#44 has failing CI. acme/app#45 needs rebase.")
+        self.done("acme/app#42 merged, not yet released. acme/app#43 merged, not yet released.")
+        self.done("acme/app#46 merged to main. acme/app#47 not yet released.")
+        self.assertCountEqual(self.keys(), ["wip:release:acme/app#43", "wip:pr:acme/app#44", "wip:pr:acme/app#45"])
+
+    def test_explicit_metadata_never_settles_every_reference(self):
+        self.done("acme/app#42 has failing CI. acme/app#43 has failing CI.",
+                  published_pr="https://github.com/acme/app/pull/42", merged=True, released=True)
+        self.assertEqual(self.keys(), ["wip:pr:acme/app#43"])
+
+    def test_compaction_inherits_open_plan_or_deferral_but_a_fork_does_not(self):
+        for parent, deferred in (("open", ""), ("pause", "later"), ("branch", "")):
+            self.chat(parent, "Next step: finish.")
+            with sqlite3.connect(self.home / "state.db") as db:
+                db.execute("UPDATE sessions SET ended_at = ?, end_reason = 'compression' WHERE id = ?", (self.now, parent))
+            db.close()
+            self.chat(parent + "-child", "Next step: check acme/app#42 failing CI" if deferred else "Noted.",
+                      parent=parent, model_config={"_branched_from": parent} if parent == "branch" else {})
+            todo_store.write_todo(self.omh, {"schema_version": todo_store.TODO_SCHEMA_VERSION, "session_ref": parent,
+                                           "items": [{"text": "Run tests", "state": "pending"}], "deferred_reason": deferred},
+                                  hermes_home=self.home)
+        # A continuation can contain only tool and assistant rows after rotation.
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("DELETE FROM messages WHERE session_id = 'open-child' AND role = 'user'")
+        db.close()
+        self.assertEqual(self.keys(), ["wip:session:open-child"])
+
+    def test_long_turn_preserves_the_request_but_never_overrides_pause(self):
+        self.chat("long", "Next step: run tests.", tools=35)
+        self.chat("paused", "Next step: ship it.", tools=30)
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("UPDATE messages SET content = 'Pause this' WHERE session_id = 'paused' AND role = 'user'")
+        db.close()
+        self.assertEqual(self.keys(), ["wip:session:long"])
 
 
 if kb is not None and base is not None:
