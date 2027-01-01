@@ -1,3 +1,4 @@
+import { reasoningEnabled, toggleReasoning, saveReply, restoreReplies, forgetReplies } from "./replyHistory.js"
 import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
 import { setupSidebarResize } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
@@ -7,7 +8,7 @@ import { createTextReveal, revealedText } from "./textReveal.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
-import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
+import { requestUpdate, checkUpdates, checkRestartDebt, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
@@ -1053,6 +1054,8 @@ async function connect(offline = false) {
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.billing = null
     s.profileKey = profile?.home || s.profile
+    s.showReasoning = reasoningEnabled(s)
+    s.restartRetry = null
     s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
     s.updateAvailable = null
@@ -1231,6 +1234,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
         stored_id: result.stored_id || session.id,
         title: title(session),
       })
+      restoreReplies(s, next)
       recoverHistory(next)
       s.open.push(next)
       if (!readOnly) context(next)
@@ -1298,6 +1302,7 @@ function deleteSession(selected) {
       if (epoch !== s.epoch) return
       await rpc("session.delete", { session_id: selected.id, confirmed: true })
       if (epoch !== s.epoch) return
+      if (forgetReplies(s, selected.id) === false) notify("Desktop could not clear local reply details.")
       const matching = s.open.filter(chat => chat.stored === selected.id || chat.id === selected.id)
       const grants = matching.flatMap(chat => chat.files || [])
       s.open = s.open.filter(chat => !matching.includes(chat))
@@ -1578,6 +1583,7 @@ function event(name, p) {
       .then(([snapshot, info]) => {
         if (epoch !== s.epoch || !s.open.includes(c)) return
         c.messages = conversation({ history: snapshot.history }).messages
+        restoreReplies(s, c)
         c.info = { ...c.info, ...info }
         c.running = !!info.running
         c.gap = false
@@ -1599,7 +1605,10 @@ function event(name, p) {
     if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
   const previousRow = c.messages.at(-1), previousText = previousRow?.text || ""
-  if (!observe(c, name, p)) return
+  if (!observe(c, name, p, s.showReasoning)) return
+  if (name === "message.complete" && !p.unsaved && !p.replay && !p.replayed &&
+      saveReply(s, c, c.messages.at(-1)) === false)
+    notify("Desktop could not save local reply details.")
   if (valid(c) && ["message.delta", "message.interim", "message.complete"].includes(name)) {
     textReveal.context(c, s.epoch)
     const row = c.messages.at(-1)
@@ -2587,6 +2596,9 @@ async function act(element, shiftKey = false) {
     }
     case "source":
       return chooseSource(s, idx, { rpc, confirmAction, render, clear: () => clearPrompt(c), notify })
+    case "toggleReasoning":
+      toggleReasoning(s, undefined, notify)
+      return render()
     case "toggleSnow":
     case "linkTarget":
     case "promptHints":
@@ -2693,6 +2705,7 @@ async function act(element, shiftKey = false) {
         if (epoch !== s.epoch || !valid(c)) return
         if (result.error || result.success === false)
           throw Error(result.error?.message || result.message || "Hermes could not rewind this turn.")
+        forgetReplies(s, c.stored, localStorage, req.row_id)
         c.messages = c.messages.slice(0, req.index)
         c.messages.push({ role: "user", history: false, text: edited, images: [], documents: [] })
         c.queue = []
@@ -2809,6 +2822,9 @@ async function act(element, shiftKey = false) {
       return showRelease(s, localStorage, modal)
     case "checkUpdates":
       return checkForUpdates(true)
+    case "cancelGatewayRetry":
+      s.restartRetry = null
+      return render()
     case "restart":
     case "restartShared":
       if (!s.offline) await refresh()
@@ -3759,6 +3775,12 @@ window.setInterval?.(() => {
   const now = Date.now()
   if (now - lastTick > 45000) probe(true)
   lastTick = now
+  if (s.env?.gateway_restart_pending && !document.hidden) {
+    void checkRestartDebt(s, { environment: () => rpc("environment"), render, notify,
+      invoke: window.__TAURI__.core.invoke, recover }).catch(() => {
+        // Keep the warning. A failed observation never authorizes a restart.
+      })
+  }
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)

@@ -278,6 +278,15 @@ def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dic
     past ``_SELECT_LIMIT`` so the caller can tell a full selection from one the
     bound cut; the caller drops that row.
     """
+    keys = (
+        "id", "title", "assignee", "status", "created_at", "started_at", "completed_at",
+        "claim_lock", "worker_pid", "last_failure_error", "last_heartbeat_at", "skills",
+        "model_override", "provider_override", "reasoning_effort", "session_id",
+        "workspace_path",
+        *(("completion_contract", "block_kind") if whole_board else ()),
+        "parent_count", "run_metadata", "run_started_at", "run_id",
+        *(("run_outcome", "run_status", "run_ended_at", "run_count") if whole_board else ()),
+    )
     try:
         connection = connect_readonly(db, timeout=0.25)
     except sqlite3.Error:
@@ -326,7 +335,13 @@ def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dic
                 "LIMIT ?",
                 (*OPEN_STATUSES, *FINISHED_STATUSES, now - COMPLETED_LINGER_SECONDS, _SELECT_LIMIT + 1),
             )
-        rows = cursor.fetchall()
+        rows = [dict(zip(keys, row, strict=True)) for row in cursor.fetchall()]
+        for task in rows:
+            if task["status"] in FINISHED_STATUSES and task["run_metadata"]:
+                recovered = recovered_work_run(connection, task["id"], task["run_id"], task["run_metadata"])
+                if recovered:
+                    task["recovered_work_run"] = recovered
+        return rows
     except sqlite3.Error:
         # A schema Hermes has since changed, a lock the dispatcher holds: the
         # board projects as empty for this poll rather than failing the HUD.
@@ -336,16 +351,6 @@ def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dic
             connection.close()
         except sqlite3.Error:
             pass
-    keys = (
-        "id", "title", "assignee", "status", "created_at", "started_at", "completed_at",
-        "claim_lock", "worker_pid", "last_failure_error", "last_heartbeat_at", "skills",
-        "model_override", "provider_override", "reasoning_effort", "session_id",
-        "workspace_path",
-        *(("completion_contract", "block_kind") if whole_board else ()),
-        "parent_count", "run_metadata", "run_started_at", "run_id",
-        *(("run_outcome", "run_status", "run_ended_at", "run_count") if whole_board else ()),
-    )
-    return [dict(zip(keys, row, strict=True)) for row in rows]
 
 
 def _event_payload(value: Any) -> dict[str, Any]:
@@ -922,6 +927,25 @@ def _run_head_sha(run_metadata: Any) -> str:
     return ""
 
 
+def recovered_work_run(conn: sqlite3.Connection, task_id: str, audit_run: int, metadata: Any) -> int | None:
+    """A recovery summary creates a native audit run. Only its immediately preceding blocked run did the work."""
+    if not isinstance(metadata, (str, dict)) or "omh_recovered_event" not in metadata:
+        return None
+    event = _run_metadata_dict(metadata).get("omh_recovered_event")
+    if type(event) is not int or event <= 0:
+        return None
+    row = conn.execute(
+        "SELECT b.run_id FROM task_events b JOIN task_runs r ON b.run_id = r.id AND b.task_id = r.task_id "
+        "WHERE b.id = ? AND b.task_id = ? AND b.kind = 'blocked' AND r.status = 'blocked' "
+        "AND r.id = (SELECT MAX(id) FROM task_runs WHERE task_id = b.task_id AND id < ?) "
+        "AND EXISTS (SELECT 1 FROM task_events WHERE task_id = b.task_id AND run_id = ? AND kind = 'completed' AND id > b.id) "
+        "AND NOT EXISTS (SELECT 1 FROM task_events WHERE task_id = b.task_id AND id > b.id "
+        "AND kind IN ('claimed', 'unblocked', 'blocked', 'gave_up', 'review_requested'))",
+        (event, task_id, audit_run, audit_run),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def _verification_expected_run_id(task: dict[str, Any]) -> int | None:
     """Resolve the run_id that a verification receipt is expected to match.
 
@@ -936,6 +960,8 @@ def _verification_expected_run_id(task: dict[str, Any]) -> int | None:
     latest_run_id = raw_run_id if isinstance(raw_run_id, int) and not isinstance(raw_run_id, bool) else None
     if latest_run_id is None:
         return None
+    if task.get("recovered_work_run"):
+        return task["recovered_work_run"]
     review_req_run_id = task.get("review_requested_run_id")
     if (
         not isinstance(review_req_run_id, int)

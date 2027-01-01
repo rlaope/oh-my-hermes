@@ -8,7 +8,7 @@ import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { placeAgentMarks } from "./agentMarks.js"
-import { replyActions } from "./replyActions.js"
+import { replyActions, reasoningBlock } from "./replyActions.js"
 import { conversationFold } from "./conversationFold.js"
 import { computerStage } from "./computerStage.js"
 import { screenToolTitle } from "./computerActivity.js"
@@ -484,6 +484,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       : '<span class="revealAccessible">' + esc(r.text) + '</span><div data-reveal="' + i +
         '" aria-hidden="true" inert>' + markdown(shown, "", [], c, i) + '</div>'
     return (
+      reasoningBlock(r.reasoningText, i, r.telemetry?.reasoningMs) +
       '<div class="answer' +
       (r.streaming ? " streaming" : notes?.has(i) ? " progressNote" : "") +
       '"><div class="prose">' +
@@ -495,6 +496,10 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
   placeAgentMarks(c, rows, fold.start)
   if (fold.html) rows.splice(fold.cut - fold.start, 0, fold.html)
   if (!c.running) rows.push(reviewRow(c))
+  if (c.running && c.reasoningText) {
+    const streaming = c.messages.at(-1)?.streaming
+    rows.splice(rows.length - (streaming ? 1 : 0), 0, reasoningBlock(c.reasoningText, c.messages.length - (streaming ? 1 : 0)))
+  }
   rows.push(computerStage(c), activityLine(c))
   return rows.join("")
 }

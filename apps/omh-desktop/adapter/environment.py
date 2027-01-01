@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from importlib import metadata
+import hashlib
 import os
 import json
 from pathlib import Path
@@ -140,6 +141,29 @@ def _install(env, root):
     return None
 
 
+def _restart_marker(env, source: Path, homes):
+    """Only observe Hermes' own obligation. Never read session lists or clear its files."""
+    state = Path(env.get("XDG_STATE_HOME") or "")
+    if not state.is_absolute():
+        state = Path(env["HOME"]) / ".local" / "state"
+    locks = Path(env.get("HERMES_GATEWAY_LOCK_DIR") or state / "hermes" / "gateway-locks")
+    # Match hermes_cli.update_host_obligation.host_obligation_path, including
+    # legacy installs and the profile-local fallback on an unwritable host.
+    key = hashlib.sha256(os.path.normcase(str(source)).encode()).hexdigest()[:16]
+    markers = [locks / f"host-update-restart-{key}.json", locks / "host-update-restart.json"]
+    markers.extend(Path(home) / "fleet_restart_pending" for home in homes)
+    for path in markers:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return None
+        if stat.S_ISREG(info.st_mode) and not _is_link(path):
+            return hashlib.sha256(f"{path}:{info.st_ino}:{info.st_mtime_ns}".encode()).hexdigest()
+    return ""
+
+
 def _hermes_version(source: Path) -> str:
     # Current builds stamp their display version. The source tree's pyproject
     # may still name an older release. Never launch Hermes during discovery.
@@ -229,6 +253,9 @@ class Environment:
             "profiles": list(self.profiles.values()), "profile": self.profile,
             "cwd": "", "hermes": bool(self.install), "version": version,
             "hermes_version": _hermes_version(self.install[0]) if self.install else "",
+            "gateway_restart_pending": _restart_marker(
+                self.env, self.install[0], (p["home"] for p in self.profiles.values())
+            ) if self.install else None,
         }
 
     def connect(self, profile):

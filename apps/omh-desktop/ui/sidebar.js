@@ -341,6 +341,8 @@ export function sidebar(s) {
     s.updateCheckError,
     s.updating,
     s.restartReady,
+    s.env?.gateway_restart_pending,
+    s.restartRetry,
     s.restarting,
     s.offline,
     s.page,
