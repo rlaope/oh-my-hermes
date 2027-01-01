@@ -20,11 +20,26 @@ import { UpdateButton } from "../sidebar/UpdateButton";
 import "../sidebar/sidebar.css";
 import { CHANGE_SERVER_EVENT, noteServerMode, serverLabel } from "./remote";
 import { RemoteConnect } from "./RemoteConnect";
+import { WslConnect } from "./WslConnect";
 
-/** `bridge_status`. Local mode may name `missing: "hermes"`; remote-only mode (rule 47) names the server's `host` and
- *  never `missing` (connecting and reconnecting both read `starting`, with the last failure line in `error`). */
-export type BridgeState = { state: "ready" | "starting" | "failed"; error?: string; missing?: "hermes"; mode?: "local" | "remote"; host?: string; port?: number };
+/** `bridge_status`. Local mode may name `missing: "hermes"`; WSL2 mode (rule 136) names `distro`;
+ *  remote-only mode (rule 47) names the server's `host` and never `missing` (connecting and reconnecting
+ *  both read `starting`, with the last failure line in `error`). */
+export type BridgeState = {
+  state: "ready" | "starting" | "failed";
+  error?: string;
+  missing?: "hermes";
+  mode?: "local" | "wsl" | "remote";
+  distro?: string;
+  host?: string;
+  port?: number;
+};
 export type InstallEvent = { kind: "line"; text: string } | { kind: "exit"; code: number | null };
+
+/** `wsl_list`, `wsl_probe`, `wsl_status`, `wsl_use`, `wsl_leave` (Windows opt-in WSL2 backend, rule 136). */
+export type WslDistro = { name: string; version: number; state: string; default: boolean };
+export type WslProbe = { distro: string; ok: boolean; python?: string; home?: string; error?: string };
+export type WslStatus = { mode: "local" } | { mode: "wsl"; distro: string };
 
 /** `remote_status`, `remote_use` and `remote_leave`: the mode file and its link. */
 export type RemoteStatus =
@@ -57,6 +72,15 @@ export interface GateShell {
   /** `remote_leave`: deletes the file, stops the link, starts this computer's bridge again. */
   remoteLeave?(): Promise<RemoteStatus>;
   remoteStatus?(): Promise<RemoteStatus>;
+  /** `wsl_list`: installed WSL distributions on Windows (empty on non-Windows). */
+  wslList?(): Promise<WslDistro[]>;
+  /** `wsl_probe`: checks whether a WSL2 distribution has Hermes installed. */
+  wslProbe?(distro: string): Promise<WslProbe>;
+  /** `wsl_use`: writes ~/.omher/wsl.json and restarts the bridge inside that WSL2 distribution. */
+  wslUse?(distro: string): Promise<WslStatus>;
+  /** `wsl_leave`: removes ~/.omher/wsl.json and returns to the native Windows bridge. */
+  wslLeave?(): Promise<WslStatus>;
+  wslStatus?(): Promise<WslStatus>;
 }
 
 const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -78,6 +102,11 @@ async function tauriShell(): Promise<GateShell> {
     remoteUse: (label, host, port, check, bootstrap) => invoke<RemoteStatus>("remote_use", { label, host, port: port ?? null, check: check ?? null, bootstrap: bootstrap ?? "posix" }),
     remoteLeave: () => invoke<RemoteStatus>("remote_leave"),
     remoteStatus: () => invoke<RemoteStatus>("remote_status"),
+    wslList: () => invoke<WslDistro[]>("wsl_list"),
+    wslProbe: (distro) => invoke<WslProbe>("wsl_probe", { distro }),
+    wslUse: (distro) => invoke<WslStatus>("wsl_use", { distro }),
+    wslLeave: () => invoke<WslStatus>("wsl_leave"),
+    wslStatus: () => invoke<WslStatus>("wsl_status"),
   };
 }
 
@@ -196,7 +225,14 @@ export function gateMode(prev: GateMode, state: BridgeState["state"] | undefined
 
 /** One `bridge_status` answer against the last: the same answer keeps the same object (a steady poll re-renders nothing). */
 export const sameStatus = (a: BridgeState | null, b: BridgeState) =>
-  !!a && a.state === b.state && a.error === b.error && a.missing === b.missing && a.mode === b.mode && a.host === b.host && a.port === b.port;
+  !!a &&
+  a.state === b.state &&
+  a.error === b.error &&
+  a.missing === b.missing &&
+  a.mode === b.mode &&
+  a.distro === b.distro &&
+  a.host === b.host &&
+  a.port === b.port;
 
 /** How often the gate asks the shell: often while the bridge is not up, then every couple of seconds so a bridge that
  *  dies later (and a shell that gives up on starting it again) is seen without a restart. */
@@ -252,6 +288,8 @@ export function BridgeGate({ children }: { children: ReactNode }) {
   }, [ready, running, shell]);
 
   const remote = status?.mode === "remote";
+  const wsl = status?.mode === "wsl";
+  const wslDistro = wsl ? status?.distro || "" : "";
   const host = remote ? status?.host : undefined;
   useEffect(() => {
     // only the shell's own answer names the mode (with no shell the page is local and nothing waits for one); a
@@ -284,10 +322,11 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     window.addEventListener(CHANGE_SERVER_EVENT, open);
     return () => window.removeEventListener(CHANGE_SERVER_EVENT, open);
   }, []);
-  // the first screen's two ways in: install Hermes here, or (under Details) use one on a server
+  // the first screen's ways in: install Hermes here, use WSL2 (Windows), or (under Details) use one on a server
   const [language, setLanguage] = useState(lang);
   const [reviewing, setReviewing] = useState(false);
-  const [choice, setChoice] = useState<"install" | "remote">("install");
+  const [choice, setChoice] = useState<"install" | "remote" | "wsl">("install");
+  const [wslDistros, setWslDistros] = useState<WslDistro[]>([]);
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState("");
   const useThisComputer = useCallback(async () => {
@@ -304,12 +343,49 @@ export function BridgeGate({ children }: { children: ReactNode }) {
       setLeaving(false);
     }
   }, [shell]);
+  const useWindows = useCallback(
+    async (reloadAfter = false) => {
+      setLeaving(true);
+      setLeaveError("");
+      try {
+        await (await shell()).wslLeave?.();
+        if (reloadAfter) {
+          window.location.reload();
+          return;
+        }
+        setStatus({ state: "starting", mode: "local" });
+        setReviewing(true);
+        setChoice("install");
+      } catch (e) {
+        setLeaveError(String(e));
+      } finally {
+        setLeaving(false);
+      }
+    },
+    [shell],
+  );
 
   const [mode, setMode] = useState<GateMode>("boot");
-  const nextMode = gateMode(mode, status?.state, remote);
+  const nextMode = gateMode(mode, status?.state, remote || wsl);
   if (nextMode !== mode) setMode(nextMode);
 
   const needsHermes = status?.state === "failed" && status.missing === "hermes";
+
+  useEffect(() => {
+    if (!needsHermes) return;
+    let alive = true;
+    void shell()
+      .then((s) => s.wslList?.() ?? [])
+      .then((list) => {
+        if (alive) setWslDistros(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [needsHermes, shell]);
+
+  const hasWsl2 = useMemo(() => wslDistros.some((d) => d.version === 2), [wslDistros]);
 
   const welcome = useMemo(
     () => needsHermes && nextMode === "boot" && !remote && !reviewing && install === "idle" && choice === "install" && firstLocalSetup(),
@@ -327,11 +403,18 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     setRetrying(true);
     setReviewing(true);
     setInstall("idle");
-    setStatus({ state: "starting" });
+    setStatus((prev) => ({ state: "starting", mode: prev?.mode, distro: prev?.distro, host: prev?.host, port: prev?.port }));
     try {
       await (await shell()).retry();
     } catch (e) {
-      setStatus({ state: "failed", error: String(e) });
+      setStatus((prev) => ({
+        state: "failed",
+        error: String(e),
+        mode: prev?.mode,
+        distro: prev?.distro,
+        host: prev?.host,
+        port: prev?.port,
+      }));
     } finally {
       setRetrying(false);
     }
@@ -397,9 +480,19 @@ export function BridgeGate({ children }: { children: ReactNode }) {
         {children}
         <div className="gate-bar" role={failed ? "alert" : "status"} data-testid="bridge-bar" data-state={status?.state ?? "starting"}>
           <span className="gate-bar-title">
-            {remote ? (failed ? t("remote.unreachable", { label: name }) : t("remote.lost", { label: name })) : failed ? t("gate.unreachable") : t("gate.reviving")}
+            {remote
+              ? failed
+                ? t("remote.unreachable", { label: name })
+                : t("remote.lost", { label: name })
+              : wsl
+                ? failed
+                  ? t("wsl.unreachable", { distro: wslDistro })
+                  : t("wsl.lost", { distro: wslDistro })
+                : failed
+                  ? t("gate.unreachable")
+                  : t("gate.reviving")}
           </span>
-          {remote && !failed && status?.error && (
+          {(remote || wsl) && !failed && status?.error && (
             <span className="gate-bar-error" data-testid="bridge-error" title={status.error}>
               {status.error}
             </span>
@@ -412,11 +505,56 @@ export function BridgeGate({ children }: { children: ReactNode }) {
               <button type="button" className="gate-retry" data-testid="bridge-retry" disabled={retrying} onClick={retry}>
                 {t("gate.retry")}
               </button>
+              {wsl && (
+                <button type="button" className="gate-retry gate-quiet" data-testid="wsl-leave" disabled={leaving} onClick={() => void useWindows(true)}>
+                  {t("wsl.useWindows")}
+                </button>
+              )}
+              {leaveError && (
+                <span className="gate-bar-error" role="alert">
+                  {leaveError}
+                </span>
+              )}
             </>
           )}
         </div>
         {changeForm}
       </>
+    );
+  }
+
+  // WSL2 backend mode (rule 136) before the app was up: distro name, last error, Retry, and Use Windows
+  if (wsl) {
+    const failed = status?.state === "failed";
+    return (
+      <div className="gate" data-testid="bridge-gate" data-state={status?.state ?? "starting"} data-mode="wsl">
+        <div className="gate-box gate-setup" data-testid="wsl-gate">
+          <OmherMark className="gate-mark" size={44} />
+          <div className="gate-head" data-testid="wsl-head">
+            {failed ? t("wsl.unreachable", { distro: wslDistro }) : t("wsl.connecting", { distro: wslDistro })}
+          </div>
+          {!failed && <span className="gate-spin gate-spin-lg" aria-hidden="true" />}
+          {status?.error && (
+            <p className={`gate-error${failed ? " gate-error--bad" : ""}`} data-testid="bridge-error">
+              {status.error}
+            </p>
+          )}
+          {leaveError && (
+            <p className="gate-error gate-error--bad" role="alert">
+              {leaveError}
+            </p>
+          )}
+          <div className="gate-actions">
+            <button type="button" className="gate-retry gate-primary" data-testid="bridge-retry" disabled={retrying} onClick={retry}>
+              {t("gate.retry")}
+            </button>
+            <button type="button" className="gate-retry gate-quiet" data-testid="wsl-leave" disabled={leaving} onClick={() => void useWindows()}>
+              {t("wsl.useWindows")}
+            </button>
+          </div>
+          <GateUpdate />
+        </div>
+      </div>
     );
   }
 
@@ -485,11 +623,22 @@ export function BridgeGate({ children }: { children: ReactNode }) {
         <div className="gate-box gate-setup gate-first" data-testid="setup-screen">
           <img className="gate-face" data-testid="setup-face" src={mark} alt="" width={56} height={56} draggable={false} />
           <div className="gate-head" data-testid="setup-head">
-            {failedInstall ? t("gate.failedHead") : choice === "remote" ? t("remote.head") : t("gate.hello")}
+            {failedInstall ? t("gate.failedHead") : choice === "remote" ? t("remote.head") : choice === "wsl" ? t("wsl.head") : t("gate.hello")}
           </div>
           {choice === "remote" ? (
             <>
               <RemoteConnect shell={shell} onDone={() => setStatus({ state: "starting", mode: "remote" })} />
+              <button type="button" className="gate-link" data-testid="gate-choice-install" onClick={() => setChoice("install")}>
+                {t("remote.choiceInstall")}
+              </button>
+            </>
+          ) : choice === "wsl" ? (
+            <>
+              <WslConnect
+                shell={shell}
+                distros={wslDistros}
+                onDone={(distro) => setStatus({ state: "starting", mode: "wsl", distro })}
+              />
               <button type="button" className="gate-link" data-testid="gate-choice-install" onClick={() => setChoice("install")}>
                 {t("remote.choiceInstall")}
               </button>
@@ -534,6 +683,17 @@ export function BridgeGate({ children }: { children: ReactNode }) {
                         {running && <span className="gate-spin" aria-hidden="true" />}
                         {running ? t("gate.installing") : failedInstall ? t("gate.tryAgain") : t("gate.install")}
                       </button>
+                      {hasWsl2 && (
+                        <button
+                          type="button"
+                          className="gate-retry gate-quiet"
+                          data-testid="gate-choice-wsl"
+                          disabled={running}
+                          onClick={() => setChoice("wsl")}
+                        >
+                          {t("wsl.useWsl")}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </li>

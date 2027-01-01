@@ -806,6 +806,23 @@ where
     list
 }
 
+/// When Windows WSL2 backend mode is active (`distro` valid) and `argv` launches `wsl.exe`, target that distro
+/// explicitly (`-d <distro>`) unless `-d` is already present (BOUNDARY rule 136).
+pub fn apply_wsl_distro(mut argv: Vec<OsString>, distro: Option<&str>) -> Vec<OsString> {
+    let Some(distro) = distro.filter(|d| crate::wsl::valid_distro(d)) else {
+        return argv;
+    };
+    let is_wsl = argv.first().and_then(|s| s.to_str()).is_some_and(|p| {
+        let lower = p.to_ascii_lowercase();
+        lower.ends_with("\\wsl.exe") || lower.ends_with("/wsl.exe") || lower == "wsl.exe"
+    });
+    if is_wsl && !argv.iter().any(|a| a == "-d" || a == "--distribution") {
+        argv.push(OsString::from("-d"));
+        argv.push(OsString::from(distro));
+    }
+    argv
+}
+
 /// What a Shell terminal runs for `id` (the page's choice, an id from [`shells_available`]): that entry's argv,
 /// looked up again here. No id: the default shell ([`shell_argv`]). An id that is not on this machine's list (a
 /// shell uninstalled since, or anything else) also gets the default, with the id's name back for the row's note.
@@ -1272,6 +1289,8 @@ pub struct Sessions {
     marks: (u64, u64),
     /// The one foreground watcher's inbox ([`Sessions::watch_foreground`]).
     fg: Mutex<FgInbox>,
+    /// Active Windows WSL2 backend distro, if WSL2 mode is enabled (BOUNDARY rule 136).
+    wsl_distro: Mutex<Option<String>>,
     #[cfg(test)]
     fg_stats: FgStats,
 }
@@ -1284,6 +1303,7 @@ impl Default for Sessions {
             next: AtomicU32::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
             fg: Mutex::default(),
+            wsl_distro: Mutex::new(None),
             #[cfg(test)]
             fg_stats: FgStats::default(),
         }
@@ -1741,13 +1761,30 @@ impl Sessions {
     /// `shell`: an id from [`shells_available`] (none: the default); one that is not on the list starts the default
     /// and its name comes back third, for the row's note. `link` (a TERMINALS Shell row only) is the row's link id,
     /// passed as `OMHER_TERMINAL_LINK` ([`terminal_env`]) so an `omh` typed there can reopen what it dropped.
+    /// Set or clear the active Windows WSL2 distribution for new WSL terminal shells (rule 136).
+    pub fn set_wsl_distro(&self, distro: Option<String>) {
+        *self.wsl_distro.lock().unwrap() = distro;
+    }
+
+    fn effective_shell_id<'a>(&self, requested: Option<&'a str>) -> (Option<&'a str>, Option<String>) {
+        let active = self.wsl_distro.lock().unwrap().clone();
+        let effective = match requested.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => Some(id),
+            None if cfg!(windows) && active.is_some() => Some("wsl"),
+            None => None,
+        };
+        (effective, active)
+    }
+
     pub fn start_shell<F>(&self, cwd: Option<&str>, shell: Option<&str>, link: Option<&str>, home: &Path, cols: u16, rows: u16, sink: F) -> Result<(u32, PathBuf, Option<String>), String>
     where
         F: FnMut(Output) + Send + 'static,
     {
         let env = terminal_env("shell", link)?;
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        let (shell, active_wsl) = self.effective_shell_id(shell);
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
+        let argv = apply_wsl_distro(argv, active_wsl.as_deref());
         let at = resolve_shell_cwd(cwd, home)?;
         let started = argv.clone();
         let id = self.spawn(argv, &at, None, &env, cols, rows, sink)?;
@@ -1768,7 +1805,9 @@ impl Sessions {
     {
         let env = terminal_env("shell", link)?;
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        let (shell, active_wsl) = self.effective_shell_id(shell);
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
+        let argv = apply_wsl_distro(argv, active_wsl.as_deref());
         let at = resolve_shell_cwd(cwd, home)?;
         let mut line = None;
         if let Some(r) = resume.as_ref().filter(|r| r.take) {
@@ -5210,5 +5249,23 @@ pub(crate) mod fake_pty {
         fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
             None
         }
+    }
+
+    #[test]
+    fn apply_wsl_distro_targets_only_wsl_exe_and_valid_distros() {
+        let wsl = vec![OsString::from(r"C:\Windows\System32\wsl.exe")];
+        assert_eq!(
+            apply_wsl_distro(wsl.clone(), Some("Ubuntu-24.04")),
+            vec![OsString::from(r"C:\Windows\System32\wsl.exe"), OsString::from("-d"), OsString::from("Ubuntu-24.04")]
+        );
+        // already has -d: unchanged
+        let with_d = vec![OsString::from("wsl.exe"), OsString::from("-d"), OsString::from("Debian")];
+        assert_eq!(apply_wsl_distro(with_d.clone(), Some("Ubuntu")), with_d);
+        // non-wsl shell: unchanged
+        let ps = vec![OsString::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"), OsString::from("-NoLogo")];
+        assert_eq!(apply_wsl_distro(ps.clone(), Some("Ubuntu")), ps);
+        // invalid distro name rejected
+        assert_eq!(apply_wsl_distro(wsl.clone(), Some("-e sh")), wsl);
+        assert_eq!(apply_wsl_distro(wsl.clone(), None), wsl);
     }
 }

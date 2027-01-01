@@ -2006,12 +2006,14 @@ class DocPins(unittest.TestCase):
         # 133: desktop Code Graph tab (files.codegraph), read-only local static graph + draft fill only.
         # 134: local session YOLO requires a successful read and never writes the profile.
         # 135: desktop-only GPT-Live preferences and checked session admission, extending rule 99.
-        self.assertEqual(numbers, [n for n in range(1, 136) if n != 125 or 125 in numbers])
+        # 136: Windows desktop opt-in WSL2 backend integration (`wsl.rs`), fixed `wsl.exe` spawn + loopback bridge.
+        self.assertEqual(numbers, [n for n in range(1, 137) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
         self.assertIn("132. When the default OMH plugin manifest is absent", DOC.read_text(encoding="utf-8"))
         self.assertIn("133. The desktop Code Graph tab (`files.codegraph`)", DOC.read_text(encoding="utf-8"))
+        self.assertIn("136. On Windows, desktop `omher` can opt in to running its local bridge inside a person-selected WSL2 distribution", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -2436,7 +2438,7 @@ class TheOneInstaller(unittest.TestCase):
         # is enabled (rule 80).
         # worktrees.rs runs fixed read-only/create/remove git commands with no shell and occupancy locks (rule 116).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1, "wsl.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -3559,7 +3561,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
         # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92); worktrees.rs runs fixed
         # git worktree commands with occupancy locks and no shell (rule 116).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1, "wsl.rs": 1})
 
 
 
@@ -3937,7 +3939,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs", "worktrees.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs", "worktrees.rs", "wsl.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -11086,3 +11088,51 @@ class SecurePromptsAreRule121(_BridgeTest):
         body = ast.unparse(respond)
         self.assertEqual(body.count("self._send_gateway_response("), 1)
         assert_contains(self, body, "'result': {'value': value}", "from None")
+
+
+class Wsl2BackendIsRule136(unittest.TestCase):
+    """Rule 136: Windows native omher can opt into running its local bridge inside a chosen WSL2 distro."""
+
+    def test_the_rule_is_written_and_bounded(self) -> None:
+        text = _flat_document(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "136. On Windows, desktop `omher` can opt in to running its local bridge inside a person-selected WSL2 distribution",
+            "~/.omher/wsl.json",
+            "wsl.exe",
+            "--token-stdin",
+            "--exit-on-stdin-eof",
+            "SSH remote-only mode (rule 47) and phone-client restrictions (rules 113, 133) remain unchanged",
+        ):
+            self.assertIn(snippet, text)
+
+    def test_wsl_rs_is_single_spawn_and_desktop_only(self) -> None:
+        wsl_src = (SHELL / "wsl.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(wsl_src.count("Command::new("), 1)
+        assert_contains(
+            self,
+            wsl_src,
+            "crate::session_end::may_start()?",
+            "crate::appimage::host_env(&mut cmd);",
+            "WSL_UTF8",
+            "valid_distro",
+            "valid_posix_abs_path",
+            "check_loopback_reachable",
+        )
+        # Never invokes ssh or powershell for WSL2 backend
+        self.assertNotIn("ssh.exe", wsl_src.lower())
+        self.assertNotIn("powershell", wsl_src.lower())
+
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for cmd in ("wsl_list", "wsl_probe", "wsl_use", "wsl_leave", "wsl_status"):
+            self.assertIn(cmd, lib)
+
+        # Phone allowlist never exposes WSL2 management commands
+        phone_allow = (UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for cmd in ("wsl_list", "wsl_probe", "wsl_use", "wsl_leave", "wsl_status"):
+            self.assertNotIn(cmd, phone_allow)
+
+        # Frontend enforces WSL Windows-path refusal while keeping SSH remote-only refusal intact
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        assert_contains(self, ops, "export function wslRefusal(", "isWindowsHostPath")
+        bridge_ts = (UI_SRC / "lib" / "bridge.ts").read_text(encoding="utf-8")
+        assert_contains(self, bridge_ts, "if (wslMode())", "wsl_path_refused")
