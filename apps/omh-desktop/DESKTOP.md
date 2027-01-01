@@ -9,7 +9,7 @@ omher's build products, terminal emulator, chat history, profiles or process man
 Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
 for this computer. Each package has an adjacent SHA256 checksum.
 
-**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.28** use ad hoc signing without Apple notarization.
 macOS may block the app from opening on both Apple Silicon and Intel Macs.
 
 | System | Package | Setup |
@@ -595,6 +595,8 @@ The overview drawer opens as a resizable right **Workbench** panel (drag its lef
 - **Preview** runs an on-demand loopback-only HTTP proxy (`127.0.0.1` ephemeral port) for a user-selected local development server (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or `http://[::1]:<port>`), with responsive viewport presets (`Fit`, `1280`, `768`, `390`), WebSocket HMR tunneling, a **Pick** Design Mode DOM element inspector, live **Console** and **Network** error capture, and structured DOM controls (**Snapshot**, **Highlight**, **Click**, **Fill**, **Query**, **Scroll**). Captured element citations, DOM snapshots, and errors can be inserted into the composer draft for review before sending.
 - **Rules** previews discovered project (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `REVIEW.md`, `CONTRIBUTING.md`) and profile instruction files alongside session skills for quick insertion.
 
+Use **Cmd/Ctrl+Shift+N** to open an additional Desktop window (`omh-win-*`) or select the pop-out button in the **Workbench** header to detach Overview, Files, Artifacts, Preview, Rules, or DAG into a separate inspector window (`omh-pop-*`). Guest web preview windows (`link-preview-*`) remain strictly isolated without Desktop command or event access. Live updates reconcile DOM nodes incrementally in place (preserving text selection, focus, open disclosures, and mounted preview iframes), long threads beyond 80 messages window earlier turns behind an expandable **Show earlier messages** bar, and the Python adapter dispatches mutating RPCs and urgent interrupts/approvals off the event pump thread so streaming and Stop/Approval controls stay responsive.
+
 Chat replies strip internal private-use model citation markers (`\uE200…\uE201`) while preserving entity names, render rounded GFM tables with column alignment, GitHub Alert callouts (`[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), semantic badges for GitHub PRs/issues/commits/releases, GitLab MRs, Linear/Jira issues, clickable workspace `file://` line citations, fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
 
 **Automations** lists Hermes jobs including paused ones and offers confirmed creation (with quick cron presets and a live **Next 5 runs** local-time preview), pause and resume.
@@ -677,7 +679,7 @@ Apple notarization, ticket validation and Gatekeeper assessment after extraction
 with both ditto and the Desktop updater. Missing credentials or failed checks
 block publication. The workflow downloads each published file to verify its bytes.
 
-**0.1.27 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
+**0.1.28 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
 `adhoc_macos=true` and `notarize_only=false` publishes the verified packages
 with their ad hoc Mac signatures. This skips Developer ID signing and Apple
 notarization. The workflow rejects this option for any other version.

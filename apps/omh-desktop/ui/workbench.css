@@ -879,3 +879,25 @@ details.reviewCard[open] .reviewCardTitle .mini svg { transform: rotate(180deg);
 .placesEmpty { padding: 24px 0; }
 .dagRunControls { display: inline-flex; align-items: center; gap: 6px; }
 .dagCtrl, .dagStopBtn { font-size: 12px; gap: 5px; padding: 4px 10px; }
+
+/* Multi-window Workbench popout mode & long-thread windowing control */
+body.popoutMode #conversationSidebar,
+body.popoutMode .tabStrip { display: none; }
+body.popoutMode .deck > .stage { display: none; }
+body.popoutMode .workbenchAside {
+  width: 100% !important;
+  max-width: none;
+  border-left: 0;
+}
+body.popoutMode .workbenchGrip { display: none; }
+.earlierMsgsBar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.earlierMsgsBtn {
+  font-size: 12.5px;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+}

@@ -1,5 +1,6 @@
 // Only the desktop process can start the adapter. No network or browser fallback.
 const pending = new Map()
+const windowNonce = Math.random().toString(36).slice(2, 10)
 let nextId = 0
 
 export function disconnect() {
@@ -41,7 +42,7 @@ export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
 }
 
 export function rpc(method, params = {}) {
-  const id = ++nextId
+  const id = windowNonce + "-" + (++nextId)
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id)

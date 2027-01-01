@@ -328,7 +328,9 @@ export function workbenchPanel(s, overviewContent) {
   return '<aside class="workbenchAside" style="width:' + width + 'px">' +
     '<div id="workbenchGrip" class="workbenchGrip" role="separator" aria-orientation="vertical" aria-label="Resize workbench panel" tabindex="0"></div>' +
     '<div class="overview workbenchInner">' +
-    '<div class="caption row">Workbench' + ic("overview", "x", "Close workbench", "end") + "</div>" +
+    '<div class="caption row">Workbench' +
+    ic("wbPopout", "external", "Pop out Workbench panel", "end") +
+    ic("overview", "x", "Close workbench") + "</div>" +
     '<div class="wbTabs row" role="tablist" aria-label="Workbench panels">' +
     tabs.map(([id, label]) => btn("wbTab:" + id, esc(label), "wbTab" + (tab === id ? " sel" : ""), "", false, tab === id)).join("") +
     "</div>" +

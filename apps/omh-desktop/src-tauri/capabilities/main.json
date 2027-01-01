@@ -1,5 +1,5 @@
 {
   "identifier": "desktop",
-  "windows": ["main"],
+  "windows": ["main", "omh-win-*", "omh-pop-*"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"]
 }

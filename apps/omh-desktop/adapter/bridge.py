@@ -39,6 +39,8 @@ READS = rpc.SESSION_READS | {
     "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
+# Latency-critical interrupts and approvals bypass slow serial mutations.
+URGENT = {"session.interrupt", "subagent.interrupt", "subagent.steer", "session.steer", "decision"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
 SLASH = {"status", "usage", "context", "goal", "compress", "branch", "tools", "skills", "btw", "help", "memory"}
 
@@ -741,19 +743,25 @@ class Bridge:
     def __init__(self, emit, environment=Environment, client=_desktop_client):
         self.emit, self.environment, self.client = emit, environment, client
         self.monitor = MachineMonitor(environment)
+        self._conn_lock = threading.RLock()
         self.connection = None
 
     def close(self):
-        previous, self.connection = self.connection, None
+        with self._conn_lock:
+            previous, self.connection = self.connection, None
         if previous:
             previous.close()
 
     def read(self, connection, method, params):
         # A profile switch can happen while this read is queued or in flight.
-        if connection is not self.monitor and connection is not self.connection:
+        with self._conn_lock:
+            valid = connection is self.monitor or connection is self.connection
+        if not valid:
             raise ValueError("This profile has been disconnected.")
         result = connection.read(method, params)
-        if connection is not self.monitor and connection is not self.connection:
+        with self._conn_lock:
+            still_valid = connection is self.monitor or connection is self.connection
+        if not still_valid:
             raise ValueError("This profile has been disconnected.")
         return result
 
@@ -766,7 +774,8 @@ class Bridge:
             env = self.environment()
             history = LocalHistory(env, params.get("profile", env.profile))
             self.close()
-            self.connection = history
+            with self._conn_lock:
+                self.connection = history
             return history.details
         if method == "connect":
             env = self.environment()
@@ -796,11 +805,14 @@ class Bridge:
             except Exception:
                 client.close()
                 raise
-            self.connection = connection
+            with self._conn_lock:
+                self.connection = connection
             return {**details, "suggestion_mode": mode}
-        if not self.connection:
+        with self._conn_lock:
+            conn = self.connection
+        if not conn:
             raise ValueError("Connect to Hermes first.")
-        return self.connection.handle(method, params)
+        return conn.handle(method, params)
 
 
 def failure(exc):
@@ -879,6 +891,10 @@ def main():
     bridge = Bridge(emit, client=attach)
     readers = _Reads(4, 64)
     archive = _Reads(1, 16)
+    # Ordered non-blocking lane for mutating RPCs and fast lane for Stop/Approvals
+    # so long connect/resume/memory calls never stall gateway polling or interrupts.
+    commands = _Reads(1, 32)
+    urgent = _Reads(2, 32)
     threading.Thread(target=receive, daemon=True).start()
 
     def query(connection, request_id, method, params):
@@ -888,10 +904,20 @@ def main():
         except Exception as exc:
             write({"id": request_id, "error": failure(exc)})
 
+    def execute(request_id, method, params):
+        try:
+            answer = bridge.handle(method, params)
+            write({"id": request_id, "result": answer})
+        except Exception as exc:
+            write({"id": request_id, "error": failure(exc)})
+        finally:
+            wake()
+
     next_tick = 0.0
     try:
         while True:
-            conn = bridge.connection
+            with bridge._conn_lock:
+                conn = bridge.connection
             if isinstance(conn, Connection):
                 try:
                     conn.poll()
@@ -907,7 +933,9 @@ def main():
             try:
                 # Gateway delivery wakes this queue directly. Only the task
                 # controller needs a clock while a live profile is attached.
-                timeout = max(0, next_tick - time.monotonic()) if isinstance(bridge.connection, Connection) else None
+                with bridge._conn_lock:
+                    live_conn = isinstance(bridge.connection, Connection)
+                timeout = max(0, next_tick - time.monotonic()) if live_conn else None
                 line = inbox.get(timeout=timeout)
             except queue.Empty:
                 continue
@@ -922,20 +950,28 @@ def main():
                     raise ValueError("Expected a JSON request.")
                 request_id = frame.get("id")
                 method, params = rpc.text(frame.get("method"), 64), frame.get("params", {})
-                if method == "gateway.close":
+                with bridge._conn_lock:
+                    active_conn = bridge.connection
+                if method == "environment":
+                    write({"id": request_id, "result": bridge.handle(method, params)})
+                elif method == "gateway.close":
                     # Keep close ordered with reads even when their quota is full.
                     archive.pool.submit(query, bridge.monitor, request_id, method, params)
                 elif method in MONITOR_READS:
                     archive.submit(query, bridge.monitor, request_id, method, params)
-                elif method in READS and bridge.connection:
-                    readers.submit(query, bridge.connection, request_id, method, params)
+                elif method in READS and active_conn:
+                    readers.submit(query, active_conn, request_id, method, params)
+                elif method in URGENT and active_conn:
+                    urgent.submit(execute, request_id, method, params)
                 else:
-                    write({"id": request_id, "result": bridge.handle(method, params)})
+                    commands.submit(execute, request_id, method, params)
             except Exception as exc:
                 write({"id": request_id, "error": failure(exc)})
     finally:
         bridge.monitor.stop()
         readers.pool.shutdown(wait=False, cancel_futures=True)
+        urgent.pool.shutdown(wait=True, cancel_futures=True)
+        commands.pool.shutdown(wait=True, cancel_futures=True)
         try:
             bridge.close()
         finally:

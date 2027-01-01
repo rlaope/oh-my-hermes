@@ -19,7 +19,7 @@ Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
 include SHA256 checksums. The Windows installer is unsigned. See the
 [desktop guide](../apps/omh-desktop/DESKTOP.md) for setup and feature availability.
 
-**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.28** use ad hoc signing without Apple notarization.
 macOS may block the app from opening. The release workflow requires Developer ID
 signing and Apple notarization by default for subsequent Mac releases.
 
