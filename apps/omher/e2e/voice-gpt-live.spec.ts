@@ -28,9 +28,11 @@ declare global {
   }
 }
 
-async function connect(page: Page, bidi: boolean) {
+async function connect(page: Page, bidi: boolean, picker = false) {
   await mock("mock.reset");
-  await mock("mock.voice", { info: { mode: "gpt-live", liveAvailable: true } });
+  await mock("mock.voice", { info: { mode: "gpt-live", liveAvailable: true,
+    ...(picker ? { voice: "sol", model: "fixed", picker: { auth: "subscription", route: "subscription",
+      ready: ["subscription"], modes: ["subscription"], voices: ["sol"], models: [] } } : {}) } });
   await mock("mock.manual", { bot, on: true });
   await page.clock.install();
   await page.addInitScript(() => {
@@ -51,6 +53,7 @@ async function connect(page: Page, bidi: boolean) {
     window.addEventListener("pagehide", () => { window.livePeer?.peer.close(); void audio.close(); });
   });
   const sends: unknown[] = [];
+  const admissions: unknown[] = [];
   const histories: unknown[][] = [];
   await page.routeWebSocket(url => url.port === String(port), ws => {
     const server = ws.connectToServer();
@@ -58,6 +61,7 @@ async function connect(page: Page, bidi: boolean) {
       const request = JSON.parse(String(raw));
       if (request.op === "chat.send") sends.push(request);
       if (request.op !== "voice.live_session") return server.send(raw);
+      admissions.push(request.expected);
       histories.push(request.history ?? []);
       const sdp = await page.evaluate(async (offer: string) => {
         const { peer } = window.livePeer;
@@ -76,7 +80,9 @@ async function connect(page: Page, bidi: boolean) {
   });
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  for (const id of ["voice-call", "voice-call-start"]) await page.getByTestId(id).click();
+  await page.getByTestId("voice-call").click();
+  if (picker) await page.getByTestId("voice-call-start").evaluate(el => { el.click(); el.click(); });
+  else await page.getByTestId("voice-call-start").click();
   const strip = page.getByTestId("voice-call-strip");
   await expect(strip).toHaveAttribute("data-engine", "gpt-live");
   await expect(strip).toHaveAttribute("data-status", "listening");
@@ -91,8 +97,15 @@ async function connect(page: Page, bidi: boolean) {
   const delegate = bidi ? { type: "delegation.created", item } : { type: "session.delegation.created", delegation: item };
   const speech = () => page.evaluate(() => window.livePeer.frames.filter(f =>
     f.type === "session.commentary.append" || f.channel === "speakable"));
-  return { send, words, delegate, sends, speech, strip, histories };
+  return { send, words, delegate, sends, speech, strip, histories, admissions };
 }
+
+test("double Start sends a single confirmed picker snapshot with the local offer", async ({ page }) => {
+  const { admissions } = await connect(page, false, true);
+  expect(admissions).toEqual([{ auth: "subscription", route: "subscription", ready: ["subscription"],
+    voice: "sol", model: "fixed" }]);
+  await hangUp(page);
+});
 
 async function hangUp(page: Page, acknowledge = true) {
   await page.getByTestId("voice-call-end").click();

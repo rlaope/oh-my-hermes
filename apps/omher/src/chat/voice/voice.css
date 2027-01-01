@@ -248,6 +248,32 @@
   width: 100%;
   max-width: 100%;
   margin-bottom: 4px;
+  max-height: 65vh;
+  overflow-y: auto;
+}
+.voice-call-card .voice-notice-row {
+  flex-wrap: wrap;
+}
+.voice-call-card .voice-btn {
+  min-height: 26px;
+  height: auto;
+}
+.voice-live-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.voice-live-picker select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  color: var(--ink);
+  background: var(--raise);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  font: inherit;
 }
 .voice-mode-grid {
   display: grid;
@@ -257,7 +283,10 @@
 }
 @media (max-width: 560px) {
   .voice-mode-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .voice-mode-head {
+    flex-wrap: wrap;
   }
 }
 .voice-mode-opt {

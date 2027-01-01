@@ -100,6 +100,8 @@ import type {
   VoiceInfo,
   VoiceLiveHistoryMessage,
   VoiceLiveSessionResult,
+  LiveSetting,
+  LiveExpectation,
   VoiceLiveStatus,
   VoiceSendOptions,
   VoiceSpeech,
@@ -4561,9 +4563,9 @@ export interface Actions {
   voiceTranscribe(bot: string, data_base64: string, mime: string, opts?: { prompt_hint?: string; tidy?: boolean }): Promise<{ transcript: string; provider: string; tidied?: boolean }>;
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
   voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
-  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
+  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[], expected?: LiveExpectation): Promise<VoiceLiveSessionResult>;
   voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean; warning?: "failed" | "missing_msvcp" }>;
-  voiceSetMode(bot: string, mode: VoiceChatMode): Promise<VoiceLiveStatus>;
+  voiceSetMode(bot: string, mode: VoiceChatMode, setting?: LiveSetting): Promise<VoiceLiveStatus>;
   voiceSttStart(bot: string, sample_rate: number): Promise<{ stream_id: string }>;
   voiceSttChunk(bot: string, stream_id: string, data_base64: string): Promise<Record<string, never>>;
   voiceSttStop(bot: string, stream_id: string): Promise<Record<string, never>>;
@@ -7355,10 +7357,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
     voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),
-    voiceLiveSession: (bot, sdp, history) =>
-      bridge.request("voice.live_session", history?.length ? { bot, sdp, history } : { bot, sdp }),
+    voiceLiveSession: (bot, sdp, history, expected) =>
+      bridge.request("voice.live_session", { bot, sdp, ...(history?.length ? { history } : {}), ...(expected && { expected }) }),
     voiceLease: (bot, kind, lease, active) => bridge.request("voice.lease", { bot, kind, lease, active }),
-    voiceSetMode: (bot, mode) => bridge.request("voice.set_mode", { bot, mode }),
+    voiceSetMode: (bot, mode, setting) => bridge.request("voice.set_mode", { bot, mode, setting }),
     voiceSttStart: (bot, sample_rate) => bridge.request("voice.stt.start", { bot, sample_rate }),
     voiceSttChunk: (bot, stream_id, data_base64) => bridge.request("voice.stt.chunk", { bot, stream_id, data_base64 }),
     voiceSttStop: (bot, stream_id) => bridge.request("voice.stt.stop", { bot, stream_id }),

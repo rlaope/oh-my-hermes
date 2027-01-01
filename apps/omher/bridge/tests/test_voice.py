@@ -46,7 +46,7 @@ class FakeHermes:
             def do_POST(self):  # noqa: N802
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 url = urlsplit(self.path)
-                owner.seen.append({"method": "POST", "path": url.path, "query": parse_qs(url.query),
+                owner.seen.append({"method": self.command, "path": url.path, "query": parse_qs(url.query),
                                    "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
                 if owner.delay:
                     time.sleep(owner.delay)
@@ -634,10 +634,248 @@ class Ops(unittest.TestCase):
             self.assertEqual(self.op('lease', kind='stt', lease='omher-dictation', active=True),
                              {'supported': True, 'active': True})
 
+    def test_passive_denial_does_not_authorize_active_nous_fallback(self):
+        # A stale unpaid claim satisfies status, but open refreshes it and can
+        # fall through on quota. No credential/profile change between reads.
+        auth = types.SimpleNamespace(KIND_SUBSCRIPTION="subscription",
+                                     AUTH_MODES_WITH_NOUS=("auto", "subscription", "api_key", "nous"),
+                                     kinds=lambda mode: ("subscription", "api_key", "nous") if mode == "auto" else (mode,))
+        core = types.SimpleNamespace(CHATGPT_LIVE_VOICES=("sol",), GPT_LIVE_VOICES=("cedar",), GPT_LIVE_MODELS=())
+        engine = dict(auth="auto", available=True, voice="cedar", model="fixed")
+        attempts = []
+
+        def credentials(active):
+            return dict(subscription=False, api_key=True, nous=active)
+
+        def reply(path, body):
+            if not path.endswith("/session"):
+                return answer(200, dict(engine, ok=True, credentials=credentials(False)))
+            for kind in auth.kinds(engine["auth"]):
+                if credentials(True)[kind]:
+                    attempts.append(kind)
+                    if kind == "api_key" and engine["auth"] == "auto":
+                        continue  # synthetic quota refusal
+                    return answer(200, dict(ok=True, session=dict(id=kind), transport=dict(sdp="answer")))
+            raise AssertionError("no active credential")
+
+        self.hermes.reply = reply
+        with mock.patch.dict(sys.modules, {"speech.voice": types.SimpleNamespace(live=core, live_auth=auth)}), \
+                mock.patch.object(ob, "hermes_path", return_value="/h"), \
+                mock.patch.object(ob, "_run_hermes_argv", return_value=(0, "")) as run:
+            picker = self.op("live_status")["picker"]
+            expected = dict(auth="auto", route="api_key", ready=["api_key"], voice="cedar", model="fixed")
+            self.assertEqual((picker["auth"], picker["route"], picker["ready"]), ("auto", "api_key", ["api_key"]))
+            with self.subTest("matching snapshot"):
+                self.refused("live_session", "voice_failed", sdp="offer", expected=expected)
+            self.refused("live_session", "voice_failed", sdp="offer")
+            self.assertEqual(attempts, [])
+            self.assertTrue(picker["choose_auth"])
+            self.assertEqual(picker["modes"], ["subscription", "api_key"])
+            self.refused("set_mode", "bad_request", mode="gpt-live",
+                         setting=dict(field="auth", value="auto", route="api_key"))
+            run.assert_not_called()
+            self.assertEqual(engine["auth"], "auto")
+            # A contradictory status is not a legacy Core. Omitting expected
+            # must not turn this into an unchecked session.
+            engine["available"] = False
+            self.refused("live_session", "voice_failed", sdp="offer")
+            self.assertEqual(attempts, [])
+            engine["available"] = True
+            engine["auth"] = "api_key"
+            result = self.op("live_session", sdp="offer", expected=dict(expected, auth="api_key"))
+            self.assertEqual(result["session_id"], "api_key")
+            self.assertEqual(attempts, ["api_key"])
+
+    def test_live_picker(self):
+        held = {"subscription": True, "api_key": True, "nous": False, "secret": "private"}
+        engine = {"available": True, "credentials": held, "auth": "auto", "voice": "", "model": "fixed"}
+        self.hermes.reply = lambda path, body: answer(200, {
+            "ok": True, "mode": "chained", "available": False, "engines": {"gpt-live": engine},
+        })
+        auth = types.SimpleNamespace(KIND_SUBSCRIPTION="subscription", AUTH_MODES_WITH_NOUS=("auto", "subscription", "api_key", "nous"),
+                                     kinds=lambda mode: ("subscription", "api_key") if mode == "auto" else (mode,))
+        core = types.SimpleNamespace(CHATGPT_LIVE_VOICES=("sol",), GPT_LIVE_VOICES=("cedar",),
+                                     GPT_LIVE_MODELS=("next",))
+        with mock.patch.dict(sys.modules, {"speech.voice": types.SimpleNamespace(live=core, live_auth=auth)}), \
+                mock.patch.object(ob, "hermes_path", return_value="/h"), \
+                mock.patch.object(ob, "_run_hermes_argv", return_value=(0, "private")) as run:
+            status = self.op("live_status")
+            self.assertTrue(status["available"])
+            self.assertEqual(status["voice"], "")
+            self.assertNotIn("private", str(status))
+            self.assertEqual(status["picker"]["voices"], ["sol"])
+            self.assertEqual(status["picker"]["models"], [])
+            core.CHATGPT_LIVE_VOICES += ("haetsal", "hanul")
+            self.assertIn("hanul", self.op("live_status")["picker"]["voices"])
+            def save(field, value):
+                return dict(mode="gpt-live", setting=dict(field=field, value=value, route="subscription"))
+            for field, value in [("model", "next"), ("voice", "cedar"), ("api_key", "secret"), ("auth", "other")]:
+                self.refused("set_mode", "bad_request", **save(field, value))
+            run.assert_not_called()
+            def write(argv, home, timeout):
+                engine["voice"] = argv[-1]
+                return 0, "private"
+            run.side_effect = write
+            self.op("set_mode", **save("voice", "hanul"))
+            self.assertEqual(run.call_args.args[0], ["/h", "-p", BOT, "config", "set", "voice.gpt_live.voice", "hanul"])
+            held["subscription"] = False
+            picker = self.op("live_status")["picker"]
+            self.assertEqual((picker["voices"], picker["models"]), (["cedar"], ["next"]))
+            self.assertEqual(self.op("live_status")["voice"], "")
+            self.assertTrue(picker["choose_voice"])
+            self.refused("set_mode", "bad_request", **save("voice", "cedar"))
+            self.assertEqual(run.call_count, 1)
+
+    def test_live_voice_compatibility_and_billing_options(self):
+        auth = types.SimpleNamespace(KIND_SUBSCRIPTION="subscription",
+                                     AUTH_MODES_WITH_NOUS=("auto", "subscription", "api_key", "nous"),
+                                     kinds=lambda mode: ("subscription", "api_key", "nous") if mode == "auto" else (mode,))
+        core = types.SimpleNamespace(CHATGPT_LIVE_VOICES=("sol",), GPT_LIVE_VOICES=("cedar",), GPT_LIVE_MODELS=())
+        held = dict(subscription=True, api_key=True, nous=True)
+        with mock.patch.dict(sys.modules, {"speech.voice": types.SimpleNamespace(live=core, live_auth=auth)}):
+            for route, name, expected in [("api_key", "future-name", "future-name"), ("api_key", "voice_id", "voice_id"),
+                                          ("api_key", "Sol", ""), ("subscription", "voice_id", ""),
+                                          ("subscription", "future-name", ""), ("subscription", "sol", "sol")]:
+                with self.subTest(route=route, name=name):
+                    status = ob._voice_live_status_shape(dict(available=True, credentials=held, auth=route, voice=name))
+                    self.assertEqual(status["voice"], expected)
+                    self.assertEqual(bool(status["picker"].get("choose_voice")), not expected)
+            for mode in ("nous", "auto"):
+                with self.subTest(mode=mode):
+                    status = ob._voice_live_status_shape(dict(available=True, credentials=held, auth=mode))
+                    self.assertTrue(status["picker"].get("choose_auth"))
+                    self.assertNotIn(mode, status["picker"]["modes"])
+                    with self.assertRaises(ob.BridgeError):
+                        ob.live_setting_argv("h", BOT, dict(field="auth", value=mode, route=route), status["picker"])
+            with self.assertRaises(ob.BridgeError):
+                ob.live_setting_argv("h", BOT, dict(field="voice", value="future-name", route="subscription"), status["picker"])
+
+    def test_phone_mode_does_not_grant_billing_edits(self):
+        frame = dict(op="voice.set_mode", mode="gpt-live", bot=BOT)
+        asyncio.run(self.bridge._phone_frame(frame))
+        with self.assertRaises(ob.BridgeError) as denied:
+            asyncio.run(self.bridge._phone_frame(dict(frame, setting=dict(field="auth", value="api_key"))))
+        self.assertEqual(denied.exception.code, "forbidden")
+
+    def test_live_session_checks_current_route_and_serializes_admission(self):
+        picker = dict(auth="subscription", route="subscription", ready=["subscription"], modes=["subscription", "api_key"])
+        status = dict(available=True, picker=picker, model="fixed", voice="sol")
+        expected = dict(auth="subscription", route="subscription", model="fixed", voice="sol", ready=["subscription"])
+        offer = dict(bot=BOT, sdp="offer", expected=expected)
+        save = dict(bot=BOT, mode="gpt-live", setting=dict(field="auth", value="api_key", route="subscription"))
+        bridge = self.bridge
+
+        async def exercise():
+            entered, finish = asyncio.Event(), asyncio.Event()
+
+            async def send(*args, **kwargs):
+                entered.set()
+                await finish.wait()
+                return {"sdp": "answer"}
+
+            with mock.patch.object(bridge, "op_voice_live_status", return_value=status), \
+                    mock.patch.object(bridge, "_voice_send", side_effect=send) as sent, \
+                    mock.patch.object(ob, "hermes_path", return_value="/h"), \
+                    mock.patch.object(ob, "run_hermes_live_setting", return_value=1) as writer:
+                first = asyncio.create_task(bridge.op_voice_live_session(offer))
+                await asyncio.wait_for(entered.wait(), 2)
+                try:
+                    for op, args in ((bridge.op_voice_set_mode, save), (bridge.op_voice_live_session, offer)):
+                        with self.assertRaises(ob.BridgeError) as err:
+                            await asyncio.wait_for(op(args), 1)
+                        self.assertEqual(err.exception.code, "busy")
+                    writer.assert_not_called()
+                finally:
+                    finish.set()
+                    await first
+                sent.assert_awaited_once()
+
+        asyncio.run(exercise())
+        with mock.patch.object(bridge, "op_voice_live_status", return_value=status), \
+                mock.patch.object(bridge, "_voice_send") as sent:
+            for stale in (None, dict(expected, auth="auto"), dict(expected, route="api_key"),
+                          dict(expected, voice="other"), dict(expected, model="other"), dict(expected, ready=[])):
+                self.refused("live_session", "voice_failed", sdp="offer", expected=stale)
+            for key in ("choose_voice", "choose_auth"):
+                picker[key] = True
+                self.refused("live_session", "voice_failed", sdp="offer", expected=expected)
+                del picker[key]
+            sent.assert_not_called()
+
+    def test_live_admission_cancel_does_not_release_running_worker(self):
+        bridge = self.bridge
+
+        async def exercise():
+            entered, finish = threading.Event(), threading.Event()
+
+            def exchange(*args):
+                entered.set()
+                self.assertTrue(finish.wait(5))
+                return {"session": {"id": "local"}, "transport": {"sdp": "answer"}}
+
+            with mock.patch.object(bridge, "op_voice_live_status", return_value={"available": True}), \
+                    mock.patch.object(ob, "voice_request", side_effect=exchange):
+                task = asyncio.create_task(bridge.op_voice_live_session(dict(bot=BOT, sdp="offer")))
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                task.cancel()
+                await asyncio.sleep(0)  # deliver cancellation while the worker still owns the exchange
+                try:
+                    self.assertIn(BOT, bridge._live_setting_busy)
+                finally:
+                    finish.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                self.assertNotIn(BOT, bridge._live_setting_busy)
+
+        asyncio.run(exercise())
+
+    def test_live_pending_partial_write_and_failed_readback(self):
+        bridge = self.bridge
+        picker = dict(auth="api_key", route="api_key", ready=["subscription", "api_key"], modes=["subscription", "api_key"])
+        status = dict(available=True, picker=picker, model="fixed", voice="cedar")
+        save = dict(bot=BOT, mode="gpt-live", setting=dict(field="auth", value="subscription", route="api_key"))
+
+        async def exercise():
+            entered, finish = threading.Event(), threading.Event()
+
+            def partial(*args):
+                entered.set()
+                self.assertTrue(finish.wait(5))
+                picker.update(auth="subscription", route="subscription")
+                return 1, "private"
+
+            with mock.patch.object(bridge, "op_voice_live_status", return_value=status) as read, \
+                    mock.patch.object(bridge, "_voice_send") as sent, \
+                    mock.patch.object(ob, "hermes_path", return_value="/h"), \
+                    mock.patch.object(ob, "_run_hermes_argv", side_effect=partial) as writer:
+                task = asyncio.create_task(bridge.op_voice_set_mode(save))
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                try:
+                    with self.assertRaises(ob.BridgeError) as err:
+                        await bridge.op_voice_live_session(dict(bot=BOT, sdp="offer"))
+                    self.assertEqual(err.exception.code, "busy")
+                finally:
+                    finish.set()
+                    with self.assertRaises(ob.BridgeError) as err:
+                        await task
+                    self.assertEqual(err.exception.code, "voice_failed")
+                self.assertEqual(picker["auth"], "subscription")
+                writer.side_effect = None
+                writer.return_value = (0, "private")
+                read.side_effect = [status, ob.BridgeError("voice_failed", "readback failed")]
+                save["setting"].update(value="api_key", route="subscription")
+                with self.assertRaisesRegex(ob.BridgeError, "readback failed"):
+                    await bridge.op_voice_set_mode(save)
+                sent.assert_not_called()
+                self.assertNotIn(BOT, bridge._live_setting_busy)
+
+        asyncio.run(exercise())
+
     def test_realtime_live_status_session_and_lease(self):
         self.hermes.reply = lambda path, body: answer(200, {
             "ok": True, "mode": "gpt-live", "available": True, "reason": None, "model": "gpt-live-1", "voice": "marin",
         })
+        ready_status = self.hermes.reply
         st = self.op("live_status")
         self.assertEqual(self.hermes.seen[-1]["path"], "/api/audio/voice-live/status")
         self.assertTrue(st["supported"])
@@ -653,21 +891,37 @@ class Ops(unittest.TestCase):
 
         # live_session preserves byte-exact SDP (including trailing CRLF) and validates history
         offer_sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n"
-        self.hermes.reply = lambda path, body: answer(200, {
+        status_path = "/api/audio/voice-live/status"
+        session_path = "/api/audio/voice-live/session"
+        admission = [("GET", status_path), ("POST", session_path)]
+
+        def reply(path, body):
+            if path == status_path:
+                return ready_status(path, body)
+            if path == session_path:
+                return session_response
+            return answer(404, {"detail": "Not Found"})
+
+        self.hermes.reply = reply
+        start = len(self.hermes.seen)
+        session_response = answer(200, {
             "ok": True, "session": {"id": "sess_123"}, "transport": {"type": "webrtc", "sdp": "v=0\r\nanswer\r\n"},
         })
         sess = self.op("live_session", sdp=offer_sdp, history=[
             {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]},
         ])
         self.assertEqual(sess, {"session_id": "sess_123", "sdp": "v=0\r\nanswer\r\n"})
+        self.assertEqual([(r["method"], r["path"]) for r in self.hermes.seen[start:]], admission)
         sent_body = json.loads(self.hermes.seen[-1]["body"])
         self.assertEqual(sent_body["sdp"], offer_sdp)
         self.assertEqual(len(sent_body["history"]), 1)
         self.refused("live_session", "bad_request", sdp="   ")
 
         # 503 with missing OpenAI key maps to voice_no_provider (not voice_not_ready)
-        self.hermes.reply = lambda path, body: answer(503, {"detail": "GPT-Live needs an OpenAI API key"})
+        start = len(self.hermes.seen)
+        session_response = answer(503, {"detail": "GPT-Live needs an OpenAI API key"})
         self.refused("live_session", "voice_no_provider", sdp=offer_sdp)
+        self.assertEqual([(r["method"], r["path"]) for r in self.hermes.seen[start:]], admission)
 
         # lease warm-up / release + older Hermes fallback
         self.hermes.reply = lambda path, body: answer(200, {"ok": True, "action": "warmed"})
