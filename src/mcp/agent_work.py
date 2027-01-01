@@ -216,11 +216,16 @@ class Board:
                     raise ValueError('Sync state full')
                 _write_private(self.path, raw.encode())
 
-    def checkpoint(self, snapshot: Record, *, delivered: int = 0, plan: Record | None = None) -> None:
-        """Refresh only the sending side. Never replace work edited by a participant."""
+    def checkpoint(self, snapshot: Record, *, delivered: int = 0, plan: Record | None = None,
+                   metadata_only: bool = False) -> bool:
+        """Return whether this initialized the board. Only completed turns can replace dialogue."""
         with self.edit() as row:
+            initial = row['revision'] == 0
             changed = {}
             data = row['data']
+            if metadata_only:
+                previous = data.get(self.actor, {})
+                snapshot = {**snapshot, **{k: previous[k] for k in ('recent', 'goal') if k in previous}}
             if data.get(self.actor) != snapshot:
                 changed[self.actor] = snapshot
             if plan and 'plan' not in data:
@@ -231,6 +236,7 @@ class Board:
                 row['seen'][self.actor] = max(row['seen'].get(self.actor, 0), delivered)
             if changed:
                 _change(row, self.actor, changed)
+        return initial
 
     def delta(self) -> Record:
         row = self._load()

@@ -16,6 +16,7 @@ from typing import NamedTuple
 from ..paths import OmhPaths
 from .antigravity_accounts import MAIN, root, valid_name
 from .antigravity_session import AgentError, valid_session_id
+from .antigravity_work import workflow
 from .live_sessions import _locked, _read_regular, _write_private
 from .markdown import clean_text
 from .transcript import AssistantBlock, Transcript, UserBlock
@@ -139,6 +140,9 @@ class Link:
     account: str = MAIN
     sync: bool = False  # fresh confirmation, never read from the saved links
     effort: str = ''  # live Hermes setting, never saved with the pair
+    next_session: str = ''  # local browser selection, requires a fresh visit
+    detached: bool = False  # don't replace the inline Hermes pairing when browsing
+    workflow: str = ''  # user-selected, one-time prefill; never submit on arrival
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):
@@ -147,11 +151,11 @@ class Link:
     @property
     def way_back(self) -> str:
         """The Hermes ID when there is one: it finds the folder and the paired agy chat too."""
-        if not self.shell and not self.unlinked:
+        if not self.shell and not self.unlinked and not self.detached:
             choice = '' if self.account == MAIN else ' ' + self.account
             return f'/antigravity{choice} in this Hermes chat'
         account = [] if self.account == MAIN else ['--agy-account', self.account]
-        sid = f'agy:{self.unlinked}' if self.unlinked else self.hermes or self.agy or ''
+        sid = f'agy:{self.unlinked or self.agy}' if self.unlinked or self.detached else self.hermes or self.agy or ''
         return shlex.join([*(self.shell or ('omh', '--antigravity')), *account, '--resume', sid])
 
     def swap(self) -> None:
@@ -246,7 +250,7 @@ class Link:
     def stage(self, session_file: Path) -> None:
         """One private launch directory, not a command argument, environment payload or saved transcript."""
         data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy,
-                'draft': self.context, 'sync': self.sync}
+                'draft': self.context, 'sync': self.sync, 'workflow': self.workflow if workflow(self.workflow) else ''}
         _write_private(session_file.with_name('agent-handoff'), json.dumps(data).encode())
 
 
@@ -269,6 +273,8 @@ def arrival(session_file: Path, paths: OmhPaths, cwd: Path, stored: str) -> Link
             or not isinstance(data.get('draft'), str) or len(data['draft']) > MAX_CONTEXT):
         return None
     link.agy, link.context = data.get('agy'), data['draft']
+    if workflow(data.get('workflow')):
+        link.workflow = data['workflow']
     link.sync = data.get('sync') is True and data.get('hermes') == stored and bool(link.agy)
     return link
 

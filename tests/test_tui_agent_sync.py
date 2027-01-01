@@ -17,12 +17,12 @@ from omh.plugin_bundle.omh.todo_store import build_todo_record, write_todo
 from omh.tui import agent_switch
 from omh.tui.antigravity_session import Session
 from omh.tui.antigravity_view import View
-from omh.tui.gateway import Event
+from omh.tui.gateway import Event, Response
 from omh.tui.keys import ENTER, Key, Paste
 from omh.tui.theme import DEFAULT_THEME
-from omh.tui.transcript import AssistantBlock, Transcript
+from omh.tui.transcript import TOOL_OK, TOOL_RUNNING, AssistantBlock, ToolGroup, Transcript
 from test_tui_antigravity import recording
-from test_tui_modes import make_app, submit_text
+from test_tui_modes import NO_REDIRECT, answer, call_id, make_app, submit_text, submit_with_ctrl_enter
 
 
 class SyncTests(unittest.TestCase):
@@ -123,6 +123,156 @@ class SyncTests(unittest.TestCase):
         result = board.call('omh_handoff_read', {})['hermes']
         self.assertIn('Confirmed', str(result))
         self.assertNotIn('Not ours', str(result))
+
+    def test_reopening_never_sweeps_rejected_turns_into_a_saved_checkpoint(self):
+        view = self.visit(self.link)
+        self.send(view)
+        self.complete(view)
+        app, _ = self.hermes(self.link)
+        submit_text(app, 'Verified request')
+        app._on_event(Event('message.start', app.sid, {}))
+        app._on_event(Event('message.complete', app.sid, {'text': 'Verified reply'}))
+        board = app.agent_sync.board
+        good = board.call('omh_handoff_read', {})['hermes']
+        self.assertIn('Verified reply', str(good))
+        app._on_event(Event('message.start', app.sid, {}))
+        app._on_event(Event('message.complete', app.sid, {'text': 'Foreign reply'}))
+        submit_text(app, 'Failed request')
+        app._on_event(Event('message.start', app.sid, {}))
+        app._on_event(Event('message.complete', app.sid, {'text': 'Partial answer', 'status': 'interrupted'}))
+        app._close_agent_sync()
+        link = agent_switch.for_hermes(self.paths, self.cwd, 'original', app.transcript)
+        self.assertIn('Failed request', link.context)  # still available for deliberate manual editing
+        resumed = self.visit(link)
+        sent = self.send(resumed)
+        self.assertEqual(resumed.sync.board.call('omh_handoff_read', {})['hermes'], good)
+        self.assertIn('Verified reply', sent)
+        for text in ('Partial answer', 'Failed request', 'Foreign reply'):
+            self.assertNotIn(text, sent)
+
+    def test_redirect_cannot_acknowledge_the_original_request(self):
+        self.check_steer('session.redirect')
+
+    def test_inflight_steer_cannot_acknowledge_the_original_request(self):
+        self.check_steer('session.steer')
+
+    def check_steer(self, method):
+        view = self.visit(self.link)
+        self.send(view)
+        self.complete(view)
+        app, client = self.hermes(self.link)
+        board = app.agent_sync.board
+        before = board.path.read_bytes()
+        submit_text(app, 'Original request')
+        self.assertIn('pineapple', client.named('prompt.submit')[-1]['text'])
+        app._on_event(Event('message.start', app.sid, {}))
+        if method == 'session.redirect':
+            submit_with_ctrl_enter(app, 'Do something different')
+            answer(app, client, {'status': 'redirected'})
+        else:
+            submit_text(app, '/steer Do something different')
+        self.assertEqual(client.named(method)[-1]['text'], 'Do something different')
+        app._on_event(Event('message.complete', app.sid, {'text': 'After steering'}))
+        self.assertEqual(board.path.read_bytes(), before)
+        self.assertFalse(app.agent_sync.request)
+        submit_text(app, 'Retry')
+        self.assertIn('pineapple', client.named('prompt.submit')[-1]['text'])
+
+    def next_turn_with_redirect_pending(self, *, fallback=False, queue_next=False):
+        view = self.visit(self.link)
+        self.send(view)
+        self.complete(view)
+        app, client = self.hermes(self.link)
+        submit_text(app, 'First request')
+        app._on_event(Event('message.start', app.sid, {}))
+        submit_with_ctrl_enter(app, 'Guidance for first')
+        request = call_id(client, 'session.redirect')
+        if fallback:
+            app._on_response(Response(request, None, NO_REDIRECT))
+            request = call_id(client, 'session.steer')
+        app._on_event(Event('message.complete', app.sid, {'text': 'First answer'}))
+        submit_text(app, 'Second request')
+        if queue_next:
+            # After message.start plain Enter would redirect the second turn.
+            submit_text(app, 'Third request')
+            self.assertEqual([line.text for line in app.queued], ['Third request'])
+        app._on_event(Event('message.start', app.sid, {}))
+        return app, client, request
+
+    def test_late_redirect_fallback_cannot_steer_or_disqualify_the_next_paired_turn(self):
+        app, client, request = self.next_turn_with_redirect_pending()
+        app._on_response(Response(request, None, NO_REDIRECT))
+        self.assertFalse(client.named('session.steer'))
+        self.assertEqual(app.composer.text, 'Guidance for first')
+        app._on_event(Event('message.complete', app.sid, {'text': 'Second answer'}))
+        self.assertEqual(len(client.named('prompt.submit')), 2)
+        saved = str(app.agent_sync.board.call('omh_handoff_read', {})['hermes'])
+        self.assertIn('Second answer', saved)
+        self.assertNotIn('Guidance for first', saved)
+
+    def test_late_redirect_refusal_does_not_interrupt_a_live_tool(self):
+        app, client, request = self.next_turn_with_redirect_pending()
+        tool = {'tool_id': 'read', 'name': 'read_file'}
+        app._on_event(Event('tool.start', app.sid, tool))
+        group = app.transcript.blocks[-1]
+        self.assertIsInstance(group, ToolGroup)
+        self.assertEqual(group.tools[0].status, TOOL_RUNNING)
+        app._on_response(Response(request, None, NO_REDIRECT))
+        self.assertEqual(group.tools[0].status, TOOL_RUNNING)
+        app._on_event(Event('tool.complete', app.sid, {**tool, 'result': 'done'}))
+        self.assertEqual([row.status for row in group.tools], [TOOL_OK])
+        self.assertEqual(app.composer.text, 'Guidance for first')
+        self.assertFalse(client.named('session.steer'))
+
+    def test_late_refused_redirect_keeps_the_streamed_checkpoint(self):
+        self.check_streamed_checkpoint(None, NO_REDIRECT)
+
+    def test_late_accepted_redirect_keeps_the_streamed_checkpoint(self):
+        self.check_streamed_checkpoint({'status': 'redirected'}, None)
+
+    def check_streamed_checkpoint(self, result, error):
+        app, client, request = self.next_turn_with_redirect_pending()
+        app._on_event(Event('message.delta', app.sid, {'text': 'Streamed answer'}))
+        app._on_response(Response(request, result, error))
+        app._on_event(Event('message.complete', app.sid, {}))
+        saved = str(app.agent_sync.board.call('omh_handoff_read', {})['hermes'])
+        self.assertIn('Streamed answer', saved)
+        self.assertNotIn('Guidance for first', saved)
+        self.assertFalse(client.named('session.steer'))
+        self.assertEqual(app.composer.text, 'Guidance for first' if error else '')
+
+    def test_late_queued_fallback_cannot_hold_the_next_turn_queue(self):
+        app, client, request = self.next_turn_with_redirect_pending(fallback=True, queue_next=True)
+        app._on_response(Response(request, {'status': 'queued'}, None))
+        app._on_event(Event('message.complete', app.sid, {'text': 'Second answer'}))
+        self.assertEqual(len(client.named('prompt.submit')), 3)
+        self.assertTrue(client.named('prompt.submit')[-1]['text'].endswith('Third request'))
+
+    def test_steer_from_another_session_cannot_close_a_streaming_reply(self):
+        app, client = make_app(busy=True)
+        submit_with_ctrl_enter(app, 'Return to draft')
+        request = call_id(client, 'session.redirect')
+        app._on_new_session({'session_id': 'next', 'stored_session_id': 'next-stored'})
+        app._on_event(Event('message.start', app.sid, {}))
+        app._on_event(Event('message.delta', app.sid, {'text': 'Next session'}))
+        reply = app.transcript.blocks[-1]
+        self.assertIsInstance(reply, AssistantBlock)
+        self.assertFalse(reply.done)
+        app._on_response(Response(request, None, NO_REDIRECT))
+        self.assertFalse(reply.done)
+        app._on_event(Event('message.delta', app.sid, {'text': ' continued'}))
+        app._on_event(Event('message.complete', app.sid, {}))
+        self.assertTrue(reply.done)
+        self.assertEqual(reply.text, 'Next session continued')
+        self.assertEqual(app.composer.text, 'Return to draft')
+
+    def test_initial_excerpt_never_becomes_a_replayed_board_checkpoint(self):
+        view = self.visit(self.link)
+        self.assertIn('First result', self.send(view))
+        self.assertNotIn('First result', view.sync.board.path.read_text())
+        self.complete(view)
+        link = agent_switch.for_hermes(self.paths, self.cwd, 'original', self.transcript)
+        self.assertEqual(self.send(self.visit(link), 'Resume'), 'Resume')
 
     def test_session_plan_git_and_dag_no_hidden_messages_secrets_or_unrelated_todos(self):
         subprocess.run(['git', 'init', '-q', '-b', 'demo'], cwd=self.cwd, check=True)
@@ -245,6 +395,7 @@ class SyncTests(unittest.TestCase):
         self.send(view)
         view.chat.receive({'jsonrpc': '2.0', 'id': 3, 'result': {'stopReason': 'cancelled'}})
         self.assertNotIn('antigravity', view.sync.board.call('omh_handoff_read', {}))
+        self.assertFalse(view.sync.request)
         view.close_sync()
         app, client = self.hermes(self.link)
         app.session_cwd = str(self.root)

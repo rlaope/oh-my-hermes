@@ -765,6 +765,15 @@ class KeyDecoder:
         held = bool(self._pending) or self._paste is not None or bool(self._settled_start)
         return held or self._burst is not None
 
+    @property
+    def paste_pending(self) -> bool:
+        """The terminal may still send paste bytes, even after flush released the text.
+
+        An editor can use that text now. A different input owner must wait for
+        the marker or for the same late-paste window that protects Enter.
+        """
+        return self._paste is not None or self._clock() < self._late_paste_until
+
     def clear_pending(self) -> None:
         """Discard any buffered incomplete sequence, burst, or paste (e.g. when cancelling masked secret entry)."""
         self._pending.clear()

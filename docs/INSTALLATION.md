@@ -681,14 +681,47 @@ the usual CLI login; `accounts` and `context` are commands.
   that's the highest choice. This works on resume too. A manual `/effort`
   choice wins for the rest of the visit. Without a known Hermes level (for
   example, starting directly from the shell), agy keeps its setting.
-- `/status` shows the confirmed model, effort, tools and sync. `/keys` lists
-  shortcuts. `/help` lists commands. `/usage` shows context use, not quota. `agy usage`
-  in another terminal reports quota for `main`, not a named folder.
+- `/queue TEXT` sends plain text now if idle or after the current turn
+  succeeds. `/queue` shows the list. A stop or error pauses it; use
+  `/queue resume` or `/queue clear`. `/steer TEXT` stops the current turn
+  and starts a **new** one with that guidance once agy acknowledges the stop.
+- `/image PATH` stages a PNG, JPEG or WebP when agy accepts images (up to
+  eight images, 4 MiB total). `/paste` or **Ctrl+V** stages clipboard text
+  or a local clipboard image where supported. Edit before sending.
+- `/sessions` lists chats in this folder when agy supports listing and
+  loading them. Picking a different chat ends the visit and asks again about
+  tools. Browsing from Hermes leaves the original pairing in place.
+- `/history` or **Ctrl+R** searches messages. `/rewind` puts earlier prompt
+  text in the editor without deleting messages, restoring files or sending
+  anything. `/copy` copies the last completed reply. On resume it uses the
+  last answer in the loaded history; agy does not report historical stop
+  reasons. An interrupted live turn never replaces it. `/diff` opens the Git
+  pager; use `/diff staged` to see the index.
+- `/status` shows the confirmed model, effort, mode, tools and sync. `/keys`
+  and `/help` list controls. `/details` or **Ctrl+O** toggles live tool
+  details. `/theme` and `/hud` change this visit's display. `/hooks bell`
+  rings on approval requests and turn endings; `/hooks off` silences it.
+- `/usage` shows this visit's turns, reported token counts and context use.
+  `/usage quota` separately runs `agy usage --json` for `main` only. Named
+  accounts never fall back to the default login.
 - `/omh plan a release` recommends workflows locally. Enter on a suggestion
   fills the composer; edit it and press Enter again to send. `/dag plan a
   release` previews a dependency plan locally. Neither runs Hermes workers or
   installs skills.
-- `/permissions` explains how to review a request. Use ↑/↓, Page Up/Down or
+- `/todos` shows the agent's plan and any synced steps. With [sync](AGENT-SYNC.md)
+  enabled, open `/kanban` before using `/kanban add TITLE`, `claim ID`,
+  `block ID`, `release ID` or `done ID`. `/agents status` and `/dag status`
+  show the last shared delegation checkpoint, not live worker state.
+- To use Hermes itself, try `/kanban hermes`, `/agents TASK`,
+  `/dag run GOAL` or `/persistent status`. Choose **Stage in Hermes**,
+  review the draft there and press Enter to run it. `/agents` alone asks
+  for the task to stage. Type changes to persistent
+  work directly in Hermes. No worker starts just by switching.
+- `/permissions` lists the native session modes agy offers. A change needs
+  separate confirmation: review the effect, press **→** to select **Apply**,
+  then **Enter**. Some modes let agy act without asking. Leave the default
+  in place if you want to review individual edits.
+- **For a pending request**, use ↑/↓, Page Up/Down or
   Home/End to inspect the full action. On the last page press **→**, check
   **› Allow once**, then press **Enter**. **Esc** denies. Typing or pasting
   a reply is not a decision. A cancelled request needs a fresh attempt;

@@ -139,6 +139,37 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
             os.write(self.term.master, b'/exit\r')
             self.assertEqual(child.wait(timeout=8), 0)
 
+    def test_stage_native_workflow_then_a_fresh_enter_in_hermes(self):
+        with self.launch() as (self.term, child):
+            self.see('Original reply')
+            self.see('Offer OMH tools', b'/antigravity\r')
+            self.see('Ready', b'n')
+            self.see('Switch to Hermes?', b'/kanban hermes\r')
+            self.see('› Stage in Hermes', b'\x1b[B')
+            self.see('Workflow draft only', b'\x1b[13u\r')
+            self.term.pump(0.2)
+            self.assertIn('/kanban', '\n'.join(self.term.screen.lines()))
+            self.assertEqual(len(self.sent()), 2)
+            self.check_hermes()
+            os.write(self.term.master, b'\x03')
+            self.term.pump(0.2)
+            os.write(self.term.master, b'/exit\r')
+            self.assertEqual(child.wait(timeout=8), 0)
+
+    def test_workflow_from_shell_also_arrives_unsent(self):
+        with self.launch(google=True) as (self.term, child):
+            self.see('Offer OMH tools')
+            self.see('Ready', b'n')
+            self.see('Switch to Hermes?', b'/dag run package tomorrow\r')
+            self.see('› Stage in Hermes', b'\x1b[B')
+            self.see('Workflow draft only', b'\r')
+            self.see('/dag package tomorrow')
+            self.check_hermes()
+            os.write(self.term.master, b'\x03')
+            self.term.pump(0.2)
+            os.write(self.term.master, b'/exit\r')
+            self.assertEqual(child.wait(timeout=8), 0)
+
     def test_effort_switch_waits_for_confirmation_without_a_turn(self):
         self.gateway(reasoning_effort='max')
         with self.launch() as (self.term, child):

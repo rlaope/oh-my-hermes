@@ -244,6 +244,8 @@ class VisitTests(unittest.TestCase):
         class Buffered(Keyboard):
             def read(self, timeout):
                 # The terminal already has the second chunk before the new card is painted.
+                if not timeout and 'Confirm' not in self.screen:
+                    return b''
                 return next(self.keys, b'\x03')
 
         for action in (b'l', b'o'):

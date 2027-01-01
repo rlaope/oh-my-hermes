@@ -55,7 +55,8 @@ def decode(line: bytes) -> Frame:
 class Wire:
     """Keep the terminal responsive even if agy stops reading a large paste."""
 
-    def __init__(self) -> None:
+    def __init__(self, executable: str = "") -> None:
+        self.executable = executable
         self.incoming: queue.Queue[Frame | AgentError] = queue.Queue(64)
         self.outgoing: queue.Queue[bytes | None] = queue.Queue(16)
         self.closed = threading.Event()
@@ -118,7 +119,7 @@ def connected(executable: str, cwd: Path | None = None, *, gemini_dir: Path | No
     if gemini_dir is not None:
         env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
         argv += ["--gemini-dir", str(gemini_dir)]
-    wire = Wire()
+    wire = Wire(executable)
     process = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL)
     workers = []
@@ -155,6 +156,21 @@ def _check_storage(executable: str, cancel: Callable[[], bool]) -> str:
 
 def visit(terminal: Terminal, link: Link) -> bool:
     """Whether agy opened, once the person has left it. Borrows the terminal: no second raw-mode owner."""
+    while _visit(terminal, link):
+        if not link.next_session:
+            return True
+        # Drop the previous visit's process, account lock, MCP grant, sync and context before
+        # offering another. An inline visit still returns to the original live Hermes terminal.
+        target = resolve(link.paths, link.cwd, 'agy:' + link.next_session, account=link.account)
+        link.next_session = link.context = ''
+        link.sync = False
+        link.detached = not link.shell
+        link.agy, link.hermes = target.agy, target.hermes if link.shell else None
+        link.replaces = link.unlinked = None
+    return False
+
+
+def _visit(terminal: Terminal, link: Link) -> bool:
     from .antigravity_view import account_wait, choose_bridge, interact
 
     executable = shutil.which("agy")

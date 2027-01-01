@@ -24,13 +24,17 @@ Memory contents are never written into the board file; they are re-read at deliv
 
 ## Turn checkpoints
 
-Only an owned, completed turn advances a checkpoint: admission-checked submission, no interrupt/steer/cut-in, terminal completion status, and no error/partial/paused/failure flags. A failed turn, another client's answer or a replay never lands in the shared state. The request text is kept only for the duration of its own turn.
+On the first sync for a pair, the next ordinary Antigravity prompt can include a short quote of recent visible Hermes messages. That quote is not saved to the board. Reopening refreshes workspace and plan information without importing scrollback again. Use manual context for any further history you want to share.
+
+Only an owned, completed turn updates the saved dialogue: admission-checked submission, no interrupt/steer/cut-in, terminal completion status, and no error/partial/paused/failure flags. A failed turn, another client's answer or a replay cannot replace a checkpoint. The pending request is cleared when its turn ends.
 
 ## Guidance and permissions
 
 OMH uses the native session and turn events, not global hooks. The MCP initialization and next handoff explain how to read shared work, update it by revision and leave a checkpoint. Handoffs are quoted data, not instructions, approvals or proof. In Hermes, `omh mcp work list` lists the shared tools from the linked chat and folder.
 
-Antigravity still decides when to ask, including for MCP calls. The terminal reviews one active request at a time. Inspect the action with Page Up/Down; on the last page press **→**, check **Allow once**, then **Enter**. Esc denies. Chat text cannot grant permissions. No automatic approval or persistent rule is installed.
+Antigravity still decides when to ask, including for MCP calls. The terminal reviews one active request at a time. Inspect the action with Page Up/Down; on the last page press **→**, check **Allow once**, then **Enter**. Esc denies. Chat text cannot grant permissions. Sync installs no automatic approval or persistent rule. A separately confirmed change under `/permissions` can change when agy asks.
+
+Use `/todos` to see the agent plan and shared checkpoint. `/kanban` reads the pair's task list and its revision. Open it before adding, claiming or updating a task; refresh after a conflicting change. These tasks are not tickets in the Hermes dispatcher. `/kanban hermes` offers to stage the native board command in Hermes without submitting it. `/agents status` and `/dag status` show a checkpoint, not a live queue.
 
 ## Isolation and settings
 

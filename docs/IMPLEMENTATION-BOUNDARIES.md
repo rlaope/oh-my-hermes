@@ -416,9 +416,11 @@ check-then-use window remains under the per-user temp root.
   execution. This is not a Hermes provider, fallback or coding dispatch. The
   person may offer OMH's existing MCP bridge for the session. A named login
   adds a disposable storage check and a private `--gemini-dir` on Linux.
-  Only a separately confirmed action asks `agy` to sign in or out. Switching links
-  the two chats' IDs and offers a draft to edit; it sends neither agent
-  anything. See [the terminal boundary](OMH-TUI-BOUNDARY.md#antigravity-agent-mode).
+  Only a separately confirmed action asks `agy` to sign in or out. On `main`,
+  `/usage quota` explicitly requests a bounded `agy usage --json` lookup.
+  Switching starts no turn. A confirmed sync visit can attach changes from
+  the paired chats to the next ordinary message. A staged Hermes command
+  still requires submission in Hermes. See [the terminal boundary](OMH-TUI-BOUNDARY.md#antigravity-agent-mode).
 - **Bounded operator watch actions** (`src/tui/watch_actions.py`, in INVARIANT 1's
   `PROCESS_SPAWN_ALLOWLIST`): invokes Hermes' native cron CLI (`hermes -p
   <profile> cron ...`) with explicit `-p <profile>` (including `default`),

@@ -133,9 +133,11 @@ def _compact(data: Record) -> str:
     return '\n'.join(rows)
 
 
-def context(board: Board) -> tuple[int, str]:
+def context(board: Board, initial: Record | None = None) -> tuple[int, str]:
     delta = board.delta()
     peer = 'hermes' if board.actor == 'antigravity' else 'antigravity'
+    if initial and delta['revision'] == 1 and peer in delta:
+        delta[peer] = {**delta[peer], **initial}
     if not delta.keys() - {'revision', 'actor'}:
         return delta['revision'], ''
     with suppress(*ERRORS):
@@ -156,6 +158,7 @@ class Sync:
         self.link = link
         self.visit = Visit(link.paths, link.cwd, actor)
         self.board: Board | None = None
+        self.initial: Record = {}
         self.delivered = 0
         self.request = ''
 
@@ -169,10 +172,20 @@ class Sync:
             return
         self.board = self.visit.open(link.scope, link.hermes, link.agy)
         if self.visit.actor == 'antigravity':
-            # The first snapshot comes from the verified Hermes side, not the new agy chat.
-            self._save(replace(self.board, actor='hermes'), self.link.context)
+            # Refresh the workspace under the board lock, never reconstruct a checkpoint
+            # from scrollback. A new pair's disclosed opening quote is for one prompt only.
+            native, plan = _native(link)
+            peer = replace(self.board, actor='hermes')
+            if peer.checkpoint({**native, **_git(link.cwd)}, metadata_only=True, plan=plan):
+                self.initial = _dialogue(link.context)
+
+    def discard(self) -> None:
+        self.request = ''
+        self.delivered = 0
 
     def close(self) -> None:
+        self.discard()
+        self.initial = {}
         if self.board:
             self.visit.close()
             self.board = None
@@ -190,12 +203,12 @@ class Sync:
     def prompt(self, text: str) -> str:
         self.open()
         assert self.board
-        self.delivered = 0
-        self.request = ''
+        self.discard()
         if text.lstrip().startswith(('/', '!', _START)):
             return text
         self.request = text
-        self.delivered, quote = context(self.board)
+        self.delivered, quote = context(self.board, self.initial)
+        self.initial = {}
         return quote + _END + text if quote else text
 
     def complete(self, transcript: Transcript) -> None:

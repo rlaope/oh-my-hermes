@@ -17,14 +17,17 @@ from typing import Any
 from ..mcp.bridge import build_mcp_manifest
 from ..paths import OmhPaths
 from ..version import __version__
+from .antigravity_usage import Stats
 from .gateway import Event
 from .gateway_contract import REASONING_LEVELS
 from .markdown import clean_text
-from .transcript import NOTICE_WARN, Transcript
+from .transcript import NOTICE_INFO, NOTICE_WARN, AssistantBlock, NoticeBlock, Transcript
 
 Frame = dict[str, Any]
 PROMPT = "session/prompt"
 CONFIGURE = "session/set_config_option"
+LIST = "session/list"
+MODES = ("default", "accept-edits", "auto", "plan")
 MAX_PERMISSION = 1024 * 1024  # complete escaped structured call, including repeated edit fields
 
 
@@ -143,14 +146,21 @@ class Session:
         self._waiting: list[Permission] = []
         self.model = ""
         self.usage = ""
+        self.stats = Stats()
+        self.supports_images = False
+        self.supports_list = False
+        self.on_list: Callable[[list[tuple[str, str]], str], None] | None = None
         self.commands: list[str] = []
+        self.plan: list[str] = []
         self.choices: dict[str, dict[str, str]] = {}
         self.selected: dict[str, str] = {}
         self.inherit_effort = ""
         self.config_deadline = 0.0
         self.config_label = ""
         self._tools: dict[str, str] = {}
+        self.copy_reply: AssistantBlock | None = None
         self.on_complete: Callable[[Transcript], None] | None = None
+        self.on_settled: Callable[[str, bool], None] | None = None
 
     def _request(self, method: str, **params: Any) -> None:
         self.sequence += 1
@@ -161,31 +171,65 @@ class Session:
         self._request("initialize", protocolVersion=1, clientCapabilities={},
                       clientInfo={"name": "omh", "version": __version__})
 
-    def submit(self, text: str, *, outgoing: str | None = None) -> None:
+    def feedback(self, text: str, level: str = NOTICE_INFO) -> None:
+        """Local feedback during a turn must not end a streaming reply or running tool."""
+        self.transcript.add_aside(NoticeBlock(text, level))
+
+    def submit(self, text: str, *, outgoing: str | None = None, images: tuple[Frame, ...] = ()) -> None:
         if self.pending or not self.session_id or not text.strip():
             return
+        if images and not self.supports_images:
+            raise AgentError("This agent does not advertise image prompts.")
         self.inherit_effort = ""  # no unsolicited change from a late settings update mid-chat
         self.transcript.add_user(text)
         self._event("message.start")
-        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": outgoing or text}])
+        self.stats.start()
+        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": outgoing or text}, *images])
 
-    def configure(self, key: str, value: str) -> bool:
+    def configure(self, key: str, value: str, *, reviewed: bool = False) -> bool:
+        if key == "mode" and (not reviewed or value not in MODES or self.permission is not None):
+            return False
         if self.pending or not self.session_id or value not in self.choices.get(key, {}):
             return False
         self.inherit_effort = ""
-        self.config_label = "effort" if key == "thought_level" else "model"
+        self.config_label = "effort" if key == "thought_level" else key
         self.config_deadline = time.monotonic() + 10
         self._request(CONFIGURE, sessionId=self.session_id, configId=key, value=value)
         return True
 
+    def list_sessions(self, cursor: str = "") -> None:
+        if self.pending or not self.session_id or not self.supports_list:
+            self.transcript.add_notice("No session browser available. Use /session for the resume command.")
+            return
+        self.config_deadline = time.monotonic() + 10
+        self.config_label = "session list"
+        self._request(LIST, cwd=self.transcript.cwd, **({"cursor": cursor} if cursor else {}))
+
+    def _listed(self, result: Frame) -> None:
+        choices = {}
+        for row in _records(result.get("sessions")):
+            sid = row.get("sessionId")
+            if row.get("cwd") != self.transcript.cwd or not valid_session_id(sid):
+                continue
+            title = clean_text(_text(row.get("title"))[:160])
+            choices[sid] = f"{title} · {sid}" if title else sid
+            if len(choices) >= 512:
+                break
+        cursor = _text(result.get("nextCursor"))
+        if self.on_list:
+            self.on_list([(label, sid) for sid, label in choices.items()], cursor if len(cursor) <= 4096 else "")
+
     def expire_config(self) -> bool:
-        if self.pending != CONFIGURE or time.monotonic() < self.config_deadline:
+        if self.pending not in (CONFIGURE, LIST) or time.monotonic() < self.config_deadline:
             return False
         self.pending = ""  # receive ignores late replies by request ID
         self.transcript.add_notice(f"No confirmation from agy for {self.config_label}. Check /status.", NOTICE_WARN)
         return True
 
     def cancel(self) -> None:
+        if self.pending == LIST:
+            self.pending = ""  # ignore late list replies; there's no active prompt to stop
+            return
         if self.pending != PROMPT or self.stopping:
             return
         self.stopping = True
@@ -226,9 +270,9 @@ class Session:
                             raise ValueError("too many requests; ask for one action at a time")
                         ask = Permission.read(request_id, params)
                     except RecursionError:
-                        self.transcript.add_notice("Permission cancelled: input too deeply nested.", NOTICE_WARN)
+                        self.feedback("Permission cancelled: input too deeply nested.", NOTICE_WARN)
                     except ValueError as reason:
-                        self.transcript.add_notice(f"Permission cancelled: {reason}.", NOTICE_WARN)
+                        self.feedback(f"Permission cancelled: {reason}.", NOTICE_WARN)
                     else:
                         if self.permission:
                             self._waiting.append(ask)
@@ -244,6 +288,7 @@ class Session:
             return  # stale reply; in particular, never end a different turn
         method, self.pending = self.pending, ""
         stopped = self.stopping
+        unanswered = self.permission is not None
         self.permission = None
         self._waiting.clear()
         self.stopping = False
@@ -262,9 +307,14 @@ class Session:
                                  "Press F on the opening screen to start a new chat instead.")
             message = f"Antigravity refused {method}{reason}."
             if method == PROMPT:
+                self.stats.finish({}, stopped)
                 self.transcript.fail_turn(message)
+                if self.on_settled:
+                    self.on_settled("error", stopped)
             elif method == CONFIGURE:
                 self.transcript.add_notice(f"Antigravity refused the {self.config_label} change{reason}.", NOTICE_WARN)
+            elif method == LIST:
+                self.transcript.add_notice(message, NOTICE_WARN)
             else:
                 raise AgentError(message)
             return
@@ -277,20 +327,34 @@ class Session:
             if self.named_account and require_isolated_agent(result) != self.checked_version:
                 raise AgentError("The agy version changed after the isolation check. No chat opened.")
             params = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
+            caps = result.get("agentCapabilities")
+            prompts = caps.get("promptCapabilities") if isinstance(caps, dict) else None
+            self.supports_images = isinstance(prompts, dict) and prompts.get("image") is True
+            sessions = caps.get("sessionCapabilities") if isinstance(caps, dict) else None
+            self.supports_list = (isinstance(sessions, dict) and isinstance(sessions.get("list"), dict)
+                                  and caps.get("loadSession") is True)
             if self.resume:
-                caps = result.get("agentCapabilities")
                 if not isinstance(caps, dict) or not caps.get("loadSession"):
                     raise AgentError("This agy does not support session/load. No new session was opened.")
                 self._request("session/load", sessionId=self.resume, **params)
             else:
                 self._request("session/new", **params)
+        elif method == LIST:
+            self._listed(result)
         elif method == PROMPT:
+            # A terminal response overtaking a live approval is not a completed turn.
+            # Apply the same decision to the checkpoint, statistics and queue.
+            if unanswered:
+                result = {**result, "stopReason": "unanswered"}
+            self.stats.finish(result, stopped)
             reason = result.get("stopReason")
-            self._event("message.complete", status="interrupted" if reason == "cancelled" else "complete")
+            self._finish_reply(interrupted=stopped or reason != "end_turn")
             if reason == "end_turn" and not stopped and self.on_complete:
                 self.on_complete(self.transcript)
             if reason not in ("end_turn", "cancelled"):
                 self.transcript.add_notice(f"Antigravity stopped: {clean_text(_text(reason)) or 'unknown reason'}.", NOTICE_WARN)
+            if self.on_settled:
+                self.on_settled(_text(reason), stopped)
         else:
             if method != CONFIGURE:
                 sid = result.get("sessionId", self.resume)
@@ -299,7 +363,7 @@ class Session:
                 self.session_id = sid
                 if method == "session/load":
                     # Load streams history before its response, not as part of our first turn.
-                    self._event("message.complete")
+                    self._finish_reply()
                 models = result.get("models")
                 if isinstance(models, dict):
                     self.model = clean_text(_text(models.get("currentModelId")))
@@ -311,11 +375,14 @@ class Session:
             self.selected.clear()
             for row in _records(data["configOptions"]):
                 key = row.get("id")
-                if key not in ("model", "thought_level") or row.get("type") != "select":
+                if key not in ("model", "thought_level", "mode") or row.get("type") != "select":
+                    continue
+                if key == "mode" and (row.get("category") != "mode" or row.get("currentValue") not in MODES):
                     continue
                 self.selected[key] = _text(row.get("currentValue"))
                 self.choices[key] = {entry["value"]: clean_text(_text(entry.get("name")) or entry["value"])
-                                     for entry in _records(row.get("options")) if _text(entry.get("value"))}
+                                     for entry in _records(row.get("options")) if _text(entry.get("value"))
+                                     and (key != "mode" or entry["value"] in MODES)}
             current = self.selected.get("model", "")
             self.model = self.choices.get("model", {}).get(current, clean_text(current)) or self.model
         self.transcript.model = self.model
@@ -330,6 +397,12 @@ class Session:
     def _event(self, kind: str, **payload: Any) -> None:
         self.transcript.apply(Event(kind, self.session_id, payload))
 
+    def _finish_reply(self, *, interrupted: bool = False) -> None:
+        """Keep sealed history for /copy without treating replay as a live turn."""
+        self._event("message.complete", status="interrupted" if interrupted else "complete")
+        if reply := self.transcript.last_completed_assistant:
+            self.copy_reply = reply
+
     def _update(self, update: Frame) -> None:
         kind = update.get("sessionUpdate")
         if kind == "config_option_update":
@@ -342,11 +415,20 @@ class Session:
                 self.usage = f"{used:,}/{size:,} ctx"
         elif self.pending in (PROMPT, "session/load"):
             content = update.get("content")
-            if kind in ("agent_message_chunk", "user_message_chunk") and isinstance(content, dict):
+            if kind == "plan":
+                self.plan = []
+                for entry in _records(update.get("entries"))[:128]:
+                    status = _text(entry.get("status"))
+                    if status in ("pending", "in_progress", "completed") and (text := _text(entry.get("content"))):
+                        label = clean_text(" ".join(text[:1000].split())) + ("…" if len(text) > 1000 else "")
+                        self.plan.append(f"[{status.replace('_', ' ')}] {label}")
+            elif kind in ("agent_message_chunk", "user_message_chunk") and isinstance(content, dict):
                 if content.get("type") == "text" and (text := _text(content.get("text"))):
                     if kind == "agent_message_chunk":
                         self._event("message.delta", text=text)
                     elif self.pending == "session/load":
+                        if self.transcript.blocks and isinstance(self.transcript.blocks[-1], AssistantBlock):
+                            self._finish_reply()
                         self.transcript.add_user(text, recorded=True)
             elif kind in ("tool_call", "tool_call_update"):
                 tool_id = _text(update.get("toolCallId"))

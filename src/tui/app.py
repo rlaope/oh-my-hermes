@@ -4228,14 +4228,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         else:
             events = []
         pending, self.held_input = [*self.held_input, *events], []
+        if self.agent_input_changed:
+            # The new editor has not painted yet. Decode, but never act on old input.
+            self.dirty = True
+            return
         while pending:
             for event in pending:
                 self.dirty = True
                 self._on_input(event)
                 if self.agent_input_changed:
-                    self.agent_input_changed = False
                     self.held_input.clear()
-                    self.decoder.clear_pending()
                     return  # no trailing Enter from the previous editor may send a handoff
                 if self.exit_code is not None:
                     return
@@ -4254,7 +4256,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         due = [now + IDLE_READ_SECONDS]
         if self.skills_due is not None:
             due.append(self.skills_due)
-        if self.decoder.holding:
+        if self.decoder.holding or self.agent_input_changed:
             due.append(now + READ_TIMEOUT_SECONDS)
         if self.redraw_at is not None:
             due.append(self.redraw_at)
@@ -9491,6 +9493,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if submission is None:
             return
         if submission.rejected():
+            if self.agent_sync:
+                self.agent_sync.discard()
             self.turn_ours = self.persistent_admitted = False
             self._hold_persistent("Hermes did not admit this prompt")
             self._drop_dag_followup()
@@ -9725,6 +9729,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         prompt that goes waits for that check before its turn starts (`_start_turn`).
         """
         self.persistent_turn = None
+        if self.agent_sync:
+            self.agent_sync.discard()
         self.submission = None
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
@@ -10475,6 +10481,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             return
         sid, turn = self.sid, self.turns_ended  # `turn`: which turn it was meant for, by the turns ended before it
+        # A redirect or steer can change the answer before its acknowledgement arrives.
+        # A later fallback must not disqualify a different turn.
+        if self.submission and self.submission.paired:
+            self.submission.paired = False
+            if self.agent_sync:
+                self.agent_sync.discard()
         colon = from_colon or (queued is not None and queued.from_colon)
         block = self.transcript.add_steer(text, from_colon=colon)  # `↪ steer · <text>` under the live blocks, until Hermes answers
         self._send_steer(method, sid, block, queued, turn)
@@ -10505,20 +10517,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._send_steer("session.steer", sid, block, queued, turn)
         elif status == contract.STEER_REJECTED:
             self._steer_refused(block, STEER_REJECTED_REASON, queued, turn)
+        elif turn != self.turns_ended or not self._busy():
+            # A late acknowledgement belongs to the original turn. Settle its
+            # row without cutting the current stream or holding its queue.
+            self.transcript.steer_answered(block, STEER_TAKEN)
         elif status == contract.STEER_REDIRECTED:
             self.transcript.steer_redirected(block)
-        elif redirect and (not self._busy() or turn != self.turns_ended):
-            # Answered after the turn it was meant for ended (the TUI may already run its next one): Hermes runs it
-            # as a next prompt, and the turn running now does not wait for it.
-            self.transcript.steer_answered(block, STEER_TAKEN)
         elif redirect:
             self.transcript.steer_answered(block, STEER_QUEUED)
             self.hermes_queued.append((block, queued))
         else:
             self.transcript.steer_answered(block, STEER_QUEUED)  # held under the live blocks until read
             self.unread_steers.append(block)
-            if not self._busy():  # answered after its turn ended: Hermes sends it as the next prompt
-                self._settle_unread_steers(STEER_TAKEN)
             if queued is not None:  # Hermes holds it until a tool batch ends (`_track_sent_now`)
                 self.sent_now.append(SentNow(queued, block))
 
@@ -10527,11 +10537,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         method: str = "session.steer",
     ) -> bool:
         """Hermes could not steer (an agent still starting, or one that takes no steer): the text is the next prompt.
-        A redirect the agent does not support goes again as a steer, its row and turn kept."""
+        An unsupported redirect goes again as a steer only while its original turn is running."""
         if sid != self.sid:
             self._steer_back(block.text, from_colon=block.from_colon)
             return True
-        if method == "session.redirect" and error.get("code") == contract.REDIRECT_UNSUPPORTED:
+        if (method == "session.redirect" and error.get("code") == contract.REDIRECT_UNSUPPORTED
+                and self._busy() and turn == self.turns_ended):
             self._send_steer("session.steer", sid, block, queued, turn)
             return True
         self._steer_refused(block, as_text(error.get("message")) or "refused", queued, turn)  # Hermes' words
@@ -10652,13 +10663,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """
         # A prompt held for the default-model check (`starting`) is the next turn already: as good as running.
         later = self._busy() or self.starting is not None
-        if queued is not None and turn != self.turns_ended and later:
+        if turn != self.turns_ended and later:
             self.transcript.steer_answered(
                 block, STEER_REFUSED, STEER_REFUSED_OUTCOME.format(fallback=STEER_FALLBACK_COMPOSER, reason=reason)
             )
-            if not (queued.from_colon or block.from_colon or (queued.command is not None and queued.command.from_colon)):
+            if queued is None:
+                if not block.from_colon:
+                    self._give_back(block.text)
+            elif not (queued.from_colon or block.from_colon or (queued.command is not None and queued.command.from_colon)):
                 self._give_back(queued.text)
-            self.transcript.add_notice(SENT_NOW_LATE_NOTICE, NOTICE_WARN)
+            self.transcript.add_aside(NoticeBlock(SENT_NOW_LATE_NOTICE, NOTICE_WARN))
             return
         if queued is not None:
             self.queued.appendleft(queued)
@@ -10680,7 +10694,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """A steer settled after its session was left: the text returns to the person, never to the live session."""
         if not from_colon:
             self._give_back_from(owner, text)
-        self.transcript.add_notice(notice, NOTICE_WARN)
+        self.transcript.add_aside(NoticeBlock(notice, NOTICE_WARN))
 
     def _draft(self) -> Composer:
         """The person's draft: the composer, or the one set aside while a question has a composer of its own.
@@ -11165,7 +11179,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         if link.account != "main":
             said += f" · /antigravity {link.account} to return"
-        self.transcript.add_notice(said + (f" · linked to Antigravity {link.agy}" if link.agy else ""))
+        if link.detached:
+            said += " · original pairing unchanged"
+        elif link.agy:
+            said += f" · linked to Antigravity {link.agy}"
+        self.transcript.add_notice(said)
         if problem:
             self.transcript.add_notice(problem, NOTICE_WARN)
         self.agent_context = link.context
@@ -11182,6 +11200,17 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.transcript.add_notice(NOTICE, NOTICE_WARN)
         elif self.agent_context:
             self.transcript.add_notice(offer("Antigravity"))
+        if link.workflow:
+            from .antigravity_work import workflow
+
+            if (not workflow(link.workflow) or problem or self._agent_location() != (link.paths, link.cwd)
+                    or (link.hermes and link.hermes != self.stored_id) or self._relaunch_hold() is not None
+                    or self._draft().images or self._draft().text or self.viewing is not None):
+                self.transcript.add_notice("Hermes destination busy or changed. No workflow staged.", NOTICE_WARN)
+            else:
+                self._give_back(link.workflow)
+                self.agent_input_changed = True
+                self.transcript.add_notice("Workflow draft only. Review and press Enter in Hermes to run it.")
 
     def _antigravity(self, arg: str) -> None:
         from .antigravity_accounts import MAIN, names, valid_name
@@ -11221,6 +11250,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.transcript.add_notice("This session's folder is not on this machine, so agy cannot open it.", NOTICE_WARN)
             return
         self.agent_input_changed = True
+        if self.decoder.holding or self.decoder.paste_pending:
+            # Keep a partial paste with its original decoder, not the tool offer.
+            self.transcript.add_notice("Input still arriving. Try /antigravity again after the paste.", NOTICE_WARN)
+            return
         self._set_mouse(False)
         self.selection.forget()
         self.region.clear(self.size[1])
@@ -15649,6 +15682,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         cursor = None if watch_strip or kanban_owns_keys else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        if self.agent_input_changed:
+            # Also cover a separate read queued during the switch or first paint.
+            # Keep a partial paste in the decoder until its tail has been discarded.
+            self.held_input.clear()
+            try:
+                while data := self.terminal.read(0):
+                    self.decoder.feed(data)
+            except EOFError:
+                self.exit_code = 0
+            self.agent_input_changed = self.decoder.holding or self.decoder.paste_pending
         if self.slot is not None and self.slot.method == "approval":
             if (self.slot.approval_readable and self.redraw_at is None
                     and frame.budget.slot == len(slot_lines) and slot_lines):

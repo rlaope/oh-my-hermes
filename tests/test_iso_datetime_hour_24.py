@@ -201,6 +201,7 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.workflows.recurring_intent_reconcile", [lambda m: m._instant]),
     ("src/coding/action_gate.py", "_stamp_age_seconds._parse"): (
         "omh.coding.action_gate", [lambda m: lambda s: m._stamp_age_seconds(s, "2020-01-03T00:00:00Z")]),
+    ("src/tui/antigravity_usage.py", "_reset"): ("omh.tui.antigravity_usage", [lambda m: m._reset]),
     ("src/tui/bot_board.py", "_record_time"): ("omh.tui.bot_board", [lambda m: m._record_time]),
     ("src/tui/kanban_query.py", "parse_timestamp"): ("omh.tui.kanban_query", [lambda m: m.parse_timestamp]),
     ("src/tui/live_sessions.py", "_parsed"): ("omh.tui.live_sessions", [lambda m: m._parsed]),

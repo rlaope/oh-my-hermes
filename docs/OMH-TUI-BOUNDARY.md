@@ -29,7 +29,7 @@ over stdio; no listener, prompt file, automatic retry or fallback. Leaving
 closes the pipes and waits for the child, terminating it if needed.
 
 `antigravity_session.py` initializes ACP v1 with no client file or terminal
-capabilities. It requests `session/new` or, only for the ID given or linked,
+capabilities. It requests `session/new` or, only for the ID given, selected or linked,
 `session/load` with the working directory. History is for display, never
 resubmitted. A Hermes ID never reaches agy. Y supplies this installation's `omh mcp serve` for that request
 only, scoped to the homes shown. It offers status, recommendations, probes,
@@ -41,22 +41,43 @@ writes a global MCP entry, changes permission rules or installs skills.
 
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
-`session/cancel`. No queued draft is sent on completion. Tab searches local
+`session/cancel`. Ordinary drafts never auto-submit. Only explicit `/queue`
+text advances after successful completion. `/steer` uses cancel and a new
+turn, not mid-turn injection. The queue is in memory, not a retry log. Tab searches local
 and advertised commands and inserts a choice without running it. Ctrl+G
 (model) and Ctrl+T (thinking level) preserve the draft. They filter labels
 and IDs locally and use `session/set_config_option` with the original agent
 value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
-not Hermes DAG execution. `/usage`, `/session`, `/keys`, `/permissions`,
-`/status` and `/help` are local too. On an inline switch, the effective
+not Hermes DAG execution. `/dag run GOAL`, `/agents TASK`, `/kanban hermes` and
+`/persistent status` can transfer a visible command into an idle Hermes
+editor after selection. The transfer is not submission. `/hooks` controls a
+visit-local bell, not executable hooks. On an inline switch, the effective
 Hermes effort is matched once to the nearest advertised `thought_level`
 after new/load. The lower level wins a tie. A timeout or refusal never
 submits a draft or changes Hermes. Only agent-reported values are shown.
 
+`/sessions` uses `session/list` only with list and load support, filters by
+working directory, and closes the old connection before a fresh offer. A
+different chat selected during an inline visit does not inherit the link,
+sync or manual context. `/history` and `/rewind` read visible message text;
+rewind stages an edit, not a rollback. `/copy` uses the terminal clipboard
+route. `/diff` uses the local Git pager. Attachments are held locally until
+submission and sent as image blocks only with agent support.
+
+`/usage` counts only prompts from this visit, separately from reported
+context use. Missing counters are not estimated. Only explicit `/usage quota`
+can start a separate bounded `agy usage --json` query, using the visit's
+executable and the default account. No named-account quota query or fallback.
+
 Only a `session/request_permission` for the active turn can open an approval.
 `antigravity_view.py` shows the escaped tool call, defaults to denial and
 requires a visible, explicit **Allow once** selection after scrolling to the
-end. There is no persistent grant. A request that can't be presented safely,
+end. Command and edit excerpts supplement, never replace, the full input.
+No reply selects a persistent grant. Separately, when idle, `/permissions`
+can request a known `mode` advertised by agy after a second review and a
+visible Apply choice. Native modes can change which future calls ask for
+approval. OMH writes no permission rules. A request that can't be presented safely,
 including one larger than the escaped review limit (1 MiB for structured
 calls, 64 KiB for opaque string input), is cancelled. The client never
 executes an agent tool call itself. For the user's controls see
