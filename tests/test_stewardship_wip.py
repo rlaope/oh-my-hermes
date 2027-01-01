@@ -374,6 +374,28 @@ class LocalEvidenceTests(unittest.TestCase):
         self.done("acme/app#42 and acme/lib#42 have failing CI. acme/app#42 merged to main.")
         self.assertEqual(self.keys(), ["wip:pr:acme/lib#42"])
 
+    def test_a_dependency_merge_does_not_settle_its_consumer(self):
+        self.chat("older", "acme/app#42 and acme/lib#43 have failing CI.")
+        self.done("acme/app#42 needs rebase after acme/lib#43 merged to main.")
+        self.assertEqual(self.keys(), ["wip:pr:acme/app#42"])
+
+    def test_conditional_shared_subject_is_not_a_merge(self):
+        self.chat("older", "acme/app#42 and acme/lib#43 have failing CI.")
+        self.done("Once acme/app#42 and acme/lib#43 are merged to main, release them.")
+        self.assertCountEqual(self.keys(), ["wip:pr:acme/app#42", "wip:pr:acme/lib#43"])
+        self.done("acme/app#42 and acme/lib#43 were merged to main.")
+        self.assertEqual(self.keys(), [])
+
+    def test_grace_covers_the_same_pr_in_older_cards_and_idle_sessions(self):
+        self.chat("older", "acme/app#42 has failing CI. acme/lib#42 needs rebase.")
+        self.done("acme/app#42 needs rebase.")
+        card = self.board.create_task(self.conn, title="New", body="")
+        self.board.complete_task(self.conn, card, summary="acme/app#42 has failing CI.")
+        self.now += 60
+        self.assertEqual(self.keys(), ["wip:pr:acme/lib#42"])
+        self.now += stewardship_wip.DAY - 60
+        self.assertCountEqual(self.keys(), ["wip:pr:acme/app#42", "wip:pr:acme/lib#42"])
+
     def test_wait_for_a_full_day_after_close_before_following_up(self):
         self.done("acme/app#42 has failing CI.")
         self.now -= 1
