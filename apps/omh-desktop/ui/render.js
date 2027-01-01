@@ -4,7 +4,7 @@ import { chatLink } from "./links.js"
 import { idFormatter } from "./serviceLinks.js"
 import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
-import { gallery, imageMarkdown, sentFiles } from "./media.js"
+import { gallery, imageMarkdown, sentFiles, videoGallery, videoMarkdown } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { placeAgentMarks } from "./agentMarks.js"
@@ -177,10 +177,11 @@ function userMessage(message, catalog, plain) {
 }
 
 // Tokenize GFM Markdown with syntax highlighting. All model, terminal and file text is inert.
-export function markdown(text, key = "", images = [], chat = undefined, index = undefined) {
+export function markdown(text, key = "", images = [], chat = undefined, index = undefined, videos = []) {
   const plain = idFormatter(chat, index)
   const inline = line => renderInline(line, true, plain)
   const photos = [...images]
+  const clips = [...videos]
   return splitFences(String(text))
     .map((segment) => {
       if (segment.type === "math") {
@@ -211,6 +212,9 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
       let block = segment.text
       const out = []
       if (key && block.includes("![")) {
+        const vparts = videoMarkdown(block)
+        clips.push(...vparts.videos)
+        block = vparts.text
         const parts = imageMarkdown(block)
         photos.push(...parts.images)
         block = parts.text
@@ -282,7 +286,7 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
       }
       return out.join("")
     })
-    .join("") + gallery(photos, key)
+    .join("") + gallery(photos, key) + videoGallery(clips, key)
 }
 
 // A completed line stays valid once the next line starts with prose. Keep
@@ -469,7 +473,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
         " · " +
         esc(r.question || "") +
         '</summary><section class="prose">' +
-        markdown(r.text, "side-" + i, r.images, c, i) +
+        markdown(r.text, "side-" + i, r.images, c, i, r.videos) +
         "</section></details>"
       )
     if (r.role === "tool") {
@@ -480,7 +484,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
     }
     const shown = revealedText(r)
     const answer = shown === null
-      ? markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i)
+      ? markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i, r.videos)
       : '<span class="revealAccessible">' + esc(r.text) + '</span><div data-reveal="' + i +
         '" aria-hidden="true" inert>' + markdown(shown, "", [], c, i) + '</div>'
     return (
@@ -726,8 +730,13 @@ function todoRow(t, c) {
   const stationary = status === "in_progress" && !live ? " stationary" : ""
   const marker = status === "completed" ? icon("done") : glyph(status)
   const hint = esc(t.reason || label)
-  // Retain the spoken status when a measured time replaces its visible label.
-  const meta = elapsed ? '<span class="sr">' + label + ' </span>' + (live ? icon("clock") : "") + elapsed : label
+  // Retain the spoken status when a measured time replaces its visible label, and keep
+  // completed rows visually quiet when no duration was recorded.
+  const meta = elapsed
+    ? '<span class="sr">' + label + ' </span>' + (live ? icon("clock") : "") + elapsed
+    : status === "completed"
+      ? '<span class="sr">' + label + '</span>'
+      : label
   return '<div role="listitem" class="todorow ' + status + (t.parent ? " nested" : "") + '" title="' + hint + '">' +
     '<span class="todoicon' + stationary + '" aria-hidden="true">' + marker + '</span>' +
     '<span class="todotext">' + esc(t.content) + '</span>' +
@@ -739,40 +748,54 @@ export function taskView(c, effects = true) {
   if (c.collapsed || !(todos.length || dag)) return ""
   const items = todos.filter(t => t.status !== "cancelled")
   const count = items.filter(t => t.status === "completed").length
+  const allDone = items.length > 0 && count === items.length
   const isTodo = !!todos.length && (c.tab === "todos" || !dag)
   const nodeCount = dag?.nodes?.length || 0
   const isLayers = nodeCount > 0 && c.tab === "layers"
+  const tabCount = (todos.length ? 1 : 0) + (dag ? 1 : 0) + (nodeCount ? 1 : 0)
+  const todoFolded = isTodo && (c.todoOpen === false || (c.todoOpen === undefined && allDone))
   const tab = (key, content, selected) =>
     btn(key, content, "tasktab" + (selected ? " selected" : ""), "", false, selected)
-  const header =
-    '<div class="row taskheader">' +
+  const todoGlyph = allDone ? icon("done", "green") : icon("todo")
+  const tabsHtml =
     (todos.length
       ? tab(
           "todos",
-          icon("todo") + '<span class="todoTitle">Todo' + (effects ? todoSpark(c) : "") + "</span>" +
-            (items.length ? ' <span class="tcount">' + count + " / " + items.length + "</span>" : ""),
+          todoGlyph + '<span class="todoTitle">Todo' + (effects ? todoSpark(c) : "") + "</span>" +
+            (items.length ? ' <span class="tcount' + (allDone ? " done" : "") + '">' + count + " / " + items.length + "</span>" : ""),
           isTodo,
         )
       : "") +
     (dag ? tab("dag", icon("dag") + "DAG", !isTodo && !isLayers) : "") +
-    (nodeCount ? tab("layers", icon("stack") + "Layers", isLayers) : "") +
-    '<span class="space"></span><span class="dim counts">' +
+    (nodeCount ? tab("layers", icon("stack") + "Layers", isLayers) : "")
+  const summaryHtml = isTodo
+    ? todoSummary(items, count)
+    : (dag.status ? esc(dag.status) + " · " : "") + nodeCount + (nodeCount === 1 ? " node" : " nodes")
+  const header =
+    '<div class="row taskheader">' +
+    '<div class="taskTabs" role="tablist">' + tabsHtml + "</div>" +
+    '<span class="space"></span>' +
     (isTodo
-      ? todoSummary(items, count)
-      : (dag.status ? esc(dag.status) + " · " : "") + nodeCount + (nodeCount === 1 ? " node" : " nodes")) +
-    "</span>" +
+      ? '<button type="button" class="dim counts taskSummaryBtn" data-action="toggleTodoFold" aria-expanded="' +
+        (!todoFolded) + '" title="' + (todoFolded ? "Expand tasks" : "Collapse tasks") + '">' + summaryHtml + "</button>"
+      : '<span class="dim counts">' + summaryHtml + "</span>") +
     (!isTodo && dag?.continue_handle && dag.continue_handle !== c.continuedDag && !dagBusy(c)
       ? btn("dagContinue:" + esc(dag.continue_handle), icon("right") + "Continue DAG", "dagContinue",
         "Review the next DAG step before sending") : "") +
     (!isTodo && nodeCount ? ic("expandDag", "expand", "Expand DAG") : "") +
-    ic("collapseTasks", "down", "Collapse task view") +
+    (isTodo
+      ? ic("toggleTodoFold", todoFolded ? "right" : "down", todoFolded ? "Expand tasks" : "Collapse tasks", "taskFoldBtn" + (todoFolded ? " folded" : ""))
+      : ic("collapseTasks", "down", "Collapse task view")) +
     "</div>"
   const body = isTodo
-    ? '<div class="todoitems scroll" role="list">' +
-      todos.map(t => todoRow(t, c)).join("") +
-      "</div>"
+    ? (todoFolded
+        ? ""
+        : '<div class="todoitems scroll" role="list">' +
+          todos.map(t => todoRow(t, c)).join("") +
+          "</div>")
     : isLayers ? layerList(dag.nodes) : graph(dag)
-  return '<div class="graphlayer">' + header + body + "</div>"
+  return '<div class="graphlayer' + (todoFolded ? " todoCompact" : "") + (tabCount > 1 ? " multiTab" : " singleTab") +
+    (allDone && isTodo ? " todoAllDone" : "") + '">' + header + body + "</div>"
 }
 
 export function persistent(c) {

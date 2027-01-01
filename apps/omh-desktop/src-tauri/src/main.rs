@@ -5,6 +5,7 @@ mod appearance;
 mod attachments;
 mod dictation;
 mod links;
+mod media_stream;
 #[cfg(target_os = "macos")]
 mod menu;
 mod preview;
@@ -348,8 +349,9 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
                     continue;
                 }
                 let text = String::from_utf8_lossy(&line);
-                if let Ok(msg) = serde_json::from_str::<Value>(text.trim_end()) {
+                if let Ok(mut msg) = serde_json::from_str::<Value>(text.trim_end()) {
                     if msg.is_object() {
+                        media_stream::rewrite_adapter_message(&handle, &mut msg);
                         let _ = handle.emit_to("main", "omh-message", msg);
                     }
                 }
@@ -373,6 +375,11 @@ fn disconnected(app: &tauri::AppHandle, generation: u64, pid: u32) {
 #[tauri::command]
 async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
     app.state::<Client>().ui_ready.store(true, Ordering::Release);
+    if matches!(request["method"].as_str(), Some("connect" | "offline"))
+        && request["params"]["recovering"] != true
+    {
+        app.state::<media_stream::MediaStreamState>().clear();
+    }
     app.state::<attachments::Selections>().authorize(&request)?;
     let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
     if bytes.len() > 4 * 1024 * 1024 {
@@ -570,6 +577,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Client::default())
         .manage(attachments::Selections::default())
+        .manage(media_stream::MediaStreamState::default())
         .manage(window_state::WindowState::default())
         .manage(preview::PreviewState::default())
         .setup(|app| {
@@ -613,6 +621,7 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 window_state::flush(app);
                 app.state::<preview::PreviewState>().shutdown();
+                app.state::<media_stream::MediaStreamState>().shutdown();
                 app.state::<attachments::Selections>().cleanup();
                 app.state::<Client>().shutdown();
             }

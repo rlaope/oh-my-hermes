@@ -1,6 +1,6 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
 import { recoveryReason } from "./turnRecovery.js"
-import { imageList } from "./media.js"
+import { imageList, videoList } from "./media.js"
 import { observeAgent } from "./agentMarks.js"
 import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
@@ -43,6 +43,7 @@ export function conversation(data = {}) {
     nextYolo: false,
     tab: "todos",
     collapsed: false,
+    todoOpen: undefined,
     activity: "",
     activeAgents: new Set(),
     agentMarks: [],
@@ -83,6 +84,7 @@ function historyRows(history = []) {
   const pending = new Map()
   for (const m of history) {
     const images = imageList(m.images)
+    const videos = m.role === "assistant" ? videoList(m.videos) : []
     const parts = m.content ?? m.text
     const text = textOf(images.length && Array.isArray(parts)
       ? parts.filter(p => !p?.type?.includes("image")) : parts)
@@ -100,10 +102,10 @@ function historyRows(history = []) {
       const documents = m.role === "user" && Array.isArray(m.documents)
         ? m.documents.filter(name => typeof name === "string") : []
       const context = m.role === "user" && typeof m.omh_context === "string" && m.omh_context
-      if (text || images.length || documents.length || context) rows.push(replyMetadata({
+      if (text || images.length || videos.length || documents.length || context) rows.push(replyMetadata({
         ...(context && { context }),
         ...(m.display_kind && { display_kind: m.display_kind }),
-        role: m.role, text, history: true, ...(images.length && { images }), ...(documents.length && { documents }),
+        role: m.role, text, history: true, ...(images.length && { images }), ...(videos.length && { videos }), ...(documents.length && { documents }),
       }, m))
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         const row = {
@@ -149,11 +151,17 @@ export function observe(c, event, p) {
   const stale = (turn && c.turn && turn !== c.turn) ||
     (p.turn_id && c.streamId && p.turn_id !== c.streamId)
   switch (event) {
-    case "tasks.updated":
+    case "tasks.updated": {
       if (stale) return false
+      const doneState = rows => {
+        const active = (rows || []).filter(t => t.status !== "cancelled")
+        return active.length > 0 && active.every(t => t.status === "completed")
+      }
+      if (doneState(c.tasks.todos) !== doneState(p.todos)) c.todoOpen = undefined
       observeTodos(c, p)
       c.tasks = p
       break
+    }
     case "decision":
       clearTodoSpark(c)
       if (!c.decisions.some((d) => d.request_id === p.request_id)) c.decisions.push(p)
@@ -203,11 +211,12 @@ export function observe(c, event, p) {
         row.streaming = false
         row.interim = true
         // The adapter can hold an ambiguous fence until the segment is sealed.
-        if (p.text || (p.images?.length && p.text != null)) row.text = textOf(p.text)
+        if (p.text || ((p.images?.length || p.videos?.length) && p.text != null)) row.text = textOf(p.text)
         if (p.images?.length) row.images = imageList(p.images)
+        if (p.videos?.length) row.videos = videoList(p.videos)
         replyMetadata(row, p, c.timingLive)
-      } else if (!p.already_streamed && (p.text || p.images?.length))
-        rows.push(replyMetadata({ role: "assistant", interim: true, text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
+      } else if (!p.already_streamed && (p.text || p.images?.length || p.videos?.length))
+        rows.push(replyMetadata({ role: "assistant", interim: true, text: textOf(p.text), images: imageList(p.images), ...(p.videos?.length && { videos: videoList(p.videos) }) }, p, c.timingLive))
       break
     case "message.complete":
     case "error": {
@@ -224,18 +233,19 @@ export function observe(c, event, p) {
       c.turn = null
       if (row?.streaming) {
         row.streaming = false
-        if ((!failed || p.partial) && (p.text || (p.images?.length && p.text != null)) && !p.response_reused)
+        if ((!failed || p.partial) && (p.text || ((p.images?.length || p.videos?.length) && p.text != null)) && !p.response_reused)
           row.text = textOf(p.text)
       } else if (p.text && !p.response_reused && (!failed || p.partial) &&
                  !(row?.role === "assistant" && row.text === p.text && rows.length > (c.turnStart ?? 0)))
         rows.push({ role: "assistant", text: textOf(p.text) })
-      if (event === "message.complete" && p.images?.length && !p.response_reused) {
+      if (event === "message.complete" && (p.images?.length || p.videos?.length) && !p.response_reused) {
         let answer = rows.at(-1)
         if (answer?.role !== "assistant" || rows.length <= (c.turnStart ?? 0)) {
           answer = { role: "assistant", text: "" }
           rows.push(answer)
         }
-        answer.images = imageList(p.images)
+        if (p.images?.length) answer.images = imageList(p.images)
+        if (p.videos?.length) answer.videos = videoList(p.videos)
       }
       if (!failed) {
         const answer = rows.at(-1)

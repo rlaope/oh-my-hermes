@@ -1,6 +1,7 @@
 // Read only file data delivered by an explicit paste on the draft.
 export const filePrompt = "Please review the attached files."
 export const imagePath = path => /\.(png|jpe?g|webp|gif)$/i.test(path)
+export const videoPath = path => /\.(mp4|mov|webm|m4v)$/i.test(path)
 
 export function releaseFiles(s, paths) {
   const kept = new Set([s.c, ...(s.tabs || []), ...(s.closedTabs || []), ...s.open].flatMap(c => c?.files || []))

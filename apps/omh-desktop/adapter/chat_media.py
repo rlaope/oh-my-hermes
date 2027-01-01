@@ -16,20 +16,120 @@ import threading
 import time
 from urllib.parse import unquote
 
-from attachments import IMAGES, MAX_FILE, MAX_TOTAL, _PRIVATE_DIRS, _PRIVATE_NAME
+from attachments import IMAGES, MAX_FILE, MAX_TOTAL, MAX_VIDEO, VIDEOS, _PRIVATE_DIRS, _PRIVATE_NAME
 
 _UNAVAILABLE = "Image unavailable. It may have moved or be outside this conversation."
+_VIDEO_UNAVAILABLE = "Video unavailable. It may have moved or be outside this conversation."
 _BAD_IMAGE = "Choose a PNG, JPEG, GIF or WebP image up to 20 MiB."
+_BAD_VIDEO = "Choose an MP4, MOV, M4V or WebM video up to 512 MiB."
 _CACHE_DIRS = ("images", "cache/images", "cache/generated/images", "cache/screenshots",
                "image_cache", "browser_screenshots", "cache/documents/native-inputs", "document_cache/native-inputs")
+_VIDEO_CACHE_DIRS = ("videos", "cache/videos", "cache/generated/videos", "cache/media")
+_USER_DELIVERABLE_DIRS = ("Downloads", "Desktop", "Movies", "Pictures", "Documents")
 _DATA = re.compile(r"data:image/[^;,\s]{1,80};base64,[a-zA-Z0-9+/=_-]*", re.I)
 _UPLOAD = re.compile(r"""@image:(`[^`]+`|"[^"]+"|'[^']+'|\S+)|\[Image attached at: ([^\]]+)\]""")
 _DOCUMENT = re.compile(r"""@file:(`[^`]+`|"[^"]+"|'[^']+'|\S+)""")
 _MARKDOWN = re.compile(r"`[^`\n]*`|!\[[^\]\n]*\]\((<[^>\n]+>|[^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)")
+_FILE_LINK = re.compile(r"\[[^\]\n]*\]\(file://(/[^)\s]+)\)")
+_MEDIA_LINE = re.compile(r"^[ \t]*MEDIA:[ \t]*(.+?)[ \t]*$")
+_STANDALONE_PATH = re.compile(r"""^[ \t]*(`[^`\n]+`|"[^"\n]+"|'[^'\n]+'|(?:/|[A-Za-z]:[\\/])\S+)[ \t]*$""")
+_ABS_LOCAL = re.compile(r"^(?:/|~/|[A-Za-z]:[\\/])")
 _MARKER = re.compile(r"\[(?:image|screenshot(?: detail=(?:low|high|auto))?)\]")
 _IMAGE_TYPES = ("image", "image_url", "input_image", "output_image")
 _RAW_KEYS = ("image_base64", "content_base64", "b64_json", "base64_image")
 _BROWSER_FILES = re.compile(r"(?:^|[/\\])(?:browser-harness[/\\]tmp|cache[/\\]browser-use[/\\]workspace)[/\\]", re.I)
+
+
+def _user_media_roots() -> tuple[Path, ...]:
+    home = Path.home()
+    roots = []
+    for name in _USER_DELIVERABLE_DIRS:
+        candidate = home / name
+        if candidate.is_dir():
+            roots.append(candidate)
+    return tuple(roots)
+
+
+def _normalize_local_ref(raw: str) -> str:
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "`\"'":
+        value = value[1:-1].strip()
+    if value.startswith("~/"):
+        value = str(Path.home() / value[2:])
+    return value
+
+
+def _video_mime(suffix: str, head: bytes) -> str | None:
+    if suffix in (".mp4", ".m4v") and head[4:8] == b"ftyp":
+        return "video/mp4"
+    if suffix == ".mov" and head[4:8] in (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"):
+        return "video/quicktime"
+    if suffix == ".webm" and head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    return None
+
+
+def _open_nofollow(root: Path, relative: Path) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
+        directory = os.open(root.anchor, flags | os.O_DIRECTORY)
+        try:
+            for part in (root / relative).parts[1:-1]:
+                child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            return os.open(relative.name, flags, dir_fd=directory)
+        finally:
+            os.close(directory)
+    target = root / relative
+    reparse = 0x0400
+    cursor = root
+    for part in (None, *relative.parts):
+        if part is not None:
+            cursor = cursor / part
+        meta = os.lstat(cursor)
+        if stat.S_ISLNK(meta.st_mode) or bool(getattr(meta, "st_file_attributes", 0) & reparse):
+            raise ValueError(_UNAVAILABLE)
+    if not target.is_file():
+        raise ValueError(_UNAVAILABLE)
+    return os.open(target, flags | getattr(os, "O_BINARY", 0))
+
+
+def local_video(root: Path, path: Path) -> dict:
+    if (not root.is_absolute() or root == Path(root.anchor) or root == Path.home()
+            or ".." in root.parts or not path.is_relative_to(root)):
+        raise ValueError(_VIDEO_UNAVAILABLE)
+    relative = path.relative_to(root)
+    suffix = relative.suffix.lower()
+    if (suffix not in VIDEOS or any(
+            part.startswith(".") or part.casefold() in _PRIVATE_DIRS or ":" in part
+            or any(ord(c) < 32 for c in part) for part in relative.parts)
+            or _PRIVATE_NAME.search(path.name)):
+        raise ValueError(_VIDEO_UNAVAILABLE)
+    try:
+        fd = _open_nofollow(root, relative)
+        with os.fdopen(fd, "rb") as f:
+            stamp = os.fstat(f.fileno())
+            if not stat.S_ISREG(stamp.st_mode) or stamp.st_nlink != 1:
+                raise ValueError(_VIDEO_UNAVAILABLE)
+            if not 0 < stamp.st_size <= MAX_VIDEO:
+                raise ValueError(_BAD_VIDEO)
+            head = f.read(16)
+            mime = _video_mime(suffix, head)
+            if not mime:
+                raise ValueError(_BAD_VIDEO)
+            return {
+                "name": path.name,
+                "size": stamp.st_size,
+                "mime": mime,
+                "_video_grant": {
+                    "path": str(root / relative),
+                    "mime": mime,
+                    "size": stamp.st_size,
+                },
+            }
+    except (OSError, RuntimeError, OverflowError):
+        raise ValueError(_VIDEO_UNAVAILABLE) from None
 
 
 def _source(data: bytes, name: str) -> dict:
@@ -264,6 +364,7 @@ class Media:
         self.home = Path(home)
         self._browser = {}
         self._refs = OrderedDict()
+        self._video_refs = OrderedDict()
         self._weight = 0
         self._lock = threading.Lock()
 
@@ -312,7 +413,7 @@ class Media:
         end = min(time.time_ns(), start[1] + int(elapsed * 1_000_000_000))
         return root, Path(path), (start[1], end)
 
-    def images(self, sid, candidates, *, viewed=False):
+    def images(self, sid, candidates, *, viewed=False, deliverable=False):
         images, seen = [], set()
         for value in candidates:
             if not isinstance(value, str) or not value or value in seen:
@@ -337,7 +438,7 @@ class Media:
             seen.add(value)
             ref = "media-" + secrets.token_hex(16)
             with self._lock:
-                self._refs[ref] = (sid, value, stamp)
+                self._refs[ref] = (sid, value, stamp, deliverable)
                 self._weight += len(value)
                 while self._weight > MAX_TOTAL * 4 // 3 + 4096 or len(self._refs) > 2048:
                     self._weight -= len(self._refs.popitem(last=False)[1][1])
@@ -345,6 +446,25 @@ class Media:
             if len(images) == 12:
                 break
         return images
+
+    def videos(self, sid, candidates, *, deliverable=False):
+        videos, seen = [], set()
+        for value in candidates:
+            if not isinstance(value, str) or not value or value in seen:
+                continue
+            if (len(value) > 4096 or _BROWSER_FILES.search(value) or "://" in value or value.startswith(("//", "\\"))
+                    or Path(value).suffix.lower() not in VIDEOS or any(ord(c) < 32 for c in value)):
+                continue
+            seen.add(value)
+            ref = "video-" + secrets.token_hex(16)
+            with self._lock:
+                self._video_refs[ref] = (sid, value, deliverable)
+                while len(self._video_refs) > 512:
+                    self._video_refs.popitem(last=False)
+            videos.append({"name": Path(value).name, "ref": ref})
+            if len(videos) == 12:
+                break
+        return videos
 
     def read(self, sid, ref, cwd=None, *, cache=True):
         with self._lock:
@@ -373,12 +493,45 @@ class Media:
                 root = self.home / folder
                 if path.is_relative_to(root):
                     return local_image(root, path, retained=root.name == "native-inputs")
+            if len(saved) > 3 and saved[3]:
+                for root in _user_media_roots():
+                    if path.is_relative_to(root):
+                        return local_image(root, path)
         if not cwd or not isinstance(cwd, str):
             raise ValueError(_UNAVAILABLE)
         root = Path(cwd)
         if _BROWSER_FILES.search(str(root / path)):
             raise ValueError(_UNAVAILABLE)
         return local_image(root, root / path)
+
+    def read_video(self, sid, ref, cwd=None, *, cache=True):
+        with self._lock:
+            saved = self._video_refs.get(ref)
+            if saved:
+                if saved[0] != sid:
+                    raise ValueError(_VIDEO_UNAVAILABLE)
+                self._video_refs.move_to_end(ref)
+                ref = saved[1]
+        if not ref or len(ref) > 4096 or "://" in ref or ref.startswith(("//", "\\")):
+            raise ValueError(_VIDEO_UNAVAILABLE)
+        path = Path(ref)
+        if sys.platform == "darwin" and path.is_absolute() and path.parts[1:2] in (("var",), ("tmp",)):
+            path = Path("/private", *path.parts[1:])
+        if saved and cache and path.is_absolute():
+            for folder in (*_VIDEO_CACHE_DIRS, *_CACHE_DIRS):
+                root = self.home / folder
+                if path.is_relative_to(root):
+                    return local_video(root, path)
+            if saved[2]:
+                for root in _user_media_roots():
+                    if path.is_relative_to(root):
+                        return local_video(root, path)
+        if not cwd or not isinstance(cwd, str):
+            raise ValueError(_VIDEO_UNAVAILABLE)
+        root = Path(cwd)
+        if _BROWSER_FILES.search(str(root / path)):
+            raise ValueError(_VIDEO_UNAVAILABLE)
+        return local_video(root, root / path)
 
     def documents(self, caption):
         """Recognize Hermes' appended upload receipts. Preserve typed in-project references."""
@@ -402,6 +555,63 @@ class Media:
             return [], caption
         return documents[::-1], "\n".join(lines)
 
+    def project_videos(self, sid, row, content, *, stored=None):
+        """Extract assistant-delivered video paths (MEDIA: lines, markdown links, standalone deliverable lines)."""
+        role = row.get("role")
+        if role != "assistant":
+            return [], content
+        if isinstance(content, (list, dict)):
+            content = visible_text(content if isinstance(content, list) else [content])
+        if not isinstance(content, str) or not any(ext in content.lower() for ext in VIDEOS):
+            return [], content
+
+        found, kept, fenced = [], [], False
+
+        def md_video(match):
+            raw = match[1]
+            if not raw:
+                return match[0]
+            target = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
+            if target.lower().startswith("file://"):
+                target = unquote(target[7:])
+            elif len(target) <= 4096 and "%" in target:
+                target = unquote(target)
+            target = _normalize_local_ref(target)
+            if len(target) <= 4096 and "://" not in target and Path(target).suffix.lower() in VIDEOS:
+                found.append(target)
+                return ""
+            return match[0]
+
+        for line in content.split("\n"):
+            stripped = line.strip()
+            if stripped.startswith(("```", "~~~")):
+                fenced = not fenced
+                kept.append(line)
+                continue
+            if not fenced:
+                if m := _MEDIA_LINE.match(line):
+                    p = _normalize_local_ref(m.group(1))
+                    if _ABS_LOCAL.match(p) and Path(p).suffix.lower() in VIDEOS:
+                        found.append(p)
+                        continue
+                if "![" in line:
+                    line = _MARKDOWN.sub(md_video, line)
+                if "file://" in line:
+                    for fm in _FILE_LINK.finditer(line):
+                        p = _normalize_local_ref(unquote(fm.group(1)))
+                        if _ABS_LOCAL.match(p) and Path(p).suffix.lower() in VIDEOS:
+                            found.append(p)
+                if sm := _STANDALONE_PATH.match(line):
+                    p = _normalize_local_ref(sm.group(1))
+                    if _ABS_LOCAL.match(p) and Path(p).suffix.lower() in VIDEOS:
+                        found.append(p)
+            kept.append(line)
+
+        videos = self.videos(sid, found, deliverable=True)
+        if videos:
+            content = "\n".join(kept).strip()
+        return videos, content
+
     def project(self, sid, row, content, *, stored=None):
         """Extract only explicitly displayed image fields, never private reasoning or arbitrary stdout."""
         role = row.get("role")
@@ -414,21 +624,42 @@ class Media:
             embedded.extend(map(_part, row["images"][:12]))
         if isinstance(content, (list, dict)):
             content = visible_text(parts)
+        has_deliverable = role == "assistant" and isinstance(content, str) and (
+            "MEDIA:" in content or any(ext in content.lower() for ext in IMAGES)
+        )
         markers = ("@image:", "[Image attached at:", "data:image/", "[screenshot", "![")
-        if not isinstance(content, str) or not any(mark in content for mark in markers):
+        if not isinstance(content, str) or (not any(mark in content for mark in markers) and not has_deliverable):
             return self.images(sid, embedded), content
+
+        deliverable_paths = []
+        user_roots = _user_media_roots() if role == "assistant" else ()
+
+        def _is_user_deliverable_image(target: str) -> bool:
+            if not target or len(target) > 4096 or "://" in target:
+                return False
+            p = Path(target)
+            if not p.is_absolute() or p.suffix.lower() not in IMAGES:
+                return False
+            return any(p.is_relative_to(r) for r in user_roots)
 
         def markdown(match):
             # The renderer handles ordinary workspace Markdown. Only a reference
-            # from Hermes itself can name an image in the profile's media cache.
+            # from Hermes itself can name an image in the profile's media cache
+            # or an explicit deliverable under the user's media folders.
             raw = match[1]
             if raw:
                 target = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
-                if len(target) <= 4096 and "%" in target:
+                if target.lower().startswith("file://"):
+                    target = unquote(target[7:])
+                elif len(target) <= 4096 and "%" in target:
                     target = unquote(target)
+                target = _normalize_local_ref(target)
                 if _DATA.fullmatch(target) or (len(target) <= 4096 and Path(target).suffix.lower() in IMAGES
                         and any(Path(target).is_relative_to(self.home / folder) for folder in _CACHE_DIRS)):
                     embedded.append(target)
+                    return ""
+                if _is_user_deliverable_image(target):
+                    deliverable_paths.append(target)
                     return ""
             return match[0]
 
@@ -447,14 +678,26 @@ class Media:
             if not fenced and _DATA.fullmatch(value):
                 embedded.append(value)
                 continue
-            if not fenced and role == "assistant" and "![" in line:
-                line = _MARKDOWN.sub(markdown, line)
+            if not fenced and role == "assistant":
+                if m := _MEDIA_LINE.match(line):
+                    p = _normalize_local_ref(m.group(1))
+                    if _ABS_LOCAL.match(p) and Path(p).suffix.lower() in IMAGES:
+                        deliverable_paths.append(p)
+                        continue
+                if "![" in line:
+                    line = _MARKDOWN.sub(markdown, line)
+                if sm := _STANDALONE_PATH.match(line):
+                    p = _normalize_local_ref(sm.group(1))
+                    if _is_user_deliverable_image(p):
+                        deliverable_paths.append(p)
             caption.append(line)
         # Hermes can provide the same upload as both an @image line and a native vision part.
         if not paths or len(embedded) != len(paths) or not all(
                 isinstance(value, str) and _DATA.fullmatch(value) for value in embedded):
             embedded = paths + embedded
         images = self.images(sid, embedded)
+        if deliverable_paths and len(images) < 12:
+            images.extend(self.images(sid, deliverable_paths, deliverable=True)[:12 - len(images)])
         if images:
             while caption and (not caption[-1].strip() or _MARKER.fullmatch(caption[-1].strip())):
                 caption.pop()
@@ -463,6 +706,7 @@ class Media:
 
     def event(self, sid, event, payload):
         capture = self._capture(sid, event, payload)
+        videos = []
         if event == "tool.complete":
             candidates = _tool_images(payload, payload.get("result"))
             if capture:
@@ -478,7 +722,8 @@ class Media:
             images = self.images(sid, candidates, viewed=_viewed(payload, payload.get("result")))
         elif event in ("message.complete", "message.interim"):
             images, content = self.project(sid, {**payload, "role": "assistant"}, payload.get("text"))
-            if images or isinstance(payload.get("text"), (dict, list)):
+            videos, content = self.project_videos(sid, {**payload, "role": "assistant"}, content)
+            if videos or images or isinstance(payload.get("text"), (dict, list)):
                 payload = {**payload, "text": content}
         else:
             return scrub(payload)
@@ -487,4 +732,8 @@ class Media:
             shown["images"] = images
         else:
             shown.pop("images", None)
+        if videos:
+            shown["videos"] = videos
+        else:
+            shown.pop("videos", None)
         return shown

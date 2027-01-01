@@ -68,7 +68,7 @@ import { dictating, syncDictation, dictationAction } from "./dictation.js"
 import { filterMemory, memoryAction } from "./memory.js"
 import { filePrompt, imagePath, pastedImages, releaseFiles } from "./uploads.js"
 import { gallery, imageList } from "./media.js"
-import { mountMedia, rememberMedia, photoAction } from "./mediaPreview.js"
+import { mountMedia, rememberMedia, photoAction, videoAction } from "./mediaPreview.js"
 import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
 import { activeChat, adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
@@ -2433,6 +2433,7 @@ async function act(element, shiftKey = false) {
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
+  if (["videoExpand", "videoRetry"].includes(key)) return videoAction(s, element, key)
   if (key === "close") return close()
   if (m?.naming && (key === "saveName" || key === "clearName")) {
     const value = key === "clearName" ? "" : $("#displayName").value
@@ -3311,7 +3312,25 @@ async function act(element, shiftKey = false) {
     case "collapseTasks":
       c.collapsed = !c.collapsed
       break
-    case "todos":
+    case "toggleTodoFold": {
+      const items = (c.tasks.todos || []).filter(t => t.status !== "cancelled")
+      const allDone = items.length > 0 && items.every(t => t.status === "completed")
+      const folded = c.todoOpen === false || (c.todoOpen === undefined && allDone)
+      c.todoOpen = folded ? true : false
+      break
+    }
+    case "todos": {
+      const wasTodo = !!c.tasks.todos?.length && (c.tab === "todos" || !c.tasks.dag)
+      if (wasTodo) {
+        const items = (c.tasks.todos || []).filter(t => t.status !== "cancelled")
+        const allDone = items.length > 0 && items.every(t => t.status === "completed")
+        const folded = c.todoOpen === false || (c.todoOpen === undefined && allDone)
+        c.todoOpen = folded ? true : false
+      } else {
+        c.tab = "todos"
+      }
+      break
+    }
     case "layers":
     case "dag":
       c.tab = key

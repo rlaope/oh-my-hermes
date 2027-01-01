@@ -8,11 +8,16 @@ const view = (todos, flags) => taskView({ tasks: { todos }, running: true, ...fl
 const done = (start, end) => ({ content: "Check", status: "completed", started_at: start, completed_at: end })
 const cancelled = { content: "Skipped", status: "cancelled" }
 
-test("Todo shows wall time once for overlapping tasks, with measured times on the right", () => {
-  const html = view([done(1000, 1040), done(1008, 1065), cancelled])
-  assert.match(html, /2 \/ 2/)
-  assert.match(html, /All done · <time datetime="PT65S">1m 5s/)
-  assert.match(html, /<progress .*max="2" value="2"/)
+test("Todo shows wall time once for overlapping tasks, auto-collapses when all done, and shows measured times when expanded", () => {
+  const todos = [done(1000, 1040), done(1008, 1065), cancelled]
+  const compact = view(todos)
+  assert.match(compact, /todoCompact/)
+  assert.match(compact, /2 \/ 2/)
+  assert.match(compact, /All done · <time datetime="PT65S">1m 5s/)
+  assert.match(compact, /<progress .*max="2" value="2"/)
+  assert.doesNotMatch(compact, /role="listitem"/)
+  const html = view(todos, { todoOpen: true })
+  assert.doesNotMatch(html, /todoCompact/)
   assert.match(html, /40s<\/time>/)
   assert.match(html, /57s<\/time>/)
   assert.doesNotMatch(html, /0 in progress|data-todo-start/)
@@ -44,7 +49,7 @@ test("Todo clocks use a shared refresh and never make a restored or disconnected
 })
 
 test("Missing or invalid times leave the status intact without an invented duration", () => {
-  const html = view([done(100, 101), done(undefined, 200)])
+  const html = view([done(100, 101), done(undefined, 200)], { todoOpen: true })
   assert.match(html, /All done<progress/)
   assert.match(html, />Done<\/span>/)
   assert.match(todoTime(100, 100.5), /&lt;1s/)
@@ -73,4 +78,21 @@ test("Todo distinguishes completed, active and pending tasks without hiding elap
   assert.match(pending, /emptytick/)
   assert.match(pending, />Pending</)
   assert.doesNotMatch(pending, /class="orbit"|<time/)
+})
+
+test("Todo transitions reset manual fold so completion auto-collapses and new work auto-expands", async () => {
+  const { conversation, observe } = await import("../ui/state.js")
+  const c = conversation({ session_id: "s1" })
+  observe(c, "tasks.updated", { todos: [{ content: "Step 1", status: "in_progress" }] })
+  assert.doesNotMatch(taskView(c), /todoCompact/)
+  c.todoOpen = false
+  assert.match(taskView(c), /todoCompact/)
+  observe(c, "tasks.updated", { todos: [{ content: "Step 1", status: "completed" }] })
+  assert.equal(c.todoOpen, undefined)
+  assert.match(taskView(c), /todoCompact/)
+  c.todoOpen = true
+  assert.doesNotMatch(taskView(c), /todoCompact/)
+  observe(c, "tasks.updated", { todos: [{ content: "Step 1", status: "completed" }, { content: "Step 2", status: "in_progress" }] })
+  assert.equal(c.todoOpen, undefined)
+  assert.doesNotMatch(taskView(c), /todoCompact/)
 })

@@ -141,13 +141,16 @@ class LocalHistory:
                 return self._list()
             if method == "session.search":
                 return self._search(params)
-            if method == "media.read":
+            if method in ("media.read", "media.video"):
                 handle = text(params.get("session_id"), 512)
                 with self._lock:
                     known = handle in self.inventory._targets
                 if not known:
                     raise ValueError("Choose a conversation from local history.")
-                return self.media.read(handle, text(params.get("ref"), 4096))
+                ref = text(params.get("ref"), 4096)
+                if method == "media.video":
+                    return self.media.read_video(handle, ref)
+                return self.media.read(handle, ref)
             if method == "session.transcript":
                 return self._transcript(text(params.get("session_id"), 512))
         except FileNotFoundError:
