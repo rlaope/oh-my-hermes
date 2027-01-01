@@ -648,18 +648,54 @@ class AppWallpaperTests(unittest.TestCase):
 
     def test_exit_puts_the_terminals_background_back(self) -> None:
         app, _clock = self.app()
+        app.launch_look = "moonlit"
         app._render()
         app._shutdown()
         written = self.writes(app)
-        self.assertGreater(written.find(background_restore(ANSWERED)), written.find(
-            background_set(look_ground("spectrum", False))), "set first, put back on the way out")
+        ground = background_set(look_ground("moonlit", False))
+        self.assertIn(ground, written)
+        self.assertGreater(written.find(background_restore(ANSWERED)), written.find(ground),
+                           "set first, put back on the way out")
         self.assertEqual(background_restore(ANSWERED), background_set(ANSWERED),
                          "the colour the terminal reported, not OSC 111, which would drop a background set at runtime")
         self.assertNotIn("\x1b]111", written)
         self.assertIsNone(app.ground_set)
 
+    def test_the_default_look_never_writes_the_terminals_background(self) -> None:
+        # 2027-01-01: omher draws a picture behind its terminals, and the terminal's own colour, written back with
+        # OSC 11 on the first frame, became a solid background over it.
+        for answered in (ANSWERED, "#FAFAFA"):
+            with self.subTest(answered=answered):
+                app, _clock = self.app(answered=answered)
+                self.assertEqual(app.launch_look, DEFAULT_LAUNCH)
+                app._render()
+                app._shutdown()
+                self.assertNotIn("\x1b]11;#", self.writes(app))
+                self.assertNotIn("\x1b]111", self.writes(app))
+
+    def test_going_back_to_the_default_look_puts_the_terminals_background_back_once(self) -> None:
+        reset = "\x1b]111\x1b\\"
+        for program, back in (("", background_set(ANSWERED)), ("omher", reset)):
+            with self.subTest(program=program):
+                app, _clock = self.app(environ={**WALLPAPER_ON, "TERM_PROGRAM": program})
+                app.launch_look = "moonlit"
+                app._render()
+                self.assertNotIn(back, self.writes(app))
+                app.launch_look = DEFAULT_LAUNCH
+                app._render()
+                app._render()
+                app._shutdown()
+                written = self.writes(app)
+                self.assertEqual(written.count(back), 1)
+                self.assertGreater(written.find(back), written.find(background_set(look_ground("moonlit", False))))
+                self.assertIsNone(app.ground_set)
+                # a picture has no colour to write back: omher gets the reset alone, every other terminal its colour
+                self.assertEqual(reset in written, program == "omher")
+                self.assertEqual(background_set(ANSWERED) in written, program != "omher")
+
     def test_a_crash_in_the_loop_puts_the_background_back_on_the_way_out(self) -> None:
         app, _clock = self.app()
+        app.launch_look = "moonlit"
         app._render()
         with mock.patch.object(app, "_step", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
             app.run()

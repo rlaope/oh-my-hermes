@@ -174,8 +174,16 @@ def background_set(colour: str) -> str:
     return f"\x1b]11;{colour}{OSC_TERMINATOR}"
 
 
-def background_restore(original: str) -> str:
-    """The terminal's background put back: `original`, the colour it reported at start."""
+# Terminals whose own background can be a picture or a gradient, which no colour names: theirs is put back with OSC 111,
+# the reset to what the person set. Elsewhere OSC 111 would drop a background another program set before the TUI.
+BACKGROUND_RESET_TERMINALS = frozenset({"omher"})
+
+
+def background_restore(original: str, terminal: str = "") -> str:
+    """The terminal's background put back: `original`, the colour it reported at start, or a reset (OSC 111) on a
+    `terminal` (its `TERM_PROGRAM`) whose background may be more than a colour (`BACKGROUND_RESET_TERMINALS`)."""
+    if terminal in BACKGROUND_RESET_TERMINALS:
+        return f"\x1b]111{OSC_TERMINATOR}"
     return background_set(original)
 
 

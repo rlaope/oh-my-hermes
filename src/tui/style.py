@@ -29,6 +29,7 @@ _DIM = "2"
 _ITALIC = "3"
 _UNDERLINE = "4"
 _REVERSE = "7"
+_CONCEAL = "8"
 _FOREGROUND = 38
 _BACKGROUND = 48
 
@@ -102,6 +103,9 @@ class Style:
     italic: bool = False
     underline: bool = False
     reverse: bool = False
+    # The glyph is not drawn, its cell's background is: a pixel (`theme.logo_lines`), on a terminal that would lift a
+    # glyph in its background's own colour until it can be read (a minimum contrast, as in omher, iTerm2 or Ghostty).
+    conceal: bool = False
     depth: str = TRUECOLOR  # how its colours are painted (`COLOR_DEPTHS`)
     # A cell that frames the text and is no part of it (a block's rail, a reply's margin): never painted differently,
     # and left out of what the pager copies (`Pager.handle_mouse`).
@@ -127,6 +131,7 @@ class Style:
                 (self.italic, _ITALIC),
                 (self.underline, _UNDERLINE),
                 (self.reverse, _REVERSE),
+                (self.conceal, _CONCEAL),
             )
             if enabled
         ]
