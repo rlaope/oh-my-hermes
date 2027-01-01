@@ -29,6 +29,7 @@ without this surface rather than acting on the silence.
 from __future__ import annotations
 
 from . import runtime_paths
+from .sqlite_readonly import connect_readonly
 
 from pathlib import Path
 from typing import Any
@@ -470,8 +471,6 @@ def _state_db_path(hermes_home: str) -> Path:
 
 def _lineage_connection(hermes_home: str):
     import sqlite3
-
-    from .sqlite_readonly import connect_readonly
 
     path = _state_db_path(hermes_home)
     if not path.exists():
