@@ -408,7 +408,9 @@ class _File:
                 continue
             if name is not None:
                 # `LIKE_PRINTF(1, 2) void log(...)`: a macro call comes first.
-                between = [w for w in head[head.index(")", name):k] if _is_name(w) and w not in _AFTER_PARAMETERS]
+                # In half-typed code its parenthesis may still be open.
+                closed = head.index(")", name) if ")" in head[name:k] else k
+                between = [w for w in head[closed:k] if _is_name(w) and w not in _AFTER_PARAMETERS]
                 if len(between) < 2:
                     break
             name = k - 1

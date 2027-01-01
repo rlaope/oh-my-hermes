@@ -32,9 +32,11 @@ _TOKEN = re.compile(
     re.DOTALL,
 )
 _COMMENT = re.compile(r"/\*|\*/")
+_WITH_MEMBERS = {"class", "mixin", "enum", "extension", "extension_type"}
 _IN_STRING = {
     quote: re.compile(r"\\.|\$\{|" + quote + (r"|\n" if len(quote) == 1 else ""), re.DOTALL) for quote in _QUOTES
 }
+_MEMBER_MODIFIERS = {"abstract", "augment", "covariant", "external", "late", "static"}
 _CLASS_MODIFIERS = {"abstract", "base", "sealed", "interface", "final", "mixin", "augment"}
 
 
@@ -122,6 +124,41 @@ def _heads(words: list[str]) -> Iterator[list[int]]:
             head, angles, in_head, has_value = [], 0, True, False
 
 
+def _members(words: list[str], head: list[int], name: str) -> Iterator[tuple[str, int]]:
+    """The methods, getters and setters of the class whose statement head ends at its `{`."""
+    begin = head[-1] + 1
+    depth = 1
+    for end in range(begin, len(words)):
+        depth += (words[end] in {"{", "(", "["}) - (words[end] in {"}", ")", "]"})
+        if not depth:
+            break
+    else:
+        return
+    inside = words[begin:end]
+    if "enum" in (words[i] for i in head):  # its values come first, up to a semicolon
+        depth = first = 0
+        for first, word in enumerate(inside, 1):
+            depth += (word in {"{", "(", "["}) - (word in {"}", ")", "]"})
+            if word == ";" and not depth:
+                break
+        begin += first
+        inside = inside[first:]
+    for member in _heads(inside):
+        text = [inside[i] for i in member]
+        try:
+            start = _after_annotations(text)
+            while text[start] in _MEMBER_MODIFIERS and _IDENTIFIER.fullmatch(text[start + 1]):
+                start += 1
+            if text[start] in {"factory", "const"} or "operator" in text:
+                continue
+            found = _declared(text, start)
+        except IndexError:
+            continue
+        # A name before its parameters that is the class's own, or follows a dot, is a constructor.
+        if found and found[1] in {"function", "getter", "setter"} and text[found[0]] != name and text[found[0] - 1] != ".":
+            yield text[found[0]], begin + member[found[0]]
+
+
 def _after_annotations(words: list[str]) -> int:
     """The position after any `@name`, `@library.name` and `@name(...)`."""
     start = 0
@@ -199,6 +236,10 @@ def scan_dart_file(
         if found and _IDENTIFIER.fullmatch(name := text[found[0]]):
             symbols.append({"name": name, "kind": found[1], "path": rel_path, "line": lines[head[found[0]]],
                             "qualified_name": f"{primary_module}:{name}"})
+            if found[1] in _WITH_MEMBERS and text[-1] == "{":
+                symbols.extend({"name": member, "kind": "method", "path": rel_path, "line": lines[at],
+                                "qualified_name": f"{primary_module}:{name}.{member}"}
+                               for member, at in _members(words, head, name))
     return imports, symbols, ""
 
 
