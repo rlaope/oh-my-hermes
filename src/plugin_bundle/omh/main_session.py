@@ -1427,8 +1427,9 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
     r"disso|disto|desse|dessa|do|da|dos|das)\b)))", re.IGNORECASE)
 # A second thing is asked for, or the text goes into the codebase.
 _MORE_THAN_A_DOCUMENT = re.compile(
-    r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;,!?\n]\s*\S"
-    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b", re.IGNORECASE)
+    r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;:,!?\n]\s*\S"
+    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b"
+    r"|(?<![\w-])component(?:e)?s?(?![\w-])", re.IGNORECASE)
 
 
 def _only_a_document(words: str) -> bool:

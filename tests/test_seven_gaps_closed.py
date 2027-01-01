@@ -111,6 +111,8 @@ class ReviewFindingTests(Case):
     def test_a_change_beside_a_document_is_still_a_change(self) -> None:
         self.assertTrue(main_session._routine("Create a diagram of the app"))
         self.assertFalse(main_session._routine("Create a diagram and rename the login form"))
+        self.assertFalse(main_session._routine("Create a diagram: add a reusable diagram component to Settings"))
+        self.assertFalse(main_session._routine("Create a diagram showing the graph in the settings page's diagram component"))
 
 
 class ProxyFoldTests(Case):
