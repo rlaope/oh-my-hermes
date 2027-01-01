@@ -133,6 +133,28 @@ tasks.close()
         self.assertEqual(env.profile, "default")
         self.assertFalse(env.profiles["default"]["configured"])
 
+    def test_discovery_reports_only_the_installed_gateway_restart_obligation(self):
+        import hashlib
+
+        source = self.root / "src"
+        (source / "tui_gateway").mkdir(parents=True)
+        locks = self.root / "locks"
+        locks.mkdir()
+        env = Environment({"HOME": str(self.root), "HERMES_PYTHON_SRC_ROOT": str(source),
+                           "HERMES_GATEWAY_LOCK_DIR": str(locks), "HERMES_PYTHON": sys.executable})
+        key = hashlib.sha256(os.path.normcase(str(source.resolve())).encode()).hexdigest()[:16]
+        (locks / "host-update-restart-other.json").write_text("foreign")
+        self.assertEqual(env.describe()["gateway_restart_pending"], "")
+        for marker in (locks / ("host-update-restart-" + key + ".json"),
+                       locks / "host-update-restart.json", self.root / ".hermes" / "fleet_restart_pending"):
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("private host inventory")
+            report = env.describe()
+            self.assertTrue(report["gateway_restart_pending"])
+            self.assertNotIn("private host inventory", str(report))
+            marker.unlink()
+            self.assertEqual(env.describe()["gateway_restart_pending"], "")
+
     def test_profile_discovery_and_path_validation(self):
         root = self.root / ".hermes"
         named = root / "profiles/work"

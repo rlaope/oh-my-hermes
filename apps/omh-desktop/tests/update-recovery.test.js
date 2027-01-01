@@ -3,7 +3,7 @@ import test from "node:test"
 import { conversation } from "../ui/state.js"
 import { sidebar } from "../ui/sidebar.js"
 import { icon } from "../ui/art.js"
-import { availableUpdates, checkUpdates, updateNotice, showUpdatePrompt, versionsPage, requestUpdate, requestRestart,
+import { availableUpdates, checkUpdates, checkRestartDebt, updateNotice, showUpdatePrompt, versionsPage, requestUpdate, requestRestart,
   toggleRestartGateway, restartBlock, updateProgress } from "../ui/updates.js"
 
 function setup() {
@@ -310,4 +310,64 @@ test("disabled checks never report an unobserved up-to-date result", async () =>
   assert.match(versionsPage(s), /Version checks are off/)
   assert.doesNotMatch(versionsPage(s), /up to date/i)
   assert.equal(updateNotice(s), "")
+})
+
+test("restart debt survives Later and tracks the installed gateway until Hermes clears it", async () => {
+  const {s, actions, calls} = setup()
+  s.env.gateway_restart_pending = "owed"
+  s.restartReady = true
+  actions.environment = async () => ({gateway_restart_pending:"owed"})
+  assert.match(updateNotice(s), /Shared gateway restart needed/)
+  assert.match(requestRestart(s, actions).content, /retry only the gateway/)
+  s.modal = null
+  await checkRestartDebt(s, actions)
+  assert.deepEqual(calls, [])
+  assert.match(versionsPage(s), /Shared gateway restart needed/)
+  actions.environment = async () => ({gateway_restart_pending:""})
+  await checkRestartDebt(s, actions)
+  assert.equal(updateNotice(s), "")
+  assert.deepEqual(calls, [])
+})
+
+test("only a consented live-work refusal waits and retries the gateway, never the app", async () => {
+  const {s, actions, calls} = setup()
+  s.env.gateway_restart_pending = "owed"
+  actions.environment = async () => ({gateway_restart_pending:"owed"})
+  actions.invoke = async (_, {scope}) => {
+    calls.push(scope)
+    return scope === "both" ? {ok:false, busy:true} : {ok:true}
+  }
+  const dialog = requestRestart(s, actions)
+  toggleRestartGateway(s, actions.render)
+  s.modal = null
+  await dialog.confirm()
+  assert.match(versionsPage(s), /Cancel idle restart/)
+  s.c.running = true
+  await checkRestartDebt(s, actions)
+  assert.deepEqual(calls, [["remember"], "both"])
+  s.c.running = false
+  await checkRestartDebt(s, actions)
+  await checkRestartDebt(s, actions)
+  assert.deepEqual(calls, [["remember"], "both", "gateway", ["recover", true]])
+  assert.match(updateNotice(s), /restart needed/)
+})
+
+test("stale, cancelled and ambiguous requests cannot authorize another restart", async () => {
+  for (const mode of ["profile", "marker", "cancel", "unknown"]) {
+    const {s, actions, calls} = setup()
+    s.env.gateway_restart_pending = "owed"
+    actions.environment = async () => ({gateway_restart_pending:mode === "marker" ? "new" : "owed"})
+    actions.invoke = async () => {
+      calls.push("restart")
+      if (mode === "unknown") throw Error("Unknown outcome")
+      return {ok:false, busy:true}
+    }
+    await requestRestart(s, actions, true).confirm()
+    s.modal = null
+    if (mode === "profile") s.epoch++
+    if (mode === "cancel") s.restartRetry = null
+    await checkRestartDebt(s, actions)
+    assert.deepEqual(calls, ["restart"])
+    assert.ok(!s.restartRetry)
+  }
 })

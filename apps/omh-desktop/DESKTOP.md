@@ -267,8 +267,14 @@ restart from **Settings → Updates** when ready. The shared
 gateway stays running unless you explicitly select it. The gateway has its own
 restart action in **Settings → Updates**. Desktop requests the selected
 profile's guarded Hermes restart. It never overrides a live-work refusal.
-If the gateway refuses, Desktop stays open. Wait until work across the
-affected profiles is idle before trying again. Finish or clear pending drafts
+While Hermes reports a pending restart for this installation, the sidebar
+and **Settings → Updates** keep a warning even after **Later** or a relaunch.
+Once you confirm a gateway restart, an explicit live-work refusal queues
+a guarded retry every 15 seconds while the window is visible and the profile
+is idle. Only the gateway is retried. Use **Cancel idle restart** in Updates
+to stop waiting. A new update, a profile change or a disconnect cancels that
+permission. Other errors require a fresh decision. The warning clears when
+Hermes removes its restart marker, which may require restarting other runtimes. Finish or clear pending drafts
 and attachments before restarting Desktop.
 
 After a disconnect, Desktop retries the local connection with increasing delays.

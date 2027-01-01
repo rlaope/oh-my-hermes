@@ -688,6 +688,20 @@ esac
         assert!(maintenance::gateway_restart(&fixture.0, "default").is_err());
         assert!(fixture.0.home.join("requested").exists());
         assert!(!fixture.0.home.join("unexpected").exists());
+        write_cli(
+            launcher,
+            r#"
+case "$*" in
+  "-p default gateway restart --help") echo "--interrupt --detach" ;;
+  "-p default gateway restart --detach") echo "Refusing to restart the gateway: 1 live session(s) would be interrupted."; exit 1 ;;
+  *) exit 5 ;;
+esac
+"#,
+        );
+        assert_eq!(
+            maintenance::gateway_restart(&fixture.0, "default").unwrap_err(),
+            "gateway_busy"
+        );
         write_cli(launcher, "echo --detach");
         assert!(maintenance::gateway_restart(&fixture.0, "default")
             .unwrap_err()

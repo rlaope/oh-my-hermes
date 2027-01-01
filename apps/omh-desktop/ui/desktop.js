@@ -7,7 +7,7 @@ import { createTextReveal, revealedText } from "./textReveal.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
-import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
+import { requestUpdate, checkUpdates, checkRestartDebt, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
@@ -1053,6 +1053,7 @@ async function connect(offline = false) {
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.billing = null
     s.profileKey = profile?.home || s.profile
+    s.restartRetry = null
     s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
     s.updateAvailable = null
@@ -2809,6 +2810,9 @@ async function act(element, shiftKey = false) {
       return showRelease(s, localStorage, modal)
     case "checkUpdates":
       return checkForUpdates(true)
+    case "cancelGatewayRetry":
+      s.restartRetry = null
+      return render()
     case "restart":
     case "restartShared":
       if (!s.offline) await refresh()
@@ -3759,6 +3763,12 @@ window.setInterval?.(() => {
   const now = Date.now()
   if (now - lastTick > 45000) probe(true)
   lastTick = now
+  if (s.env?.gateway_restart_pending && !document.hidden) {
+    void checkRestartDebt(s, { environment: () => rpc("environment"), render, notify,
+      invoke: window.__TAURI__.core.invoke, recover }).catch(() => {
+        // Keep the warning. A failed observation never authorizes a restart.
+      })
+  }
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)
