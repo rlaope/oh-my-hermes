@@ -91,6 +91,42 @@ class StaleWorkerCloseTests(CardBoard):
     def test_a_card_that_stays_open_is_not_closed(self) -> None:
         self.assertEqual(self.blocked(body=CARD + "Stays open: until the release\n"), "blocked")
 
+    def said(self) -> int:
+        return self.sql("SELECT COUNT(*) FROM task_comments WHERE body LIKE 'OMH closed this card%'")[0][0]
+
+    def test_an_interrupted_close_is_finished_by_the_next_look(self) -> None:
+        self.host.board.complete_task = mock.Mock(side_effect=sqlite3.OperationalError("database is locked"))
+        self.assertEqual(self.blocked(), "blocked")
+        self.assertEqual(self.said(), 0)
+        self.host.board.complete_task = self.complete
+        self.assertEqual(self.look(), "done")
+        self.assertEqual(self.said(), 1)
+
+    def test_a_close_hermes_declines_leaves_the_card_and_says_nothing(self) -> None:
+        self.host.board.complete_task = mock.Mock(return_value=False)
+        self.assertEqual(self.blocked(), "blocked")
+        self.assertEqual(self.said(), 0)
+
+    def test_an_interruption_after_the_close_leaves_it_closed(self) -> None:
+        self.host.board.add_comment = mock.Mock(side_effect=sqlite3.OperationalError("database is locked"))
+        self.assertEqual(self.blocked(), "done")
+        self.assertEqual(self.look(), "done")
+        self.assertEqual(self.said(), 0)  # the reason stays in the close's summary; only the comment is lost
+
+    def test_a_second_look_says_nothing_more(self) -> None:
+        self.assertEqual(self.blocked(), "done")
+        self.assertEqual(self.look(), "done")
+        self.assertEqual(self.said(), 1)
+
+    def test_nothing_closes_when_the_loop_is_not_opted_in(self) -> None:
+        self.switch(ON)
+        with mock.patch.object(open_goals, "_cron", return_value={"jobs": []}):
+            self.assertEqual(self.blocked(), "blocked")
+
+    def test_a_card_without_a_contract_is_left_alone(self) -> None:
+        self.switch(ON.replace('card_contract: "on"', 'card_contract: "off"') + "        main_session: free\n")
+        self.assertEqual(self.blocked(verified=False), "blocked")
+
 
 def test_verified_card_closes_without_asking_the_person() -> None:
     """The whole rule by one name: the verified card closes, and every case above that must wait still waits."""
