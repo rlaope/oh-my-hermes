@@ -1,5 +1,6 @@
 import { btn, esc, icon, spin } from "./art.js"
 import { activeChat, allChats } from "./tabs.js"
+import { doctorSection } from "./omhTools.js"
 
 const labels = { both: "Update both", hermes: "Update Hermes", omh: "Update OMH", desktop: "Update Desktop" }
 const reconnect = "Desktop reconnects automatically. Shared gateways keep running and may need a restart later."
@@ -90,7 +91,8 @@ export function versionsPage(s) {
     '<div class="row diagnosticsActions">' +
     btn("showDiagnostics", icon("term") + "View diagnostics log", "soft") +
     btn("copyDiagnostics", icon("copy") + "Copy diagnostics", "soft") +
-    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p></div>'
+    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p>' +
+    doctorSection(s) + '</div>'
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {

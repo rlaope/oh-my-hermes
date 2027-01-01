@@ -283,6 +283,7 @@ function draw(s) {
       : [
           ["new", "plus", "New conversation"],
           ["attention", "inbox", "Inbox"],
+          ["places", "stack", "Places"],
           ["automations", "clock", "Automations"],
           ["plugins", "grid", "Plugins"],
           ["routing", "route", "Model routing"],

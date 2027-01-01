@@ -599,6 +599,8 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
 
 **Automations** lists Hermes jobs including paused ones and offers confirmed creation (with quick cron presets and a live **Next 5 runs** local-time preview), pause and resume.
 
+**Places** provides a read-only profile hub across **Work Board** (`plugin.omh.work_board`), **Signals** (watches, cron incidents, executions, suggestions, Conduit events), **Cron Inbox** (gateway RPC with read-only SQLite fallback), and cross-session **Artifacts**. **Settings → Updates** includes read-only **OMH Doctor** checks, **Settings → Model routing** includes loopback-only **Local runtimes** discovery (`Ollama`, `llama.cpp`, `LM Studio`, `vLLM/MLX`), **Workbench → Rules** supports offline **skill-eval** compatibility badges, **+ → Proofread draft** runs opt-in local loopback proofreading without auto-sending, and the **DAG inspector** supports live `plugin.omh.dag.changed` push refreshes alongside confirmed **Pause DAG**, **Resume DAG**, and per-node **Stop node** controls.
+
 ## Runtime boundary
 
 - The Rust host serves bundled files with a local-only content security policy (`frame-src` restricted strictly to `http://127.0.0.1:*` for the opt-in localhost preview iframe) and

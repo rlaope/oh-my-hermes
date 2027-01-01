@@ -143,6 +143,11 @@ const s = {
   modelPick: null,
   routing: null,
   memory: null,
+  doctor: null,
+  localModels: null,
+  skillEval: null,
+  proofread: null,
+  places: { tab: "board", loading: false, data: null, error: "" },
   epoch: 0, restoring: false, restoreError: "", updating: "", updateSteps: [], saveDrafts: false,
 }
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
@@ -1110,6 +1115,11 @@ async function connect(offline = false) {
     s.models = null
     s.memory = null
     s.routing = null
+    s.doctor = null
+    s.localModels = null
+    s.skillEval = null
+    s.proofread = null
+    s.places = { tab: "board", loading: false, data: null, error: "" }
     s.page = ""
     s.drawer = false
     s.catalog = builtins
@@ -1190,6 +1200,11 @@ async function resetProfile(profile, keep = []) {
   s.connected = false
   s.memory = null
   s.routing = null
+  s.doctor = null
+  s.localModels = null
+  s.skillEval = null
+  s.proofread = null
+  s.places = { tab: "board", loading: false, data: null, error: "" }
   s.profile = profile
   s.setupOpened = ""
   s.error = ""
@@ -1605,6 +1620,22 @@ function event(name, p) {
   }
   if (name === "sessions.changed") return laterRefresh()
   if (name === "cron.changed" && s.page === "automations") return action(() => integrations("automations"))
+  if (name === "plugin.omh.kanban.changed") {
+    if (s.page === "places") return action(() => loadPlaces(true))
+    return
+  }
+  if (name === "plugin.omh.dag.changed") {
+    if (s.page === "places") action(() => loadPlaces(true))
+    const target = s.open.find(t => !t.readOnly && (t.id === p.session_id || t.stored === p.session_id)) || (!s.c.readOnly && s.c.id ? s.c : null)
+    if (target) {
+      call(target, "tasks.get").then(data => {
+        if (!s.open.includes(target)) return
+        target.tasks = { ...target.tasks, ...data }
+        render()
+      }).catch(() => {})
+    }
+    return
+  }
   const c = s.open.find((t) => t.id === p.session_id && !t.readOnly)
   if (!c) return
   if (name === "request.cancel") {
@@ -1770,6 +1801,23 @@ async function changeApproval(c, enabled) {
     s.busy = ""
     render()
   }
+}
+
+async function loadPlaces(force = false) {
+  if (s.offline || !s.connected) return
+  if (!force && s.places?.data) return render()
+  const epoch = s.epoch
+  s.places = { ...(s.places || { tab: "board" }), loading: true, error: "" }
+  render()
+  try {
+    const data = await rpc("places.snapshot", { limit: 40 })
+    if (s.epoch !== epoch) return
+    s.places = { ...(s.places || { tab: "board" }), loading: false, data, error: "" }
+  } catch (err) {
+    if (s.epoch !== epoch) return
+    s.places = { ...(s.places || { tab: "board" }), loading: false, error: err?.message || "Could not load Places." }
+  }
+  render()
 }
 
 async function integrations(key) {
@@ -2475,7 +2523,7 @@ async function act(element, shiftKey = false) {
   if (
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
-      "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
+      "new", "profile", "project", "models", "plugins", "automations", "places", "fork", "yolo", "openRequest",
       "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
@@ -2513,8 +2561,9 @@ async function act(element, shiftKey = false) {
     return
   }
   if (key === "applyContext" && m?.windowEdit) return windows.save(m.windowEdit)
-  if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
-    return dagAction(s, key, idx, { call, modal, render, notify })
+  if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume",
+      "dagPause", "dagResumeRun", "dagStopNode"].includes(key))
+    return dagAction(s, key, idx, { call, modal, render, notify, confirmAction })
   if (key === "openAddress" && m?.browser) return openLink($("#webAddress")?.value, s.linkTarget)
   if (key === "openLocalPreview" && m?.browser) {
     const raw = $("#webAddress")?.value?.trim() || ""
@@ -2666,6 +2715,135 @@ async function act(element, shiftKey = false) {
       if (m?.diagnosticsText) s.modal = m
       return
     }
+    case "runDoctor": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to run OMH doctor.")
+      const epoch = s.epoch
+      s.doctor = { loading: true, data: s.doctor?.data || null, error: "" }
+      render()
+      try {
+        const data = await rpc("omh.doctor", {})
+        if (s.epoch !== epoch) return
+        s.doctor = { loading: false, data, error: "" }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.doctor = { loading: false, data: null, error: err?.message || "OMH doctor failed." }
+      }
+      return render()
+    }
+    case "scanLocalModels": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to scan local runtimes.")
+      const epoch = s.epoch
+      s.localModels = { loading: true, data: s.localModels?.data || null, error: "" }
+      render()
+      try {
+        const data = await rpc("omh.local_models", {})
+        if (s.epoch !== epoch) return
+        s.localModels = { loading: false, data, error: "" }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.localModels = { loading: false, data: null, error: err?.message || "Local runtime scan failed." }
+      }
+      return render()
+    }
+    case "copyLocalCmd": {
+      const cmd = s.localModels?.data?.plan?.apply_command
+      if (!cmd) return
+      await navigator.clipboard.writeText(cmd)
+      return notify("Command copied.")
+    }
+    case "wbSkillEval": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to check skill compatibility.")
+      const epoch = s.epoch
+      s.skillEval = { loading: true, data: s.skillEval?.data || null }
+      render()
+      try {
+        const params = c.id && !c.readOnly ? { session_id: c.id } : {}
+        const data = await rpc("omh.skill_eval", params)
+        if (s.epoch !== epoch) return
+        s.skillEval = { loading: false, data }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.skillEval = { loading: false, data: null }
+        notify(err?.message || "Skill check unavailable.")
+      }
+      return render()
+    }
+    case "proofread": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes before proofreading.")
+      const draft = c.draft || ""
+      if (!draft.trim()) return notify("Write a draft first to proofread.")
+      const epoch = s.epoch
+      const sessionKey = c.id || "draft"
+      s.proofread = { sessionKey, loading: true, draft, issues: [], error: "", message: "" }
+      render()
+      try {
+        const res = await rpc("omh.proofread", { text: draft })
+        if (s.epoch !== epoch || s.c !== c || c.draft !== draft) {
+          s.proofread = null
+          return render()
+        }
+        s.proofread = {
+          sessionKey,
+          loading: false,
+          draft,
+          issues: res?.issues || [],
+          error: res?.ok === false ? (res.error || "Proofread failed.") : "",
+          message: res?.message || "",
+        }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.proofread = { sessionKey, loading: false, draft, issues: [], error: err?.message || "Proofread failed.", message: "" }
+      }
+      return render()
+    }
+    case "proofreadDismiss":
+      s.proofread = null
+      return render()
+    case "proofreadApply": {
+      const parts = raw.split(":")
+      const issueIdx = Number(parts[1])
+      const repIdx = Number(parts[2])
+      const pr = s.proofread
+      const issue = pr?.issues?.[issueIdx]
+      const replacement = issue?.replacements?.[repIdx]
+      if (!pr || !issue || typeof replacement !== "string") return
+      if (c.draft !== pr.draft) {
+        s.proofread = null
+        notify("Draft changed since proofread; run Proofread again.")
+        return render()
+      }
+      const next = c.draft.slice(0, issue.start) + replacement + c.draft.slice(issue.end)
+      const delta = replacement.length - (issue.end - issue.start)
+      c.draft = next
+      const remaining = pr.issues
+        .filter((_, i) => i !== issueIdx)
+        .map(item => item.start >= issue.end
+          ? { ...item, start: item.start + delta, end: item.end + delta }
+          : item)
+      s.proofread = remaining.length ? { ...pr, draft: next, issues: remaining } : null
+      render()
+      const box = $("#draft")
+      if (box) {
+        box.value = next
+        box.focus()
+      }
+      return
+    }
+    case "places": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to open Places.")
+      if (!s.page) await leave()
+      s.page = "places"
+      s.drawer = false
+      s.mobileNav = false
+      return loadPlaces(true)
+    }
+    case "placesTab": {
+      if (!["board", "signals", "inbox", "artifacts"].includes(idx)) return
+      s.places = { ...(s.places || {}), tab: idx }
+      return render()
+    }
+    case "placesRefresh":
+      return loadPlaces(true)
     case "searchResult": {
       const hit = m?.searchResults?.[Number(idx)]
       const q = m?.searchQuery || ""
