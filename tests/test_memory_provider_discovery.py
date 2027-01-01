@@ -1,10 +1,12 @@
 """Regression tests for Hermes provider discovery of the OMH plugin bundle (#3467).
 
-Hermes discovers user-installed memory providers and context engines by scanning
-only the first 8,192 characters of ``plugins/<name>/__init__.py`` (and for memory
-providers, an AST fallback looking for a direct ``register_memory_provider(...)``
-call or a ``MemoryProvider`` subclass). These tests prevent any future growth of
-``src/plugin_bundle/omh/__init__.py`` from hiding OMH from Hermes again.
+Hermes discovers user-installed memory providers by scanning only the first
+8,192 characters of ``plugins/<name>/__init__.py``, with an AST fallback looking
+for a direct ``register_memory_provider(...)`` call or a ``MemoryProvider``
+subclass. These tests prevent growth of
+``src/plugin_bundle/omh/__init__.py`` from hiding OMH from Hermes again. The
+context-engine scan is the opposite contract: see
+``test_context_engine_discovery.py``.
 """
 
 from __future__ import annotations
@@ -46,25 +48,25 @@ def _hermes_ast_defines_memory_provider(bundle_dir: Path) -> bool:
 
 
 class MemoryProviderDiscoveryTests(unittest.TestCase):
-    def test_memory_and_context_engine_markers_within_hermes_8kb_window(self) -> None:
+    def test_memory_provider_marker_within_hermes_8kb_window(self) -> None:
         raw = INIT_FILE.read_bytes()
         text = INIT_FILE.read_text(encoding="utf-8-sig")
 
-        for marker in ("register_memory_provider", "register_context_engine"):
-            char_idx = text.find(marker)
-            byte_idx = raw.find(marker.encode("utf-8"))
-            self.assertNotEqual(char_idx, -1, f"{marker} missing from {INIT_FILE}")
-            self.assertLess(
-                char_idx,
-                SAFE_BUDGET,
-                f"{marker} moved to char {char_idx} (Hermes scan window is {HERMES_SCAN_WINDOW})",
-            )
-            self.assertLess(
-                byte_idx,
-                SAFE_BUDGET,
-                f"{marker} moved to byte {byte_idx} (Hermes scan window is {HERMES_SCAN_WINDOW})",
-            )
-            self.assertIn(marker, text[:HERMES_SCAN_WINDOW])
+        marker = "register_memory_provider"
+        char_idx = text.find(marker)
+        byte_idx = raw.find(marker.encode("utf-8"))
+        self.assertNotEqual(char_idx, -1, f"{marker} missing from {INIT_FILE}")
+        self.assertLess(
+            char_idx,
+            SAFE_BUDGET,
+            f"{marker} moved to char {char_idx} (Hermes scan window is {HERMES_SCAN_WINDOW})",
+        )
+        self.assertLess(
+            byte_idx,
+            SAFE_BUDGET,
+            f"{marker} moved to byte {byte_idx} (Hermes scan window is {HERMES_SCAN_WINDOW})",
+        )
+        self.assertIn(marker, text[:HERMES_SCAN_WINDOW])
 
     def test_direct_ast_call_satisfies_hermes_ast_fallback(self) -> None:
         self.assertTrue(
