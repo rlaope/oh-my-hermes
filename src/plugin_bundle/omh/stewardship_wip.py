@@ -444,14 +444,42 @@ def _omh_open_todo(omh_home: Path | None, home: Path, sid: str) -> tuple[str, bo
     return "", False
 
 
+def _omh_todo_closed_since(home: Path, sid: str, message_id: int) -> bool:
+    """Whether the newest `omh_todo` write after ``message_id`` left its plan all done.
+
+    Read from the transcript: the store prunes a record after a day, sooner than a chat counts as idle.
+    """
+    rows = stewardship._rows(
+        home,
+        "SELECT content FROM messages WHERE session_id = ? AND role = 'tool' AND id > ? "
+        "AND content LIKE '%\"omh_todo_result/v1\"%' ORDER BY id DESC",
+        sid,
+        message_id,
+    )
+    for row in rows:
+        try:
+            # The host may append its own guidance after the JSON result.
+            result = json.JSONDecoder().raw_decode(str(row["content"]).lstrip())[0]
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(result, dict) or result.get("schema_version") != "omh_todo_result/v1":
+            continue
+        # A read or a refused write changed no plan.
+        if result.get("status") != "written":
+            continue
+        todo = result.get("todo")
+        return isinstance(todo, dict) and todo.get("status") == "all_done"
+    return False
+
+
 def _hermes_open_todos(home: Path, sid: str) -> str:
     rows = stewardship._rows(
         home,
-        "SELECT content FROM messages WHERE session_id = ? AND role = 'tool' AND content LIKE '%\"todos\"%' "
+        "SELECT id, content FROM messages WHERE session_id = ? AND role = 'tool' AND content LIKE '%\"todos\"%' "
         "ORDER BY id DESC LIMIT 1",
         sid,
     )
-    if not rows:
+    if not rows or _omh_todo_closed_since(home, sid, rows[0]["id"]):
         return ""
     parsed = _safe_json(rows[0]["content"])
     todos = parsed.get("todos") if isinstance(parsed, dict) else None
