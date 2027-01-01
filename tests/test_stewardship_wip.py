@@ -276,6 +276,8 @@ def test_unfinished_work_without_goal_files_one_card() -> None:
                 assert len(cards) == 1, f"expected 1 WIP card, got {len(cards)}"
                 card = cards[0]
                 assert card_contract.read(card["body"])[0] == ""
+                # A read-only diagnosis cannot query state.db: the card names the tool that reads the chat.
+                assert f'session_search(session_id="{sid}")' in card["body"], card["body"]
                 subs = mod_notify.list_notify_subs(conn, card["id"])
                 assert len(subs) == 1 and (subs[0]["chat_id"], subs[0]["delivery_mode"]) == (BOT, "wake")
                 # Diagnosis worker remains strictly read-only.

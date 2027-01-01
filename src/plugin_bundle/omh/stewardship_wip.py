@@ -729,7 +729,7 @@ def _unreleased_merges(
                 f"Unreleased merge: {title or label}",
                 f"verify whether merged work from session {sid} ({label}) is still unreleased; remember releasing waits "
                 "for the person — name the safe local check and exactly what release approval it waits on.",
-                f"session: {sid}\nref: {label}\ntranscript: {home / 'state.db'}, table messages",
+                f"session: {sid}\nref: {label}\nread it with: session_search(session_id=\"{sid}\")",
                 owner,
             ))
         except stewardship.ERRORS as err:
@@ -836,7 +836,7 @@ def _open_prs(
                 slug,
                 url,
                 f"{slug} ({title or sid})",
-                f"session: {sid}\npr: {url}\ntranscript: {home / 'state.db'}, table messages",
+                f"session: {sid}\npr: {url}\nread it with: session_search(session_id=\"{sid}\")",
                 f"session:{sid}:{last['id']}",
             )
         except stewardship.ERRORS as err:
@@ -906,7 +906,7 @@ def _idle_sessions(
                 "done or on a live card, and name the safe local next step or exactly what it waits on.",
                 f"session: {sid}\nsource: {row['source']}\ntitle: {title or sid}\nidle: {idle_h}h\n"
                 f"signal: {signal_kind} ({signal_detail})\n"
-                f"transcript: {home / 'state.db'}, table messages",
+                f"read it with: session_search(session_id=\"{sid}\")",
                 owner,
             ))
         except stewardship.ERRORS as err:
