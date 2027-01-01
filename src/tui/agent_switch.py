@@ -137,6 +137,8 @@ class Link:
     shell: tuple[str, ...] = ()  # the command that opened agy from a shell; empty inside the Hermes terminal
 
     account: str = MAIN
+    sync: bool = False  # fresh confirmation, never read from the saved links
+    effort: str = ''  # live Hermes setting, never saved with the pair
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):
@@ -168,7 +170,14 @@ class Link:
         return self.paths.omh_home / 'tui' / f'agent-links-{self.scope}.json'
 
     def pairs(self) -> dict[str, str]:
-        path = self.index
+        return self.read_pairs(self.paths, self.scope)
+
+    @staticmethod
+    def read_pairs(paths: OmhPaths, scope: str) -> dict[str, str]:
+        # The named-account MCP child may have a different HOME. Use the parent's bound scope.
+        if not re.fullmatch('[0-9a-f]{64}', scope):
+            raise AgentError('Invalid link scope.')
+        path = paths.omh_home / 'tui' / f'agent-links-{scope}.json'
         if path.parent.is_symlink():
             raise AgentError('Refusing a linked agent index directory.')
         if not os.path.lexists(path):
@@ -236,7 +245,8 @@ class Link:
 
     def stage(self, session_file: Path) -> None:
         """One private launch directory, not a command argument, environment payload or saved transcript."""
-        data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy, 'draft': self.context}
+        data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy,
+                'draft': self.context, 'sync': self.sync}
         _write_private(session_file.with_name('agent-handoff'), json.dumps(data).encode())
 
 
@@ -259,6 +269,7 @@ def arrival(session_file: Path, paths: OmhPaths, cwd: Path, stored: str) -> Link
             or not isinstance(data.get('draft'), str) or len(data['draft']) > MAX_CONTEXT):
         return None
     link.agy, link.context = data.get('agy'), data['draft']
+    link.sync = data.get('sync') is True and data.get('hermes') == stored and bool(link.agy)
     return link
 
 

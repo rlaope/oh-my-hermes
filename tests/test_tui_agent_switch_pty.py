@@ -53,6 +53,9 @@ if not os.path.samefile(node, python):
 os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise SystemExit(main(os.environ))'])
 ''', encoding='utf-8')
         (root / 'hermes').chmod(0o700)
+
+    def gateway(self, **info):
+        root, home = self.root, self.root / 'hermes-home'
         materialize(root, Scenario('session', spans('session', 'startup'), answers=(
             ('config.get', {'result': {'config': {}}}),
             ('config.get', {'result': {'mtime': 100.0}}),
@@ -67,7 +70,7 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
                 'session_id': 'live-1', 'stored_session_id': 'regular-1', 'message_count': 2,
                 'messages': [{'role': 'user', 'text': 'Keep the original edit'},
                              {'role': 'assistant', 'text': 'Original reply'}],
-                'info': {'model': 'hermes-fixture', 'skills': {}, 'tools': {}, 'cwd': str(root), 'lazy': True},
+                'info': {'model': 'hermes-fixture', 'skills': {}, 'tools': {}, 'cwd': str(root), 'lazy': True, **info},
             }}),
         )))
         self.env = replay_env(root)
@@ -77,6 +80,8 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
         self.env.pop('OMH_NO_TUI', None)
 
     def launch(self, *, google=False, resume=('--resume', 'regular-1')):
+        if not hasattr(self, 'env'):
+            self.gateway()
         if google:
             main = ("import os; from omh.cli import main; os.chdir(os.environ['HOME']); "
                     f"raise SystemExit(main({['--antigravity', *resume]!r}))")
@@ -131,6 +136,39 @@ os.execv(python, [python, '-c', 'import os; from omh.tui.app import main; raise 
             self.assertEqual(loaded['params']['sessionId'], recording('1-plain')[1]['result']['sessionId'])
             self.see('Back in Hermes', b'/hermes\r')
             self.check_hermes()
+            os.write(self.term.master, b'/exit\r')
+            self.assertEqual(child.wait(timeout=8), 0)
+
+    def test_effort_switch_waits_for_confirmation_without_a_turn(self):
+        self.gateway(reasoning_effort='max')
+        with self.launch() as (self.term, child):
+            self.see('Original reply')
+            self.see('Offer OMH tools', b'/antigravity\r')
+            self.see('xhigh', b'n')
+            self.assertEqual([f['method'] for f in self.sent()], ['initialize', 'session/new', 'session/set_config_option'])
+            self.assertEqual(self.sent()[-1]['params']['value'], 'xhigh')
+            self.see('effort xhigh', b'/status\r')
+            self.see('Back in Hermes', b'/hermes\r')
+            self.check_hermes()
+            os.write(self.term.master, b'/exit\r')
+            self.assertEqual(child.wait(timeout=8), 0)
+
+    def test_sync_has_separate_consent_and_never_starts_a_turn_on_either_side(self):
+        with self.launch() as (self.term, child):
+            self.see('Original reply')
+            self.see('Offer OMH tools', b'/antigravity\r')
+            self.see('Sync this pair', b's')
+            self.assertFalse((self.root / 'received').exists())
+            self.see('Ready', b'\r')
+            self.assertEqual(len(self.sent()), 2)
+            self.see('pineapple', b'Keep going\r')
+            prompt = self.sent()[-1]['params']['prompt'][0]['text']
+            self.assertIn('Keep the original edit', prompt)
+            self.assertNotIn('regular-1', json.dumps(self.sent()))
+            self.see('Back in Hermes', b'/hermes\r')
+            self.see('Sync active')
+            self.check_hermes()
+            self.see('Sync off', b'/antigravity sync off\r')
             os.write(self.term.master, b'/exit\r')
             self.assertEqual(child.wait(timeout=8), 0)
 

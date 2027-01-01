@@ -2479,6 +2479,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "from rewritten content; same single-purpose fsmonitor isolation as the HEAD call above; "
         "read-only local object lookup, names no remote"
     ),
+    ("src/tui/agent_sync.py", ("core.fsmonitor=false", "status", ".")): (
+        "Opt-in foreground handoff: bounded read-only status for the current directory only, with no remote, "
+        "lazy fetch, optional locks, submodule inspection or fsmonitor. Refuse bound clean/process filters."
+    ),
     ("src/tui/git_status.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v2 --branch` in the session's own "
         "directory reads the branch and how many files changed for the OMH TUI's row under the info line; the "

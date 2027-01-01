@@ -24,7 +24,7 @@ from typing import Any
 
 from ..paths import default_omh_home
 
-CODEGRAPH_CACHE_SCHEMA_VERSION = "omh_codegraph_cache/v2"
+CODEGRAPH_CACHE_SCHEMA_VERSION = "omh_codegraph_cache/v3"
 CACHE_FILE_NAME = "entries.json"
 
 # A scan that finds fewer than 20% of the files the previous cache indexed

@@ -26,7 +26,7 @@ _TEST_DIRECTORY = re.compile(r"(?:.*[._])?tests?", re.IGNORECASE)
 # What the linker needs beside the `using` directives. It shares the cached
 # import list, so an edit that adds, moves or renames a type links again, but
 # it is no part of the published graph.
-_PRIVATE = {"namespace", "declares", "extends", "uses", "attribute", "calls"}
+PRIVATE_CSHARP = {"namespace", "declares", "extends", "uses", "attribute", "calls"}
 
 # An opening quote is a token of its own: `_string` finds where it closes,
 # since an interpolated string holds code.
@@ -93,10 +93,6 @@ def in_csharp_tests(path: str) -> bool:
     return path.endswith(CSHARP_SUFFIX) and (
         is_csharp_test(path) or any(_TEST_DIRECTORY.fullmatch(part) for part in path.split("/")[:-1])
     )
-
-
-def published_imports(imports: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [item for item in imports if item["kind"] not in _PRIVATE]
 
 
 def _string(source: str, at: int, opening: str, words: list[str], starts: list[int]) -> int:
@@ -518,6 +514,7 @@ class CSharpLinks:
     """Resolve the type names of every file against the types the repository declares."""
 
     def __init__(self, entries: dict[str, dict[str, Any]], projects: dict[str, str]) -> None:
+        self._entries = entries
         self._projects = projects
         # Full type name -> project -> files. A partial type has several files.
         self._types: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -561,8 +558,9 @@ class CSharpLinks:
         # Two other projects may each declare it. Which one is meant is a guess.
         return next(iter(found.values())) if len(found) == 1 else []
 
-    def targets(self, path: str, imports: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    def targets(self, path: str) -> dict[str, dict[str, Any]]:
         """The files `path` links to, each with the item that names a type in it first."""
+        imports = self._entries[path]["imports"]
         project = self._projects[posixpath.dirname(path)]
         inside = [prefix for item in imports if item["kind"] == "namespace" for prefix in _around(item["module"])]
         inside = [*dict.fromkeys(sorted(inside, key=len, reverse=True)), ""]

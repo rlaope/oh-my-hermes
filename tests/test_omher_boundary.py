@@ -701,7 +701,7 @@ RULES = (
     " commands of rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
-    " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
+    " <list>`), 99 (`hermes -p <bot> config set voice.gpt_live.<field> <choice>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
     " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the read-only `omh` of rules"
@@ -2005,7 +2005,8 @@ class DocPins(unittest.TestCase):
         # 132: Display the local installer package version without authorizing release checks.
         # 133: desktop Code Graph tab (files.codegraph), read-only local static graph + draft fill only.
         # 134: local session YOLO requires a successful read and never writes the profile.
-        self.assertEqual(numbers, [n for n in range(1, 135) if n != 125 or 125 in numbers])
+        # 135: desktop-only GPT-Live preferences and checked session admission, extending rule 99.
+        self.assertEqual(numbers, [n for n in range(1, 136) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
@@ -6283,7 +6284,7 @@ class BackupModelThroughHermesOwnConfigSet(_BridgeTest):
         # the only lists naming `config` are fallback_argv's, rule 123's and rule 78's two route argv; only run_hermes_fallback
         # builds the first, for op_fallback_set
         lists = _list_users("config")
-        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "routes_get_argv", "routes_set_argv"})
+        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "live_setting_argv", "routes_get_argv", "routes_set_argv"})
         self.assertEqual(self._callers("fallback_argv"), ["run_hermes_fallback"])
         self.assertEqual(self._body("run_hermes_fallback"), "return _run_hermes_argv(fallback_argv(hermes, bot, chain), home, timeout)")
         self.assertEqual(self._callers("run_hermes_fallback"), ["op_fallback_set"])
@@ -6884,7 +6885,7 @@ class AppsThroughTheBotsOwnHermes(_BridgeTest):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_live_setting", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
                           "run_hermes_routes_get", "run_hermes_routes_set", "run_keys_probe"])  # run_hermes_machines: rule 105; run_keys_probe: 126; run_apps_probe: 127
         body = self._body("_run_hermes_argv")
@@ -8035,7 +8036,7 @@ class DeleteBotThroughHermesOwnDelete(_BridgeTest):
                          "rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
-                         " set fallback_providers <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
+                         " set fallback_providers <list>`), 99 (`hermes -p <bot> config set voice.gpt_live.<field> <choice>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
                          " (`hermes -p <bot> auth list`), 74 (`hermes kanban"
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
@@ -8176,7 +8177,7 @@ class RouteAssignThroughHermesOwnConfig(_BridgeTest):
         # every builder that `_run_hermes_argv` runs is named by a rule in that list
         runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
-                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
+                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105", "run_hermes_live_setting": "99"}
         self.assertIn("rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each)", rule10)
         self.assertEqual(ast.unparse(self.fns["keys_probe_argv"].body[-1]),
                          "return [sys.executable, '-c', KEYS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent)]")
@@ -10282,12 +10283,24 @@ class RealtimeVoiceIsRule99(_BridgeTest):
         "`POST /api/audio/voice-live/session` (`voice.live_session`,",
         "`POST /api/audio/stt-lease` and `POST /api/audio/tts-lease` (`voice.lease`,",
         "`voice.set_mode` calls Hermes' own `config.set` for `voice.voice_chat_mode`",
+        "`hermes -p <bot> config set voice.gpt_live.<field> <choice>`",
         "strictly to `/api/audio/transcribe-stream` and `/api/audio/speak-stream` using a single-use `interactive` ticket",
         "GPT-Live WebRTC (`RTCPeerConnection` and `oai-events` DataChannel in the window) is an explicit opt-in exception to rule 4:",
     )
 
     def test_the_doc_states_the_rule(self) -> None:
         _assert_documented(self, self.RULE_99)
+
+    def test_rule_135_live_preferences_and_session_admission(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("135. GPT-Live preferences", doc)
+        self.assertIn("not from a phone", doc.split("135. GPT-Live preferences", 1)[1])
+        self.assertIn("op == 'voice.set_mode' and 'setting' in p", self._body("_phone_frame"))
+        session = self._body("op_voice_live_session")
+        self.assertLess(session.index("self._live_setting_busy.add"), session.index("await self.op_voice_live_status"))
+        self.assertLess(session.index("expected !="), session.index("self._voice_send"))
+        self.assertIn("body: dict = {'sdp': sdp}", session)
+        self.assertNotIn("body['expected']", session)
 
     def test_live_reconnect_keeps_outstanding_work_in_chat(self) -> None:
         rule = DOC.read_text(encoding="utf-8").split("99. Realtime voice", 1)[1].split("\n100.", 1)[0]

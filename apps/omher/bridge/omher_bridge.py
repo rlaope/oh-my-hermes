@@ -7755,8 +7755,8 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_pool_list, run_hermes_profile_create,
     run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
-    run_hermes_routes_get, run_hermes_routes_set, run_keys_probe and run_apps_probe call it, each with its own checked argv (mcp_argv, pool_list_argv, profile_create_argv, profile_delete_argv,
-    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv, keys_probe_argv, and the one in run_apps_probe). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_live_setting, run_hermes_routes_get, run_hermes_routes_set, run_keys_probe and run_apps_probe call it, each with its own checked argv (mcp_argv, pool_list_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, live_setting_argv, routes_get_argv, routes_set_argv, keys_probe_argv, and the one in run_apps_probe). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -9853,20 +9853,148 @@ def _voice_live_history(raw) -> list[dict]:
     return out
 
 
+def _live_picker(data: dict) -> dict | None:
+    """Join gateway readiness to the installed Core's catalogs, never to credentials on disk."""
+    # A saved preference is itself a picker signal. Missing or malformed
+    # readiness means no ready sources, not permission to bypass the picker.
+    held = data.get("credentials")
+    if not isinstance(held, dict):
+        held = {}
+    try:
+        from speech.voice import live, live_auth
+        auth = data.get("auth")
+        # A missing readiness flag does not turn a saved preference into legacy Core.
+        modes = [m for m in live_auth.AUTH_MODES_WITH_NOUS if m in ("auto", auth) or m in held]
+        if auth not in modes:
+            return None
+        ready = [m for m in modes if m != "auto" and held.get(m) is True]
+        route = next((m for m in live_auth.kinds(auth) if m in ready), None)
+        if bool(route) != (data.get("available") is True):
+            # Keep the picker gate even on contradictory readiness. Returning
+            # None here would admit a snapshot-free legacy session.
+            route = None
+        voices, models = (), ()
+        if route == live_auth.KIND_SUBSCRIPTION:
+            voices = live.CHATGPT_LIVE_VOICES
+        elif route:
+            voices, models = live.GPT_LIVE_VOICES, live.GPT_LIVE_MODELS
+    except (ImportError, AttributeError, KeyError, TypeError):
+        return None  # The status projection distinguishes legacy from incomplete data.
+    # This picker uses AUTH_MODES_WITH_NOUS. A passive denial can become
+    # entitlement at open, so only explicit routes exclude unreleasable fallback.
+    modes = [m for m in modes if m in ("subscription", "api_key")]
+    picker = {"auth": auth, "modes": modes, "ready": ready, "route": route,
+              "voices": list(voices), "models": list(models)}
+    if auth not in modes:
+        picker["choose_auth"] = True
+    voice = data.get("voice")
+    if route and isinstance(voice, str) and voice and voice not in voices:
+        # Core accepts existing free-form names and IDs on API routes, but
+        # shares one field across routes. Don't carry over a ChatGPT-only name.
+        if route == live_auth.KIND_SUBSCRIPTION or voice.strip().lower() in live.CHATGPT_LIVE_VOICES:
+            picker["choose_voice"] = True
+    return picker
+
+
+def live_setting_argv(hermes: str, bot: str, setting: dict, picker: dict) -> list[str]:
+    field, value = setting.get("field"), setting.get("value")
+    options = {"auth": picker.get("modes", []), "voice": picker.get("voices", []), "model": picker.get("models", [])}
+    if (not isinstance(field, str) or not isinstance(value, str) or value not in options.get(field, [])
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", value)
+            or setting.get("route") != picker.get("route") or not PROFILE_ID.fullmatch(bot)):
+        raise BridgeError("bad_request", "Refresh GPT-Live options before choosing a setting.")
+    return [hermes, "-p", bot, "config", "set", f"voice.gpt_live.{field}", value]
+
+
+def run_hermes_live_setting(hermes, bot, setting, picker, home):
+    return _run_hermes_argv(live_setting_argv(hermes, bot, setting, picker), home, 20.0)[0]
+
+
+async def _finish_live_worker(work):
+    """Cancellation cannot stop a CLI write or HTTP exchange already in a thread.
+    Hold admission until it finishes, even if the client disconnects twice."""
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
+def _voice_live_engine(status: dict, mode: str) -> dict | None:
+    """Validate the envelope before choosing either the picker or the legacy path."""
+    if "engines" not in status:
+        return status if isinstance(status.get("available"), bool) else None
+    engines = status["engines"]
+    if not isinstance(engines, dict):
+        return None
+    engine = engines.get("gpt-live")
+    if not isinstance(engine, dict) or "engines" in engine or not isinstance(engine.get("available"), bool):
+        return None
+
+    # Stock Hermes mirrors the active engine at the top, not necessarily GPT-Live.
+    # Chained has no live entry and its own availability is unrelated to GPT-Live.
+    active = engines.get(mode or "gpt-live")
+    if "available" in status and not isinstance(status["available"], bool):
+        return None
+    if "auth" in status or "credentials" in status:
+        if not isinstance(active, dict) or not ("auth" in engine or "credentials" in engine):
+            return None
+        held = status.get("credentials", {})
+        if not isinstance(held, dict) or not all(isinstance(flag, bool) for flag in held.values()):
+            return None
+    if isinstance(active, dict):
+        for field in ("available", "auth", "credentials", "voice", "model"):
+            if field in status and (field not in active or status[field] != active[field]):
+                return None
+    return engine
+
+
 def _voice_live_status_shape(data: dict) -> dict:
     """Project only the non-secret fields from Hermes' GET /api/audio/voice-live/status."""
     raw_mode = str(data.get("mode") or "").strip().lower().replace("_", "-")
     mode = "gpt-live" if raw_mode == "gpt-live" else "chained"
+    engine = _voice_live_engine(data, raw_mode)
+    if engine is None:
+        return {"supported": False, "mode": mode, "available": False, "reason": None,
+                "model": "gpt-live-1", "voice": ""}
+    data = engine
+    # Only a gateway with neither picker field gets snapshot-free legacy
+    # controls. An unrecognized auth or missing catalog cannot grant them.
+    legacy = "auth" not in data and "credentials" not in data
+    picker = None if legacy else _live_picker(data)
     reason = _platform_text(data.get("reason"), VOICE_DETAIL) if isinstance(data.get("reason"), str) else None
     model = _platform_text(data.get("model"), 80) if isinstance(data.get("model"), str) else "gpt-live-1"
-    voice = _platform_text(data.get("voice"), 80) if isinstance(data.get("voice"), str) else "marin"
+    voice = _platform_text(data.get("voice"), 80) if isinstance(data.get("voice"), str) else ""
+    # A shortened or sanitized display label cannot identify the call setting.
+    # Keep the picker available for repairs, but don't admit an ambiguous call.
+    available = legacy and data["available"]
+    if picker:
+        # An omitted voice selects the service default. The model fallback is
+        # display-only, never evidence for a model write or a session.
+        raw_model = data.get("model")
+        if not isinstance(raw_model, str) or not model or raw_model.strip() != model:
+            picker["model_unconfirmed"] = True
+        raw_voice = data.get("voice", "")
+        if not isinstance(raw_voice, str) or raw_voice.strip() != voice:
+            picker["voice_unconfirmed"] = True
+        available = bool(picker["route"]) and not (
+            picker.get("model_unconfirmed") or picker.get("voice_unconfirmed")
+        )
+    if picker and picker.get("choose_voice"):
+        voice = ""
     return {
-        "supported": True,
+        "supported": legacy or picker is not None,
         "mode": mode,
-        "available": bool(data.get("available")),
+        "available": available,
         "reason": reason or None,
-        "model": model or "gpt-live-1",
-        "voice": voice or "marin",
+        "model": model,
+        "voice": voice,
+        **({"picker": picker} if picker else {}),
     }
 
 
@@ -21500,6 +21628,7 @@ class Bridge:
         self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
+        self._live_setting_busy: set[str] = set()
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -21603,6 +21732,8 @@ class Bridge:
         p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save", "secure.respond")
         if op in ("chat.send", "chat.steer") and "message_reply" in p:
             raise BridgeError("forbidden", "Replying to one answer is not available from a phone.")
+        if op == "voice.set_mode" and "setting" in p:
+            raise BridgeError("forbidden", "Change GPT-Live preferences on your computer.")
         if op == "secure.respond" and p.get("kind") not in SECURE_PHONE_KINDS:  # rule 121
             raise BridgeError("forbidden", "Enter this on your computer.")
         if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
@@ -31537,7 +31668,27 @@ class Bridge:
             if history:
                 body["history"] = history
             return body
-        return await self._voice_send(bot, "live_session", build, read=_voice_live_session_shape)
+        # Claim before the first await. The gateway resolves billing at open,
+        # not when the renderer last asked for status (before permission/ICE).
+        name = bot["name"]
+        if name in self._live_setting_busy:
+            raise BridgeError("busy", "GPT-Live settings or session in progress.")
+        self._live_setting_busy.add(name)
+        try:
+            current = await self.op_voice_live_status({"bot": name})
+            picker = current.get("picker")
+            expected = p.get("expected")
+            if current.get("available") is not True or current.get("supported") is False:
+                raise BridgeError("voice_failed", "Check GPT-Live settings before calling.")
+            if picker or expected is not None:
+                if (not picker or picker.get("choose_voice") or picker.get("choose_auth")
+                        or picker["auth"] not in picker["modes"] or picker["route"] != picker["auth"]
+                        or expected != {"auth": picker["auth"], "route": picker["route"], "ready": picker["ready"],
+                                        "voice": current["voice"], "model": current["model"]}):
+                    raise BridgeError("voice_failed", "Check GPT-Live settings before calling.")
+            return await _finish_live_worker(self._voice_send(bot, "live_session", build, read=_voice_live_session_shape))
+        finally:
+            self._live_setting_busy.discard(name)
 
     async def op_voice_lease(self, p) -> dict:
         """Warm up or release Hermes' local STT/TTS engine before a voice session starts or after it ends."""
@@ -31568,7 +31719,7 @@ class Bridge:
         return {"supported": True, "active": active}
 
     async def op_voice_set_mode(self, p) -> dict:
-        """Persist `voice.voice_chat_mode` (`chained` or `gpt-live`) on the bot's Hermes profile via `config.set`."""
+        """Persist the mode via config.set, or only the specified GPT-Live preference via the checked CLI."""
         bot = self._profile_bot(p)
         mode = p.get("mode")
         if mode not in VOICE_CHAT_MODES:
@@ -31576,6 +31727,35 @@ class Bridge:
         conn = self.conns.get(bot["name"])
         if conn is None or not conn.connected:
             raise BridgeError("bot_offline", f"{bot['display_name']} is offline, so omher cannot reach its Hermes.")
+        if "setting" in p:
+            setting, name = p["setting"], bot["name"]
+            if mode != "gpt-live" or not isinstance(setting, dict):
+                raise BridgeError("bad_request", "Expected a GPT-Live setting.")
+            if name in self._live_setting_busy:
+                raise BridgeError("busy", "Saving a GPT-Live setting.")
+            self._live_setting_busy.add(name)
+            try:
+                current = await self.op_voice_live_status({"bot": name})
+                hermes = hermes_path()
+                if not hermes:
+                    raise BridgeError("no_hermes", "Hermes is not on this computer.")
+                code = await _finish_live_worker(asyncio.to_thread(
+                    run_hermes_live_setting, hermes, name, setting, current.get("picker", {}), self.home,
+                ))
+                if code != 0:
+                    raise BridgeError("voice_failed", "Could not save the GPT-Live setting.")
+                result = await self.op_voice_live_status({"bot": name})
+                field = setting["field"]
+                picker = result.get("picker", {})
+                actual = picker.get("auth") if field == "auth" else result[field]
+                if picker.get(f"{field}_unconfirmed"):
+                    actual = None
+                if actual != setting["value"] or (field != "auth" and (
+                        picker.get("route") != setting["route"] or picker.get("auth") != current["picker"]["auth"])):
+                    raise BridgeError("voice_failed", "Hermes did not confirm the GPT-Live setting.")
+                return result
+            finally:
+                self._live_setting_busy.discard(name)
         await self._call_optional_rpc(conn, "config.set", key="voice.voice_chat_mode", value=mode, profile=bot["name"])
         return await self.op_voice_live_status({"bot": bot["name"]})
 

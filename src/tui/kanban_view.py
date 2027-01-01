@@ -5,8 +5,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, SimpleQueue
-from threading import Thread
-from typing import Protocol
+from threading import Thread, Timer
+from typing import TYPE_CHECKING, Protocol
 
 from .composer import Composer
 from .kanban_actions import (
@@ -23,13 +23,27 @@ from .kanban_actions import (
     actions,
 )
 from .kanban_guards import PreconditionPin
-from .kanban_query import LENSES, BoardInfo, BoardQuery, PageResult, query_tickets_memory
+from .kanban_query import (
+    FILTER_STATUSES,
+    LENSES,
+    AllBoardsNeedsYouResult,
+    BoardInfo,
+    BoardQuery,
+    PageResult,
+    format_age,
+    lens_accepts_status,
+    query_tickets_memory,
+    row_summary_text,
+)
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, TAB, Key, Paste, list_nav_step
 from .markdown import clean_text
 from .prompts import CHOICE_MARK
 from .style import Line, Span, Style
 from .theme import Theme
-from .width import truncate_line, wrap_line
+from .width import cell_width, truncate_line, wrap_line
+
+if TYPE_CHECKING:
+    from .kanban_guards import TypedReceipt
 
 
 def _line(text: str, style: Style) -> Line:
@@ -131,7 +145,11 @@ def activity_ticket(row: Mapping[str, object]) -> Ticket | None:
         ref,
         str(row.get("action", "")),
         str(row.get("native_status", "")),
-        str(row.get("assignee", "")),
+        str(row.get("assignee") or ""),
+        block_kind=str(row.get("block_kind") or ""),
+        claimed=bool(row.get("claimed")),
+        age=str(row.get("age") or "") or format_age(row.get("updated_at") or row.get("created_at")),
+        summary=row_summary_text(row.get("summary") or row.get("block_reason"), row.get("body")),
         verification_status=str(raw_status) if raw_status is not None else "",
         verified_commit_sha=str(raw_sha) if raw_sha is not None else "",
     )
@@ -141,7 +159,10 @@ def activity_tickets(rows: Sequence[Mapping[str, object]]) -> list[Ticket]:
     return [ticket for row in rows if (ticket := activity_ticket(row)) is not None]
 
 
-_FILTER_STATUSES = ("", "blocked", "review", "ready", "todo", "running", "done", "archived")
+_FILTER_STATUSES = ("", "blocked", *(status for status in FILTER_STATUSES if status not in ("", "blocked")))
+_SHORTCUTS = {"u": ("unblock",), "y": ("approve_review",), "g": ("assign", "reassign")}
+_SEARCH_DELAY = 0.18
+_MARK_LIMIT = 20
 
 
 class KanbanView:
@@ -162,6 +183,9 @@ class KanbanView:
         on_action: Callable[[KanbanView, Ticket, ActionOption], bool] | None = None,
         action_executor: Callable[[Ticket, Action, str, PreconditionPin | None], tuple[Ticket | None, str]] | None = None,
         on_operations: Callable[[KanbanView], None] | None = None,
+        on_expand: Callable[[TicketRef], None] | None = None,
+        on_stage_ticket: Callable[[TicketRef], None] | None = None,
+        blocked_actions: dict[tuple[TicketRef, str], tuple[str, TypedReceipt | None]] | None = None,
     ) -> None:
         self.activity = activity
         self.top = 0
@@ -174,6 +198,8 @@ class KanbanView:
         self.lens = "needs" if needs_you else "all"
         self.search_query = ""
         self.search_composer: Composer | None = None
+        self._search_before: tuple[str, Ticket | None, int, int] | None = None
+        self._search_timer: Timer | None = None
         self.status_filter = ""
         self.owner_filter = ""
         self.project_filter = ""
@@ -184,14 +210,24 @@ class KanbanView:
         self.has_more = False
         self.total_matching = len(self.tickets)
         self.board_total = len(self.tickets)
-        self.needs_you_count = sum(1 for t in self.tickets if t.needs_you)
+        self.needs_you_count: int | None = (
+            None if activity or not tickets else sum(t.needs_you for t in self.tickets)
+        )
         self.archive_count = sum(1 for t in self.tickets if t.status == "archived")
         self.exact_totals = True
         self.generation = 0
         self.board_states: dict[str, BoardSessionState] = {}
         self.marked: dict[TicketRef, Ticket] = {}
+        self.previous_board = ""
+        self.all_boards: AllBoardsNeedsYouResult | None = None
+        self._all_before: tuple[int, int] = (0, 0)
+        self._load_inspector_board = False
+        self.rendered_ticket_rows: dict[int, TicketRef] = {}
         self.index = self.first = self.action_index = 0
         self.page = "list"
+        self._reconfirm = False
+        self.expand_ref: TicketRef | None = None
+        self._board_unloaded = False
         self.details_top = 0
         self.detail_stack: list[TicketRef] = []
         self.tab_positions: dict[str, Ticket] = {}
@@ -220,6 +256,15 @@ class KanbanView:
         self.on_action = on_action
         self.action_executor = action_executor
         self.on_operations = on_operations
+        self.on_expand = on_expand
+        self.on_stage_ticket = on_stage_ticket
+        self.inspector_tab = "overview"
+        self._quick_action: tuple[str, ...] = ()
+        self._draft_back = "actions"
+        self._refreshing_action = False
+        self._blocked_actions: dict[tuple[TicketRef, str], tuple[str, TypedReceipt | None]] = (
+            {} if blocked_actions is None else blocked_actions
+        )
         self._subpage: SubpageHandler | None = None
         self._subpage_back = "list"
         if not tickets:
@@ -236,11 +281,15 @@ class KanbanView:
 
     @property
     def writing(self) -> bool:
-        return self.pending in {"write", "queue_apply"}
+        return self.pending in {"write", "queue_apply"} or bool(
+            self.page == "subpage" and getattr(self._subpage, "writing", False)
+        )
 
     @property
     def has_active_draft(self) -> bool:
-        return self.page in {"form", "profiles", "subpage"}
+        return self.page in {"form", "profiles"} or (
+            self.page == "subpage" and not self._is_inspector()
+        )
 
     def snapshot_draft(self) -> DraftSnapshot | None:
         if self.page != "form" or self.form is None:
@@ -260,6 +309,7 @@ class KanbanView:
         self.problem = "Ticket is no longer on this board. Draft kept — Esc to discard."
 
     def open_subpage(self, handler: SubpageHandler, *, back_page: str = "list") -> None:
+        self.stop_live_follow()
         self._subpage = handler
         self._subpage_back = back_page
         self.page = "subpage"
@@ -281,8 +331,158 @@ class KanbanView:
         self._work(kind, lambda: _SubpageWorkResult(call(), on_result, generation))
 
     def close_subpage(self) -> None:
+        self.stop_live_follow()
         self._subpage = None
         self.page = self._subpage_back
+        self._load_if_unloaded()
+        if self.page == "list":
+            self._keep_selection(self.selected)
+            self.selected = None
+
+    def stop_live_follow(self) -> None:
+        """The host calls this when hiding or dropping the inline view."""
+        if self._is_inspector() and (stop := getattr(self._subpage, "stop_follow", None)):
+            stop()
+
+    def _is_inspector(self) -> bool:
+        return getattr(self._subpage, "name", None) == "ticket_drilldown"
+
+    def open_inspector(self, ref: TicketRef, *, tab: str = "overview") -> None:
+        """Open a read-only ticket by its full, board-qualified identity."""
+        self.stop_live_follow()
+        self._subpage = None
+        self.selected = next((ticket for ticket in self.tickets if ticket.ref == ref), Ticket(ref, "", ""))
+        self._keep_selection(self.selected)
+        self.page = "inspect"
+        self.inspector_tab = tab
+        if self.on_action and self.on_action(self, self.selected, ActionOption(
+            Action("drilldown", "Inspect ticket", "Read-only evidence", ""),
+        )):
+            return
+        self.page = "details"
+        self.open_ticket_detail(ref)
+        self.detail_stack.clear()
+
+    def click_ticket(self, ref: TicketRef) -> bool:
+        """Open only a ticket from the current list; never replace open controls."""
+        if self.pending or self.problem or self.page not in {"list", "all_boards"}:
+            return False
+        for index, ticket in enumerate(self._visible()):
+            if ticket.ref == ref:
+                self.index = index
+                if self.page == "all_boards":
+                    self._open_cross_board(ticket)
+                else:
+                    self._inspect_current()
+                return True
+        return False
+
+    def _inspect_current(self, tab: str = "overview") -> None:
+        if (ticket := self.current()) is not None:
+            if self.on_action is None:
+                self._open("details")
+            else:
+                self.open_inspector(ticket.ref, tab=tab)
+
+    def _step_inspector(self, delta: int) -> None:
+        items = self._visible()
+        if not items or self.selected is None:
+            return
+        index = next((i for i, ticket in enumerate(items) if ticket.ref == self.selected.ref), None)
+        if index is not None and 0 <= index + delta < len(items):
+            self.open_inspector(items[index + delta].ref, tab=self._subpage.active_tab)
+        elif delta > 0 and self.has_more and not self.pending:
+            self._load(append=True)
+
+    def _switch_board(self, board: str, *, load: bool = True) -> None:
+        if board == self.board:
+            return
+        self._save_board_state()
+        self.previous_board, self.board = self.board, board
+        self.marked.clear()
+        self.tab_positions.clear()
+        self.message = ""
+        self.tickets = []
+        self.board_info = None
+        self.needs_you_count = None
+        self.has_more, self.next_cursor = False, None
+        self._restore_board_state(board)
+        if load:
+            self._load()
+
+    def _load_all_boards(self) -> None:
+        get_needs = getattr(self.client, "all_boards_needs_you", None)
+        if get_needs is None:
+            self.message = "All-boards Needs You is unavailable."
+            return
+        if self.page != "all_boards":
+            self._all_before = self.index, self.first
+            self.index = self.first = 0
+            self.page = "all_boards"
+        self._work("all_boards", get_needs)
+
+    def _leave_all_boards(self, *, load: bool = True) -> None:
+        self.page = "list"
+        self.index, self.first = self._all_before
+        self.all_boards = None
+        self.problem = ""
+        if load:
+            self._load_if_unloaded()
+
+    def _load_if_unloaded(self) -> None:
+        """A view opened on something other than its board reads that board on the way back to it."""
+        if self._board_unloaded and self.page == "list":
+            self._load()
+
+    def _open_cross_board(self, ticket: Ticket) -> None:
+        self._leave_all_boards(load=False)
+        self._board_unloaded = False
+        changed = ticket.ref.board != self.board
+        self._switch_board(ticket.ref.board, load=False)
+        self._load_inspector_board = changed
+        self.open_inspector(ticket.ref)
+
+    def _cancel_search_timer(self) -> None:
+        if self._search_timer is not None:
+            self._search_timer.cancel()
+            self._search_timer = None
+        # Invalidate both queued and in-flight results, including failed reads.
+        self.results = SimpleQueue()
+        self.pending = ""
+
+    def _search_key(self, event: Key | Paste, *, cancel: bool, enter: bool) -> None:
+        assert self.search_composer is not None and self._search_before is not None
+        if cancel or enter:
+            old_query, old_ticket, index, first = self._search_before
+            query = old_query if cancel else self.search_composer.expanded().strip()
+            reload = query != self.search_query or bool(self.pending or self.problem)
+            self._cancel_search_timer()
+            self.search_query = query
+            self.page, self.search_composer, self._search_before = "list", None, None
+            if cancel:
+                self.selected, self.index, self.first = old_ticket, index, first
+                if not reload:
+                    self._keep_selection(old_ticket)
+                    self.selected = None
+            if reload:
+                self._load()
+            return
+        before = self.search_composer.expanded().strip()
+        self.search_composer.handle(event)
+        query = self.search_composer.expanded().strip()
+        if query == before:
+            return
+        self._cancel_search_timer()
+        self.pending, self.problem = "search_debounce", ""
+        results = self.results
+
+        def ready() -> None:
+            results.put(("search_debounce", query))
+            self.wake()
+
+        self._search_timer = Timer(_SEARCH_DELAY, ready)
+        self._search_timer.daemon = True
+        self._search_timer.start()
 
     def request_refresh(self) -> None:
         if not self.activity:
@@ -317,7 +517,12 @@ class KanbanView:
                 if isinstance(error, KanbanError):
                     value = error
                 elif kind in {"write", "queue_apply"}:
-                    value = RefreshRequired("Could not complete the Hermes Kanban action. Refresh before retrying.")
+                    from .kanban_lifecycle import WriteOutcomeError
+
+                    value = WriteOutcomeError(
+                        "Could not complete the Hermes Kanban action. Outcome unknown; check ticket state before continuing.",
+                        outcome_kind="unknown",
+                    )
                 else:
                     value = KanbanError("Could not read Hermes Kanban. Try refreshing.")
             results.put((kind, value))
@@ -342,6 +547,7 @@ class KanbanView:
     def _load(self, *, append: bool = False) -> None:
         if not append:
             self.generation += 1
+            self._board_unloaded = False
         gen = self.generation
         pinned = self.board
         cursor = self.next_cursor if append else None
@@ -370,9 +576,9 @@ class KanbanView:
         self._work("boards", load)
 
     def _visible(self) -> list[Ticket]:
-        if self.activity and self.lens == "needs":
-            return [ticket for ticket in self.tickets if ticket.needs_you]
-        if not hasattr(self.client, "query") and self.tickets:
+        if self.page == "all_boards":
+            return list(self.all_boards.tickets.values()) if self.all_boards is not None else []
+        if (self.activity or not hasattr(self.client, "query")) and self.tickets:
             # In-memory test fixtures passed directly to __init__
             q = replace(self._current_query(), limit=max(len(self.tickets), self.page_size))
             return query_tickets_memory(self.tickets, q).tickets
@@ -387,6 +593,8 @@ class KanbanView:
 
     def operation_tickets(self) -> tuple[Ticket, ...]:
         """Snapshot explicit marks; the cursor is the fallback only with no marks."""
+        if self.page != "list":
+            return ()
         if self.marked:
             return tuple(self.marked.values())
         current = self.current()
@@ -398,12 +606,26 @@ class KanbanView:
             return
         if current.ref in self.marked:
             del self.marked[current.ref]
-        elif len(self.marked) < 20:
+        elif len(self.marked) < _MARK_LIMIT:
             self.marked[current.ref] = current
         else:
             self.message = "Selection limit: 20 tickets. Unmark one or press x to clear."
             return
         self.message = f"{len(self.marked)} marked · o operations · x clear marks" if self.marked else "Marks cleared."
+
+    def _mark_visible(self) -> None:
+        visible = {ticket.ref: ticket for ticket in self._visible()}
+        refs = dict.fromkeys(self.rendered_ticket_rows.values())
+        added = skipped = 0
+        for ref in refs:
+            if ref in self.marked or ref not in visible:
+                continue
+            if len(self.marked) == _MARK_LIMIT:
+                skipped += 1
+                continue
+            self.marked[ref] = visible[ref]
+            added += 1
+        self.message = f"{added} added · {len(self.marked)} marked" + (f" · {skipped} over limit" if skipped else "")
 
     def _save_board_state(self) -> None:
         if not self.board:
@@ -452,12 +674,30 @@ class KanbanView:
         except Empty:
             return False
         self.pending = ""
+        if kind == "search_debounce":
+            self._search_timer = None
+            self.search_query = value
+            self.index = self.first = 0
+            self._load()
+            return True
+        if isinstance(value, AllBoardsNeedsYouResult):
+            old = self.current()
+            self.all_boards = value
+            self._keep_selection(old)
+            return True
         if isinstance(value, KanbanError):
+            # Local import: lifecycle option construction also uses this module.
+            from .kanban_lifecycle import WriteOutcomeError
+
+            self._quick_action = ()
+            self._refreshing_action = False
+            if isinstance(value, WriteOutcomeError) and value.keep_receipt and self.selected and self.action:
+                self._blocked_actions[self.selected.ref, self.action.key] = (str(value), value.receipt)
             if self.page == "subpage" and (on_err := getattr(self._subpage, "on_work_error", None)) is not None:
                 on_err(str(value), refresh_required=isinstance(value, RefreshRequired))
                 return True
             self.problem, self.message = str(value), ""
-            self.refresh_required = isinstance(value, RefreshRequired)
+            self.refresh_required = isinstance(value, RefreshRequired) or kind == "action_refresh"
             return True
         if isinstance(value, PageResult):
             if value.generation != self.generation:
@@ -476,11 +716,23 @@ class KanbanView:
                 self.tickets.extend(t for t in value.tickets if t.ref.id not in seen)
             else:
                 self.tickets = value.tickets
-                if self.has_controls:
+                if self.expand_ref is not None:
+                    ref, self.expand_ref = self.expand_ref, None
+                    if any(t.ref == ref for t in self._visible()):
+                        self._keep_selection(Ticket(ref, "", ""))
+                        self.selected = None
+                    else:
+                        # Outside this page: open it exactly, never act on an unrelated cursor row.
+                        self.open_inspector(ref)
+                elif self.page == "search":
+                    self._keep_selection(None)
+                elif self.has_controls:
                     # A refreshed page is not proof of deletion: filters and sort order can hide the target.
                     # Keep the exact opened target and snapshot; Hermes will reject a stale write.
                     if self.selected is not None and self.selected.ref.board != value.board:
                         self.mark_target_orphaned()
+                    elif self._is_inspector():
+                        self._keep_selection(self.selected)
                 else:
                     self._keep_selection(self.selected)
                     self.selected = None
@@ -500,6 +752,30 @@ class KanbanView:
             if value.action_options is not None:
                 self._cached_action_options_key = self._action_cache_key(value.ticket)
                 self._cached_action_options = value.action_options
+                if self._refreshing_action:
+                    self._refreshing_action = False
+                    option = next((opt for opt in value.action_options if opt.action == self.action), None)
+                    if option is None or not option.enabled:
+                        self.refresh_required = True
+                        self.problem = (option.disabled_reason if option else "") or "Action no longer available. Draft kept."
+                    else:
+                        self.action_option = option
+                        self._reconfirm = True
+                        self.message = "Refreshed read-only. Review the draft and confirm again."
+                        if self.page == "profiles":
+                            self.profile_index = 0
+                elif self._quick_action:
+                    keys, self._quick_action = self._quick_action, ()
+                    option = next((opt for key in keys for opt in value.action_options if opt.action.key == key), None)
+                    if option is None:
+                        self.problem = "Shortcut unavailable for this ticket. Press a to check actions."
+                        self.page = "list"
+                        self.message, self.problem = self.problem, ""
+                    elif not option.enabled:
+                        self.page = "list"
+                        self.message = option.disabled_reason or f"{option.action.label} is unavailable here."
+                    else:
+                        self._choose_action(option, back="list")
             else:
                 self._cached_action_options_key = None
                 self._cached_action_options = None
@@ -508,7 +784,11 @@ class KanbanView:
         if isinstance(value, _SubpageLoaded):
             if value.generation != self.generation:
                 return False
-            self.open_subpage(value.handler, back_page=value.back_page)
+            back = "list" if value.back_page == "inspect" else value.back_page
+            self.open_subpage(value.handler, back_page=back)
+            if self._load_inspector_board:
+                self._load_inspector_board = False
+                self.request_refresh()
             return True
         if isinstance(value, _SubpageWorkResult):
             if value.generation != self.generation:
@@ -567,6 +847,7 @@ class KanbanView:
         self.page, self.selected, self.top, self.action_index = page, ticket, 0, 0
         self.action_option = None
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         self._cached_action_options_key = None
         self._cached_action_options = None
@@ -584,10 +865,44 @@ class KanbanView:
 
         self._work("ticket", load_ticket)
 
+    def _choose_action(self, option: ActionOption, *, back: str = "actions") -> None:
+        if not option.enabled:
+            self.problem = option.disabled_reason or f"{option.action.label} is unavailable here."
+            return
+        if self.selected and (blocked := self._blocked_actions.get((self.selected.ref, option.action.key))):
+            self.problem = blocked[0]
+            return
+        if self.on_action is not None and self.selected is not None and self.on_action(self, self.selected, option):
+            return
+        self.action, self.action_option = option.action, option
+        self._draft_back = back
+        self.confirming_action = self._reconfirm = False
+        self.pending_submit_text = None
+        if option.action.key in {ASSIGN.key, "reassign"}:
+            self.profile_index = 0
+            self.page = "profiles"
+        else:
+            self.page, self.form = "form", Composer(records_history=False)
+            self.draft_orphaned = self.form_suspended_by_size = False
+
+    def _refresh_failed_action(self) -> None:
+        assert self.selected is not None
+        ref, board_info, generation = self.selected.ref, self.board_info, self.generation
+        self._refreshing_action = True
+
+        def read() -> _TicketLoaded:
+            ticket = self.client.show(ref)
+            return _TicketLoaded(ticket, generation, tuple(self.action_provider(ticket, board_info)))
+
+        self._work("action_refresh", read)
+
     def _submit(self, text: str, *, confirmed: bool = False) -> None:
         action, ticket = self.action, self.selected
         assert action is not None and ticket is not None
-        if self.draft_orphaned or self.form_suspended_by_size:
+        if self.refresh_required or self.draft_orphaned or self.form_suspended_by_size:
+            return
+        if (blocked := self._blocked_actions.get((ticket.ref, action.key))) is not None:
+            self.problem = blocked[0]
             return
         if self.action_option is not None and not self.action_option.enabled:
             return
@@ -597,12 +912,13 @@ class KanbanView:
         if (not text.strip() and not optional_empty) or len(text) > INPUT_LIMIT:
             self.problem = f"Enter {action.field.lower()} (1–{INPUT_LIMIT} characters)."
             return
-        if self.action_option is not None and self.action_option.confirm and not confirmed:
+        if (self._reconfirm or (self.action_option is not None and self.action_option.confirm)) and not confirmed:
             self.confirming_action = True
             self.pending_submit_text = text
             self.problem = ""
             return
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         if (executor := self.action_executor) is not None:
             pin = self.action_option.pin if self.action_option is not None else None
@@ -614,6 +930,7 @@ class KanbanView:
         self.page, self.form, self.action = "list", None, None
         self.action_option = None
         self.confirming_action = False
+        self._reconfirm = False
         self.pending_submit_text = None
         self._cached_action_options_key = None
         self._cached_action_options = None
@@ -621,11 +938,15 @@ class KanbanView:
         self.action_index = self.top = 0
         self.actions_back = "list"
         self.detail_stack.clear()
+        self.stop_live_follow()
         self._subpage = None
+        self._quick_action = ()
+        self._refreshing_action = False
         self.problem = ""
         self.refresh_required = False
         self.form_suspended_by_size = False
         self.draft_orphaned = False
+        self._load_if_unloaded()
 
     def _switch_tab(self, target: str) -> None:
         old = self.current()
@@ -669,7 +990,11 @@ class KanbanView:
         plain = isinstance(event, Key) and unmodified and not event.shift
         enter = name == ENTER and plain
         step = list_nav_step(event) if isinstance(event, Key) else 0
-        step = step or (1 if char == "j" else -1 if char == "k" else 0)
+        step = step or (1 if char in ("j", "J") else -1 if char in ("k", "K") else 0)
+
+        if self.page == "search":
+            self._search_key(event, cancel=cancel, enter=enter)
+            return True
 
         if self.pending:
             if cancel and not self.writing:
@@ -677,8 +1002,11 @@ class KanbanView:
                     return False
                 self.results = SimpleQueue()
                 pending, self.pending = self.pending, ""
-                if pending == "subpage":
+                if pending == "subpage" and self.page != "inspect":
                     return True  # the action menu is the pane's immediate parent
+                if self.page == "all_boards":
+                    self._leave_all_boards()
+                    return True
                 if pending == "queue_preview":
                     if (cancel_preview := getattr(self._subpage, "cancel_pending_preview", None)) is not None:
                         cancel_preview()
@@ -690,22 +1018,28 @@ class KanbanView:
             return True
 
         if self.page == "subpage" and self._subpage is not None:
-            if not self._subpage.handle_key(event, rows):
+            if self._is_inspector() and char in ("J", "K"):
+                self._step_inspector(1 if char == "J" else -1)
+            elif self._is_inspector() and char in ("i", "w"):
+                self._ticket_hook(char)
+            elif not self._subpage.handle_key(Key(ESCAPE) if cancel else event, rows):
                 self.close_subpage()
             return True
 
-        if self.page == "search":
-            assert self.search_composer is not None
-            if cancel:
-                self.page, self.search_composer = "list", None
-                return True
-            if enter:
-                self.search_query = self.search_composer.expanded().strip()
-                self.page, self.search_composer = "list", None
-                self.index = self.first = 0
-                self._load()
-                return True
-            self.search_composer.handle(event)
+        if self.page == "all_boards":
+            if cancel or char in ("q", "N"):
+                self._leave_all_boards()
+            elif char == "r":
+                self._load_all_boards()
+            elif not self.problem:
+                if enter and (ticket := self.current()) is not None:
+                    self._open_cross_board(ticket)
+                elif char == "i":
+                    self._ticket_hook(char)
+                elif plain and name in (PAGE_DOWN, PAGE_UP):
+                    self._move_index(max(1, rows) * (1 if name == PAGE_DOWN else -1))
+                elif step:
+                    self._move_index(step)
             return True
 
         if self.page == "boards":
@@ -717,14 +1051,7 @@ class KanbanView:
             elif enter and self.available_boards:
                 chosen = self.available_boards[self.board_picker_index]
                 self.page = "list"
-                if chosen.slug != self.board:
-                    self._save_board_state()
-                    self.marked.clear()
-                    self.message = ""
-                    self.board = chosen.slug
-                    self.board_info = chosen
-                    self._restore_board_state(chosen.slug)
-                    self._load()
+                self._switch_board(chosen.slug)
             return True
 
         if self.page == "filters":
@@ -748,12 +1075,18 @@ class KanbanView:
         if self.page == "help":
             if cancel or char in ("?", "q") or enter:
                 self.page = "list"
+            elif step or name in (PAGE_UP, PAGE_DOWN):
+                self.top = max(0, self.top + (step or (1 if name == PAGE_DOWN else -1) * max(1, rows)))
             return True
 
         if self.page in ("form", "profiles"):
             if self.refresh_required or self.draft_orphaned:
                 if cancel:
                     self._back_to_list()
+                elif char == "r" and self.refresh_required and not self.draft_orphaned and self.selected and self.action:
+                    if (self.selected.ref, self.action.key) not in self._blocked_actions:
+                        self.confirming_action, self.pending_submit_text = False, None
+                        self._refresh_failed_action()
                 return True
             if self.confirming_action:
                 if cancel or char in ("n", "N"):
@@ -770,6 +1103,9 @@ class KanbanView:
                     return True
                 return True
             if cancel:
+                if self._draft_back == "list":
+                    self._back_to_list()
+                    return True
                 self.page, self.form, self.problem = "actions", None, ""
                 self.action_option = None
                 self.confirming_action = False
@@ -808,7 +1144,9 @@ class KanbanView:
                 self._back_to_list()
             return True
 
-        if self.page == "details":
+        if self.page == "inspect" and self.problem and char == "r" and self.selected:
+            self.open_inspector(self.selected.ref, tab=self.inspector_tab)
+        elif self.page == "details":
             if char == "a" and not self.problem and self.selected is not None:
                 ref = self.selected.ref
                 self.details_top = self.top
@@ -841,29 +1179,29 @@ class KanbanView:
             elif step:
                 self.action_index = min(max(0, self.action_index + step), max(0, len(opts) - 1))
             elif enter and opts:
-                chosen = opts[self.action_index]
-                if not chosen.enabled:
-                    self.problem = chosen.disabled_reason or f"{chosen.action.label} is unavailable here."
-                    return True
-                if self.on_action is not None and self.selected is not None and self.on_action(self, self.selected, chosen):
-                    return True
-                self.action = chosen.action
-                self.action_option = chosen
-                self.confirming_action = False
-                self.pending_submit_text = None
-                if self.action.key in {ASSIGN.key, "reassign"}:
-                    self.profile_index = 0
-                    self.page = "profiles"
-                else:
-                    self.page, self.form = "form", Composer(records_history=False)
-                    self.draft_orphaned = False
-                    self.form_suspended_by_size = False
+                self.inspector_tab = "overview"
+                self._choose_action(opts[self.action_index])
         elif self.problem and char != "r":
             return True
         elif char == "a":
             self._open("actions")
-        elif enter:
-            self._open("details")
+        elif char in _SHORTCUTS:
+            if self.current() is not None:
+                self._quick_action = _SHORTCUTS[char]
+                self._open("actions")
+        elif char in ("i", "w"):
+            self._ticket_hook(char)
+        elif enter or char == "l":
+            self._inspect_current("runs" if char == "l" else "overview")
+        elif not self.activity and char and char in "123456":
+            self._switch_tab(LENSES[int(char) - 1][0])
+        elif not self.activity and char == "B":
+            if self.previous_board:
+                self._switch_board(self.previous_board)
+            else:
+                self.message = "No previous board. Use b to choose a board."
+        elif not self.activity and char == "N":
+            self._load_all_boards()
         elif not self.activity and isinstance(event, Key) and name == TAB and unmodified:
             self._cycle_lens(-1 if event.shift else 1)
         elif not self.activity and char == "n":
@@ -872,6 +1210,7 @@ class KanbanView:
             self.page = "boards"
             self._load_boards()
         elif not self.activity and char == "/":
+            self._search_before = self.search_query, self.current(), self.index, self.first
             self.page = "search"
             self.search_composer = Composer(records_history=False)
             if self.search_query:
@@ -880,15 +1219,17 @@ class KanbanView:
             self.page = "filters"
             self.filter_index = _FILTER_STATUSES.index(self.status_filter) if self.status_filter in _FILTER_STATUSES else 0
         elif not self.activity and char == "?":
-            self.page = "help"
+            self.page, self.top = "help", 0
         elif not self.activity and char == "c":
             if self.on_create is not None:
                 self.on_create(self)
             else:
                 self.message = "Create ticket: await Lane D shaping form or use hermes kanban create."
-        elif not self.activity and plain and char == " ":
+        elif plain and char == " ":
             self._toggle_mark()
-        elif not self.activity and char == "x":
+        elif char == "M":
+            self._mark_visible()
+        elif char == "x":
             self.marked.clear()
             self.message = "Marks cleared."
         elif not self.activity and char == "o":
@@ -910,19 +1251,37 @@ class KanbanView:
             self._maybe_page_more()
         return True
 
+    def _move_index(self, step: int) -> None:
+        self.index = min(max(0, self.index + step), max(0, len(self._visible()) - 1))
+
+    def _ticket_hook(self, key: str) -> None:
+        ticket = self.target() if self.page != "all_boards" else self.current()
+        callback = self.on_expand if key == "w" else self.on_stage_ticket
+        if ticket is not None and callback is not None:
+            callback(ticket.ref)
+        elif ticket is not None:
+            self.message = "Expand is unavailable." if key == "w" else "Chat staging is unavailable."
+
     def inline_hints(self) -> tuple[str, ...]:
         if self.writing:
             return ("Submitting to Hermes…", "Submitting…")
+        if self.page == "search":
+            return ("Live search · Enter keep · Esc restore", "↵ keep · Esc restore")
         if self.pending:
-            return ("Esc back · reading Kanban…", "Esc back")
+            return ("Reading Kanban… · Esc back", "Esc back")
         if self.refresh_required or self.draft_orphaned:
-            return ("Esc back · reopen actions", "Esc back")
-        if self.problem and self.page in {"list", "details", "actions"}:
+            if self.selected and self.action and (self.selected.ref, self.action.key) in self._blocked_actions:
+                return ("Check ticket state · Esc discards draft, keeps receipt", "Esc discards draft")
+            if self.draft_orphaned:
+                return ("Target changed · Esc discards draft", "Esc discards draft")
+            if self.page in {"form", "profiles"}:
+                return ("r read-only refresh · Esc discards draft", "r refresh · Esc discard")
+        if self.problem and self.page in {"list", "details", "actions", "inspect"}:
             return ("r retry · Esc back", "Esc back")
         if self.page == "subpage" and self._subpage is not None:
             return self._subpage.hints()
-        if self.page == "search":
-            return ("Enter search · Esc cancel", "Enter search · Esc")
+        if self.page == "all_boards":
+            return ("Read-only · Enter open on its board · r refresh · Esc board", "↵ open · Esc board")
         if self.page == "boards":
             return ("↑↓ choose board · Enter pin locally · Esc back", "Enter pin · Esc")
         if self.page == "filters":
@@ -937,7 +1296,7 @@ class KanbanView:
                 return (f"Confirm {label}? y confirm · Enter/Esc cancel", "y confirm · Esc cancel")
             label = self.action.label if self.action else "Action"
             return (f"{label} · Enter submit · Shift+Enter line · Esc back",
-                    "Enter submit · Esc back", "↵ submit · Esc")
+                    "Enter submit · Esc discards draft", "↵ submit · Esc discard")
         if self.page in {"actions", "profiles"}:
             if self.page == "profiles" and self.confirming_action:
                 label = self.action.label if self.action else "Action"
@@ -946,10 +1305,11 @@ class KanbanView:
         if self.page == "details":
             return ("↑↓ scroll · a actions · Esc back", "a actions · Esc")
         if not self.activity:
-            return ("↑↓ select · a actions · Enter details · Tab lens · / search · b board · f filter · c create · Space mark · o ops · ? · Esc",
-                    "a actions · Enter details · Space mark · o ops · Esc", "a actions · Esc")
-        return ("↑↓ select · a actions · Enter details · Esc back",
-                "a actions · Enter details · Esc", "a actions · Esc")
+            return ("Enter inspect · l Runs · a actions · / search · 1–6 lens · ? keys · Esc composer",
+                    "↵ inspect · a actions · ? keys · Esc", "a actions · Esc composer")
+        extra = " · w expand" if self.on_expand else ""
+        return (f"↑↓ select · Enter inspect · l Runs · a actions{extra} · Esc composer",
+                f"↵ inspect{extra} · Esc", "a actions · Esc")
 
     @staticmethod
     def _verification_badge(status: str) -> str:
@@ -961,26 +1321,58 @@ class KanbanView:
     def _ticket_line(item: Ticket, cols: int, tag: str, style: Style, status_style: Style) -> Line:
         badge = KanbanView._verification_badge(item.verification_status)
         badge_suffix = f" {badge}" if badge and cols >= 36 else ""
-        status = f" · {item.status}{badge_suffix}" if cols >= 36 else ""
-        title = truncate_line(_line(item.title, style), max(0, cols - len(tag) - len(status)))
-        return (Span(tag, style), *title, Span(status, status_style))
+        status = f" · {item.status}{badge_suffix}" if item.status and cols >= 36 else ""
+        short_id = item.ref.id if len(item.ref.id) <= 14 else f"{item.ref.id[:4]}…{item.ref.id[-9:]}"
+        identity = short_id + (f" {item.age}" if item.age else "")
+        prefix = f"{tag}{identity} "
+        room = cols - cell_width(prefix) - cell_width(status)
+        if room < 4:
+            status = ""
+            room = cols - cell_width(prefix)
+        label = item.title
+        if item.summary and room >= 12:
+            title_width = max(5, room // 2)
+            title = truncate_line(_line(label, style), title_width)
+            remainder = room - sum(cell_width(span.text) for span in title) - 3
+            summary = truncate_line(_line(item.summary, status_style), remainder)
+            row = (Span(prefix, style), *title, Span(" · ", status_style), *summary, Span(status, status_style))
+        else:
+            row = (Span(prefix, style), *truncate_line(_line(label, style), max(0, room)), Span(status, status_style))
+        return truncate_line(row, cols)
+
+    def activity_line(self, item: Ticket, theme: Theme, cols: int) -> Line:
+        """Render a HUD ticket using the same metadata as the workspace list."""
+        target = self.target()
+        active = target is not None and target.ref == item.ref
+        mark = CHOICE_MARK if active else "  "
+        tag = "[x]" if item.ref in self.marked else "[bot]"
+        style = theme.menu_current if active else theme.text
+        return self._ticket_line(item, cols, f"  {mark}{tag} ", style, style if active else theme.hint)
 
     @staticmethod
     def anchor(item: Ticket, theme: Theme, cols: int) -> Line:
         inset = " " if cols < 36 else "  "
+        if cols < 36:
+            # At very small sizes the separate controls carry the exact target.
+            # Keep the anchored title readable while editing a long draft.
+            return truncate_line(_line(f"{inset}{CHOICE_MARK}{item.title}", theme.menu_current), cols)
         return KanbanView._ticket_line(item, cols, inset + CHOICE_MARK,
                                        theme.menu_current, theme.menu_current)
 
     def board_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
+        self.rendered_ticket_rows.clear()
         if room < 1:
             return []
+        if self.page == "all_boards":
+            return self._all_board_lines(cols, room, theme)
         if self.page == "subpage" and self._subpage is not None:
             return self._subpage.render_lines(cols, room, theme)
         if self.page in ("boards", "search", "filters", "help"):
             return self._workspace_overlay_lines(cols, room, theme)
         if self.has_controls:
             ticket = self.target()
-            assert ticket is not None
+            if ticket is None:
+                return []
             return [self.anchor(ticket, theme, cols), *self.inline_lines(cols, room - 1, theme)]
         return self._list_lines(cols, room, theme)
 
@@ -1001,7 +1393,8 @@ class KanbanView:
             count = f" · {self.index + 1}/{total_str}"
             if self.board_total and total != self.board_total:
                 count += f" of {self.board_total:,}"
-        needs_badge = f" · {self.needs_you_count:,} Needs You" if self.needs_you_count and self.lens != "needs" and cols >= 60 else ""
+        needs = "?" if self.needs_you_count is None else f"{self.needs_you_count:,}"
+        needs_badge = f" · Needs You: {needs}"
         filter_bits = []
         if self.search_query:
             filter_bits.append(f"/{self.search_query}")
@@ -1021,11 +1414,13 @@ class KanbanView:
         """The explicit expanded board/lens view, still below the composer."""
         head = self._header_line(cols, theme)
         items = self._visible()
-        if self.pending == "list" or self.problem:
+        if self.pending in {"list", "search_debounce"} or self.problem:
             return [head, _line(f"  {self.problem or 'Reading board…'}", theme.warn if self.problem else theme.hint)][-room:]
         if not items:
-            if self.search_query or self.status_filter:
-                empty = "No matching tickets for current search/filter."
+            if self.status_filter and not lens_accepts_status(self.lens, self.status_filter):
+                empty = f"{self._lens_label()} excludes status {self.status_filter}. Change lens or filter."
+            elif self.search_query or self.status_filter:
+                empty = f"No matches in {self._lens_label()} with current search/status."
             elif self.lens == "needs":
                 empty = "No blocked tickets need your input."
             else:
@@ -1035,25 +1430,51 @@ class KanbanView:
                 rows.append(_line(f"  {self.message}", theme.ok))
             return rows[-room:]
         prefix = [head, _line(f"  {self.message}", theme.ok)] if self.message and room > 2 else [head] if room > 1 else []
+        return self._render_ticket_rows(items, prefix, cols, room, theme)
+
+    def _render_ticket_rows(
+        self, items: list[Ticket], prefix: list[Line], cols: int, room: int, theme: Theme,
+    ) -> list[Line]:
         capacity = room - len(prefix)
         self.first = max(0, min(self.first, self.index, max(0, len(items) - capacity)), self.index - capacity + 1)
         for i in range(self.first, min(len(items), self.first + capacity)):
             item, active = items[i], i == self.index
             mark = CHOICE_MARK if active else "  "
             style = theme.menu_current if active else theme.text
-            row_tag = "[x]" if item.ref in self.marked else "[bot]"
-            prefix.append(self._ticket_line(item, cols, f"  {mark}{row_tag} ", style,
+            tag = item.ref.board if self.page == "all_boards" else "[x]" if item.ref in self.marked else "[bot]"
+            if self.page != "search":
+                self.rendered_ticket_rows[len(prefix)] = item.ref
+            prefix.append(self._ticket_line(item, cols, f"  {mark}{tag} ", style,
                                             theme.menu_current if active else theme.hint))
         return prefix
+
+    def _all_board_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
+        result = self.all_boards
+        title = "All boards · Needs You (read-only)"
+        if result is not None:
+            title += f" · {sum(result.board_counts.values()):,} on readable boards"
+        lines = [_line(f"  {title}", theme.heading)]
+        if self.pending or self.problem or result is None:
+            lines.append(_line(f"  {self.problem or 'Reading boards…'}", theme.hint))
+            return [truncate_line(line, cols) for line in lines[:room]]
+        else:
+            if result.unreadable_boards:
+                boards = ", ".join(result.unreadable_boards)
+                lines.append(_line(f"  Unreadable ({len(result.unreadable_boards)}): {boards}", theme.warn))
+            if result.truncated_boards:
+                boards = ", ".join(result.truncated_boards)
+                lines.append(_line(f"  Row limit ({len(result.truncated_boards)}): {boards}", theme.hint))
+            if not result.tickets:
+                lines.append(_line("  No Needs You tickets on readable boards.", theme.hint))
+        prefix = [truncate_line(line, cols) for line in lines[:room]]
+        return self._render_ticket_rows(self._visible(), prefix, cols, room, theme) if len(prefix) < room else prefix
 
     def _workspace_overlay_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
         if self.page == "search":
             assert self.search_composer is not None
             text, at = self.search_composer.text, self.search_composer.caret
-            head = _line(f"  Search {self.board or 'board'} (all tickets + archive)", theme.heading)
-            prompt = _line(f"  / {text[:at]}▏{text[at:]}", theme.text)
-            hint = _line("  Matches ID, title, body, owner, project. Empty clears.", theme.hint)
-            return [head, prompt, hint][:room]
+            prompt = truncate_line(_line(f"  / {text[:at]}▏{text[at:]}", theme.text), cols)
+            return [prompt, *self._list_lines(cols, room - 1, theme)] if room > 1 else [prompt]
         if self.page == "boards":
             head = _line("  Boards (pin locally; global kanban/current unchanged)", theme.heading)
             if self.pending == "boards":
@@ -1077,7 +1498,7 @@ class KanbanView:
                 lines.append(truncate_line(_line(label, theme.menu_current if i == self.board_picker_index else theme.text), cols))
             return lines[:room]
         if self.page == "filters":
-            head = _line(f"  Filter {self.board or 'board'} by status (x clears all)", theme.heading)
+            head = truncate_line(_line(f"  {self._lens_label()} ∩ status · x clear", theme.heading), cols)
             lines = [head]
             cap = max(1, room - 1)
             start = max(0, min(self.filter_index, len(_FILTER_STATUSES) - cap))
@@ -1089,15 +1510,21 @@ class KanbanView:
         # help
         help_rows = [
             _line("  Kanban Keys", theme.heading),
-            _line("  ↑↓/jk select · a actions · Enter details · Esc back", theme.text),
-            _line("  Tab/n lens · b board · / search · f filter · c create · r refresh", theme.text),
-            _line("  Space mark · x clear marks · o operations (marks or current ticket)", theme.text),
+            _line("  Enter inspect · l Runs · J/K ticket", theme.text),
+            _line("  1–6 lens · Tab/n cycle · / search", theme.text),
+            _line("  f status within lens · b board · B previous", theme.text),
+            _line("  a actions · u reply · y approve · g assign", theme.text),
+            _line("  Space mark · M visible · x clear · o operations", theme.text),
+            _line("  N all boards · i stage · w expand", theme.text),
+            _line("  c create · r refresh · Esc back", theme.text),
+            _line("  Copy items do not write. Unavailable items explain why.", theme.hint),
         ]
-        return help_rows[:room]
+        start = min(self.top, max(0, len(help_rows) - room))
+        return [truncate_line(line, cols) for line in help_rows[start:start + room]]
 
     def inline_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
         if room < 1:
-            if self.page == "form":
+            if self.page in {"form", "profiles"}:
                 self.form_suspended_by_size = True
             return []
         width = max(1, cols - 4)
@@ -1146,8 +1573,15 @@ class KanbanView:
             return lines[self.top:self.top + room]
         if self.page == "actions":
             opts = self._action_options()
+            scope = truncate_line(note(f"Actions · {ticket.ref.board}/{ticket.ref.id}", theme.heading), cols)
+            if room == 1:
+                if not opts:
+                    return [scope]
+                opt = opts[self.action_index]
+                return [truncate_line(_line(f"{CHOICE_MARK}{ticket.ref.board}/{ticket.ref.id} {opt.action.label}",
+                                            theme.menu_current if opt.enabled else theme.hint), cols)]
             if not opts:
-                return wrap("Read-only while claimed, running, or archived.", theme.hint)[:room]
+                return [scope, *wrap("No actions available for this ticket.", theme.hint)[:room - 1]]
             lines = []
             for i, opt in enumerate(opts):
                 mark = CHOICE_MARK if i == self.action_index else "  "
@@ -1159,8 +1593,10 @@ class KanbanView:
                     lines.append(truncate_line(note(f"{mark}{opt.action.label}{reason}", theme.hint), cols))
             if ticket.needs_you and ticket.detail:
                 lines += wrap(ticket.detail[:220], theme.hint)
-            return window(lines, self.action_index)
+            start = max(0, self.action_index - room + 2)
+            return [scope, *lines[start:start + room - 1]]
         if self.page == "profiles":
+            self.form_suspended_by_size = False
             if self.confirming_action and self.action is not None:
                 target_profile = self.pending_submit_text or ""
                 return wrap(

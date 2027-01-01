@@ -51,7 +51,7 @@ Bad example:
 
 ## Recovery Notes
 
-- The underlying codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go, Dart, C# and C/C++. Check `omh codegraph summary` against the tracked source first. TypeScript links cover static relative imports and re-exports only. If the model is empty or covers little of the requested source, explain the gap, stop, and attach nothing. A picture drawn from a description is a separate request.
+- The underlying codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go, Dart, C# and C/C++. Check `omh codegraph summary` against the tracked source first. TypeScript links cover static relative, tsconfig-aliased and in-repository package imports and re-exports. If the model is empty or covers little of the requested source, explain the gap, stop, and attach nothing. A picture drawn from a description is a separate request.
 - If the render plan is blocked, send the PlantUML source path plus the install hint; do not attach a stale or hand-drawn image.
 - If the picture is still unreadable, lower `--max-nodes`, narrow `--focus`, or raise `--depth` by one, and say which knob changed.
 - If Graphviz `dot` is missing, rerun with `--layout smetana`; the layout differs but the content is identical.
