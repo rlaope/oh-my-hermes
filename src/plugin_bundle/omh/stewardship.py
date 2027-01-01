@@ -671,9 +671,7 @@ def _look(home: Path, now: float) -> list[str]:
                     filed += 1
                     lines.append(f"- {title}: filed {task}" + ("" if owner else ", no Bot Chat to tell"))
         if not night and filed < _NEW_A_LOOK:
-            from . import stewardship_wip
-
-            for name, run_check in step("unfinished work", lambda: stewardship_wip.checks(conn, home, now)):
+            for name, run_check in step("unfinished work", lambda: _stewardship_wip.checks(conn, home, now)):
                 if filed >= _NEW_A_LOOK:
                     break
                 for key, title, question, facts, owner in step(name, run_check):
@@ -822,3 +820,8 @@ def answered(turn_id: str, session_id: str, reply: str) -> None:
             _keep_answers(conn, home)
     except ERRORS as err:
         logger.warning("omh: stewardship holds the answer until the board takes it (%s)", err)
+
+
+# Module scope, not call time: Hermes can evict the bundle from sys.modules
+# while its callbacks stay live (#1979). Last, so the import cycle finds every name.
+from . import stewardship_wip as _stewardship_wip
