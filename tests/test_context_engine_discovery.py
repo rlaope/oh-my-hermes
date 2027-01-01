@@ -36,6 +36,16 @@ print("RESULT " + json.dumps({
 """
 
 
+class BundleEntrypointTests(unittest.TestCase):
+    """Runs without Hermes, so CI catches the marker coming back."""
+
+    def test_entrypoint_does_not_name_the_context_engine_contract(self) -> None:
+        # The same window and markers Hermes' context engine discovery reads.
+        head = (BUNDLE_DIR / "__init__.py").read_text(encoding="utf-8")[:8192]
+        self.assertNotIn("register_context_engine", head)
+        self.assertNotIn("ContextEngine", head)
+
+
 @unittest.skipUnless(shutil.which("hermes") or loader._hermes_python_override(), "needs an installed Hermes")
 class ContextEngineDiscoveryTests(unittest.TestCase):
     def test_omh_is_not_listed_and_omh_local_still_loads(self) -> None:
