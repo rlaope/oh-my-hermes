@@ -12,6 +12,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 from omh.plugin_bundle.omh import card_contract, pr_delivery, stewardship, stewardship_wip, todo_store
 
@@ -313,6 +314,12 @@ def test_unfinished_work_without_goal_files_one_card() -> None:
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+class StewardshipWipAcceptanceTests(unittest.TestCase):
+    """The suite runs on unittest's loader, which does not collect module-level functions."""
+
+    test_one_card = staticmethod(test_unfinished_work_without_goal_files_one_card)
 
 
 if kb is not None and base is not None:
@@ -669,6 +676,49 @@ if kb is not None and base is not None:
                     )
             self.look(3600)
             self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stuck}:")), 1)
+
+        def test_every_actionable_pr_is_read_and_state_stays_with_its_own(self) -> None:
+            both = stewardship_wip._acted_prs(
+                "acme/app#42 still has failing CI. acme/app#43 needs rebase.", "acme/app#42 acme/app#43"
+            )
+            self.assertEqual([slug for slug, _ in both], ["acme/app#42", "acme/app#43"])
+            text = "acme/app#42 released in v1. acme/app#43 merged to main, not yet released."
+            refs = stewardship_wip._pr_refs(text)
+            self.assertEqual([slug for slug, _ in stewardship_wip._pending_release(text, refs)], ["acme/app#43"])
+            text = "acme/app#42 merged to main, not yet released. acme/app#43 still open with failing CI."
+            refs = stewardship_wip._pr_refs(text)
+            self.assertEqual([slug for slug, _ in stewardship_wip._pending_release(text, refs)], ["acme/app#42"])
+            done = stewardship_wip._refs_where(
+                "acme/app#42 merged to main. acme/app#43 still has failing CI.",
+                stewardship_wip._says_done,
+                stewardship_wip._PR_ACTION.search,
+            )
+            self.assertEqual(done, {"acme/app#42"})
+
+        def test_long_tool_turn_and_compacted_todo_deferral(self) -> None:
+            self.session("long-turn", "desktop", title="Long turn", idle=2 * stewardship_wip.DAY)
+            self.add_msg("long-turn", "user", "Rebuild the index")
+            for n in range(30):
+                self.add_msg("long-turn", "tool", f"step {n}")
+            self.add_msg("long-turn", "assistant", "Next step: run the index check.")
+            self.look()
+            self.assertEqual(len(self.filed("omh-steward:wip:session:long-turn:")), 1)
+            omh_home = Path(os.environ["OMH_HOME"])
+            record = todo_store.todo_path(omh_home, "parent-plan")
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(
+                json.dumps({
+                    "schema_version": todo_store.TODO_SCHEMA_VERSION,
+                    "session_ref": "parent-plan",
+                    "deferred_reason": "next sprint",
+                    "items": [{"text": "x", "state": "pending"}],
+                }),
+                encoding="utf-8",
+            )
+            with unittest.mock.patch.object(
+                todo_store, "todo_session_lineage", lambda ref, hermes_home=None: [ref, "parent-plan"]
+            ):
+                self.assertEqual(stewardship_wip._omh_open_todo(omh_home, self.home, "child-plan"), ("", True))
 
         def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
             for idx in range(5):
