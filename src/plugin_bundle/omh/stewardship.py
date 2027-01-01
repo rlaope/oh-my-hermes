@@ -344,6 +344,15 @@ def report(conn: Any, home: Path, key: str, title: str, question: str, facts: st
                 (len(shape_prefix), shape_prefix),
             ).fetchone():
                 return ""
+    if key.startswith(PREFIX + "wip:"):
+        parts = key.split(":", 4)
+        if len(parts) >= 4:
+            subject_prefix = f"{PREFIX}wip:{parts[2]}:{parts[3]}:"
+            if conn.execute(
+                "SELECT 1 FROM tasks WHERE substr(idempotency_key, 1, ?) = ? AND status NOT IN ('done', 'archived')",
+                (len(subject_prefix), subject_prefix),
+            ).fetchone():
+                return ""
     name = report_name(key)
     facts = facts.replace("`", "'")[:1500]
     filer = f"\nfiled by: {_profile(home)}"
@@ -661,6 +670,14 @@ def _look(home: Path, now: float) -> list[str]:
                 if filed < _NEW_A_LOOK and (task := step(title, lambda: report(conn, home, PREFIX + key, title, question, facts, owner))):
                     filed += 1
                     lines.append(f"- {title}: filed {task}" + ("" if owner else ", no Bot Chat to tell"))
+        if not night and filed < _NEW_A_LOOK:
+            from . import stewardship_wip
+
+            for name, run_check in step("unfinished work", lambda: stewardship_wip.checks(conn, home, now)):
+                for key, title, question, facts, owner in step(name, run_check):
+                    if filed < _NEW_A_LOOK and (task := step(title, lambda: report(conn, home, PREFIX + key, title, question, facts, owner))):
+                        filed += 1
+                        lines.append(f"- {title}: filed {task}" + ("" if owner else ", no Bot Chat to tell"))
         if not night:
             lines += step("unanswered reports", lambda: unheard(conn, home, now))
     return lines
@@ -707,7 +724,7 @@ def brief(
     """A wake for a report: the whole report, and the ask to acknowledge and decide."""
     from hermes_cli import kanban_db, kanban_db_connect
 
-    reports, tasks = [], {}
+    reports, tasks, has_wip = [], {}, False
     check_sub = require_subscriber or bool(session_id or chat_id)
     with kanban_db_connect.connect_closing(board="default") as conn:
         for task in _wake_task_ids(message):
@@ -720,6 +737,8 @@ def brief(
                 continue
             if check_sub and not _is_subscriber(conn, home, task, session_id=session_id, chat_id=chat_id, platform=platform):
                 continue
+            if str(card.idempotency_key or "").startswith(PREFIX + "wip:"):
+                has_wip = True
             found = kanban_db.latest_summary(conn, task) or card.result or f"the diagnosis stopped ({card.status}); see the card"
             reports.append(f"{card.title} ({task})\n{found}")
             tasks[task] = ended["id"]
@@ -728,9 +747,15 @@ def brief(
     _briefed[turn_id] = (home, tasks)
     while len(_briefed) > 500:
         del _briefed[next(iter(_briefed))]
+    wip_note = (
+        " For unfinished-work reports, take the safe, local, reversible next step yourself under your usual approvals, "
+        "or name exactly what it waits on in `Decision:`. Merge, release, messages to people, spending, and deletion wait for the person."
+        if has_wip
+        else ""
+    )
     return {"alone": True, "context": "\n\n".join([
         "[OMH stewardship] You own what this report is about. Answer with a line `Ack:` saying what is happening and a line "
-        "`Decision:` saying what you do next. Acting on it follows your usual approvals. This is internal bot work: "
+        f"`Decision:` saying what you do next. Acting on it follows your usual approvals.{wip_note} This is internal bot work: "
         "message the person only if they must act, under their proactive preferences (quiet hours, daily cap); `quiet=true` still sends a push. "
         "Otherwise, where you have `conduit_notify`, call it last with `progress_only=true` so your reply rings no phone.",
         *reports])}
