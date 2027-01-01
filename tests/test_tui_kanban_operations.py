@@ -13,13 +13,27 @@ import textwrap
 import unittest
 from unittest import mock
 
-from omh.tui.kanban_actions import KanbanClient, Ticket, TicketRef
-from omh.tui.kanban_guards import PreconditionPin
+from omh.tui.kanban_actions import KanbanClient, RefreshRequired, Ticket, TicketRef
+from omh.tui.kanban_guards import CapabilityProbe, OperationCapability, PreconditionPin, TypedReceipt
+from omh.tui.kanban_lifecycle import (
+    APPROVE_REVIEW,
+    OUTCOME_PARTIAL,
+    OUTCOME_STALE_CONFLICT,
+    OUTCOME_UNKNOWN,
+    PROMOTE,
+    GuardedLifecycleExecutor,
+    WriteOutcomeError,
+    _ticket_from_receipt,
+    classify_write_outcome,
+    format_receipt_message,
+)
 from omh.tui.kanban_operations import (
     OPERATIONS_BY_KEY,
     PARITY_NOTES,
     BulkTarget,
     KanbanOperationsService,
+    OperationReceipt,
+    StaleSelectionError,
     open_operations_subpage,
     render_parity_markdown,
 )
@@ -408,6 +422,333 @@ class KanbanOperationsTests(unittest.TestCase):
         for key in OPERATIONS_BY_KEY:
             self.assertIn(key, md)
         self.assertIn("not atomic", md.lower())
+
+    def test_lifecycle_distinct_stale_unknown_partial_outcomes_and_no_auto_retry(self) -> None:
+        self.assertEqual(classify_write_outcome("conflict"), OUTCOME_STALE_CONFLICT)
+        self.assertEqual(classify_write_outcome("not_found"), OUTCOME_STALE_CONFLICT)
+        self.assertEqual(classify_write_outcome("unknown"), OUTCOME_UNKNOWN)
+        self.assertEqual(classify_write_outcome("partial"), OUTCOME_PARTIAL)
+        self.assertEqual(classify_write_outcome("applied"), "applied")
+
+        ticket = _ticket("t_00000010", status="todo", claimed=False)
+        pin = PreconditionPin(expected_status="todo", expected_claim="none", expected_revision="rev:1")
+        probe = CapabilityProbe(
+            supported=True,
+            operations={
+                "promote": OperationCapability("promote", guarded=True),
+                "approve": OperationCapability("approve", guarded=True),
+            },
+        )
+
+        cases = [
+            (
+                TypedReceipt(
+                    ok=False,
+                    outcome="conflict",
+                    action="promote",
+                    board="alpha-ops",
+                    task_id="t_00000010",
+                    conflict_code="status_mismatch",
+                    message="status changed",
+                    db_committed=False,
+                ),
+                OUTCOME_STALE_CONFLICT,
+                False,  # keep_receipt
+                True,   # allow_reconfirm_after_refresh
+                "refresh read-only and confirm again",
+            ),
+            (
+                TypedReceipt(
+                    ok=False,
+                    outcome="unknown",
+                    action="promote",
+                    board="alpha-ops",
+                    task_id="t_00000010",
+                    message="timed out waiting for hermes",
+                ),
+                OUTCOME_UNKNOWN,
+                True,   # keep_receipt
+                False,  # allow_reconfirm_after_refresh
+                "keep this receipt and check state first",
+            ),
+            (
+                TypedReceipt(
+                    ok=False,
+                    outcome="partial",
+                    action="promote",
+                    board="alpha-ops",
+                    task_id="t_00000010",
+                    message="signal failed",
+                    db_committed=True,
+                    worker_signal={"status": "failed"},
+                ),
+                OUTCOME_PARTIAL,
+                True,   # keep_receipt
+                False,  # allow_reconfirm_after_refresh
+                "keep this receipt and check state first",
+            ),
+        ]
+
+        messages: dict[str, str] = {}
+        for receipt, expected_kind, expected_keep, expected_reconfirm, expected_phrase in cases:
+            guard = mock.Mock()
+            guard.probe_capabilities.return_value = probe
+            guard.execute_guarded.return_value = receipt
+            read_client = mock.Mock()
+            read_client.fenced = False
+            executor = GuardedLifecycleExecutor(read_client, guard)
+
+            with self.assertRaises(WriteOutcomeError) as ctx:
+                executor.execute(ticket, PROMOTE, "", pin=pin)
+            err = ctx.exception
+            self.assertIsInstance(err, RefreshRequired)
+            self.assertEqual(err.outcome_kind, expected_kind)
+            self.assertIs(err.receipt, receipt)
+            self.assertEqual(err.keep_receipt, expected_keep)
+            self.assertEqual(err.allow_reconfirm_after_refresh, expected_reconfirm)
+            self.assertFalse(err.auto_retry_allowed)
+            self.assertIn(expected_phrase, str(err).lower())
+            if expected_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+                self.assertIn("never auto-retry", str(err).lower())
+            guard.execute_guarded.assert_called_once()
+            messages[expected_kind] = str(err)
+
+        # Every class must produce a distinct user-facing message.
+        self.assertEqual(len(set(messages.values())), 3)
+        self.assertIn("db committed", messages[OUTCOME_PARTIAL].lower())
+        self.assertIn("worker signal", messages[OUTCOME_PARTIAL].lower())
+        self.assertIn("nothing was committed", messages[OUTCOME_STALE_CONFLICT].lower())
+        self.assertNotEqual(
+            format_receipt_message(APPROVE_REVIEW, cases[1][0]),
+            format_receipt_message(APPROVE_REVIEW, cases[2][0]),
+        )
+
+    def test_lifecycle_refresh_readonly_and_ticket_from_receipt_preserves_fields(self) -> None:
+        original = Ticket(
+            ref=TicketRef("alpha-ops", "t_00000011"),
+            title="Keep metadata",
+            status="review",
+            assignee="coder",
+            claimed=True,
+            model="claude-sonnet",
+            provider="anthropic",
+        )
+        updated = Ticket(
+            ref=TicketRef("alpha-ops", "t_00000011"),
+            title="Keep metadata",
+            status="ready",
+            assignee="coder",
+            claimed=False,
+            model="claude-sonnet",
+            provider="anthropic",
+        )
+        read_client = mock.Mock()
+        read_client.state.return_value = updated
+        guard = mock.Mock()
+        guard.probe_capabilities.return_value = CapabilityProbe(
+            supported=True,
+            operations={"promote": OperationCapability("promote", guarded=True)},
+        )
+        guard.show_snapshot.return_value = {
+            "snapshot": {"status": "ready", "revision": "rev:2", "claim_lock": None},
+        }
+        executor = GuardedLifecycleExecutor(read_client, guard)
+
+        refreshed, pin, options = executor.refresh_readonly(original)
+        self.assertEqual(refreshed.status, "ready")
+        self.assertIsNotNone(pin)
+        assert pin is not None
+        self.assertEqual(pin.expected_status, "ready")
+        self.assertTrue(options)
+        guard.execute_guarded.assert_not_called()
+
+        # _ticket_from_receipt must preserve prior claimed/model/provider when omitted in receipt.after.
+        receipt = TypedReceipt(
+            ok=True,
+            outcome="applied",
+            action="comment",
+            board="alpha-ops",
+            task_id="t_00000011",
+            message="ok",
+            after={"status": "review"},
+        )
+        rebuilt = _ticket_from_receipt(original.ref, original, receipt)
+        self.assertTrue(rebuilt.claimed)
+        self.assertEqual(rebuilt.model, "claude-sonnet")
+        self.assertEqual(rebuilt.provider, "anthropic")
+
+    def test_operations_stale_unknown_partial_classification_and_single_attempt(self) -> None:
+        _seed_board_db(
+            self.kanban_home,
+            "alpha-ops",
+            [
+                {"id": "t_00000001", "status": "done"},  # stale vs todo
+                {"id": "t_00000002", "status": "todo"},
+            ],
+        )
+        service = self._service(
+            """
+            import json, os, sys
+            with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"args": sys.argv[1:]}) + "\\n")
+            if "t_00000002" in sys.argv:
+                print("not-valid-json")
+                sys.exit(2)
+            print(json.dumps({"ok": True, "outcome": "applied"}))
+            """
+        )
+
+        # pin_selection raises StaleSelectionError with stale-conflict metadata.
+        stale_target = BulkTarget.from_ticket(_ticket("t_00000001", status="todo", claimed=False), revision="omh:stale")
+        with self.assertRaises(StaleSelectionError) as pin_err:
+            service.pin_selection("alpha-ops", (stale_target,))
+        self.assertEqual(pin_err.exception.outcome_kind, OUTCOME_STALE_CONFLICT)
+        self.assertTrue(pin_err.exception.allow_reconfirm_after_refresh)
+        self.assertFalse(pin_err.exception.auto_retry_allowed)
+        self.assertIn("refresh read-only and confirm again", str(pin_err.exception).lower())
+        self.assertEqual(self._logged_calls(), [])
+
+        # execute_bulk with all-stale -> stale-conflict, zero CLI writes.
+        stale_bulk = service.execute_bulk("promote", [stale_target])
+        self.assertEqual(stale_bulk.outcome_kind, OUTCOME_STALE_CONFLICT)
+        self.assertTrue(stale_bulk.allow_reconfirm_after_refresh)
+        self.assertFalse(stale_bulk.keep_receipt)
+        self.assertFalse(stale_bulk.auto_retry_allowed)
+        self.assertIn("refresh read-only and confirm again", stale_bulk.plain_message().lower())
+        self.assertEqual(self._logged_calls(), [])
+
+        # execute_bulk with unknown CLI response -> unknown, single attempt only (no retry).
+        snap2 = service.guarded.show_snapshot("alpha-ops", "t_00000002")["snapshot"]
+        unknown_target = BulkTarget.from_ticket(
+            _ticket("t_00000002", status="todo", claimed=False),
+            revision=snap2["revision"],
+        )
+        unknown_bulk = service.execute_bulk("promote", [unknown_target])
+        self.assertEqual(unknown_bulk.outcome_kind, OUTCOME_UNKNOWN)
+        self.assertTrue(unknown_bulk.keep_receipt)
+        self.assertFalse(unknown_bulk.allow_reconfirm_after_refresh)
+        self.assertFalse(unknown_bulk.auto_retry_allowed)
+        self.assertIn("keep this receipt", unknown_bulk.plain_message().lower())
+        self.assertIn("never auto-retry", unknown_bulk.plain_message().lower())
+        self.assertEqual(len(self._logged_calls()), 1)
+
+        # resolve_async_outcome classifies stale-conflict, unknown, and partial distinctly.
+        stale_async = service.resolve_async_outcome(
+            "op-stale",
+            "promote",
+            "alpha-ops",
+            OperationReceipt(ok=False, outcome="conflict", operation="promote", board="alpha-ops", message="changed"),
+        )
+        unknown_async = service.resolve_async_outcome(
+            "op-unk",
+            "promote",
+            "alpha-ops",
+            OperationReceipt(ok=False, outcome="unknown", operation="promote", board="alpha-ops", message="timeout"),
+        )
+        partial_receipt = TypedReceipt(
+            ok=False,
+            outcome="partial",
+            action="promote",
+            board="alpha-ops",
+            task_id="t_00000002",
+            message="signal failed",
+            db_committed=True,
+            worker_signal={"status": "failed"},
+        )
+        partial_async = service.resolve_async_outcome("op-part", "promote", "alpha-ops", partial_receipt)
+
+        self.assertEqual(stale_async.status, OUTCOME_STALE_CONFLICT)
+        self.assertTrue(stale_async.allow_reconfirm_after_refresh)
+        self.assertFalse(stale_async.keep_receipt)
+        self.assertFalse(stale_async.auto_retry_allowed)
+        self.assertIn("refresh read-only and confirm again", stale_async.message.lower())
+
+        self.assertEqual(unknown_async.status, OUTCOME_UNKNOWN)
+        self.assertTrue(unknown_async.keep_receipt)
+        self.assertIsNotNone(unknown_async.receipt)
+        self.assertFalse(unknown_async.allow_reconfirm_after_refresh)
+        self.assertFalse(unknown_async.auto_retry_allowed)
+        self.assertIn("keep this receipt", unknown_async.message.lower())
+
+        self.assertEqual(partial_async.status, OUTCOME_PARTIAL)
+        self.assertTrue(partial_async.keep_receipt)
+        self.assertIsNotNone(partial_async.receipt)
+        self.assertFalse(partial_async.allow_reconfirm_after_refresh)
+        self.assertFalse(partial_async.auto_retry_allowed)
+        self.assertIn("keep this receipt", partial_async.message.lower())
+        self.assertEqual(len({stale_async.message, unknown_async.message, partial_async.message}), 3)
+
+    def test_operation_preview_names_board_and_targets_before_choosing_including_empty_marks(self) -> None:
+        service = self._service("import sys; sys.exit(0)")
+        t1 = _ticket("t_00000001", board="alpha-ops", status="todo", title="First")
+        t2 = _ticket("t_00000002", board="alpha-ops", status="todo", title="Second")
+        bt1 = BulkTarget.from_ticket(t1)
+        bt2 = BulkTarget.from_ticket(t2)
+
+        # 1. Explicit marks preview names board and all marked ticket IDs.
+        marked_preview = service.preview_operation("bulk_promote", "alpha-ops", targets=[bt1, bt2])
+        self.assertEqual(marked_preview.selection_source, "marked")
+        self.assertEqual(marked_preview.target_ids, ("t_00000001", "t_00000002"))
+        self.assertIn("alpha-ops", marked_preview.scope_line)
+        self.assertIn("t_00000001", marked_preview.scope_line)
+        self.assertIn("t_00000002", marked_preview.scope_line)
+        self.assertTrue(any("alpha-ops" in c and "t_00000001" in c for c in marked_preview.consequences))
+
+        # 2. Empty marks with focus_target names board and focused ticket ID explicitly.
+        focus_preview = service.preview_operation("bulk_promote", "alpha-ops", focus_target=bt1)
+        self.assertEqual(focus_preview.selection_source, "focus")
+        self.assertEqual(focus_preview.target_ids, ("t_00000001",))
+        self.assertIn("alpha-ops", focus_preview.scope_line)
+        self.assertIn("0 marked", focus_preview.scope_line)
+        self.assertIn("t_00000001", focus_preview.scope_line)
+
+        # 3. Empty marks and no focus names board and discloses no targets.
+        empty_preview = service.preview_operation("bulk_promote", "alpha-ops")
+        self.assertEqual(empty_preview.selection_source, "none")
+        self.assertEqual(empty_preview.target_ids, ())
+        self.assertIn("alpha-ops", empty_preview.scope_line)
+        self.assertIn("none (0 marked)", empty_preview.scope_line)
+
+        # 4. Subpage menu renders board + focused ticket ID BEFORE choosing when nothing is marked.
+        theme = build_theme(default_theme())
+        view_focus = KanbanView(KanbanClient({"PATH": ""}), wake=lambda: None, tickets=[t1, t2])
+        view_focus.board = "alpha-ops"
+        # Call with empty selection (nothing marked) — should pick up cursor focus.
+        sub_focus = open_operations_subpage(view_focus, service, board="alpha-ops", selection=())
+        self.assertEqual(sub_focus.mode, "menu")
+        self.assertEqual(sub_focus.selection_source, "focus")
+        live_preview = sub_focus.operation_preview()
+        self.assertIsNotNone(live_preview)
+        assert live_preview is not None
+        self.assertEqual(live_preview.target_ids, ("t_00000001",))
+        menu_text = "\n".join("".join(s.text for s in line) for line in sub_focus.render_lines(80, 12, theme))
+        self.assertIn("alpha-ops", menu_text)
+        self.assertIn("t_00000001", menu_text)
+        self.assertIn("0 marked", menu_text)
+
+        # Also verify app.py's existing pattern (selection=view.operation_tickets() when marked is empty).
+        sub_app_focus = open_operations_subpage(
+            view_focus,
+            service,
+            board="alpha-ops",
+            selection=tuple(BulkTarget.from_ticket(t) for t in view_focus.operation_tickets()),
+        )
+        self.assertEqual(sub_app_focus.selection_source, "focus")
+        self.assertIn("t_00000001", sub_app_focus.scope_summary())
+
+        # Empty view (no marks, no focused ticket) still names board before choosing.
+        view_empty = KanbanView(KanbanClient({"PATH": ""}), wake=lambda: None, tickets=[])
+        view_empty.board = "alpha-ops"
+        sub_empty = open_operations_subpage(view_empty, service, board="alpha-ops", selection=())
+        empty_menu_text = "\n".join("".join(s.text for s in line) for line in sub_empty.render_lines(80, 12, theme))
+        self.assertIn("alpha-ops", empty_menu_text)
+        self.assertIn("none (0 marked)", empty_menu_text)
+
+        # Narrow 40x12 render succeeds without raising and still names board/target.
+        narrow_lines = sub_focus.render_lines(40, 12, theme)
+        self.assertTrue(narrow_lines)
+        narrow_text = "\n".join("".join(s.text for s in line) for line in narrow_lines)
+        self.assertIn("alpha-ops", narrow_text)
 
 
 if __name__ == "__main__":

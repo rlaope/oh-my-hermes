@@ -474,6 +474,8 @@ class StockTicketIntegrationTests(unittest.TestCase):
             self.assertEqual(view.page, "form")
             type_text(app, "December 12")
             key(app, ENTER)
+            self.assertTrue(view.confirming_action)
+            key(app, CHAR, "y")
             settle()
             self.assertFalse(view.problem, view.problem)
             self.assertEqual(view.message, "Reply posted & unblocked · now ready")

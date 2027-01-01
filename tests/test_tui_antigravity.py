@@ -140,6 +140,56 @@ class SessionTests(unittest.TestCase):
         self.assertIn(message["params"]["update"]["content"]["text"].strip(), rendered(chat.transcript))
         self.assertEqual(len(self.sent), 2)
 
+    def test_resume_matches_advertised_effort_once_and_respects_manual_override(self):
+        for want, target in (("max", "xhigh"), ("ultra", "xhigh"), ("minimal", "low"), ("none", "low"),
+                             ("medium", "medium"), ("high", None), ("default", None), ("unknown", None)):
+            with self.subTest(want=want):
+                sent = []
+                init, opened = recording("2-resume")[:2]
+                chat = agy.Session(sent.append, self.paths, opened["result"]["sessionId"], False)
+                chat.inherit_effort = want
+                chat.start()
+                chat.receive(init)
+                chat.receive(opened)
+                self.assertEqual(sent[1]["method"], "session/load")
+                self.assertEqual(len(sent), 3 if target else 2)
+                if not target:
+                    continue
+                self.assertEqual(sent[-1]["params"]["value"], target)
+                self.assertFalse(chat.configure("thought_level", "low"))
+                chat.submit("never queued")
+                config = next(r for r in opened["result"]["configOptions"] if r["id"] == "thought_level")
+                config["currentValue"] = target
+                chat.receive({**opened, "id": 3})
+                self.assertEqual(chat.selected["thought_level"], target)
+                self.assertTrue(chat.configure("thought_level", "high"))
+                config["currentValue"] = "high"
+                chat.receive({**opened, "id": 4})
+                self.assertEqual(chat.selected["thought_level"], "high")
+                self.assertFalse(chat.pending)
+                self.assertEqual(len(sent), 4)
+
+    def test_late_effort_options_are_used_before_first_turn_only_and_refusal_is_nonfatal(self):
+        init, opened = recording("1-plain")[:2]
+        options = opened["result"].pop("configOptions")
+        chat = agy.Session(self.sent.append, self.paths, None, False)
+        chat.inherit_effort = "max"
+        chat.start()
+        chat.receive(init)
+        chat.receive(opened)
+        self.assertFalse(chat.pending)
+        update = {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": chat.session_id,
+                  "update": {"sessionUpdate": "config_option_update", "configOptions": options}}}
+        chat.receive(update)
+        self.assertEqual(chat.pending, agy.CONFIGURE)
+        chat.receive({"jsonrpc": "2.0", "id": 3, "error": {"code": -32602}})
+        chat.receive(update)
+        self.assertFalse(chat.pending)
+        self.assertEqual(chat.selected["thought_level"], "high")
+        self.assertIn("effort", rendered(chat.transcript))
+        chat.submit("real request")
+        self.assertEqual(self.sent[-1]["method"], agy.PROMPT)
+
     def test_only_advertised_models_and_confirmed_changes(self):
         frames = self.open("7-lifecycle")
         self.assertFalse(self.chat.configure("model", "not-offered"))

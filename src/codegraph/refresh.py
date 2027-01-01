@@ -18,16 +18,13 @@ from .cache import (
     CACHE_FILE_NAME, CODEGRAPH_CACHE_SCHEMA_VERSION, cache_entry_matches,
     scan_looks_truncated, write_private, write_private_parts,
 )
-from .csharp import CSHARP_SUFFIX, csharp_projects
-from .dart import DART_SUFFIX, dart_packages
-from .native import go_packages
 from .schema import utc_now
 
 _INDEX = "overview.idx"
-_VERSION = "omh_codegraph_overview/v1"
+_VERSION = "omh_codegraph_overview/v2"
 _STAMPS = ("size", "mtime_ns", "ctime_ns")
 # These languages link by the names that other files declare, not by imports alone.
-_LINKED_BY_NAME = {"csharp", "cpp"}
+_LINKED_BY_NAME = {"csharp", "cpp", "go", "rust"}
 _FILES = (CACHE_FILE_NAME, IMPACT_INDEX, SUMMARY_NAME)
 
 
@@ -53,13 +50,11 @@ def _publish(directory: Path, index: dict[str, Any]) -> None:
 
 
 def remember_overview(directory: Path, summary: dict, entries: dict, scripts: dict,
-                      package_dirs: dict, packages: dict, pubspecs: dict,
-                      projects: dict) -> None:
+                      package_dirs: dict, projects: dict) -> None:
     try:
         _publish(directory, {
             "version": _VERSION, "cache": CODEGRAPH_CACHE_SCHEMA_VERSION,
-            "summary": summary, "scripts": scripts, "package_dirs": package_dirs, "go": packages,
-            "dart": pubspecs, "csharp": projects,
+            "summary": summary, "scripts": scripts, "package_dirs": package_dirs, "projects": projects,
             "sources": {p: [row[k] for k in _STAMPS] for p, row in entries.items()},
         })
     except (OSError, ValueError):
@@ -140,7 +135,7 @@ def _refresh_one(directory: Path, root: Path, index: dict, changed: str, stamp: 
 
 
 def try_overview(directory: Path, root: Path, paths: dict, scripts: dict, package_dirs: dict,
-                 extractors: dict, parsed: dict) -> dict | None:
+                 projects: dict, extractors: dict, parsed: dict) -> dict | None:
     try:
         checksum, _, body = _read(directory / _INDEX, 16 << 20).rstrip(b"\n").partition(b"\n")
         if checksum != hashlib.sha256(body).hexdigest().encode():
@@ -152,9 +147,7 @@ def try_overview(directory: Path, root: Path, paths: dict, scripts: dict, packag
                 or summary["repo_root"] != str(root) or sources.keys() != paths.keys()
                 or scripts != index["scripts"] or package_dirs != index["package_dirs"]
                 or index["files"] != [file_stamp(directory / name) for name in _FILES]
-                or go_packages(root, {p for p in paths if p.endswith(".go")}) != index["go"]
-                or dart_packages(root, {p for p in paths if p.endswith(DART_SUFFIX)}) != index["dart"]
-                or csharp_projects(root, {p for p in paths if p.endswith(CSHARP_SUFFIX)}) != index["csharp"]):
+                or projects != index["projects"]):
             return None
         changes = []
         for name, info in paths.items():

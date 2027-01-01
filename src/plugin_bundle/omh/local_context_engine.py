@@ -474,3 +474,32 @@ def build_local_context_engine(base_cls: type[Any] | None = None, *, context_len
         pass
 
     return OmhLocalContextEngine(context_length=context_length)
+
+
+def register_local_context_engine(ctx: object, *, read_posture: object) -> None:
+    """Register OMH's KV-cache-safe epoch observation-masking ContextEngine only when explicitly selected.
+
+    Hermes allows only ONE plugin ContextEngine globally. Never squat the slot
+    unless ``context.engine: omh_local`` is configured in ``config.yaml`` or
+    ``OMH_LOCAL_CONTEXT_ENGINE=on`` / ``local_context_engine: on`` is set.
+    """
+    if not callable(getattr(ctx, "register_context_engine", None)):
+        return
+    if not callable(read_posture):
+        return
+    posture = read_posture()
+    if not isinstance(posture, dict):
+        return
+    mode = posture.get("local_context_engine_mode")
+    selected_engine = str(posture.get("context_engine") or "").strip().casefold()
+    if mode == "off" or (mode != "on" and selected_engine != "omh_local"):
+        return
+    try:
+        from agent.context_engine import ContextEngine as base_cls  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    ctx_len = posture["context_length"] if isinstance(posture.get("context_length"), int) else 32_768
+    try:
+        ctx.register_context_engine(build_local_context_engine(base_cls, context_length=ctx_len))  # type: ignore[attr-defined]
+    except (TypeError, ValueError):
+        return

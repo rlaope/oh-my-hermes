@@ -21,9 +21,25 @@ from ..plugin_bundle.omh.kanban_receipt_store import (
     load_lifecycle_recorded_head_sha,
 )
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
-from .bot_board import board_homes
+from .bot_board import _no_connection_open, board_homes
 from .history import history_path
-from .kanban_query import BoardInfo, BoardQuery, PageResult, discover_boards, query_board_sqlite, read_board_info
+from .kanban_query import (
+    AllBoardsNeedsYouResult,
+    BoardInfo,
+    BoardQuery,
+    DEFAULT_PER_BOARD_NEEDS_LIMIT,
+    PageResult,
+    count_needs_you_sqlite,
+    discover_boards,
+    extract_block_reason,
+    format_age,
+    load_block_reasons_sqlite,
+    parse_timestamp,
+    query_all_boards_needs_you,
+    query_board_sqlite,
+    read_board_info,
+    row_summary_text,
+)
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 TASK_ID = re.compile(r"t(?:_[0-9a-f]{8}|-[0-9]{4,8})\Z")
@@ -84,6 +100,11 @@ class Ticket:
     profiles: tuple[str, ...] = ()
     verification_status: str = ""
     verified_commit_sha: str = ""
+    created_at: float | None = None
+    updated_at: float | None = None
+    scheduled_until: float | None = None
+    age: str = ""
+    summary: str = ""
 
     @property
     def needs_you(self) -> bool:
@@ -190,7 +211,7 @@ class KanbanClient:
             raise KanbanError("This board's database is a symlink.")
         if not path.is_file():
             return []
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             db.row_factory = sqlite3.Row
             # A single read snapshot binds ticket state and displayed context
@@ -200,10 +221,21 @@ class KanbanClient:
             required = {"block_kind", "claim_lock", "worker_pid", "current_run_id", "model_override", "provider_override"}
             if not required <= columns:
                 raise KanbanError("This Hermes version does not expose the Kanban state needed here.")
+            has_body = "body" in columns
+            has_created_at = "created_at" in columns
+            has_updated_at = "updated_at" in columns
+            has_scheduled = "scheduled_until" in columns
+            body_col = "substr(body,1,1000) AS body" if has_body else "NULL AS body"
+            created_col = "created_at" if has_created_at else "NULL AS created_at"
+            updated_col = "updated_at" if has_updated_at else "NULL AS updated_at"
+            scheduled_col = "scheduled_until" if has_scheduled else "NULL AS scheduled_until"
+            select_cols = (
+                "id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
+                f"model_override,provider_override,{body_col},{created_col},{updated_col},{scheduled_col}"
+            )
             if ticket_id is None:
                 rows = db.execute(
-                    "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
-                    "model_override,provider_override "
+                    f"SELECT {select_cols} "
                     "FROM tasks WHERE status != 'archived' ORDER BY "
                     "CASE WHEN status = 'blocked' AND COALESCE(block_kind,'') IN ('','needs_input','capability') "
                     "THEN 0 WHEN status = 'review' THEN 1 ELSE 2 END, priority DESC, created_at DESC, id LIMIT ?",
@@ -211,8 +243,7 @@ class KanbanClient:
                 ).fetchall()
             else:
                 rows = db.execute(
-                    "SELECT id,title,status,assignee,block_kind,claim_lock,worker_pid,current_run_id,"
-                    "model_override,provider_override FROM tasks WHERE id = ?", (ticket_id,),
+                    f"SELECT {select_cols} FROM tasks WHERE id = ?", (ticket_id,),
                 ).fetchall()
             tables = {
                 row[0]
@@ -230,6 +261,11 @@ class KanbanClient:
                     and {"id", "task_id", "author", "body", "created_at"}
                     <= {col[1] for col in db.execute("PRAGMA table_info(task_comments)")}
                 )
+            blocked_ids = [
+                row["id"] for row in rows
+                if row["status"] == "blocked" and TASK_ID.fullmatch(row["id"])
+            ]
+            block_reasons = load_block_reasons_sqlite(db, blocked_ids) if (has_events and blocked_ids) else {}
             tickets = []
             for row in rows:
                 if not TASK_ID.fullmatch(row["id"]):
@@ -245,11 +281,24 @@ class KanbanClient:
                     board=board,
                     omh_home=self.omh_home,
                 )
+                created_ts = parse_timestamp(row["created_at"])
+                updated_ts = parse_timestamp(row["updated_at"])
+                scheduled_ts = parse_timestamp(row["scheduled_until"])
+                age = format_age(updated_ts if updated_ts is not None else created_ts)
+                reason = block_reasons.get(row["id"], "") if row["status"] == "blocked" else ""
+                summary = row_summary_text(reason, row["body"])
+                checkpoint = (
+                    row["title"], row["status"], row["assignee"], row["block_kind"],
+                    row["claim_lock"], row["worker_pid"], row["current_run_id"],
+                    row["model_override"], row["provider_override"], event,
+                )
                 ticket = Ticket(
                     TicketRef(board, row["id"]), row["title"], row["status"], row["assignee"] or "",
                     row["block_kind"], bool(row["claim_lock"] or row["worker_pid"] or row["current_run_id"]),
-                    (*tuple(row)[1:], event), model=row["model_override"] or "", provider=row["provider_override"] or "",
+                    checkpoint, model=row["model_override"] or "", provider=row["provider_override"] or "",
                     verification_status=verification_status, verified_commit_sha=verified_commit_sha,
+                    created_at=created_ts, updated_at=updated_ts, scheduled_until=scheduled_ts,
+                    age=age, summary=summary,
                 )
                 tickets.append(self._details(db, ticket) if details else ticket)
             return tickets
@@ -363,12 +412,7 @@ class KanbanClient:
                 args,
             ).fetchone()
             if block and block[0]:
-                try:
-                    payload = json.loads(block[0])
-                except (ValueError, RecursionError):
-                    payload = None
-                if isinstance(payload, dict) and isinstance(payload.get("reason"), str):
-                    reason = payload["reason"][:6000]
+                reason = extract_block_reason(block[0], max_chars=6000) or None
         comments = db.execute(
             "SELECT substr(author,1,80), substr(body,1,600) FROM task_comments WHERE task_id = ? "
             "ORDER BY created_at DESC, id DESC LIMIT 3", args,
@@ -379,6 +423,56 @@ class KanbanClient:
 
     def list(self, board: str, *, details: bool = False) -> list[Ticket]:
         return self._read(board, details=details)
+
+    def needs_you_count(self, board: str | None = None) -> int | None:
+        if self.fenced:
+            return None
+        try:
+            target = self.board() if board is None else board
+            path = self._path(target)
+        except KanbanError:
+            return None
+        try:
+            if path.is_symlink() or path.parent.is_symlink():
+                return None
+            if not path.exists():
+                if target == "default":
+                    return None if self.root.is_file() else 0
+                meta = path.with_name("board.json")
+                if meta.is_file() and not meta.is_symlink():
+                    return 0
+                return None
+            if not path.is_file():
+                return None
+        except OSError:
+            return None
+        db: sqlite3.Connection | None = None
+        try:
+            db = connect_readonly(path, timeout=0.1, immutable=_no_connection_open(path))
+            return count_needs_you_sqlite(db, TASK_ID)
+        except (OSError, sqlite3.Error):
+            return None
+        finally:
+            if db is not None:
+                db.close()
+
+    def all_boards_needs_you(
+        self,
+        *,
+        per_board_limit: int = DEFAULT_PER_BOARD_NEEDS_LIMIT,
+        now: float | None = None,
+    ) -> AllBoardsNeedsYouResult:
+        if self.fenced:
+            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
+        return query_all_boards_needs_you(
+            self.boards(),
+            lambda path: connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path)),
+            TASK_ID,
+            Ticket,
+            TicketRef,
+            per_board_limit=per_board_limit,
+            now=now,
+        )
 
     def boards(self) -> list[BoardInfo]:
         if self.fenced:
@@ -405,7 +499,7 @@ class KanbanClient:
                 total_matching=0, board_total=0, needs_you_count=0, archive_count=0,
                 next_cursor=None, has_more=False, exact_totals=True, generation=q.generation,
             )
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             try:
                 page = query_board_sqlite(db, q, info, TASK_ID, Ticket, TicketRef)
@@ -570,7 +664,7 @@ class KanbanClient:
             raise KanbanError("This board's database is a symlink.")
         if not path.is_file():
             return None
-        db = connect_readonly(path, timeout=0.25)
+        db = connect_readonly(path, timeout=0.25, immutable=_no_connection_open(path))
         try:
             columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
             if "idempotency_key" not in columns:
@@ -630,7 +724,7 @@ class KanbanClient:
                 raise KanbanError(
                     f"Project {effective_project!r} could not be verified: projects.db not found at {projects_db}."
                 )
-            pdb = connect_readonly(projects_db, timeout=0.25)
+            pdb = connect_readonly(projects_db, timeout=0.25, immutable=_no_connection_open(projects_db))
             try:
                 pdb.row_factory = sqlite3.Row
                 cols = {row[1] for row in pdb.execute("PRAGMA table_info(projects)")}

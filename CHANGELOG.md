@@ -8,6 +8,28 @@ All notable changes will be documented here.
   a picture or a gradient now shows behind the OMH terminal too, and comes back
   when you leave a launch look that has its own background. The OH-MY-HERMES logo
   is solid again in terminals that raise text contrast, without rows of `#` in it.
+- **`omh codegraph` finds far more of the links between your files.** In
+  TypeScript and JavaScript it now follows `tsconfig` aliases such as `@/lib`,
+  packages of the same repository, and `require()` inside functions. In Python
+  it finds projects in a subfolder such as `backend/` and several packages in
+  one repository. In Rust it follows grouped imports, `pub use` and the crates
+  of a workspace. Dart classes, Rust types and TypeScript classes now list their
+  methods.
+- **Go links now lead to the file that is used, not to its whole package.** A
+  test also reaches the code beside it, so `omh codegraph tests` finds the
+  tests of a changed Go file.
+- **Hints before an edit also work for JavaScript, Go and Rust files**, and name
+  the line for Python, Go and Rust too.
+- **One odd file no longer stops a code graph build.** A crafted Rust file could
+  hang it, and some half-typed C++ or very deep Python could end it with an error.
+- **Hermes no longer offers `omh` as a context engine.** The plugin list showed
+  an `omh` engine that does not exist, and picking it fell back to the built-in
+  compressor. `context.engine: omh_local` works as before.
+- **Memory now finds what a long message is about.** A message over 250
+  characters with no question in it searched memory with its last sentence
+  only, so a request that ended with "answer in one line" recalled nothing
+  about the request. The start of the message is now searched along with its
+  last sentence.
 - **`omh codegraph` now reads C and C++.** Unreal, CMake and plain C projects
   get their types, functions and methods, their `#include` links, and the link
   from a header to the sources that implement it, so `omh codegraph tests`
