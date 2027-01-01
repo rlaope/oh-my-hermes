@@ -358,7 +358,8 @@ class NextPrompt(BridgeCase):
             settled = order == "settle-first" or (order == "conflict" and slow == "before")
             self.assertEqual((await write)["error"]["code"],
                              "suggestion_conflict" if settled else "suggestion_unverified")
-            self.assertEqual(writes, [old.home / "profiles" / "kami"])
+            # Windows may give the fixture an 8.3 temp root; the bridge resolves it.
+            self.assertEqual(writes, [old.home.resolve() / "profiles" / "kami"])
             self.assertFalse(local.connects)
             # A delayed completion or loss callback from the old link cannot unlock a new save.
             current = local.bridge.peers["far"]
