@@ -49,11 +49,18 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
             if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(hermes_home), job)
                     or (entry is not None and entry.allow_unbounded)):
                 continue
-            if cron_jobs.pause_job(job_id, reason=REASON):
-                swept[job_id] = {"name": name, "told": False}
-                paused.append(job_id)
-        if paused:
+            # Ledger first: a pause it cannot record would be repeated over the person's resume.
+            swept[job_id] = {"name": name, "told": False}
             write_text_atomic(path, json.dumps(swept, indent=1))
+            done = False
+            try:
+                done = bool(cron_jobs.pause_job(job_id, reason=REASON))
+            finally:
+                if not done:
+                    del swept[job_id]
+                    write_text_atomic(path, json.dumps(swept, indent=1))
+            if done:
+                paused.append(job_id)
     return paused
 
 

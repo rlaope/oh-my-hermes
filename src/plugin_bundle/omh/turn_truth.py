@@ -122,6 +122,11 @@ _ENV_ASSIGN_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 _OMH_TAG_RE: Final = re.compile(r"\[OMH\s+([A-Za-z0-9_ .-]{1,48})\]")
 _FENCED_BLOCK_RE: Final = re.compile(r"(?ms)^[ \t]*(```|~~~)[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)")
 _BLOCKQUOTE_LINE_RE: Final = re.compile(r"(?m)^[ \t]*>.*$")
+# Hidden reasoning is not the reply. An unclosed tag counts only at a line start, so prose naming it survives.
+_REASONING_BLOCK_RE: Final = re.compile(
+    r"(?is)<(think|thinking|reasoning|thought|reasoning_scratchpad)>.*?</\1>"
+    r"|(?:\A|(?<=\n))[ \t]*<(?:think|thinking|reasoning|thought|reasoning_scratchpad)>.*\Z"
+)
 _DOUBLE_QUOTED_RE: Final = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”|«[^»\n]{1,600}»')
 _SINGLE_QUOTED_PHRASE_RE: Final = re.compile(r"(?<![A-Za-z0-9_])'[^'\n]{2,600}'(?![A-Za-z0-9_])")
 _INLINE_CODE_RE: Final = re.compile(r"`([^`\n]+)`")
@@ -555,7 +560,8 @@ def strip_non_active_text(text: str) -> str:
     """
     if not isinstance(text, str) or not text:
         return ""
-    cleaned = _FENCED_BLOCK_RE.sub("\n", text)
+    cleaned = _REASONING_BLOCK_RE.sub("\n", text)
+    cleaned = _FENCED_BLOCK_RE.sub("\n", cleaned)
     cleaned = _BLOCKQUOTE_LINE_RE.sub("", cleaned)
     cleaned = _DOUBLE_QUOTED_RE.sub(" ", cleaned)
     cleaned = _SINGLE_QUOTED_PHRASE_RE.sub(" ", cleaned)
@@ -713,7 +719,9 @@ def _record_terminal_unlocked(
     # 1. Test/check receipt
     test_info = _classify_test_or_check(command)
     # A project's own script that printed nothing shows no check ran.
-    if test_info is not None and (output.strip() or not test_info[0].endswith((".sh", ".py"))):
+    if test_info is not None and (
+        not test_info[0].endswith((".sh", ".py")) or (output.strip() and not _only_skipped(output))
+    ):
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
         _append_bounded(
@@ -985,10 +993,12 @@ _RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers
 # Exit 0 is not a merge (queued, auto, stopped before the commit, already up to date): the output has to say so.
 # gh prints nothing on a piped merge, so there `gh pr view --json state` answering MERGED is the receipt.
 _MERGE_DONE = {
-    "gh": re.compile(r"[\u2713\u2714] (?:Squashed and merged|Rebased and merged|Merged) pull request|\"state\":\s*\"MERGED\""),
+    "gh": re.compile(r"^[\u2713\u2714] (?:Squashed and merged|Rebased and merged|Merged) pull request", re.MULTILINE),
     "git": re.compile(r"^(?:Merge made by|Fast-forward)", re.MULTILINE),
 }
 _MERGE_UNDONE = re.compile(r"stopped before committing|not updating HEAD")
+_SKIP_LINE_RE: Final = re.compile(r"(?im)^\W*skip(?:ped|ping)?\b")
+_PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
 
 def _is_completed_merge(command: str, output: str) -> bool:
@@ -1000,7 +1010,19 @@ def _is_completed_merge(command: str, output: str) -> bool:
     asks = tokens[1:3] in (["pr", "merge"], ["pr", "view"]) if tool == "gh" else tokens[1:2] == ["merge"]
     if tool == "gh" and any(t.split("=")[0] in ("-q", "--jq", "-t", "--template") for t in tokens):
         return False  # a filter prints whatever it is told to, so its output proves nothing
+    if tool == "gh" and tokens[1:3] == ["pr", "view"]:
+        # Only the state field counts: a body can quote another merge.
+        try:
+            answer = json.loads(output)
+        except ValueError:
+            return False
+        return isinstance(answer, dict) and answer.get("state") == "MERGED"
     return tool in _MERGE_DONE and asks and bool(_MERGE_DONE[tool].search(output))
+
+
+def _only_skipped(output: str) -> bool:
+    """A script that says it skipped and reports nothing passing ran no check."""
+    return bool(_SKIP_LINE_RE.search(output)) and not _PASS_MARK_RE.search(output)
 
 
 def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:

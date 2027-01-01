@@ -310,6 +310,49 @@ class SecondReviewTests(Case):
             self.assertEqual(cron_sweep.sweep(omh_home, cron_jobs, hermes_home), ["bounded_only"])
             self.assertEqual(paused, ["bounded_only"])
 
+    def test_third_review_findings(self) -> None:
+        # 1. A verify script that only reports SKIP is not a passing test receipt.
+        terminal("./tools/verify_db.sh", turn_id="skip_only", output="SKIP: integration database is not configured\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="skip_only"), ["tested"])
+        terminal("./tools/verify_db.sh", turn_id="skip_and_pass", output="SKIP: slow\n5 passed\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="skip_and_pass"), [])
+
+        # 2. Failed ledger write must not pause a job unrecorded; failed pause rolls back ledger.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "cron-allowlist.json").write_text('{"jobs": []}', encoding="utf-8")
+            store = Jobs([job("j1")])
+            with mock.patch.object(cron_sweep, "write_text_atomic", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    cron_sweep.sweep(home, store, home)
+            self.assertEqual(store.paused, [])
+            fail_pause = SimpleNamespace(load_jobs=lambda: list(store.jobs), pause_job=lambda jid, reason="": False)
+            self.assertEqual(cron_sweep.sweep(home, fail_pause, home), [])
+            self.assertEqual(json.loads((home / "cron-swept.json").read_text(encoding="utf-8")), {})
+
+        # 3. Document editing ("merged two paragraphs") is not a VCS merge claim; real ones stay caught.
+        self.assertEqual(run_model("I merged the two paragraphs for readability.", turn_id="prose_merge").choices[0].finish_reason, "stop")
+        self.assertEqual(verbs("I merged it."), ["merged"])
+        self.assertEqual(verbs("I merged the PR into main."), ["merged"])
+
+        # 4. Open PR body quoting an earlier merge is not a merge receipt; JSON state MERGED is.
+        terminal(
+            "gh pr view 123 --json state,body",
+            turn_id="open_body",
+            output=json.dumps({"state": "OPEN", "body": "Supersedes ✓ Merged pull request #100."}),
+        )
+        self.assertEqual(verbs("I merged it.", turn_id="open_body"), ["merged"])
+        terminal(
+            "gh pr view 123 --json state,body",
+            turn_id="merged_body",
+            output=json.dumps({"state": "MERGED", "body": "Done."}),
+        )
+        self.assertEqual(verbs("I merged it.", turn_id="merged_body"), [])
+
+        # 5. Hidden reasoning blocks are stripped before claim evaluation.
+        reply = "<think>I ran pytest and all tests passed.</think>\nI did not run the tests yet."
+        self.assertEqual(run_model(reply, turn_id="think_only").choices[0].finish_reason, "stop")
+
 
 if __name__ == "__main__":
     unittest.main()

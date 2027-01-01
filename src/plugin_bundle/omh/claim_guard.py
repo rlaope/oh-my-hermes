@@ -244,7 +244,10 @@ _CLAIM_PUSHED_RE: Final = re.compile(
 )
 
 _CLAIM_MERGED_RE: Final = re.compile(
-    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged\b|^\s*merged\b(?:\s*[:.!,\-—]|\s*$)"
+    # "I merged the two paragraphs" is editing: the object has to be something version control merges.
+    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged(?=\s*(?:$|[.!,;:)])"
+    r"|\s+(?:it\b|this\b|that\b|into\b|upstream\b|#\d|to\s+(?:main|master)\b"
+    r"|(?:(?:the|my|a)\s+)?(?:pr|pull\s+request|branch(?:es)?|fix|changes?)\b))|^\s*merged\b(?:\s*[:.!,\-—]|\s*$)"
     r"|\b(?:j[aá]\s+mergeei|j[aá]\s+fiz\s+o\s+merge|eu\s+mergeei)\b)"
 )
 
