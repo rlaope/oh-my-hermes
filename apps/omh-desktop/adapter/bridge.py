@@ -36,6 +36,7 @@ READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read",
     "model.context", "session.window", "providers.usage", "providers.spend",
+    "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -131,6 +132,35 @@ class Connection:
         return {**cached, **rpc.failed_inflight(result), "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
+        if method == "omh.doctor":
+            from omh_tools import doctor_report
+
+            if p:
+                raise ValueError("Doctor is scoped to the connected profile.")
+            return doctor_report(self.env)
+        if method == "omh.local_models":
+            from omh_tools import local_models_report
+
+            if set(p) - {"timeout_s"}:
+                raise ValueError("Unexpected local model probe parameters.")
+            return local_models_report(self.env, timeout_s=p.get("timeout_s", 0.6))
+        if method == "omh.skill_eval":
+            from omh_tools import skill_eval_summary
+
+            root = None
+            if p.get("session_id"):
+                sid = self._live(p)
+                with self._lock:
+                    cwd = self.sessions[sid]["info"].get("cwd")
+                if cwd and project_kind(self.env, cwd) == "folder":
+                    root = workspace(cwd)
+            return skill_eval_summary(self.env, root)
+        if method == "places.snapshot":
+            from places import places_snapshot
+
+            if set(p) - {"limit"}:
+                raise ValueError("Unexpected Places query parameters.")
+            return places_snapshot(self.call, self.env, self.details["profile"], limit=p.get("limit", 40))
         if method == "providers.spend":
             from provider_spend import provider_spend
 
@@ -439,6 +469,12 @@ class Connection:
     def handle(self, method, p):
         if method in READS:
             return self.read(method, p)
+        if method == "omh.proofread":
+            from omh_tools import proofread_draft
+
+            if set(p) - {"text"}:
+                raise ValueError("Unexpected proofread parameters.")
+            return proofread_draft(self.env, p.get("text"))
         if method == "model.context.set":
             return self._context(p, write=True)
         if method in ("session.create", "session.resume"):
@@ -559,7 +595,8 @@ class Connection:
         if method in ("tasks.dag.retry", "tasks.dag.continue") and has_pending:
             raise ValueError("Answer the pending request before continuing the DAG.")
         if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft", "tasks.dag.commands",
-                      "tasks.dag.options", "tasks.dag.retry", "tasks.dag.continue"):
+                      "tasks.dag.options", "tasks.dag.retry", "tasks.dag.continue",
+                      "tasks.dag.pause", "tasks.dag.resume", "tasks.dag.stop_node"):
             return self.tasks.handle(method, p)
         if method in ("session.interrupt", "session.steer", "prompt.submit", "slash", "session.fork"):
             self.tasks.event("input", params)
@@ -635,17 +672,26 @@ class Connection:
             self.emit("decision", payload)
         if isinstance(item, Event):
             sid = item.session_id
+            plugin_push = item.type in {"plugin.omh.dag.changed", "plugin.omh.kanban.changed"}
             with self._lock:
                 known = sid in self.sessions if sid else True
-            if sid and not known:
+            if sid and not known and not plugin_push:
                 return
-            if not sid and item.type not in {"cron.changed", "sessions.changed", "skills.changed", "error"}:
+            if not sid and item.type not in {
+                "cron.changed", "sessions.changed", "skills.changed", "error",
+                "plugin.omh.dag.changed", "plugin.omh.kanban.changed",
+            }:
                 return
             if item.type == "request.cancel":
                 with self._lock:
                     for key in item.payload.get("request_ids") or [item.payload.get("id")]:
                         self.pending.pop(key, None)
-            payload = {**item.payload, "session_id": sid}
+            payload = {**item.payload, "session_id": sid or item.payload.get("session_id") or ""}
+            if plugin_push:
+                if item.type == "plugin.omh.dag.changed":
+                    self.tasks.event(item.type, payload)
+                self.emit(item.type, payload)
+                return
             if item.type == "session.title" and "title" in payload:
                 payload["title"] = rpc.session_label(payload["title"])
             if item.type == "message.reaction":

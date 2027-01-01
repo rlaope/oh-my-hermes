@@ -749,11 +749,16 @@ export function dagInspector(dag, selectedId) {
     const title = label === model ? "" : ' title="' + esc(model) + '"'
     return '<span class="dagKey"' + title + ' style="' + color + '"><i></i>' + esc(label) + '</span>'
   }).join("")
-  return '<div class="dagSummary">' + dagSignal(dag.status || "Unknown") +
+  const runControls = dag.paused
+    ? btn("dagResumeRun", icon("arrow") + "Resume DAG", "soft dagCtrl")
+    : (dag.status === "running" || nodes.some(n => ["running", "active", "in_progress"].includes(n.status)))
+      ? btn("dagPause", icon("pause") + "Pause DAG", "soft dagCtrl")
+      : ""
+  return '<div class="dagSummary">' + dagSignal(dag.paused ? "paused" : (dag.status || "Unknown")) +
     (dag.verdict ? dagSignal(dag.verdict, "Goal") : "") +
     (dag.criteria ? '<span>' + esc(dag.criteria) + '</span>' : "") +
     '<span class="dagCount">' + icon("dag") + nodes.length + (nodes.length === 1 ? " node" : " nodes") +
-    '</span>' + legend + '</div>' +
+    '</span>' + legend + (runControls ? '<span class="dagRunControls end">' + runControls + '</span>' : "") + '</div>' +
     '<div class="dagSplit">' + graph(dag, focus) + '<section class="dagInfo scroll">' +
     '<h3>' + esc(focus.title || focus.id) + '</h3>' + nodeDetails(focus) + '</section></div>'
 }
@@ -935,6 +940,8 @@ export function nodeDetails(node) {
   const handle = esc(node.handle)
   const actions = ((node.worker || node.runner_checks) && node.handle
     ? btn("dagCommands:" + handle, icon("term") + "Commands", "soft") : "") +
+    (node.stoppable && node.handle
+      ? btn("dagStopNode:" + handle, icon("pause") + "Stop node", "soft dagStopBtn") : "") +
     (node.repairable && node.handle
       ? btn("dagRetry:" + handle, icon("refresh") + "Retry node", "soft retryNode") : "")
   const checks = (node.checks || []).map(item => {

@@ -1304,7 +1304,7 @@ aside {
 
 .threadCanvas {
   width: min(100%, 838px);
-  padding: 26px 34px 24px;
+  padding: 26px 34px 56px;
   gap: 23px;
   line-height: 1.68;
   font-size: var(--chat-font-size, 14px);
@@ -1312,7 +1312,19 @@ aside {
 }
 .bottom {
   width: min(calc(100% - 64px), 770px);
-  margin-bottom: 18px;
+  margin: 6px auto 20px;
+  padding-top: 8px;
+  position: relative;
+}
+.bottom::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  top: -28px;
+  height: 36px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 82%, transparent));
 }
 .answer {
   display: block;
@@ -1699,7 +1711,7 @@ aside {
 
 @media (max-width: 1180px) {
   .threadCanvas {
-    padding: 21px 20px;
+    padding: 21px 20px 48px;
   }
   .graphlayer,
   .bottom {
@@ -1745,7 +1757,7 @@ aside {
     max-width: calc(100% + 26px);
   }
   .threadCanvas {
-    padding: 14px 16px;
+    padding: 14px 16px 40px;
     gap: 17px;
   }
   .graphlayer,
@@ -1753,16 +1765,16 @@ aside {
     width: calc(100% - 28px);
   }
   .user {
-    font-size: 13px;
+    font-size: calc(var(--chat-font-size, 14px) - 1px);
   }
   .top {
     min-height: 46px;
   }
   .threadCanvas {
-    font-size: 14px;
+    font-size: var(--chat-font-size, 14px);
   }
   .bottom {
-    margin-bottom: 12px;
+    margin-bottom: 14px;
   }
   .diagram .node .row {
     gap: 4px;

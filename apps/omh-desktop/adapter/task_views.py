@@ -293,6 +293,8 @@ def _attempts(omh: Path, graph: dict, view: dict) -> dict | None:
         # Only settled failures can be repaired. Held dependents and exhausted cycles are ineligible.
         targets = set(dag_run.repair_targets(record, dag_run.derive(record, [], time.time())))
     revision = sha256(raw).digest()
+    view["run_handle"] = revision.hex()
+    view["paused"] = bool(record.get("paused_at"))
     # Only a cheap hint for the button. On demand, dag_followup rechecks the actual
     # children, budgets, parent lane and available slots against this exact run.
     lanes = [n for n in graph.get("nodes", []) if n.get("dag_node")]
@@ -328,8 +330,12 @@ def _attempts(omh: Path, graph: dict, view: dict) -> dict | None:
                 node["checks"] = _checks(record, latest)
                 if dag_run.attempt_token(entry) and any(c["check"] for c in node["checks"]):
                     node["runner_checks"] = True
-            if node.get("worker") or node.get("runner_checks") or node["id"] in targets:
+            if text(latest.get("subagent_id")):
+                node["subagent_id"] = text(latest.get("subagent_id"))[:120]
+            if node.get("worker") or node.get("runner_checks") or node["id"] in targets or node.get("subagent_id"):
                 node["handle"] = sha256(revision + node["id"].encode()).hexdigest()
+            if node.get("status") == "running" and node.get("subagent_id"):
+                node["stoppable"] = True
             if node["id"] in targets and node["status"] in ("failed", "blocked"):
                 node["repairable"] = True
             ended = payload(latest.get("child_exit"))

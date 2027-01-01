@@ -19,6 +19,8 @@ import { chatSearchBar } from "./searchBar.js"
 import { workbenchPanel, collectArtifacts } from "./workbenchPanel.js"
 import { diffLineStats } from "./fileReview.js"
 import { collectPullRequests, prIconName } from "./pullRequests.js"
+import { proofreadBar } from "./omhTools.js"
+import { placesPage } from "./placesView.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -295,6 +297,7 @@ function menu(s) {
         ["attach", "paperclip", "Attach images & files"],
         ["project", "folder", s.c.id ? "New chat in folder…" : s.c.info.project === "folder" ? "Change folder…" : "Add folder…"],
         ["files", "file", "Browse workspace"],
+        ["proofread", "pencil", "Proofread draft"],
         ["btw", "chat", "Ask a side question"],
         ["commands", "term", "Commands"],
         ["commandHistory", "clock", "Command history"],
@@ -349,6 +352,7 @@ function composer(s, home) {
     (s.restoring ? "" : recoveryBar(c)) +
     persistent(c) +
     queueStrip(c) +
+    proofreadBar(s) +
     (showLocation ? '<div class="draftComposer">' + draftLocation(s) : "") +
     (s.snow === false
       ? '<div class="composer">'
@@ -447,6 +451,7 @@ export function body(s, includeSidebar = true) {
         "<h3>Choose a conversation from the sidebar</h3><p>Connect to Hermes to continue a session.</p></div>"
       : s.page
         ? s.page === "shop" ? shopPage(s) :
+            s.page === "places" ? placesPage(s) :
             ["memory", "general", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"

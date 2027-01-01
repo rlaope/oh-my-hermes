@@ -6,6 +6,7 @@ import { toolSummary } from "./activity.js"
 import { fileToolName } from "./fileActivity.js"
 import { catalogFor } from "./invocations.js"
 import { previewErrorCount, renderPreviewTab } from "./previewPanel.js"
+import { skillBadge } from "./omhTools.js"
 
 const WIDTH_KEY = "omh.desktop.workbenchWidth"
 export const MIN_PANEL_WIDTH = 260
@@ -288,10 +289,13 @@ function renderRulesTab(s) {
       )).join("") + "</div>"
     : '<p class="dim wbEmpty">No AGENTS.md / CLAUDE.md / profile rule files found.</p>'
   const skillHtml = skills.length
-    ? '<div class="group"><div class="caption">Session skills (' + skills.length + ")</div>" +
+    ? '<div class="group"><div class="caption row"><span class="space">Session skills (' + skills.length + ")</span>" +
+      btn("wbSkillEval", s.skillEval?.loading ? spin : icon("verified") + (s.skillEval?.data ? "Recheck" : "Check fit"),
+        "soft wbSkillEvalBtn", "Run offline OMH skill-eval compatibility check", !!s.skillEval?.loading) +
+      "</div>" +
       skills.slice(0, 40).map(sk => btn(
         "wbInsertSkill:" + encodeURIComponent(sk.name),
-        icon("spark") + '<span class="clip space">' + esc(sk.name) + "</span>",
+        icon("spark") + '<span class="clip space">' + esc(sk.name) + "</span>" + skillBadge(sk.name, s.skillEval),
         "wide sideitem",
         sk.description || sk.name,
       )).join("") + "</div>"

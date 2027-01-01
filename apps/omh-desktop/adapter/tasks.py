@@ -120,7 +120,8 @@ class Tasks:
                 if not self.current:
                     self.current = state.sid
                 state.refresh()
-            elif method in ("tasks.dag.options", "tasks.dag.commands", "tasks.dag.retry", "tasks.dag.continue"):
+            elif method in ("tasks.dag.options", "tasks.dag.commands", "tasks.dag.retry", "tasks.dag.continue",
+                            "tasks.dag.pause", "tasks.dag.resume", "tasks.dag.stop_node"):
                 from dag_actions import dag_action
 
                 response = dag_action(state, self.current, method, params, self.env, self._workflow)
@@ -156,9 +157,19 @@ class Tasks:
             self._publish(state)
 
     def event(self, event, params):
-        state = self.sessions.get(params.get("session_id"))
+        sid = params.get("session_id")
+        state = self.sessions.get(sid)
+        if not state and event in ("plugin.omh.dag.changed", "plugin.omh.dag_state"):
+            stored_match = next(
+                (s for s in self.sessions.values() if sid and s.stored == sid),
+                self.sessions.get(self.current),
+            )
+            if stored_match:
+                stored_match.refresh()
+                self._publish(stored_match)
+            return
         if not state:
-            if event in ("error", "session.replay_gap", "session.disconnected") and not params.get("session_id"):
+            if event in ("error", "session.replay_gap", "session.disconnected") and not sid:
                 for session in self.sessions.values():
                     session.controller.event(event, params)
                     self._publish(session)

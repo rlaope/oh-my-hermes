@@ -82,13 +82,52 @@ async function continueDag(s, key, idx, { call, modal, render, notify }) {
   }
 }
 
-export async function dagAction(s, key, idx, { call, modal, render, notify }) {
+export async function dagAction(s, key, idx, { call, modal, render, notify, confirmAction }) {
   const c = s.c, m = s.modal, epoch = s.epoch
   if ((!m && key !== "dagContinue") || c.pending || s.busy) return
   if (key === "dagPick" && idx === "back")
     return modal("DAG", "", { inspectDag: true, nodeId: m.nodeId })
   if (!s.connected || s.offline || c.readOnly || !c.id || c.gap)
     return notify("Reconnect to this conversation first.")
+  if (key === "dagPause") {
+    const run = c.tasks.dag?.run_id || "this DAG"
+    const runPause = async () => {
+      const result = await call(c, "tasks.dag.pause", { confirmed: true })
+      if (s.c !== c || s.epoch !== epoch) return
+      const stopped = result?.interrupted?.length || 0
+      notify(result?.already ? "DAG is already paused." :
+        stopped ? `Paused ${run} and interrupted ${stopped} worker${stopped === 1 ? "" : "s"}.` : `Paused ${run}.`)
+      modal("DAG", "", { inspectDag: true, nodeId: m?.nodeId })
+      render()
+    }
+    return confirmAction
+      ? confirmAction("Pause DAG?", `Hold ${run} and request interruption of its running workers?`, "Pause DAG", runPause)
+      : runPause()
+  }
+  if (key === "dagResumeRun") {
+    const result = await call(c, "tasks.dag.resume", {})
+    if (s.c !== c || s.epoch !== epoch) return
+    const redo = result?.redo?.length || 0
+    notify(redo ? `Resumed DAG · ${redo} node${redo === 1 ? "" : "s"} reopened.` : "DAG pause lifted.")
+    modal("DAG", "", { inspectDag: true, nodeId: m?.nodeId })
+    render()
+    return
+  }
+  if (key === "dagStopNode") {
+    const node = c.tasks.dag?.nodes?.find(n => idx && n.handle === idx)
+    if (!node || !node.stoppable) return notify("This node is no longer running.")
+    const runStop = async () => {
+      const result = await call(c, "tasks.dag.stop_node", { handle: idx, confirmed: true })
+      if (s.c !== c || s.epoch !== epoch) return
+      notify(result?.interrupted ? `Stop recorded and worker interrupted for ${node.id}.` :
+        `Stop recorded for ${node.id}; waiting for worker to exit.`)
+      modal("DAG", "", { inspectDag: true, nodeId: node.id })
+      render()
+    }
+    return confirmAction
+      ? confirmAction("Stop DAG node?", `Record stop and interrupt running worker for ${node.title || node.id}?`, "Stop node", runStop)
+      : runStop()
+  }
   if (key === "dagContinue" || key === "dagResume")
     return continueDag(s, key, idx, { call, modal, render, notify })
   const picker = m.dagPicker
