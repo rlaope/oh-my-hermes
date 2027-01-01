@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
+import sys
 import sysconfig
 import tempfile
 import unittest
@@ -24,7 +26,9 @@ class HookTests(unittest.TestCase):
         fixture = tempfile.TemporaryDirectory()
         cls.addClassCleanup(fixture.cleanup)
         env = Path(fixture.name).resolve() / "OMH's Python"
-        venv.EnvBuilder(symlinks=True).create(env)
+        # A symlink would inherit the CI tool cache's owner and writable bits.
+        # Use venv's own executable copy, not an exception in the trust check.
+        venv.EnvBuilder(symlinks=False).create(env)
         site = Path(sysconfig.get_path('purelib', scheme='venv', vars={'base': str(env)}))
         (site / 'omh').symlink_to(Path(omh.cli.__file__).resolve().parents[1], target_is_directory=True)
         cls.python = str(env / 'bin/python')
@@ -47,6 +51,24 @@ class HookTests(unittest.TestCase):
                                 cwd=self.cwd, env=self.env, text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0 if ok else 2, result.stderr + result.stdout)
         return result.stdout + result.stderr
+
+    def test_preview_and_install_require_an_independently_trusted_interpreter(self):
+        # A runner's tool-cache interpreter may be group writable. Change only a
+        # disposable copy inside the fixture, never the interpreter running tests.
+        original = Path(self.python)
+        disposable = original.with_name('python-copy')
+        shutil.copyfile(original, disposable)
+        self.addCleanup(disposable.unlink)
+        self.python = str(disposable)
+        disposable.chmod(0o775)
+        for args in [('preview',), ('install', '--confirm')]:
+            self.assertIn('refused', self.cli(*args, ok=False))
+            self.assertFalse(self.workspace.exists())
+        disposable.chmod(0o755)
+        self.assertIn('No writes', self.cli('preview'))
+        self.cli('install', '--confirm')
+        self.assertIn('workspace: installed', self.cli('inspect'))
+        self.assertFalse(original.samefile(sys.executable), 'fixture inherits the runner interpreter permissions')
 
     def test_inspection_and_preview_show_scope_and_effects_without_writing(self):
         for scope, base in [('workspace', self.workspace), ('personal', self.personal)]:
@@ -316,6 +338,47 @@ class HookTests(unittest.TestCase):
         self.cli('install', '--confirm', '--scope', 'workspace', '--scope', 'personal', ok=False)
         self.assertFalse(self.personal.exists())
         self.assertFalse(self.workspace.exists())
+
+    def test_library_status_separates_bundle_grant_recorded_events_and_outcomes(self):
+        from omh.tui.agent_library import report
+        from omh.tui.agent_switch import Link
+
+        self.cli('install', '--confirm')
+        visit, board = self.open_visit()
+        link = Link(board.paths, self.cwd, 'hermes-1', 'agy-1', sync=True)
+
+        def status():
+            board.guard()
+            rows = report(link, '/hooks', 'status')
+            board.guard()
+            return '\n'.join(rows)
+
+        self.assertIn('workspace: installed', status())
+        self.assertIn('Enabled for this visit: no', status())
+        link.hooks = True
+        self.assertIn('Enabled for this visit: yes', status())
+        self.assertIn('Invoked: unknown', status())
+        self.assertEqual(self.hook('PostInvocation', error='private-error'), {})
+        self.assertIn('PostInvocation', status())
+        self.assertIn('success/failure: unknown', status())
+        self.assertEqual(self.hook('Stop', terminationReason='ERROR'), {'decision': 'stop'})
+        path = board.path.with_suffix('.hooks.json')
+        original = path.read_bytes()
+        view = status()
+        for label in ('Invoked: yes', 'pair history', '1 post', '1 stop', 'ERROR', 'success/failure: unknown'):
+            self.assertIn(label, view)
+        for hidden in ('private-error', visit.name, 'hermes-1', 'agy-1', str(self.root)):
+            self.assertNotIn(hidden, view)
+        self.assertEqual(path.read_bytes(), original)
+        link.hooks = False
+        self.assertNotIn('ERROR', status())
+        link.hooks = True
+        path.write_bytes(original.replace(board.key.encode(), b'0' * 64))
+        self.assertIn('Invoked: unknown', status())
+        self.assertNotIn('ERROR', status())
+        (self.workspace / 'hooks.json').write_text('private-command')
+        self.assertIn('modified', status())
+        self.assertNotIn('private-command', status())
 
     def test_no_duplicate_payload_scope(self):
         self.cli('install', '--confirm')

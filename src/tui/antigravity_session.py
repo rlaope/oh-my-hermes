@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import islice
 import json
 import os
 import re
@@ -17,7 +18,8 @@ from typing import Any
 from ..mcp.bridge import build_mcp_manifest
 from ..paths import OmhPaths
 from ..version import __version__
-from .antigravity_events import ToolDetail, display_text
+from .antigravity_events import ToolActivity, ToolDetail, display_text
+from .antigravity_protocol import advertised_extensions, auto_review, command_catalog, limit_hint, native_meta, service_tier
 from .antigravity_usage import Stats
 from .gateway import Event
 from .gateway_contract import REASONING_LEVELS
@@ -31,6 +33,7 @@ PROMPT = "session/prompt"
 USAGE = "/usage"  # local pending state, not an ACP method or a conversation turn
 _USAGE_LIMIT = 16 * 1024
 _POINT_LIMIT = 256
+_ACTIVITY_LIMIT = 128
 CONFIGURE = "session/set_config_option"
 LIST = "session/list"
 LOAD = "session/load"
@@ -42,6 +45,10 @@ MAX_PERMISSION = 1024 * 1024  # complete escaped structured call, including repe
 
 class AgentError(RuntimeError):
     """Public diagnostic. Do not forward the child's stderr or arbitrary RPC error data."""
+
+
+class NotQueued(AgentError):
+    """The local writer rejected this frame before it could reach the child."""
 
 
 def require_isolated_agent(result: Frame) -> str:
@@ -86,6 +93,10 @@ def _message_id(value: object) -> bool:
     return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}", _text(value)) is not None
 
 
+def _opaque_id(value: object) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable() and value.strip() == value
+
+
 def _media(block: Frame, kind: str) -> bool:
     return (block.get("type") == kind and _text(block.get("mimeType")).startswith(kind + "/")
             and bool(_text(block.get("data"))))
@@ -116,11 +127,12 @@ class Permission:
     detail: str
     allow: str
     deny: str
+    review: str = ""
 
     @classmethod
     def read(cls, request_id: int | str, params: Frame) -> Permission:
         call = params.get("toolCall")
-        if not isinstance(call, dict) or not _text(call.get("toolCallId")):
+        if not isinstance(call, dict) or not _opaque_id(call.get("toolCallId")):
             raise ValueError("missing tool identity")
         # ACP ToolCallUpdate can omit title. A named call with its actual arguments is still reviewable.
         if not any(_text(call.get(key)).strip() for key in ("title", "name")):
@@ -131,7 +143,7 @@ class Permission:
             raise ValueError("missing tool input; request a complete action")
         options = _records(params.get("options"))
         ids = [_text(row.get("optionId")) for row in options]
-        if not all(ids) or len(ids) != len(set(ids)) or options != params.get("options"):
+        if not all(map(_opaque_id, ids)) or len(ids) != len(set(ids)) or options != params.get("options"):
             raise ValueError("invalid permission options")
         once = {}
         for row in options:
@@ -140,6 +152,8 @@ class Permission:
                 if kind in once:
                     raise ValueError("ambiguous one-time options")
                 once[kind] = row["optionId"]
+            elif kind not in ("allow_always", "reject_always"):
+                raise ValueError("unknown permission option")
         if not once:
             raise ValueError("agy offered no one-time decision; no permanent rule was saved")
         # A write can contain the same document in args, rawInput and a diff. Bound the complete
@@ -155,7 +169,12 @@ class Permission:
                     break
                 parts.append(part)
             else:
-                return cls(request_id, "".join(parts), once.get("allow_once", ""), once.get("reject_once", ""))
+                # Count the entire original against the review limit. Omit only the protocol extension
+                # envelope from display; never filter any field inside args, rawInput or the edit itself.
+                if "_meta" in call:
+                    parts = encoder.iterencode({k: v for k, v in call.items() if k != "_meta"})
+                return cls(request_id, "".join(parts), once.get("allow_once", ""), once.get("reject_once", ""),
+                           auto_review(params, call))
         raise ValueError("too large to review in full; ask for smaller edits")
 
 
@@ -215,11 +234,15 @@ class Session:
         self._usage_compatible = False
         self.supports_usage = False
         self.stats = Stats()
+        self._agent_version = ""
+        self._extensions: tuple[str, ...] = ()
+        self.tier = ""
         self.supports_images = False
         self.supports_steer = False
         self.supports_audio = False
         self.supports_embedded = False
         self.supports_dirs = False
+        self.supports_load = False
         self.supports_resume = False
         self.supports_fork = False
         self.supports_fork_point = False
@@ -231,6 +254,7 @@ class Session:
         self.on_question_end: Callable[[], bool | None] | None = None
         self._forms = False
         self.commands: list[str] = []
+        self.command_hints: dict[str, str] = {}
         self.plan: list[str] = []
         self.choices: dict[str, dict[str, str]] = {}
         self.selected: dict[str, str] = {}
@@ -238,6 +262,7 @@ class Session:
         self.config_deadline = 0.0
         self.config_label = ""
         self._tools: dict[str, ToolDetail] = {}
+        self._activity: dict[str, ToolActivity] = {}
         self.copy_reply: AssistantBlock | None = None
         self.on_complete: Callable[[Transcript], None] | None = None
         self.on_settled: Callable[[str, bool], None] | None = None
@@ -270,15 +295,19 @@ class Session:
         self.supports_audio = prompts.get("audio") is True
         self.supports_embedded = prompts.get("embeddedContext") is True
         self.supports_dirs = isinstance(sessions.get("additionalDirectories"), dict)
+        self.supports_load = caps.get("loadSession") is True
         self.supports_resume = isinstance(sessions.get("resume"), dict)
         self.supports_close = isinstance(sessions.get("close"), dict)
         self.supports_fork = isinstance(sessions.get("fork"), dict)
         version = _agy_version(result)
+        if version != (0, 0):
+            self._agent_version = result["agentInfo"]["version"]
+        self._extensions = advertised_extensions(caps)
         self.supports_steer = version >= (5, 0)
         self._usage_compatible = version >= (5, 31)
         self.supports_fork_point = self.supports_fork and version >= (5, 28)
         can_list = isinstance(sessions.get("list"), dict)
-        self.supports_list = can_list and caps.get("loadSession") is True
+        self.supports_list = can_list and self.supports_load
         self.supports_resume_list = self.supports_list or (can_list and self.supports_resume)
 
         params: Frame = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
@@ -311,12 +340,44 @@ class Session:
             self._request(FORK, sessionId=self._source, **params)
         elif self.resume:
             method = RESUME if self.fast_resume is True and self.supports_resume else LOAD
-            if method == LOAD and caps.get("loadSession") is not True:
+            if method == LOAD and not self.supports_load:
                 raise AgentError("This agy does not support session/load. No new session was opened.")
             self._source = self.resume
             self._request(method, sessionId=self._source, **params)
         else:
             self._request("session/new", **params)
+
+    def capability_rows(self) -> list[str]:
+        """Read-only connection summary. A supported feature is not evidence that it ran."""
+        prompts = (("images", self.supports_images), ("audio", self.supports_audio),
+                   ("embedded context", self.supports_embedded))
+        sessions = (("load", self.supports_load), ("list", self.supports_resume_list),
+                    ("resume", self.supports_resume), ("fork", self.supports_fork),
+                    ("fork at message", self.supports_fork_point), ("close", self.supports_close),
+                    ("additional directories", self.supports_dirs))
+        controls = (("steering", self.supports_steer), ("native /usage", self.supports_usage),
+                    ("model", self.choices.get("model")), ("effort", self.choices.get("thought_level")),
+                    ("permission mode", self.choices.get("mode")))
+        rows = [f"ACP 1 · Antigravity {self._agent_version}" if self._agent_version else "ACP 1"]
+        for label, flags in (("Prompt options", prompts), ("Session options", sessions), ("Controls", controls)):
+            available = ", ".join(name for name, supported in flags if supported)
+            rows.append(f"{label}: {available or 'none reported'}")
+        if self._extensions:
+            rows.append("Advertised extensions only: " + ", ".join(self._extensions))
+        if self.tier:
+            rows.append("Service tier: " + self.tier)
+        rows.append(f"Native commands advertised: {len(self.commands)} · Tab to browse")
+        return rows
+
+    def capability_signature(self) -> tuple[str, ...]:
+        """Compare available controls, independent of wire ordering, selected values and turn traffic."""
+        choices = (f"{key}: {display_text(option, 128)}" for key, options in self.choices.items()
+                   for option in islice(options, 512))
+        commands = (f"/{name} {self.command_hints.get(name, '')}" for name in self.commands)
+        return (*self.capability_rows(), *sorted(choices), *sorted(commands))
+
+    def activity_rows(self) -> list[str]:
+        return [call.row() for call in self._activity.values()]
 
     def close(self) -> None:
         """Retire this binding once. The visit owns the pipes and the process."""
@@ -330,7 +391,11 @@ class Session:
         self.permission = None
         self._waiting.clear()
         if self.session_id and self.supports_close:
-            self._request("session/close", sessionId=self.session_id)
+            # Closed bindings ignore all replies. Retire the turn without
+            # leaving a request that the recovery UI could mistake for work.
+            frame = self._frame("session/close", sessionId=self.session_id)
+            self.sequence = frame["id"]
+            self.send(frame)
 
     def feedback(self, text: str, level: str = NOTICE_INFO) -> None:
         """Local feedback during a turn must not end a streaming reply or running tool."""
@@ -366,22 +431,19 @@ class Session:
         self._check_attachments(images, resources)
         prompt = [{"type": "text", "text": outgoing or text}, *images, *resources]
         frame = self._frame(PROMPT, sessionId=self.session_id, prompt=prompt)
-        # Wire imports Session. Match its compact ASCII encoding and newline before admitting a turn.
-        from .antigravity import MAX_FRAME
+        # Run the transport's exact checks before admitting a turn or starting the transcript.
+        from .antigravity import check_outbound
 
-        try:
-            size = len(json.dumps(frame, separators=(",", ":"), allow_nan=False)) + 1
-        except (TypeError, ValueError, RecursionError):
-            raise AgentError("Invalid ACP prompt. Nothing sent.") from None
-        if size > MAX_FRAME:
-            raise AgentError("Message too large for this terminal. It was not sent.")
+        check_outbound(frame)
+        # Only the foreground event loop receives replies. A locally full pipe
+        # must not publish a prompt, advance its id or count a turn.
+        self.send(frame)
         self.inherit_effort = ""  # no unsolicited change from a late settings update mid-chat
         self.transcript.add_user(text)
         self._event("message.start")
         self.stats.start()
         self._turn = _Turn(frame["id"])
         self.sequence, self.pending = frame["id"], PROMPT
-        self.send(frame)
 
     def native_usage(self) -> bool:
         """Explicit, advertised history lookup on this connection. Never fall back to chat or another login."""
@@ -481,7 +543,48 @@ class Session:
         ask = self.permission
         if ask:
             self.permission = self._waiting.pop(0) if self._waiting else None
-            self._reply(ask.request_id, "" if allow is None else ask.allow if allow else ask.deny)
+            self._reply(ask.request_id, ask.allow if allow is True else ask.deny if allow is False else "")
+
+    def _permission_request(self, request_id: int | str, params: Frame, here: bool) -> None:
+        turn = self._turn
+        prior = next((ask for ask in (self.permission, *self._waiting) if ask and ask.request_id == request_id), None)
+        if here and self.pending == PROMPT and not self.stopping and turn and turn.response is None:
+            try:
+                if not prior and len(self._waiting) >= 8:
+                    raise ValueError("too many requests; ask for one action at a time")
+                ask = Permission.read(request_id, params)
+                if prior == ask:
+                    return  # an identical retransmission cannot open another prompt
+                if prior or request_id == turn.question_id:
+                    raise ValueError("conflicting request identity")
+                call = params["toolCall"]
+                tool_id = call["toolCallId"]
+                activity = self._activity.get(tool_id)
+                if (call.get("sessionId", self.session_id) != self.session_id
+                        or (activity and (activity.turn != self.stats.turns or activity.finished))):
+                    raise ValueError("tool does not belong to this active turn")
+            except RecursionError:
+                self.feedback("Permission cancelled: input too deeply nested.", NOTICE_WARN)
+            except ValueError as reason:
+                self.feedback(f"Permission cancelled: {reason}.", NOTICE_WARN)
+            else:
+                if ask.review and activity:
+                    activity.review = ask.review
+                    if tool := self._tools.get(tool_id):
+                        tool.review = ask.review
+                if self.permission:
+                    self._waiting.append(ask)
+                else:
+                    self.permission = ask
+                return
+        # If the peer reused an outstanding ID with a different action, the old review must
+        # no longer authorize that ID either. Retire it before sending the single cancellation.
+        if prior:
+            if prior is self.permission:
+                self.permission = self._waiting.pop(0) if self._waiting else None
+            else:
+                self._waiting.remove(prior)
+        self._reply(request_id)
 
     def receive(self, frame: Frame) -> None:
         if self._closed:
@@ -497,7 +600,8 @@ class Session:
             here = bool(bound) and params.get("sessionId") == bound
             if request_id is None:
                 update = params.get("update")
-                if here and frame["method"] == "session/update" and isinstance(update, dict):
+                if (here and frame["method"] == "session/update" and isinstance(update, dict)
+                        and update.get("sessionId", bound) == bound):
                     self._update(update)
             elif frame["method"] in ("elicitation/create", "session/request_elicitation"):
                 turn = self._turn
@@ -507,24 +611,7 @@ class Session:
                     return
                 self._cancel_question(request_id)
             elif frame["method"] == "session/request_permission":
-                if here and self.pending == PROMPT and not self.stopping:
-                    if any(ask and ask.request_id == request_id for ask in (self.permission, *self._waiting)):
-                        return  # never answer the same live request twice
-                    try:
-                        if len(self._waiting) >= 8:
-                            raise ValueError("too many requests; ask for one action at a time")
-                        ask = Permission.read(request_id, params)
-                    except RecursionError:
-                        self.feedback("Permission cancelled: input too deeply nested.", NOTICE_WARN)
-                    except ValueError as reason:
-                        self.feedback(f"Permission cancelled: {reason}.", NOTICE_WARN)
-                    else:
-                        if self.permission:
-                            self._waiting.append(ask)
-                        else:
-                            self.permission = ask
-                        return
-                self._reply(request_id)
+                self._permission_request(request_id, params, here)
             else:
                 self.send({"jsonrpc": "2.0", "id": request_id,
                            "error": {"code": -32601, "message": "Method not supported"}})
@@ -560,13 +647,15 @@ class Session:
                     raise AgentError(f"Antigravity needs sign-in for {self.named_account}. Reopen that account and "
                                      "press O to sign out, then L to sign in.")
                 raise AgentError("Antigravity needs sign-in. Run `agy login` in a terminal, then try again.")
-            reason = f" (ACP {code})" if type(code) is int else ""
+            reason = f" (ACP {code})" if type(code) is int and -(2**31) <= code < 2**31 else ""
             if method in (LOAD, RESUME):
                 raise AgentError(f"agy could not reopen chat {self._source}{reason}. It may have been deleted. "
                                  "Press F on the opening screen to start a new chat instead.")
             message = f"Antigravity refused {method}{reason}."
             if method == PROMPT:
                 self.stats.finish({}, stopped)
+                if hint := self._limit_hint(_object(error)):
+                    message += " " + hint
                 self.transcript.fail_turn(message)
                 if self.on_settled:
                     self.on_settled("error", stopped)
@@ -597,7 +686,11 @@ class Session:
             if complete and turn and not turn.steered and self.on_complete:
                 self.on_complete(self.transcript)
             if reason not in ("end_turn", "cancelled"):
-                self.transcript.add_notice(f"Antigravity stopped: {clean_text(_text(reason)) or 'unknown reason'}.", NOTICE_WARN)
+                hint = self._limit_hint({"message": reason})
+                if reason == "max_tokens":
+                    hint = "Output token limit reached. Ask for a shorter answer or split the task."
+                label = reason if reason in ("max_turn_requests", "refusal", "unanswered") else "unknown reason"
+                self.transcript.add_notice(f"Antigravity stopped: {hint or label + '.'}", NOTICE_WARN)
             if self.on_settled:
                 queue_error = complete and turn and turn.steer_refused
                 self.on_settled("error" if queue_error else _text(reason), stopped)
@@ -609,6 +702,7 @@ class Session:
                         or (method == FORK and sid == self._source)):
                     raise AgentError("Antigravity returned an invalid or different session id.")
                 self.session_id = sid
+                self._read_tier(result)
                 if "title" in result:
                     self.title = display_text(result["title"], 160)
                 if method == LOAD:
@@ -619,6 +713,14 @@ class Session:
                 if isinstance(models, dict):
                     self.model = clean_text(_text(models.get("currentModelId")))
             self._settings(result)
+
+    def _limit_hint(self, error: Frame) -> str:
+        return limit_hint(error, compact="compact" in self.commands, named=bool(self.named_account))
+
+    def _read_tier(self, data: Frame) -> None:
+        meta = native_meta(data)
+        if "tier" in meta:
+            self.tier = service_tier(meta["tier"])
 
     def _settings(self, data: Frame) -> None:
         if isinstance(data.get("configOptions"), list):
@@ -674,12 +776,13 @@ class Session:
 
     def _update(self, update: Frame) -> None:
         kind = update.get("sessionUpdate")
-        if kind == "session_info_update" and "title" in update:
-            self.title = display_text(update["title"], 160)
+        if kind == "session_info_update":
+            self._read_tier(update)
+            if "title" in update:
+                self.title = display_text(update["title"], 160)
         elif kind == "available_commands_update":
-            names = [_text(row.get("name")) for row in _records(update.get("availableCommands"))]
-            self.supports_usage = self._usage_compatible and "usage" in names
-            self.commands = [clean_text(name) for name in names]
+            self.commands, self.command_hints = command_catalog(update.get("availableCommands"))
+            self.supports_usage = self._usage_compatible and "usage" in self.commands
         elif kind == "config_option_update":
             self._settings(update)
         elif self.pending == USAGE:
@@ -688,8 +791,10 @@ class Session:
                 self._usage_text += _text(content.get("text"))[:_USAGE_LIMIT + 1 - len(self._usage_text)]
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
-            if type(used) is int and type(size) is int:
+            if type(used) is int and type(size) is int and 0 <= used < 2**64 and 0 < size < 2**64:
                 self.usage = f"{used:,}/{size:,} ctx"
+        elif kind in ("tool_call", "tool_call_update"):
+            self._tool(update)
         elif self.pending in (PROMPT, LOAD):
             content = update.get("content")
             if kind == "plan":
@@ -709,23 +814,46 @@ class Session:
                         if self.transcript.blocks and isinstance(self.transcript.blocks[-1], AssistantBlock):
                             self._finish_reply()
                         self.transcript.add_user(text, recorded=True)
-            elif kind in ("tool_call", "tool_call_update"):
-                self._tool(update)
 
     def _tool(self, update: Frame) -> None:
         tool_id = _text(update.get("toolCallId"))
-        if not tool_id or len(tool_id) > 256 or not tool_id.isprintable():
+        if not _opaque_id(tool_id):
+            return
+        status = update.get("status")
+        review = auto_review(update)
+        activity = self._activity.get(tool_id)
+        start = update.get("sessionUpdate") == "tool_call"
+        # A previously observed, still-open call can outlive the original prompt, including
+        # across a queued turn. Never reopen its transcript group or accept a new title/output.
+        if self.pending != LOAD and (not self._turn or (activity and activity.turn != self.stats.turns and not start)):
+            if not start and activity and activity.follow and not activity.finished:
+                activity.observe(status, review)
             return
         tool = self._tools.get(tool_id)
         if tool is None:
             name = display_text(update.get("name"), 96) or display_text(update.get("kind"), 96) or "tool"
-            tool = self._tools[tool_id] = ToolDetail(name)
+            if self._turn:
+                if not start and activity and activity.finished:
+                    return
+                if not start and name == "tool" and not update.get("title"):
+                    return  # an unbound status-only update cannot identify a new call
+                self._activity.pop(tool_id, None)
+                activity = ToolActivity(self.stats.turns, name, display_text(update.get("title"), 160),
+                                        follow=start and activity is None)
+                self._activity[tool_id] = activity
+                if len(self._activity) > _ACTIVITY_LIMIT:
+                    del self._activity[next(iter(self._activity))]
+            tool = self._tools[tool_id] = ToolDetail(name, review=review)
             tool.update(update)
             context = display_text(update.get("title"), 384) or tool.locations
+            if review:
+                context = f"{review} · {context}" if context else review
             self._event("tool.start", tool_id=tool_id, name=name, context=context)
         else:
+            tool.review = review or tool.review
             tool.update(update)
-        status = update.get("status")
+        if activity and self._turn:
+            activity.observe(status, review)
         if status in ("completed", "failed"):
             del self._tools[tool_id]
             self._event("tool.complete", tool_id=tool_id, **tool.completion(status == "completed"))

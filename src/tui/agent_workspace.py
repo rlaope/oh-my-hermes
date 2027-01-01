@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import re
 
-from ..mcp.agent_work import ACTORS, Board, Record, safe
-from .agent_sync import ERRORS, ProjectMemory, Sync, _native, _text, context, projection
+from ..mcp.agent_work import ACTORS, OBJECTIVES, Board, Record, StaleRevision, safe
+from . import agent_objectives as objectives
+from .agent_sync import ERRORS, ProjectMemory, Sync, _native, _text, budget, context, projection
 
 TODO_HELP = [
     '/todos plan REV GOAL | STEP | STEP … · replaces the shared plan only',
     '/todos step REV ID pending|active|blocked|done [NOTE]',
     '/todos add REV TITLE · claim REV ID · block|release|done REV ID [NOTE]',
+    *objectives.HELP,
 ]
+SYNC_HELP = '/sync status · diff · budget · preview · handoff · refresh · pause · resume · off'
 MEMORY_HELP = '/memory list · search TEXT · read mem_ID · capture FACT (propose for review only)'
 
 
@@ -41,13 +44,17 @@ def _memory(board: Board, arg: str) -> list[str]:
 
 def _edit(board: Board, arg: str) -> None:
     """Every edit carries the revision the person saw. The board checks it and the owner under lock."""
-    if not safe(arg, 10000):
+    if not safe(arg, 10000) or len(arg.splitlines()) != 1:
         raise ValueError('Invalid shared work edit')
     action, revision, value = arg.split(maxsplit=2)
     if not re.fullmatch(r'[0-9]{1,16}', revision):
         raise ValueError('Invalid revision')
+    if not all(_text(item) for item in (value.split('|') if action == 'plan' else [value])):
+        raise ValueError('Unsafe shared work edit')
     args = {'revision': int(revision)}
-    if action == 'plan':
+    if action in OBJECTIVES:
+        board.objective(int(revision), action, value)
+    elif action == 'plan':
         goal, *steps = (part.strip() for part in value.split('|'))
         board.call('omh_plan_upsert', dict(args, goal=goal, steps=steps))
     elif action == 'add':
@@ -56,6 +63,12 @@ def _edit(board: Board, arg: str) -> None:
         index, _, rest = value.partition(' ')
         if not re.fullmatch(r'[1-9][0-9]?', index):
             raise ValueError('Invalid item')
+        if action == 'depends':
+            ids = [] if rest == 'none' else rest.split()
+            if (not rest or len(ids) > 63 or any(not re.fullmatch(r'[1-9][0-9]?', item) for item in ids)):
+                raise ValueError('Invalid prerequisites')
+            board.dependencies(int(revision), int(index), [int(item) for item in ids])
+            return
         if action == 'step':
             status, _, note = rest.strip().partition(' ')
             args.update(step=int(index), status=status)
@@ -75,13 +88,16 @@ def _edit(board: Board, arg: str) -> None:
 def _items(rows: list[Record], *, tasks: bool = False, limit: int) -> list[str]:
     indexed = list(enumerate(rows, 1))
     if len(rows) > limit:
-        indexed.sort(key=lambda pair: pair[1].get('status') not in ('blocked', 'active'))
+        # Never hide the parent of the next /subgoal in the compact view.
+        goal = objectives.latest(rows) if tasks else None
+        indexed.sort(key=lambda pair: (pair[1] is not goal, pair[1].get('status') not in ('blocked', 'active')))
     lines = []
     for index, row in indexed[:limit]:
-        label = f"#{row['id']}" if tasks else f'{index}.'
-        owner = (row.get('owner') or 'unassigned') if tasks else row.get('by')
-        line = f"{label} [{row.get('status', '?')}] {row.get('title', 'withheld')}"
-        lines.append(' · '.join(part for part in (line, owner, row.get('note')) if part))
+        if tasks:
+            lines.append(objectives.task_line(row))
+        else:
+            line = f"{index}. [{row.get('status', '?')}] {row.get('title', 'withheld')}"
+            lines.append(' · '.join(part for part in (line, row.get('by'), row.get('note')) if part))
     if len(rows) > limit:
         lines.append(f'… {len(rows) - limit} more · /todos for the full board')
     return lines
@@ -153,20 +169,81 @@ def _overview(data: Record, versions: Record) -> list[str]:
     return lines
 
 
-def _work(sync: Sync, *, overview: bool) -> list[str]:
-    board = sync.current()
+def _work(sync: Sync, board: Board, name: str) -> list[str]:
     row = board._load()  # one guarded read for all sections, versions and the displayed revision
     data, versions = projection(row['data']), row['versions']
     lines = [f"Shared workspace · revision {row['revision']} · checkpoints, not live proof or dispatch"]
-    if overview:
-        lines.extend(_overview(data, versions))
-    if board.actor == 'hermes':
-        _, plan = _native(sync.link, include_graph=False)
-        data.setdefault('hermes', {})['todos'] = plan
-        sync.current()
-    lines.extend(_plans(data, versions, compact=overview, local_hermes=board.actor == 'hermes'))
-    lines.extend(['/sync refresh updates metadata · /todos shows all steps and tasks'] if overview else TODO_HELP)
+    if name in ('/goal', '/subgoal'):
+        lines.extend(objectives.goals(data.get('tasks', []), subgoals=name == '/subgoal'))
+    else:
+        overview = name == '/workspace'
+        if overview:
+            lines.extend(_overview(data, versions))
+        if board.actor == 'hermes':
+            _, plan = _native(sync.link, include_graph=False)
+            data.setdefault('hermes', {})['todos'] = plan
+        lines.extend(_plans(data, versions, compact=overview, local_hermes=board.actor == 'hermes'))
+        lines.extend(['/goal shows current objectives · /todos shows all steps and tasks',
+                      '/sync refresh updates metadata · /sync handoff prepares a local summary'] if overview else TODO_HELP)
+    sync.workspace_revision = row['revision']
     return lines
+
+
+def _report(sync: Sync, board: Board, name: str, arg: str) -> list[str]:
+    if name == '/workspace' and arg:
+        page, _, arg = arg.partition(' ')
+        if page not in ('goal', 'subgoal', 'handoff'):
+            return ['Use /workspace without arguments.']
+        name = '/' + page
+    if name == '/memory':
+        try:
+            return _memory(board, arg)
+        except ERRORS:
+            return ['Project memory unavailable. Check the project, policy and record ID.', MEMORY_HELP]
+    if name == '/sync' and arg.startswith('resolve '):
+        ref, _, choice = arg.removeprefix('resolve ').partition(' ')
+        if not sync.conflict or ref != sync.conflict[0] or choice not in ('apply', 'keep'):
+            return ['Resolution refused. Use the current comparison or review /todos.']
+        arg, sync.conflict = sync.conflict[1], None
+        if choice == 'keep':
+            return ['Kept current work. No edit applied.', *_work(sync, board, '/todos')]
+        name = '/todos'  # replay only the reviewed edit with its exact revision, through the normal checks
+    if name in ('/workspace', '/todos', '/goal', '/subgoal'):
+        if arg:
+            sync.conflict = None
+            if name in ('/goal', '/subgoal'):
+                revision = sync.workspace_revision
+                if revision is None:
+                    revision = board.call('omh_task_list', {})['revision']
+                arg = f'{name[1:]} {revision} {arg}'
+            try:
+                _edit(board, arg)
+            except StaleRevision:
+                return objectives.conflict(sync, board, arg)
+            except (ValueError, KeyError):
+                return ['Edit refused. Check the revision, goal, prerequisites and owner with /todos.', *TODO_HELP]
+        return _work(sync, board, name)
+    if (name == '/handoff' and not arg) or (name == '/sync' and arg == 'handoff'):
+        return objectives.handoff(board)
+    if name == '/sync':
+        if arg == 'diff':
+            return objectives.diff(board)
+        if arg == 'budget':
+            return budget(board, sync.initial)
+        if arg == 'preview':
+            revision, quote = context(board, sync.initial)
+            return [f'Next message · revision {revision} · nothing sent',
+                    *(quote.splitlines() if quote else ['No changes to share.'])]
+        if arg == 'refresh':
+            sync.refresh()
+            revision = board.call('omh_handoff_read', {})['revision']
+            return [f'Sync metadata refreshed · revision {revision} · nothing sent.']
+        if arg in ('', 'status', 'resume'):
+            row = board._load()
+            seen = row['seen'].get(board.actor, 0)
+            return [f"Sync active · {board.actor} · revision {row['revision']} · acknowledged {seen}", SYNC_HELP]
+        return [SYNC_HELP]
+    return ['Use /sync, /workspace, /goal, /subgoal, /todos or /memory.']
 
 
 class Workspace:
@@ -181,41 +258,12 @@ class Workspace:
                     return ['Sync resumed. Changes join the next ordinary message. Nothing sent.']
                 return ['Sync paused for this pair. Use /sync resume or /sync off.']
             board = sync.current()
-            if name == '/memory':
-                try:
-                    lines = _memory(board, arg)
-                except ERRORS:
-                    return ['Project memory unavailable. Check the project, policy and record ID.', MEMORY_HELP]
-                sync.current()
-                return lines
-            if name == '/workspace':
-                return ['Use /workspace without arguments.'] if arg else _work(sync, overview=True)
-            if name == '/todos':
-                if arg:
-                    try:
-                        _edit(board, arg)
-                    except (ValueError, KeyError):
-                        return ['Edit refused. Check the revision, item and owner with /todos.', *TODO_HELP]
-                return _work(sync, overview=False)
-            if name == '/sync':
-                if arg == 'pause':
-                    sync.pause()
-                    return ['Sync paused for this pair. Use /sync resume or /sync off.']
-                if arg == 'preview':
-                    revision, quote = context(board, sync.initial)
-                    sync.current()
-                    return [f'Next message · revision {revision} · nothing sent',
-                            *(quote.splitlines() if quote else ['No changes to share.'])]
-                if arg == 'refresh':
-                    sync.refresh()
-                    revision = board.call('omh_handoff_read', {})['revision']
-                    return [f'Sync metadata refreshed · revision {revision} · nothing sent.']
-                if arg in ('', 'status', 'resume'):
-                    row = board._load()
-                    seen = row['seen'].get(board.actor, 0)
-                    return [f"Sync active · {board.actor} · revision {row['revision']} · acknowledged {seen}",
-                            '/sync preview · refresh · pause · off']
-                return ['Use /sync status, preview, refresh, pause, resume or off.']
-            return ['Use /sync, /workspace, /todos or /memory.']
+            if name == '/sync' and arg == 'pause':
+                sync.pause()
+                return ['Sync paused for this pair. Use /sync resume or /sync off.']
+            lines = _report(sync, board, name, arg)
+            if sync.current() is not board:
+                raise ValueError('Sync visit changed')
+            return lines
         except ERRORS:
             return ['No active sync here. Reopen the paired chat with Sync and send a message first.']

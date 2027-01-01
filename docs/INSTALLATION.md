@@ -707,12 +707,15 @@ the usual CLI login; `accounts` and `context` are commands.
   guides a running turn. Older or unrecognized agents get a labeled fallback:
   `/steer` stops the turn and sends a new one after the stop. No automatic
   retry after a refused or uncertain send.
-- `/image PATH` stages a PNG, JPEG or WebP when agy accepts images (up to
-  eight images, 4 MiB total). `/paste` or **Ctrl+V** stages clipboard text
+- `/image PATH` stages a PNG, JPEG or WebP when agy accepts images.
+  `/paste` or **Ctrl+V** stages clipboard text
   or a local clipboard image where supported. Edit before sending.
 - Use `/file PATH`, `/file` or **Tab** after `@name` for a snapshot of a
-  workspace text file, PDF, audio or video. Files and images share the count
-  and size limits. Review what you select: even an ordinary file may contain
+  workspace text file, PDF, audio or video. Stage up to eight attachments.
+  Inline images and audio allow 20 MiB each and 30 MiB combined. Embedded
+  resources keep their smaller limits, at most 4 MiB combined. **Alt+I**
+  shows the staged sizes, types, resource URIs and text excerpts without
+  reopening files. Review what you select: even an ordinary file may contain
   private data. The picker skips hidden paths, links and common sensitive
   names; its checks do not guarantee content is safe to share. `/roots add
   PATH` and `/roots clear` reopen the chat with a new access review.
@@ -725,6 +728,20 @@ the usual CLI login; `accounts` and `context` are commands.
   fresh choice. `/reconnect` reopens the current chat. After a disconnect,
   choose **Reconnect** to keep only the local draft and paused queue, not to
   resend the last prompt. Check the result before submitting more work.
+  `/recover` offers choices for a stalled turn. Silence is not proof that
+  the request failed. `/btw TEXT` opens a branch when supported and leaves
+  the question in the editor for you to send.
+- **Ctrl+P** folds the plan; **Alt+M** reviews a native mode change. Press
+  **Ctrl+S** for Places, **Alt+P** for proofreading, or **Esc** twice to
+  recall a prompt. While working, check `/status`, `/activity` or `/usage
+  local`. Use **↑** on an empty editor to edit queued text and **Alt+↑/↓**
+  to rotate the queue. `/q`, `/s` and `/ts` abbreviate `/queue`, `/steer`
+  and `/timestamps`. A mouse click selects a row; use Enter to confirm.
+- `/capabilities` shows what the connected agent advertises. `/pairs`
+  lists linked chats in this workspace. `/timeline` shows recorded events;
+  `/transfer` lets you choose a quotation to review. `/request` prepares a
+  supported Hermes command for review, not execution. See [Agent Sync](AGENT-SYNC.md)
+  for workspace access and revision checks.
 - `/history` or **Ctrl+R** searches messages. `/rewind` puts earlier prompt
   text in the editor without deleting messages, restoring files or sending
   anything. `/copy` copies the last completed reply. On resume it uses the

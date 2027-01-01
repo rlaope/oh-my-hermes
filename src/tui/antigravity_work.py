@@ -1,7 +1,7 @@
 """Visit-local readers and explicit edits of the *shared* board, never the Hermes dispatcher."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ..mcp.agent_work import Board, Record, safe
@@ -48,6 +48,7 @@ def _steps(plan: Record) -> list[str]:
 @dataclass
 class Work:
     revision: int | None = None
+    tasks: list[tuple[str, str]] = field(default_factory=list)
 
     def report(self, name: str, arg: str, native: list[str], sync: Sync | None) -> list[str]:
         lines = ['Antigravity plan', *native] if name == '/todos' and native else []
@@ -63,6 +64,9 @@ class Work:
             raise ValueError('No board')
         if name == '/kanban':
             work = _task(board, arg, self.revision)
+            if sync.current() is not board:
+                raise ValueError('Board changed')
+            self.tasks.clear()
             self.revision = work['revision']
             lines = [f'Shared tasks · revision {self.revision} · not the Hermes dispatcher',
                      '/kanban add TITLE · claim ID · block ID · release ID · done ID · hermes for native tickets']
@@ -71,6 +75,7 @@ class Work:
                     if row['status'] == status:
                         owner = row.get('owner') or 'unassigned'
                         lines.append(f"#{row['id']} [{status}] {row['title']} · {owner}")
+                        self.tasks.append((clean_text(lines[-1]), str(row['id'])))
                         if row.get('note'):
                             lines.append('  ' + row['note'])
         else:

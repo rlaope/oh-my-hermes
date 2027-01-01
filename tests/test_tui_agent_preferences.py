@@ -325,7 +325,8 @@ class DefaultLaunchTests(PreferenceHome):
               patch("omh.tui.antigravity.terminal_blocker", return_value=""),
               patch("omh.tui.antigravity.Terminal"), patch("omh.tui.antigravity.connected") as connected,
               patch("omh.tui.antigravity_view.choose_bridge", return_value=None) as offer):
-            with patch("shutil.which", return_value="/fake/agy"):
+            # A POSIX dummy path isn't a valid Windows executable, even with which stubbed.
+            with patch("shutil.which", return_value=str(self.home / "agy.exe")):
                 self.assertEqual(main([]), 0)
             offer.assert_called_once()
             link = offer.call_args.args[1]

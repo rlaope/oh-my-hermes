@@ -762,8 +762,16 @@ class KeyDecoder:
     @property
     def holding(self) -> bool:
         """Whether bytes wait to be decided (part of a key, an open paste, a settled report's rest): `flush` has work."""
-        held = bool(self._pending) or self._paste is not None or bool(self._settled_start)
-        return held or self._burst is not None
+        return self.unsettled_input or bool(self._settled_start)
+
+    @property
+    def unsettled_input(self) -> bool:
+        """Actual undecoded input, excluding a guard for a mouse suffix that might never arrive.
+
+        An owner retaining this decoder can accept fresh typing after Esc. The decoder still
+        discards any delayed mouse suffix. Disposing of the decoder requires `holding` instead.
+        """
+        return bool(self._pending) or self._paste is not None or self._burst is not None
 
     @property
     def paste_pending(self) -> bool:

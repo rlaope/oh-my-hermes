@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from ..maintenance.hermes_resume import NOTHING_SAID_LINE
 from ..paths import OmhPaths
 from .agent_switch import Link, resolve
 from .antigravity_accounts import MAIN, claim, has_login, manage, root, verify
-from .antigravity_session import AgentError, Frame
+from .antigravity_session import PROMPT, AgentError, Frame, NotQueued
 from .launch import exit_on_signals
 from .terminal import Terminal, terminal_blocker
 
@@ -61,6 +62,56 @@ def decode(line: bytes) -> Frame:
     raise AgentError("Invalid or oversized ACP message from agy. Nothing was retried.")
 
 
+def _inline_bytes(frame: Frame) -> int:
+    """Count only base64 belonging to inline media, never arbitrary text, URIs or tool results."""
+    from .antigravity_input import INLINE_LIMIT
+    from .antigravity_media import MEDIA_LIMIT
+
+    params = frame.get('params')
+    if frame.get('method') != PROMPT or not isinstance(params, dict):
+        return 0
+    blocks = params.get('prompt')
+    if not isinstance(blocks, list) or not blocks:
+        return 0
+    if len(blocks) > 9:  # one text block, up to eight attachments
+        raise AgentError('Too many attachments. Nothing sent.')
+    total = encoded = 0
+    for item in blocks[1:]:
+        if not isinstance(item, dict) or item.get('type') not in ('image', 'audio'):
+            continue
+        data, mime = item.get('data'), item.get('mimeType')
+        if (not isinstance(data, str) or not data or len(data) % 4 or len(data) > 4 * ((MEDIA_LIMIT + 2) // 3)
+                or not isinstance(mime, str) or not mime.startswith(item['type'] + '/')
+                or not re.fullmatch(r'[a-zA-Z0-9+/]+={0,2}', data)):
+            raise AgentError('Invalid or oversized inline media. Nothing sent.')
+        size = len(data) // 4 * 3 - data.endswith('=') - data.endswith('==')
+        total += size
+        if size > MEDIA_LIMIT or total > INLINE_LIMIT:
+            raise AgentError('Inline media exceeds the per-item or combined limit. Nothing sent.')
+        encoded += len(data)
+    return encoded
+
+
+def check_outbound(frame: Frame) -> None:
+    """Validate before admitting a turn and at the pipe. Avoid a second large serialization.
+
+    The ordinary envelope is unchanged. For large media prompts leave a quarter MiB
+    of headroom, keeping the complete JSON line (including padding) below 48 MiB.
+    """
+    inline = _inline_bytes(frame)
+    if inline:
+        params = frame['params']
+        blocks = [dict(item, data='') if n and isinstance(item, dict) and item.get('type') in ('image', 'audio')
+                  else item for n, item in enumerate(params['prompt'])]
+        frame = dict(frame, params=dict(params, prompt=blocks))
+    try:
+        size = len(json.dumps(frame, separators=(',', ':'), allow_nan=False)) + inline + 1
+    except (TypeError, ValueError, RecursionError):
+        raise AgentError('Invalid ACP prompt. Nothing sent.') from None
+    if size > MAX_FRAME + max(0, inline - 256 * 1024):
+        raise AgentError('Message too large for this terminal. It was not sent.')
+
+
 class Wire:
     """Keep the terminal responsive even if agy stops reading a large paste."""
 
@@ -68,16 +119,21 @@ class Wire:
         self.executable = executable
         self.incoming: queue.Queue[Frame | AgentError] = queue.Queue(64)
         self.outgoing: queue.Queue[bytes | None] = queue.Queue(16)
+        self._large = threading.BoundedSemaphore(1)
         self.closed = threading.Event()
 
     def send(self, frame: Frame) -> None:
-        data = json.dumps(frame, separators=(",", ":")).encode() + b"\n"
-        if len(data) > MAX_FRAME:
-            raise AgentError("Message too large for this terminal. It was not sent.")
+        check_outbound(frame)
+        data = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+        large = len(data) > MAX_FRAME
+        if large and not self._large.acquire(blocking=False):
+            raise NotQueued('Another large prompt is still being written. Nothing retried.')
         try:
             self.outgoing.put_nowait(data)
         except queue.Full:
-            raise AgentError("Antigravity is not reading requests. Nothing was retried.") from None
+            if large:
+                self._large.release()
+            raise NotQueued("Antigravity is not reading requests. Nothing was retried.") from None
 
     def _deliver(self, item: Frame | AgentError) -> None:
         while not self.closed.is_set():
@@ -106,8 +162,13 @@ class Wire:
         try:
             with stream:
                 while (data := self.outgoing.get()) is not None:
-                    stream.write(data)
-                    stream.flush()
+                    try:
+                        stream.write(data)
+                        stream.flush()
+                    finally:
+                        if len(data) > MAX_FRAME:
+                            self._large.release()
+                        del data
         except OSError:
             self._deliver(Disconnected("Antigravity closed its input. Nothing was retried."))
 
@@ -245,6 +306,8 @@ def _visit(terminal: Terminal, link: Link) -> bool:
                         interact(terminal, wire, link, choice, checked_version=checked_version)
                     return True
                 # A sign-in change can outlive a failed confirmation. Do not offer old drafts to it.
+                link.capabilities.pop(link.scope, None)
+                link.side_draft = ''
                 for key in list(link.drafts):
                     if key[0] == link.scope:
                         del link.drafts[key]

@@ -93,6 +93,16 @@ keeps the editors in memory by workspace, account and pair; neither these
 drafts nor the queue become a saved handoff. Live readers recheck the visit
 and cannot issue worker actions, write the native board or start a workflow.
 
+`terminal_shell.py` renders the live transcript and queued messages for both
+editors. The agent that owns a turn still owns its transport, cancellation
+and permissions. The Antigravity editor can report pending Hermes events
+without consuming them. ACP command hints and reported activity are display
+data, not local commands, evidence of a Hermes worker or permission to act.
+An advertised tier, auto-review or system prompt extension does not grant a
+setter. Reconnecting rechecks capabilities; a timeout or disconnect never
+replays a prompt. Only inline image and audio data increase the outbound
+prompt allowance. The ordinary message and inbound frame limits still apply.
+
 Only a `session/request_permission` for the active turn can open an approval.
 `antigravity_view.py` shows the escaped tool call, defaults to denial and
 requires a visible, explicit **Allow once** selection after scrolling to the

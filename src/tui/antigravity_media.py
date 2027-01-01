@@ -12,9 +12,12 @@ from pathlib import Path
 import re
 import stat
 
+from ..quality import working_tree_fingerprint_windows as windows
 from .fuzzy import search_key
 
-_LIMIT = 4 * 1024 * 1024
+MEDIA_LIMIT = 20 * 1024 * 1024
+RESOURCE_LIMIT = 4 * 1024 * 1024
+_FileInfo = os.stat_result | windows.Metadata
 _SKIP = {'node_modules', 'venv', '__pycache__', 'build', 'dist', 'target'}
 _TEXT = {
     '.md': 'text/markdown', '.markdown': 'text/markdown', '.py': 'text/x-python',
@@ -31,6 +34,7 @@ _MEDIA = {
     '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
     '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.m4a': 'audio/mp4',
 }
+_AUDIO = frozenset(mime for mime in _MEDIA.values() if mime.startswith('audio/'))
 _CREDENTIAL = re.compile(
     rb'-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|\bBearer\s+\S|'
     rb'''(?:(?:api|private|access)[_-]?key|password|passwd|secret|token)["']?\s*[:=]\s*\S|'''
@@ -58,11 +62,15 @@ class Attachment:
     def size(self) -> int:
         return len(self.data)
 
+    @property
+    def kind(self) -> str:
+        return 'audio' if self.mime in _AUDIO else 'resource'
+
     def block(self) -> dict:
         resource = {'uri': self.uri, 'mimeType': self.mime}
         if self.mime in _MEDIA.values():
             encoded = b64encode(self.data).decode('ascii')
-            if self.mime.startswith('audio/'):
+            if self.kind == 'audio':
                 return {'type': 'audio', 'mimeType': self.mime, 'data': encoded}
             resource['blob'] = encoded
         else:
@@ -137,14 +145,20 @@ def _reparse(info: os.stat_result) -> bool:
     return bool(getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
+def _windows_directory(path: Path) -> os.stat_result:
+    # No directory-relative open; check every component, including junctions.
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        if not stat.S_ISDIR(info.st_mode) or _reparse(info):
+            raise ValueError(_UNSAFE)
+    return info
+
+
 @contextmanager
 def _directory(path: Path) -> Iterator[int | None]:
     """Pin every directory without following links, including ancestors of a root."""
-    if os.name == 'nt':  # No directory-relative open; reject junctions as well as symlinks.
-        for part in (*reversed(path.parents), path):
-            info = part.lstat()
-            if not stat.S_ISDIR(info.st_mode) or _reparse(info):
-                raise ValueError(_UNSAFE)
+    if os.name == 'nt':
+        _windows_directory(path)
         yield None
         return
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -165,9 +179,18 @@ def validate_root(cwd: Path, path: str) -> Path:
     root = cwd / _path(path)
     _check_root(cwd, root)
     try:
+        if os.name == 'nt':
+            # Resolve 8.3 names only after rejecting links in the supplied spelling.
+            before = _windows_directory(root)
+            expanded = root.resolve(strict=True)
+            _check_root(cwd, expanded)
+            if (not before.st_ino or not os.path.samestat(before, _windows_directory(expanded))
+                    or not os.path.samestat(before, _windows_directory(root))):
+                raise ValueError(_UNSAFE)
+            return expanded
         with _directory(root):
             return root
-    except OSError:
+    except (OSError, RuntimeError):
         raise ValueError('Choose a readable local directory without links.') from None
 
 
@@ -184,14 +207,22 @@ def _label(roots: tuple[Path, ...], root: Path, relative: Path) -> str:
     return prefix + relative.as_posix()
 
 
-def _entry(path: Path) -> os.stat_result:
+def _entry(path: Path) -> _FileInfo:
     with _directory(path.parent) as parent:
-        return os.stat(path if parent is None else path.name, dir_fd=parent, follow_symlinks=False)
+        if parent is None:
+            # Windows path stat and CRT fstat can disagree on identity and timestamps.
+            # Use the same no-follow handle API for the named file and the data fd.
+            return windows.stat(os.fsencode(path))
+        return os.stat(path.name, dir_fd=parent, follow_symlinks=False)
 
 
-def _eligible(info: os.stat_result) -> bool:
-    return (stat.S_ISREG(info.st_mode) and not _reparse(info) and info.st_nlink == 1
-            and 0 < info.st_size <= _LIMIT)
+def _limit(mime: str) -> int:
+    return MEDIA_LIMIT if mime in _AUDIO else RESOURCE_LIMIT
+
+
+def _eligible(info: _FileInfo, limit: int) -> bool:
+    links = info.links if isinstance(info, windows.Metadata) else info.st_nlink
+    return stat.S_ISREG(info.st_mode) and not _reparse(info) and links == 1 and 0 < info.st_size <= limit
 
 
 def _files(root: Path, root_count: int) -> Iterator[Path]:
@@ -218,7 +249,7 @@ def _files(root: Path, root_count: int) -> Iterator[Path]:
                     if stat.S_ISDIR(info.st_mode) and not _reparse(info):
                         if depth < 8 and entry.name.casefold() not in _SKIP:
                             pending.append((path, depth + 1))
-                    elif _eligible(info) and _mime(path):
+                    elif (mime := _mime(path)) and _eligible(info, _limit(mime)):
                         yield path
         except (OSError, ValueError):
             continue  # A stale or unavailable directory is not a reason to follow another path.
@@ -243,23 +274,33 @@ def candidates(roots: tuple[Path, ...], query: str) -> list[tuple[str, str]]:
     return [(label, path) for _, _, label, path in sorted(matches.values())[:100]]
 
 
-def _check_same(before: os.stat_result, now: os.stat_result) -> None:
-    if (not _eligible(now) or not os.path.samestat(before, now) or before.st_size != now.st_size
-            or before.st_mtime_ns != now.st_mtime_ns or before.st_ctime_ns != now.st_ctime_ns):
+def _check_same(before: _FileInfo, now: _FileInfo) -> None:
+    if isinstance(before, windows.Metadata) or isinstance(now, windows.Metadata):
+        same = before == now  # Includes volume, full file ID, attributes, links and creation/change times.
+    else:
+        same = (_eligible(now, before.st_size) and os.path.samestat(before, now) and before.st_size == now.st_size
+                and before.st_mtime_ns == now.st_mtime_ns and before.st_ctime_ns == now.st_ctime_ns)
+    if not same:
         raise ValueError('The selected file changed. Choose it again.')
 
 
-def _snapshot(path: Path, before: os.stat_result) -> bytes:
-    if not _eligible(before):
-        raise ValueError('Choose a non-empty regular file up to 4 MiB, without links.')
-    flags = (os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
-             | getattr(os, 'O_NOCTTY', 0) | getattr(os, 'O_BINARY', 0))
+def _snapshot(path: Path, before: _FileInfo, limit: int) -> bytes:
+    if not _eligible(before, limit):
+        raise ValueError(f'Choose a non-empty regular file up to {limit // (1024 * 1024)} MiB, without links.')
     with _directory(path.parent) as parent:
-        fd = os.open(path if parent is None else path.name, flags, dir_fd=parent)
+        if parent is None:
+            observe = windows.fstat
+            fd = windows.open(os.fsencode(path))
+        else:
+            observe = os.fstat
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, 'O_NOCTTY', 0)
+            fd = os.open(path.name, flags, dir_fd=parent)
         try:
-            _check_same(before, os.fstat(fd))
+            _check_same(before, observe(fd))
+            if parent is None:
+                _check_same(before, _entry(path))
             data = os.read(fd, before.st_size)
-            _check_same(before, os.fstat(fd))
+            _check_same(before, observe(fd))
         finally:
             os.close(fd)
     if len(data) != before.st_size:
@@ -268,7 +309,7 @@ def _snapshot(path: Path, before: os.stat_result) -> bytes:
     return data
 
 
-def _select(roots: tuple[Path, ...], request: Path) -> tuple[Path, str, os.stat_result]:
+def _select(roots: tuple[Path, ...], request: Path) -> tuple[Path, str, _FileInfo]:
     selected = None
     for root in roots:
         path = root / request
@@ -300,14 +341,14 @@ def read_attachment(roots: tuple[Path, ...], path: str, *, audio: bool, embedded
         raise ValueError('Unsupported file type. Choose text, PDF, audio or video. Use /image for images.')
     if not isinstance(audio, bool) or not isinstance(embedded, bool):
         raise ValueError('Invalid attachment capabilities.')
-    if mime.startswith('audio/'):
+    if mime in _AUDIO:
         if not audio:
             raise ValueError('This agent does not advertise audio prompts.')
     elif not embedded:
         raise ValueError('This agent does not advertise embedded resources.')
     try:
         target, label, info = _select(roots, request)
-        data = _snapshot(target, info)
+        data = _snapshot(target, info, _limit(mime))
     except OSError:
         raise ValueError('Choose a readable regular file without links.') from None
     if mime in _MEDIA.values():

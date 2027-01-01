@@ -50,6 +50,32 @@ Use `/sync status` in either editor. `/sync preview` shows the pending quote wit
 
 Use the displayed revision for each edit: `/todos add REV TITLE`, `/todos claim REV ID`, `/todos done REV ID`, `/todos plan REV GOAL | STEP | STEP` or `/todos step REV ID active`. Refresh after a conflict. `/memory search TEXT` and `/memory read mem_ID` are project-only. `/memory capture FACT` proposes a candidate for review; it does not approve a record.
 
+## Reviewing a switch
+
+Start with `/sync diff` for changed sections, `/sync budget` for the size of
+the shared text and `/sync handoff` for a short summary. An authorized switch
+can prepare that summary locally. Preparing it does not send a prompt or
+acknowledge delivery. `/transfer` stages a selected quotation for editing.
+Inspect the quoted text before you send it.
+
+Use `/goal TEXT` and `/subgoal TEXT` for shared objectives. Add a check with
+`/todos criterion REV TEXT`, a milestone with `/todos milestone REV TEXT`, or
+a prerequisite with `/todos depends REV ID PREREQ`. These describe the shared
+work; they do not start a dispatcher. If an edit conflicts, compare the
+versions before using `/sync resolve CODE keep` or `/sync resolve CODE apply`.
+An intervening change requires another review. Use `/workspace` in Hermes to
+reach shared controls without replacing native commands.
+
+With Sync active, use `/memory project`, `/memory review mem_ID` or
+`/memory compare mem_ID mem_ID` to inspect records in this project.
+`/conventions` shows project guidance. In Antigravity, `/conventions draft mem_ID`
+puts one approved project rule in the editor as a quotation. Review it and add
+your request before sending. This does not change the agent's system prompt.
+`/skills` describes available skills;
+listing one does not install or run it. `/hooks status` distinguishes setup
+from evidence of an invocation. `/watches` shows scoped saved records, not
+an independent check that a scheduled job ran.
+
 ## Optional lifecycle hooks
 
 On POSIX, use the Python interpreter of a trusted installed OMH package in a trusted working directory. Inspect both scopes with `python -I -m omh.tui.antigravity_hooks inspect`, then run `python -I -m omh.tui.antigravity_hooks preview --scope workspace`. The workspace bundle uses `.agents`; `--scope personal` affects all projects using `~/.gemini/config`. Other agents may discover workspace skills. Keep machine-local files out of version control. To opt in, replace `preview` with `install` and add `--confirm`. To remove an unchanged owned bundle use `uninstall` with the same scope and `--confirm`. Conflicting or modified files are not overwritten.

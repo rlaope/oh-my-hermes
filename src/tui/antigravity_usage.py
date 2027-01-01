@@ -1,13 +1,14 @@
-"""Opt-in native account quota, independent of ACP context and this visit's turns."""
+"""Separate the opt-in native account quota, ACP context and this visit's turns."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from datetime import UTC, datetime
 import json
 import os
 import time
 
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
+from .antigravity_protocol import native_meta
 from .clipboard import READ_OK, READ_TIMED_OUT, read_bounded
 
 _MAX_BYTES = 512 * 1024
@@ -129,6 +130,18 @@ class Stats:
         self._completed = self._interrupted = self._failed = 0
         self._tokens: Counter[str] = Counter()
         self._reported: Counter[str] = Counter()
+        self._recent: deque[str] = deque(maxlen=16)
+
+    @property
+    def turns(self) -> int:
+        return self._completed + self._interrupted + self._failed + int(self._running)
+
+    def turn_rows(self) -> list[str]:
+        """Recent local prompts in order. A steering acknowledgement never starts another row."""
+        rows = list(self._recent)
+        if self._running:
+            rows.append(f"Turn {self.turns} · running")
+        return rows
 
     def start(self) -> None:
         """Call after admitting a prompt, not on editing, queueing or session/load."""
@@ -142,20 +155,28 @@ class Stats:
         reason = result.get("stopReason")
         if stopped or reason == "cancelled":
             self._interrupted += 1
+            outcome = "interrupted"
         elif reason == "end_turn":
             self._completed += 1
+            outcome = "completed"
         else:
             self._failed += 1
+            outcome = "failed"
 
         # A cancelled prompt can still report usage. Fields overlap: never
         # reconstruct totalTokens or treat an absent counter as a reported zero.
-        usage = result.get("usage")
+        # Take one source per response. Do not fill gaps from another (possibly overlapping) report.
+        usage = result.get("usage", native_meta(result).get("turnUsage"))
+        parts = []
         if isinstance(usage, dict):
-            for field in _TOKENS:
+            for field, label in _TOKENS.items():
                 value = usage.get(field)
                 if type(value) is int and 0 <= value < 2**64:
                     self._tokens[field] += value
                     self._reported[field] += 1
+                    parts.append(f"{value:,} {label}")
+        detail = " · ".join(parts) or "tokens not reported"
+        self._recent.append(f"Turn {self.turns} · {outcome} · {detail}")
 
     def report(self) -> str:
         finished = self._completed + self._interrupted + self._failed

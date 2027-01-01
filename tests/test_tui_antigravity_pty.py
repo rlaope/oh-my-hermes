@@ -191,6 +191,26 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertEqual(change['params']['value'], 'accept-edits')
             self.send(b'/exit\r')
 
+    def test_inline_hint_local_controls_and_mouse_do_not_submit(self):
+        with self.launch('1-plain'):
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'/cap')
+            self.see('/capabilities')
+            self.send(b'abilities\r')
+            self.see('Session options:')
+            self.send(b'\x1b')
+            self.see('Tab commands')
+            self.send(b'\t')
+            self.see('Commands')
+            self.send(b'\x1b[<65;2;3M\r')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertIn('Filter:', self.screen())
+            self.send(b'\x1b')
+            self.see('Tab commands')
+            self.assertEqual([r['method'] for r in self.requests()], ['initialize', 'session/new'])
+            self.send(b'\x04')
+
     def test_history_rewind_and_visit_stats_never_replay_a_prompt(self):
         with self.launch('1-plain'):
             self.send(b'n')

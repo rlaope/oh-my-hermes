@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 from base64 import b64encode
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 import os
 from pathlib import Path
+import stat
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from omh.quality import working_tree_fingerprint_windows as windows
 from omh.tui import antigravity_media as media
 
 
@@ -42,6 +46,44 @@ class MediaTests(unittest.TestCase):
         local.mkdir()
         self.assertEqual(media.validate_root(self.cwd, './local docs'), local)
         self.assertEqual(media.validate_root(self.cwd, str(self.other)), self.other)
+
+    def test_windows_root_expands_short_names_only_after_checking_both_paths(self):
+        # Keep the real directory walk. Only the short spelling and reparse bit are synthetic.
+        short = self.cwd / 'LOCALD~1'
+        long = self.cwd / 'local docs'
+        long.mkdir()
+        private = self.cwd / 'secrets' / 'docs'
+        lstat = Path.lstat
+        seen = []
+        reparse = None
+
+        def observe(path):
+            seen.append(path)
+            if path == reparse:
+                return SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            return lstat(long if path == short else path)
+
+        with patch.object(media, 'os', SimpleNamespace(name='nt', path=os.path)), \
+                patch.object(Path, 'lstat', observe), patch.object(Path, 'resolve', return_value=long) as expand:
+            self.assertEqual(media.validate_root(self.cwd, short.name), long)
+            self.assertIn(short, seen)
+            self.assertIn(long, seen)
+            expand.reset_mock()
+            reparse = short
+            with self.assertRaises(ValueError):
+                media.validate_root(self.cwd, short.name)
+            expand.assert_not_called()
+            reparse = long
+            with self.assertRaises(ValueError):
+                media.validate_root(self.cwd, short.name)
+            reparse = None
+            expand.return_value = private
+            with self.assertRaises(ValueError):
+                media.validate_root(self.cwd, short.name)
+            self.assertNotIn(private.parent, seen)
+            expand.return_value = self.other
+            with self.assertRaises(ValueError):
+                media.validate_root(self.cwd, short.name)
 
     def test_only_safe_existing_local_directories_can_be_added(self):
         (self.cwd / 'file.md').write_text('ok', encoding='utf-8')
@@ -187,6 +229,60 @@ class MediaTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '4 MiB'):
                 self.read('large.pdf')
             read.assert_not_called()
+
+    def test_twenty_mib_audio_picker_and_read_limits_do_not_widen_embedded_resources(self):
+        limit = 20 * 1024 * 1024
+        sound = self.write('sample.wav', WAVE)
+        with sound.open('ab') as file:
+            file.truncate(limit)
+        for name in ('large.txt', 'large.mp4', 'large.pdf'):
+            with self.write(name).open('ab') as file:
+                file.truncate(4 * 1024 * 1024 + 1)
+        with patch('os.read', wraps=os.read) as read:
+            self.assertEqual(media.candidates(self.roots, ''), [('sample.wav', str(sound))])
+            read.assert_not_called()
+        item = self.read('sample.wav', embedded=False)
+        self.assertEqual(item.size, limit)
+        self.assertTrue(item.data.startswith(WAVE))
+        with sound.open('ab') as file:
+            file.write(b'!')
+        with patch('os.read', wraps=os.read) as read:
+            self.assertEqual(media.candidates(self.roots, ''), [])
+            with self.assertRaisesRegex(ValueError, '20 MiB'):
+                self.read('sample.wav')
+            for name in ('large.txt', 'large.mp4', 'large.pdf'):
+                with self.assertRaisesRegex(ValueError, '4 MiB'):
+                    self.read(name)
+            read.assert_not_called()
+
+    def test_windows_snapshot_compares_native_handles_not_incompatible_crt_stats(self):
+        def open_binary(path):
+            return os.open(os.fsdecode(path), os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+
+        for name, data in (('sample.wav', WAVE), ('sample.mp3', b'ID3\x04\0\0'), ('doc.txt', b'hello')):
+            path = self.write(name, data)
+            info = path.lstat()
+            # A path stat and CRT fstat can disagree even on an unchanged Windows file.
+            crt = SimpleNamespace(st_dev=info.st_dev + 1, st_ino=info.st_ino, st_size=len(data), st_nlink=1,
+                                  st_mode=info.st_mode, st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns + 1)
+            native = windows.Metadata(info.st_dev, info.st_ino, len(data), info.st_mtime_ns, info.st_ctime_ns,
+                                      info.st_ctime_ns, 0, 1)
+            with self.subTest(name=name), patch.object(media, '_directory', return_value=nullcontext(None)), \
+                    patch('os.fstat', return_value=crt), patch.object(windows, 'stat', return_value=native) as entry, \
+                    patch.object(windows, 'open', side_effect=open_binary), \
+                    patch.object(windows, 'fstat', return_value=native) as handle:
+                self.assertEqual(self.read(name).data, data)
+                self.assertGreaterEqual(entry.call_count, 2)
+                self.assertGreaterEqual(handle.call_count, 2)
+                for change in (dict(st_ino=native.st_ino + 1), dict(st_ctime_ns=native.st_ctime_ns + 1),
+                               dict(links=2), dict(attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+                    handle.return_value = replace(native, **change)
+                    with patch('os.read', wraps=os.read) as read, self.assertRaises(ValueError):
+                        self.read(name)
+                    read.assert_not_called()
+                handle.side_effect = [native, replace(native, creation_ns=native.creation_ns + 1)]
+                with self.assertRaises(ValueError):
+                    self.read(name)
 
     @unittest.skipIf(os.name == 'nt', 'POSIX directory-relative opens')
     def test_replacement_between_stat_and_open_is_not_read_and_fd_is_closed(self):

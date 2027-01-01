@@ -1,7 +1,7 @@
 """Link two native chats, not their tools, permissions, histories or model settings."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -86,29 +86,40 @@ class _Chat(NamedTuple):
     folder: str
     draft: str
 
+    def latest(self, pairs: dict[str, str]) -> str | None:
+        return next((agy for sid, agy in reversed(pairs.items()) if sid in self.ids), None)
+
+
+def _saved_metadata(db: sqlite3.Connection, sid: str, columns: set[str]) -> _Chat | None:
+    """Resolve the same visible destination for resume and inventory, without reading any dialogue."""
+    from ..plugin_bundle.omh.live_session import conversation_segments
+    from .profile_sessions import _NOISE, visible_session
+
+    ids = conversation_segments(db, sid)
+    last, sid = max((db.execute('SELECT max(id) FROM messages WHERE session_id = ?', (each,)).fetchone()[0] or 0, each)
+                    for each in ids)
+    chat = f"SELECT s.source, {'s.cwd' if 'cwd' in columns else 'NULL'} FROM sessions s WHERE s.id = ?"
+    if not last or not db.execute(chat, (sid,)).fetchone():
+        return None
+    row = db.execute(chat + visible_session(columns), (sid,)).fetchone()
+    if not row or str(row[0]).strip().lower() in _NOISE:
+        raise _Hidden('Not a visible Hermes conversation. No session opened.')
+    return _Chat(sid, ids, str(row[1] or ''), '')
+
 
 def _saved(home: Path, sid: str) -> _Chat | None:
     """The Hermes chat with this exact local ID, never a title, prefix or other profile.
 
     None when the store has no such chat, or nothing was said in it: Hermes keeps no such chat to reopen."""
-    from ..plugin_bundle.omh.live_session import conversation_segments
     from .bot_board import _columns
-    from .profile_sessions import _NOISE, _store, visible_session
+    from .profile_sessions import _store
     from .stock_session_projection import project_stock_row
 
     try:
         with _store(Path(os.path.realpath(home))) as (db, _):
-            ids = conversation_segments(db, sid)
-            said = [(db.execute('SELECT max(id) FROM messages WHERE session_id = ?', (each,)).fetchone()[0] or 0, each)
-                    for each in ids]
-            last, sid = max(said)
-            columns = _columns(db, 'sessions')
-            chat = f"SELECT s.source, {'s.cwd' if 'cwd' in columns else 'NULL'} FROM sessions s WHERE s.id = ?"
-            if not last or not db.execute(chat, (sid,)).fetchone():
+            chat = _saved_metadata(db, sid, _columns(db, 'sessions'))
+            if chat is None:
                 return None
-            row = db.execute(chat + visible_session(columns), (sid,)).fetchone()
-            if not row or str(row[0]).strip().lower() in _NOISE:
-                raise _Hidden('Not a visible Hermes conversation. No session opened.')
             columns = _columns(db, 'messages')
             # Some older Hermes stores predate the display and compression flags.
             optional = {'display_kind': 'NULL', 'display_metadata': 'NULL', '_compressed_summary': '0',
@@ -116,10 +127,10 @@ def _saved(home: Path, sid: str) -> _Chat | None:
             projection = ', '.join(name if name in columns else fallback for name, fallback in optional.items())
             rows = db.execute('SELECT id, role, content, ' + projection + ' FROM messages WHERE session_id = ? '
                               "AND role IN ('user', 'assistant') AND length(CAST(content AS BLOB)) <= 65536 "
-                              'ORDER BY id DESC LIMIT 48', (sid,))
+                              'ORDER BY id DESC LIMIT 48', (chat.id,))
             draft = _draft('Hermes', ((msg.role, msg.text) for record in rows
                                       if (msg := project_stock_row(*record)) and not msg.display_kind))
-            return _Chat(sid, ids, str(row[1] or ''), draft)
+            return chat._replace(draft=draft)
     except FileNotFoundError:
         return None
     except (sqlite3.Error, OSError, ValueError, RecursionError) as error:
@@ -160,6 +171,12 @@ class Link:
     look: str = ''
     light: bool = False
     motion: bool = False
+    vim: bool = False
+    pending_count: Callable[[], int] | None = field(default=None, repr=False)
+    capabilities: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    side_draft: str = field(default='', repr=False)
+    # These local labels belong to this visit, not even to a copy of the link.
+    _events: tuple[tuple[tuple[str, str, str], str], ...] = field(default=(), init=False, repr=False, compare=False)
 
     @property
     def draft_key(self) -> tuple[str, str, str]:
@@ -239,7 +256,7 @@ class Link:
 
     def linked(self, chat: _Chat) -> str | None:
         """The agy chat a Hermes chat is linked to under any ID it has had, the latest link first."""
-        return next((agy for sid, agy in reversed(self.pairs().items()) if sid in chat.ids), None)
+        return chat.latest(self.pairs())
 
     def partner(self, agy: str) -> str | None:
         """The Hermes chat an agy chat is linked to, while Hermes can still open it."""

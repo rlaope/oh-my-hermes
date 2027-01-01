@@ -13,6 +13,8 @@ from .escapes import strip_escapes
 
 _OUTPUT = 8192
 _DIFF = 16384
+_WORKER_TOOLS = frozenset({"agent", "worker", "subagent", "sub_agent", "spawn_agent", "run_agent",
+                           "run_subagent", "start_subagent", "delegate_task", "invoke_subagent"})
 _AUTH = re.compile(
     r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|\bBearer\s+\S|\bya29\.\S|"
     r'''(?:auth(?:orization)?|cookie|password|passwd|token|secret|(?:api|access|private)[_-]?key)["']?\s*[:=]''',
@@ -60,12 +62,41 @@ def _diff(item: dict) -> str:
 
 
 @dataclass
+class ToolActivity:
+    """Last reported state, never a live worker handle or a copy of the tool's input/output."""
+    turn: int
+    name: str
+    title: str
+    follow: bool
+    status: str = ""
+    review: str = ""
+
+    @property
+    def finished(self) -> bool:
+        return self.status in ("completed", "failed")
+
+    def observe(self, status: object, review: str) -> None:
+        if status in ("pending", "in_progress", "completed", "failed"):
+            self.status = status
+        if review:
+            self.review = review
+
+    def row(self) -> str:
+        # The status describes this call, not the success of a child it may have launched.
+        kind = "worker tool" if self.name.lower() in _WORKER_TOOLS else "tool"
+        state = self.status.replace("_", " ") or "status not reported"
+        parts = (f"Turn {self.turn}", f"{kind} {self.name}", f"last reported: {state}", self.review, self.title)
+        return " · ".join(part for part in parts if part)
+
+
+@dataclass
 class ToolDetail:
     """Only ACP's display fields, not rawInput, rawOutput, authentication data or binary resources."""
     name: str
     locations: str = ""
     output: str = ""
     diff: str = ""
+    review: str = ""
 
     def update(self, update: dict) -> None:
         if isinstance(locations := update.get("locations"), list):
@@ -97,5 +128,7 @@ class ToolDetail:
             # A summary identical to the first output line is suppressed by the transcript.
             label = summary or ("Result" if success else "Error")
             summary = f"{label} · {display_text(output, 320)}"
+        if self.review:
+            summary = f"{self.review} · {summary}" if summary else self.review
         return {"name": self.name, "summary": summary, "inline_diff": self.diff,
                 "result": {"success": success, "output": output}}

@@ -208,6 +208,7 @@ class Browser:
         self.write = write
         self.caret: tuple[int, int] | None = None
         self._name = ""
+        self.drill = ''
         self._pager: Pager | None = None
         self._reader: DiffReader | None = None
         self._live: _LiveReport | None = None
@@ -329,6 +330,7 @@ class Browser:
             self._reader.close()
             self._reader = None
         self._name = self._query = ""
+        self.drill = ''
         self._pager = self.caret = None
         self._items = []
         self._history = self._rewind = None
@@ -383,6 +385,8 @@ class Browser:
                     action = f"Filter: {self._query} · {action}"
             else:
                 action = "j/k line · space/b page · g/G ends"
+                if self.drill:
+                    action = '→ inspect · ' + action
                 if self._live is not None:
                     action = "Live · r refresh · " + action
             footer = [(Span(f" q back · {pager.title} · / search · {action} · {position}", theme.hint),)]
@@ -445,6 +449,11 @@ class Browser:
         else:
             return False
         return True
+
+    def drill_target(self) -> str:
+        if self._name == 'report' and self._pager and not self._small and not self._pager.search_active:
+            return self.drill
+        return ''
 
     def key(self, key: Key | Paste) -> str | None:
         """Only plain Enter on a rewind row returns text for the person to edit."""

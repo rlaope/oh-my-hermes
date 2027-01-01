@@ -8,7 +8,9 @@ import unittest
 from unittest.mock import patch
 
 from omh.paths import OmhPaths
+from omh.tui import antigravity_input as inputs
 from omh.tui.agent_switch import Link
+from omh.tui.antigravity_media import Attachment
 from omh.tui.antigravity_session import Session
 from omh.tui.antigravity_view import View
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key, Paste
@@ -249,6 +251,75 @@ class QueueTests(Editor, unittest.TestCase):
 
 class AttachmentTests(Editor, unittest.TestCase):
     png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+    mib = 1024 * 1024
+
+    def test_full_size_image_and_audio_are_preflighted_together_without_encoding(self):
+        path = self.root / 'large.png'
+        path.write_bytes(self.png)
+        with path.open('ab') as file:
+            file.truncate(20 * self.mib)
+        self.enter('/image large.png')
+        editor = self.view.composer
+        self.assertEqual(len(editor.images), 1)
+        path.unlink()
+        audio = Attachment('sample.mp3', 'audio/mpeg', 'file:///sample.mp3', b'ID3'.ljust(10 * self.mib, b'\0'))
+        editor.insert_image('[File 2]', audio)
+        with patch.object(inputs.Image, 'block') as image_block, patch.object(Attachment, 'block') as file_block:
+            self.assertEqual(inputs.submission_error(editor), '')
+            self.assertIn('Draft kept', inputs.submission_error(editor, audio=False))
+            self.assertIn('Draft kept', inputs.submission_error(editor, image=False))
+            # A repeated editor token is sent twice even though the dictionary holds it once.
+            editor.text += next(iter(editor.images))
+            self.assertIn('30 MiB', inputs.submission_error(editor))
+            image_block.assert_not_called()
+            file_block.assert_not_called()
+        self.assertFalse(self.prompts())
+
+    def test_aggregate_charges_each_occurrence_and_keeps_a_separate_resource_limit(self):
+        image = inputs.Image('image/png', self.png.ljust(15 * self.mib, b'\0'))
+        audio = Attachment('sample.mp3', 'audio/mpeg', 'file:///sample.mp3', b'ID3')
+        note = Attachment('doc.txt', 'text/plain', 'file:///doc.txt', b'a' * (4 * self.mib))
+        pdf = Attachment('doc.pdf', 'application/pdf', 'file:///doc.pdf', b'%PDF-')
+        inputs.check_attachments([image, image, note])
+        with self.assertRaisesRegex(ValueError, '30 MiB'):
+            inputs.check_attachments([image, image, audio])
+        with self.assertRaisesRegex(ValueError, '4 MiB'):
+            inputs.check_attachments([audio, note, pdf])
+        with self.assertRaisesRegex(ValueError, '20 MiB'):
+            inputs.check_attachments([Attachment('s.mp3', 'audio/mpeg', 'file:///s.mp3',
+                                                 b'ID3'.ljust(20 * self.mib + 1, b'\0'))])
+        inputs.check_attachments([audio] * 8)
+        with self.assertRaisesRegex(ValueError, 'eight'):
+            inputs.check_attachments([audio] * 9)
+        for invalid in (object(), inputs.Image('image/png', b'')):
+            with self.assertRaises(ValueError):
+                inputs.check_attachments([invalid])
+
+    def test_escaped_text_and_embedded_resource_budgets_stay_small(self):
+        editor = self.view.composer
+        editor.text = 'é' * (self.mib // 6 + 1)
+        self.assertIn('Draft kept', inputs.submission_error(editor))
+        editor.text = 'explain '
+        editor.insert_image('[File 1]', Attachment('a.txt', 'text/plain', 'file:///a.txt',
+                                                   'é'.encode() * (2 * self.mib)))
+        self.assertIn('too large after encoding', inputs.submission_error(editor))
+        self.assertFalse(self.prompts())
+
+    def test_eight_clipboard_images_accept_exactly_thirty_mib_and_reject_one_more_byte(self):
+        data = self.png.ljust(30 * self.mib // 8, b'\0')
+        with patch.dict('os.environ', {'WAYLAND_DISPLAY': 'test'}, clear=True), patch('sys.platform', 'linux'), \
+                patch('omh.tui.clipboard.read_bounded', return_value=('ok', data)) as reader:
+            for _ in range(7):
+                self.view.key(Key(CHAR, 'v', ctrl=True))
+            self.assertEqual(reader.call_args.args[-1], 20 * self.mib)
+            reader.return_value = ('ok', data + b'!')
+            self.view.key(Key(CHAR, 'v', ctrl=True))
+            self.assertEqual(len(self.view.composer.images), 7)
+            reader.return_value = ('ok', data)
+            self.view.key(Key(CHAR, 'v', ctrl=True))
+        self.assertEqual(len(self.view.composer.images), 8)
+        self.assertEqual(inputs.submission_error(self.view.composer), '')
+        self.assertFalse(self.prompts())
 
     def test_image_is_a_snapshot_held_in_the_editor_until_submit(self):
         path = self.root / 'one pixel.png'
@@ -322,18 +393,17 @@ class AttachmentTests(Editor, unittest.TestCase):
         self.check_ctrl_enter(True)
 
     def test_image_limits_and_timeout_preserve_the_edit_until_a_fresh_submit(self):
-        from omh.tui.antigravity_input import IMAGE_LIMIT
-
         self.view.key(Paste('explain'))
-        data = self.png.ljust(IMAGE_LIMIT // 8, b'\0')
+        data = self.png.ljust(4 * self.mib // 8, b'\0')
         with patch.dict('os.environ', {'WAYLAND_DISPLAY': 'test'}, clear=True), patch('sys.platform', 'linux'), \
                 patch('omh.tui.clipboard.read_bounded') as reader:
             reader.return_value = ('ok', data)
             for _ in range(7):
                 self.view.key(Key(CHAR, 'v', ctrl=True))
-            reader.return_value = ('ok', data + b'!')
+            reader.return_value = ('ok', self.png.ljust(20 * self.mib + 1, b'\0'))
             self.view.key(Key(CHAR, 'v', ctrl=True))
             self.assertEqual(len(self.view.composer.images), 7)
+            self.assertIn('20 MiB', rendered(self.chat.transcript))
             reader.return_value = ('ok', data)
             self.view.key(Key(CHAR, 'v', ctrl=True))
             reader.return_value = ('timed-out', self.png)

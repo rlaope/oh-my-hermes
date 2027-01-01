@@ -417,14 +417,13 @@ from .theme import (
     without_colour,
 )
 from .transcript import (
+    OUTPUT_INDENT, OUTPUT_MARK,
     NOTICE_ERROR,
     NOTICE_INFO,
     NOTICE_OK,
     NOTICE_WARN,
     OUTPUT_FAILED,
     is_recovery_status,
-    OUTPUT_INDENT,
-    OUTPUT_MARK,
     OUTPUT_MARKED,
     RAIL,
     STEER_QUEUED,
@@ -439,12 +438,12 @@ from .transcript import (
     UserBlock,
     as_text,
     block_rows,
-    queued_prompt_rows,
     compact_count,
     may_become_interrupt_sentinel,
     review_line,
 )
 from . import proofread
+from .terminal_shell import QUEUE_EDIT_HINT, QUEUE_HELD_HINT, live_tail, queue_lines
 from .ui_chart import ChartPager, ChartView
 from .update_notice import UpdateCheck, fetch_latest
 from .update_notice_switch import update_check_off
@@ -899,9 +898,6 @@ WAITING_ANSWER = "waiting for your answer"
 # says what the person can do with it: the key that sends it into the turn now (`session.redirect`, or a cut-in for
 # one with images), Ctrl+Enter where the terminal tells it from Enter, else Ctrl+J; and Up, which takes it back.
 QUEUE_GLYPH = "⧗ "  # only the width the rows under the composer line up with (`_image_wait_line`)
-QUEUE_ROWS = 3
-QUEUE_EDIT_HINT = "Queued · ↑ to edit"
-QUEUE_HELD_HINT = "Held · ↑ to edit"
 PAUSED_QUEUE_NOTICE = "Hermes paused this session after a lost turn. Run /queue to see how to recover it."
 QUEUE_CONTROLS_SHARED_ONLY = (
     "/queue cancel and /queue discard act on inputs a shared Hermes gateway holds. This session has none: "
@@ -2035,34 +2031,6 @@ def first_line(text: str) -> str:
     return text.strip().split("\n", 1)[0]
 
 
-def queue_lines(
-    prompts: Sequence[tuple[str, tuple[str, ...], tuple[Preview | None, ...]]], width: int, theme: Theme,
-    hint: str = QUEUE_EDIT_HINT,
-) -> list[Line]:
-    """The queued prompts, oldest first, as the chat draws them above the working row: a blank row, then each as a
-    prompt on its band, dim (`transcript.queued_prompt_rows`), with its images' labels and previews under it (each
-    entry is its text, image captions and previews). `hint` goes under the oldest, `  ⎿  Queued · …`. At most
-    `QUEUE_ROWS` are drawn and a dim `+N more` row counts the rest.
-    """
-    if not prompts:
-        return []
-    rows: list[Line] = []
-    for index, (text, images, previews) in enumerate(prompts[:QUEUE_ROWS]):
-        rows.append(())
-        rows.extend(queued_prompt_rows(first_lines(text), width, theme, images, previews))
-        if index == 0 and hint:
-            rows.append(truncate_line((Span(OUTPUT_INDENT), Span(OUTPUT_MARK, theme.dim), Span(hint, theme.hint)), width))
-    if len(prompts) > QUEUE_ROWS:
-        rows.append(truncate_line((Span(OUTPUT_INDENT), Span(f"+{len(prompts) - QUEUE_ROWS} more", theme.muted)), width))
-    return rows
-
-
-def first_lines(text: str, keep: int = 3) -> str:
-    """A queued prompt as the chat shows it while it waits: its first `keep` lines, `…` after them when it has more."""
-    lines = text.strip().split("\n")
-    return "\n".join(lines[:keep]) + ("\n…" if len(lines) > keep else "")
-
-
 def collision_notes(warning: str) -> tuple[str, ...]:
     """Hermes' built-in-name notes in a catalog `warning`, each as Hermes wrote it; () unless the warning is nothing
     but them (a discovery failure, or anything else, is not one)."""
@@ -2902,6 +2870,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.stored_id = ""
         self.agent_context = ""
         self.agent_drafts: dict[tuple[str, str, str], Composer] = {}
+        self.agent_capabilities: dict[str, tuple[str, ...]] = {}
         self.agent_sync: Sync | None = None
         self.agent_arrived = False
         self.agent_input_changed = False
@@ -11209,6 +11178,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else:
                     self.agent_sync.current()
                     self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
+                    from .agent_runtime import AgentRuntime
+
+                    if handoff := AgentRuntime('hermes', link.paths, link.cwd).prepare(self.agent_sync):
+                        self.transcript.add_notice(handoff[0] + ' · /sync handoff to review')
+                    if self.agent_context:
+                        self.transcript.add_notice(offer('Antigravity'))
             except ERRORS:
                 self._close_agent_sync()
                 self.transcript.add_notice(NOTICE, NOTICE_WARN)
@@ -11302,6 +11277,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             link.effort = self.effort_shown
             link.drafts = self.agent_drafts
             draft = self._draft()
+            link.vim = draft.vim
+            link.capabilities = self.agent_capabilities
+            link.pending_count = getattr(self.client, 'pending_count', None)
             link.hermes_draft = bool(draft.text or draft.images or draft.history_index is not None)
             link.timestamps = self._timestamps_shown()
             link.wallpaper = self._wallpaper_shown()
@@ -16131,13 +16109,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else self.size[1] - (budget.total - budget.tail - budget.pad) - budget.floor - 1)
         if self.decoder.unfocused_at is not None:
             self.transcript.end_arrivals()
-        lines = self.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None,
-                                           glint=self._aura_moves(), room=room)
-        if not lines and self.transcript.taken_any:
-            lines = [()]  # the spacer a block opens with, here between the transcript and the region under it
-        queued = self._queued_rows(cols)
-        if queued:
-            lines = [*(lines[:-1] if lines and not lines[-1] else lines), *queued]
+        lines = live_tail(self.transcript, cols, self.size[1], self.theme, self._queued_rows(cols),
+                          now=now if self.motion else None, glint=self._aura_moves(), room=room)
         compressing = self._compressing_since()
         alert = self._pending_wait() if compressing is None else None
         ended = self._wait_end_shown() if compressing is None and alert is None else None

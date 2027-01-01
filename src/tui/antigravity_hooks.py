@@ -36,6 +36,7 @@ from ..system.secure_regular_file import (
 
 if TYPE_CHECKING:
     from ..mcp.agent_work import Board
+    from .agent_switch import Link
 
 _ERRORS = (OSError, ValueError, SecureFileError, RecursionError)
 _Record = dict[str, Any]
@@ -293,15 +294,18 @@ def _project(delta: _Record) -> _Record:
 
 
 def _state(board: Board) -> _Record:
-    path = board.path.with_suffix('.hooks.json')
-    initial = {'schema': 'omh_agy_hooks/v1', 'pair': board.key, 'revision': 0, 'digests': {},
+    return _read_state(board.path.with_suffix('.hooks.json'), board.key)
+
+
+def _read_state(path: Path, key: str) -> _Record:
+    initial = {'schema': 'omh_agy_hooks/v1', 'pair': key, 'revision': 0, 'digests': {},
                'last_event': '', 'post_invocations': 0, 'stops': 0, 'stop_reason': ''}
     if not os.path.lexists(path):
         return initial
     _, raw = _read(path)
     state = json.loads(raw, object_pairs_hook=_unique)
     if (not isinstance(state, dict) or state.keys() != initial.keys() or state['schema'] != initial['schema']
-            or state['pair'] != board.key or type(state['revision']) is not int or not 0 <= state['revision'] < 2**53
+            or state['pair'] != key or type(state['revision']) is not int or not 0 <= state['revision'] < 2**53
             or state['last_event'] not in _EVENTS or state['stop_reason'] not in ('', 'OTHER', *_STOP_REASONS)
             or any(type(state[k]) is not int or not 0 <= state[k] <= _COUNTER_LIMIT for k in ('post_invocations', 'stops'))
             or not isinstance(state['digests'], dict)
@@ -320,6 +324,33 @@ def hook_progress(board: Board) -> _Record:
             if state['last_event']:
                 return {k: state[k] for k in ('last_event', 'post_invocations', 'stops', 'stop_reason', 'revision')}
     return {}
+
+
+def hook_status(link: Link) -> list[str]:
+    """For the library's active, checked pair only. Receipts outlive the visit."""
+    from ..mcp.agent_work import directory, pair_key
+
+    main = link.account == 'main'
+    enabled = (link.hooks is True and link.sync is True and main and os.name == 'posix'
+               and not (link.extra_dirs or link.detached or link.unlinked))
+    rows = ['Hook integrity · installation is not consent',
+            *(_status(link.cwd, scope) for scope in (_SCOPES if main else ('workspace',))),
+            f'Enabled for this visit: {"yes" if enabled else "no"} · separate hook grant']
+    state = {}
+    if enabled and link.hermes and link.agy:
+        with suppress(*_ERRORS, TypeError, KeyError):
+            key = pair_key(link.paths, link.scope, link.hermes, link.agy)
+            state = _read_state(directory(link.paths) / (key + '.hooks.json'), key)
+    if state.get('last_event'):
+        rows.append(f"Invoked: yes (pair history) · last {state['last_event']} · "
+                    f"{state['post_invocations']} post-invocations · {state['stops']} stops")
+        if reason := state['stop_reason']:
+            note = 'agent reported a failure' if reason == 'ERROR' else 'not a hook exit code'
+            rows.append(f'Last reported stop: {reason} · {note}')
+    else:
+        rows.append('Invoked: unknown · no accessible event receipt for this pair.')
+    rows.append('Hook success/failure: unknown · no exit receipts. Events do not prove a completed turn.')
+    return rows
 
 
 def _context(board: Board, state: _Record) -> _Record:
