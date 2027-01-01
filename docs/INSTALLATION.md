@@ -5402,8 +5402,14 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - With `stewardship: on` beside `main_session: free`, the same schedule also
   reads Hermes' records, without a model, for a subagent that runs over 30
   minutes and is silent, failing or repeating itself; a local, TUI or desktop
-  conversation idle for 30 minutes with an unfinished `/goal`; and an OMH warning
-  or error logged 3 times in 48 hours. Each problem becomes one diagnosis task
+  conversation idle for 30 minutes with an unfinished `/goal`; an OMH warning
+  or error logged 3 times in 48 hours; and unfinished work left without a `/goal`
+  (a local, TUI or desktop conversation idle over a day with an open action, a
+  non-goal card stopped with nobody on it, merged work not yet released, or an
+  open PR needing action, skipping items already on a live or waiting card and
+  any pause the person made; GitHub is not read, so a PR or release counts
+  only when a card or chat shows what is waiting, and a chat that names
+  health or personal life is skipped). Each problem becomes one diagnosis task
   per evidence, at most 3 new ones per look. The report wakes the parent session
   or your Bot Chat, whose `Ack:` and `Decision:` are kept on the task. A report
   nobody answered in an hour goes to the main Bot Chat, at most twice, then
