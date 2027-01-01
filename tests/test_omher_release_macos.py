@@ -41,7 +41,7 @@ class OmherReleaseMacOSTests(unittest.TestCase):
         check = self.build.split("      - uses: actions/upload-artifact@", 1)[0]
         macos = check.split("        if: runner.os == 'macOS'\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("target/${{ matrix.target }}/release/bundle/macos/*.app", macos)
-        self.assertIn('lipo -verify_arch "${{ matrix.arch }}" "$app/Contents/MacOS/omher"', macos)
+        self.assertIn('lipo "$app/Contents/MacOS/omher" -verify_arch "${{ matrix.arch }}"', macos)
         self.assertIn('codesign --verify --deep --strict "$app"', macos)
 
 
