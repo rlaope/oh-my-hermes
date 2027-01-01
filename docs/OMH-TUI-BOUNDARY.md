@@ -1140,16 +1140,36 @@ when anything is missing or the read fails.
 
 ## Kanban actions
 
-Down or Ctrl+N on an empty composer focuses the existing Kanban activity rows
-when `↓ Kanban` is shown. Actions (`a`), read-only details (`Enter`), and
-replies open beneath the selected row without an alternate screen. `/kanban`,
-`/kanban needs`, and `/kanban resume` open or resume the inline board workspace
-beneath the composer (`Tab`/`n` lenses, `b` local board pin, `/` search across
-active and archived tickets, `f` status filter, `c` triage capture without
-dispatch, `o` board/worker operations, `?` help, `r` refresh). Local board
-pinning and browsing never change Hermes' global `kanban/current` board, and
-ticket input/drafts stay separate from the chat composer (surviving refresh,
-resize, and preemption with explicit `/kanban resume`).
+A board-scoped Needs You chip on the info line stays separate from the agent
+count and distinguishes unavailable (`Needs You ?`) from `0 Needs You`. When
+`↓ Kanban` is shown, plain `Down` enters the Kanban activity rows keeping the
+chat draft and caret untouched whenever `Down` would not move inside the
+composer (on the last visual/logical line and not browsing history, in standard
+and Vim insert/normal modes; `Ctrl+N` enters on an empty composer). When a
+roster or active DAG hides Kanban, or a Kanban form is suspended, the info chip
+discloses that state and the `/kanban` or `/kanban resume` route back.
+
+`Enter` opens the tabbed read-only inspector (`l` opens Runs with byte-bounded
+`f` live log follow that stops on exit, ticket/tab change, run completion, or
+suspension; `J`/`K` step tickets), `w` expands the activity strip on the same
+ticket, `a` opens actions (and `u`/`y`/`g` invoke the same guarded forms and
+explicit `y` confirmation), `i` explicitly appends only a board-qualified
+reference (`BOARD/ID`) to the chat draft without auto-sending (recorded as an
+approved exception in `DESIGN.md`), and plain left-clicks on visible Kanban
+rows open the clicked ticket without altering transcript wheel scrolling.
+
+`/kanban`, `/kanban needs`, `/kanban all` (or `/kanban needs all`),
+`/kanban ticket [BOARD/]ID`, `/kanban board BOARD`, `/kanban new [BOARD]`,
+`/kanban resume`, and `/kanban help` open or resume the inline board workspace
+beneath the composer without discarding a suspended draft (`1`–`6` and `Tab`/`n`
+lenses, `N` read-only all-boards Needs You with unreadable-board disclosure,
+`b` local board pin, `B` previous board, `/` live debounced search with `Esc`
+restore, `f` status filter intersecting the lens including `triage`, `Space`/`M`
+mark visible/`x` clear marks, `c` triage capture without dispatch, `o`
+board/worker operations with explicit scope, `?` help, `r` refresh). Local
+board pinning and browsing never change Hermes' global `kanban/current` board,
+and ticket input/drafts stay separate from the chat composer (surviving
+refresh, resize, and preemption with explicit `/kanban resume`).
 
 The inline views (`src/tui/kanban_actions.py`, `src/tui/kanban_query.py`,
 `src/tui/kanban_view.py`, and `src/tui/kanban_ticket.py`) read the selected

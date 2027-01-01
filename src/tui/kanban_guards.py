@@ -19,6 +19,7 @@ import subprocess
 from typing import Any
 
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .bot_board import _no_connection_open
 from .history import history_path
 from .kanban_actions import SLUG, TASK_ID, WORKER_FENCE_VARS
 
@@ -348,7 +349,7 @@ class GuardedHermesClient:
         if db_path is None or db_path.is_symlink() or db_path.parent.is_symlink() or not db_path.is_file():
             return None
         try:
-            conn = connect_readonly(db_path, timeout=0.25)
+            conn = connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))
         except (OSError, sqlite3.Error):
             return None
         try:
@@ -578,7 +579,7 @@ class GuardedHermesClient:
         if db_path is None or db_path.is_symlink() or db_path.parent.is_symlink() or not db_path.is_file():
             return False
         try:
-            db = connect_readonly(db_path, timeout=0.25)
+            db = connect_readonly(db_path, timeout=0.25, immutable=_no_connection_open(db_path))
             try:
                 return db.execute(
                     "SELECT 1 FROM task_attachments WHERE id = ? AND task_id = ?",
