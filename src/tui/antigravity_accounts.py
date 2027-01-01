@@ -54,7 +54,7 @@ def names() -> list[str]:
 
 
 _PRIVATE = 'Refusing unsafe Antigravity storage. Use private directories (0700) and an unlinked login file (0600).'
-_ISOLATION = 'Could not verify Antigravity account isolation. No named account opened. Use Linux agy 1.6.5 or 1.6.6.'
+_ISOLATION = 'Could not verify Antigravity account isolation. No named account opened. Use Linux agy 1.6.5, 1.6.6 or 1.6.7.'
 _STORAGE = b'Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set'
 
 

@@ -412,6 +412,26 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse(app.queued)
         self.assertIn('idle main prompt', rendered(app.transcript))
 
+    def test_switch_inherits_effective_effort_without_inheriting_approvals(self):
+        from test_tui_modes import make_app, submit_text
+
+        app, _ = make_app(busy=False)
+        app.environ = {**app.environ, 'OMH_HOME': str(self.paths.omh_home), 'HERMES_HOME': str(self.home)}
+        app.stored_id, app.session_cwd = 'regular-1', str(self.cwd)
+        app._take_session_state({'reasoning_effort': 'ultra', 'reasoning_effort_wire': 'medium', 'yolo': True})
+        with patch('omh.tui.antigravity.visit', return_value=False) as visit:
+            submit_text(app, '/antigravity')
+        sent = []
+        chat = Session(sent.append, self.paths, None, False)
+        View(chat, self.paths, DEFAULT_THEME, link=visit.call_args.args[1])
+        chat.start()
+        for frame in recording('1-plain')[:2]:
+            chat.receive(frame)
+        self.assertEqual(sent[-1]['method'], 'session/set_config_option')
+        self.assertEqual(sent[-1]['params'], {'sessionId': chat.session_id, 'configId': 'thought_level', 'value': 'medium'})
+        self.assertEqual(chat.selected['thought_level'], 'high')  # not yet confirmed
+        self.assertFalse(chat.servers)
+
     def test_a_sandbox_or_remote_folder_is_refused_before_agy_opens(self):
         from test_tui_modes import make_app, submit_text
 

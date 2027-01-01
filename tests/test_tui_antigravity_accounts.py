@@ -282,9 +282,16 @@ class VisitTests(unittest.TestCase):
             for line in ('probe initialize', 'probe session/new', 'work initialize', 'work ' + method)
         ])
 
+    def test_167_still_requires_the_private_storage_check(self):
+        self.existing()
+        (self.home / 'versions').write_text('1.6.7 1.6.7')
+        self.assertTrue(self.visit(b'n'))
+        self.assertEqual(self.log.read_text().splitlines(), ['probe initialize', 'probe session/new',
+                                                            'work initialize', 'work session/new'])
+
     def test_switch_between_two_supported_versions_stops_before_chat_or_account_action(self):
         login = self.existing()
-        for pair in ('1.6.5 1.6.6', '1.6.6 1.6.5'):
+        for pair in ('1.6.5 1.6.6', '1.6.6 1.6.5', '1.6.7 1.6.6', '1.6.6 1.6.7'):
             (self.home / 'versions').write_text(pair)
             for name, keys in (('work', (b'n',)), ('work', (b'o', b'\r')), ('new', (b'l', b'\r'))):
                 with self.subTest(pair=pair, name=name, keys=keys):
@@ -296,7 +303,7 @@ class VisitTests(unittest.TestCase):
                     self.log.unlink()
 
     def test_untested_version_stops_before_a_named_folder_is_created(self):
-        (self.home / 'versions').write_text('1.6.7 1.6.7')
+        (self.home / 'versions').write_text('1.6.8 1.6.8')
         with self.assertRaisesRegex(AgentError, 'isolation'):
             self.visit(b'l', b'\r')
         self.assertEqual(self.log.read_text().splitlines(), ['probe initialize'])

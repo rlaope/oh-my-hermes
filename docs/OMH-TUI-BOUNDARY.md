@@ -18,7 +18,7 @@ claim a dropped Hermes session. It accepts `--resume`, `-p` and the optional
 `--agy-account` selection below.
 
 Before any child starts, the terminal shows the working directory, executable
-and data homes and asks whether to offer OMH tools. Esc cancels. On Y or N,
+and data homes and asks whether to offer OMH tools. Esc cancels. On Y, N or confirmed S,
 `src/tui/antigravity.py` runs `agy acp --process-per-session` directly, with
 an allowlist of OS, path, locale, desktop, proxy, certificate and SSH agent
 variables (`PASSED_ENV`), not the parent's provider keys or Hermes'
@@ -36,7 +36,8 @@ only, scoped to the homes shown. It offers status, recommendations, probes,
 planning, worktree and evidence queries, and governed memory lookup and
 capture. Offering a server doesn't prove the agent connected. N supplies an
 empty list, not a request to disable the agent's existing customizations.
-Neither choice writes a global MCP entry or installs skills.
+S adds [two-way sync](AGENT-SYNC.md) after a second confirmation. No choice
+writes a global MCP entry, changes permission rules or installs skills.
 
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
@@ -46,13 +47,18 @@ and advertised commands and inserts a choice without running it. Ctrl+G
 and IDs locally and use `session/set_config_option` with the original agent
 value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
-not Hermes DAG execution. `/usage`, `/session` and `/help` are local too.
+not Hermes DAG execution. `/usage`, `/session`, `/keys`, `/permissions`,
+`/status` and `/help` are local too. On an inline switch, the effective
+Hermes effort is matched once to the nearest advertised `thought_level`
+after new/load. The lower level wins a tie. A timeout or refusal never
+submits a draft or changes Hermes. Only agent-reported values are shown.
 
 Only a `session/request_permission` for the active turn can open an approval.
 `antigravity_view.py` shows the escaped tool call, defaults to denial and
 requires a visible, explicit **Allow once** selection after scrolling to the
 end. There is no persistent grant. A request that can't be presented safely,
-including one larger than the review limit, is cancelled. The client never
+including one larger than the escaped review limit (1 MiB for structured
+calls, 64 KiB for opaque string input), is cancelled. The client never
 executes an agent tool call itself. For the user's controls see
 [Installation](INSTALLATION.md#chat-with-antigravity-in-the-omh-terminal).
 
@@ -76,8 +82,8 @@ is outside the OMH installation and survives removal of OMH.
 
 The storage switch is undocumented. After the person's choice, before each
 named action, OMH starts a disposable `agy` with an empty home and working
-directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5 or
-1.6.6, an authentication refusal from `session/new` and a positive file-storage
+directory, no desktop bus and no MCP servers. It requires `agy` 1.6.5,
+1.6.6 or 1.6.7, an authentication refusal from `session/new` and a positive file-storage
 diagnostic in that temporary worker's log. Only the check requests diagnostic
 logging. The real connection must report the same agent and version before
 any session or account request. A missing signal stops the visit; this is a
@@ -92,8 +98,8 @@ wait does not undo an action already sent to Google.
 
 ### Switching between Hermes and Antigravity
 
-`agent_switch.py` links two chats and nothing else: not their tools,
-permissions, histories or settings. The link is a pair of IDs in
+`agent_switch.py` persists only a pair of IDs, not permissions, histories
+or settings. The link is stored in
 `<omh_home>/tui/agent-links-<scope>.json`, written 0600, at most 512 per file,
 the oldest dropped first. The scope is a hash of the OMH home, Hermes home,
 workspace and, for named logins only, the account folder. A Hermes chat
@@ -116,7 +122,7 @@ return. From the shell, `/hermes` ends agy first and opens the TUI on the
 linked chat's own home, or on a new chat. If that home or the OMH TUI
 cannot open, it says so and exits 1: no other home, no plain Hermes terminal.
 
-Neither agent sees the other's messages unless the person sends them.
+Without explicit sync, neither agent sees the other's messages unless the person sends them.
 `/hermes context`, or `/antigravity context` in Hermes, fills the composer
 with a quoted draft of visible dialogue, at most 8,000 characters: no tool output, hidden or model-only message, and no
 earlier handoff inside it. The input behind the command is dropped, so a

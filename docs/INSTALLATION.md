@@ -610,13 +610,16 @@ omh --antigravity --resume <agy-id>     # an earlier Antigravity chat
 
 Check the account, executable and folder on the opening screen. **Y** offers OMH's
 MCP tools for this visit, including access to governed project memory.
-**N** starts the agent without adding that server. Both choices let Google's
+**N** starts the agent without adding that server. **S**, when a Hermes chat is
+available, opens a separate [sync review](AGENT-SYNC.md). Confirm with Enter
+to include OMH tools and share work for this visit and the return to Hermes.
+All three choices let Google's
 agent use its own tools, configured integrations and account. Prompts, file
 contents and tool results can reach Google. **Esc** goes back before it starts.
 
 **Choose a separate login (optional, Linux)**
 
-With `agy` 1.6.5 or 1.6.6, type `/antigravity work` in Hermes or run
+With `agy` 1.6.5, 1.6.6 or 1.6.7, type `/antigravity work` in Hermes or run
 `omh --antigravity --agy-account work`. Pick a short name starting with a
 lowercase letter, up to 32 lowercase letters, digits or hyphens. `main` is
 the usual CLI login; `accounts` and `context` are commands.
@@ -646,7 +649,9 @@ the usual CLI login; `accounts` and `context` are commands.
   After that, switching reopens the same pair for that account, folder and
   Hermes home. Press **F** on the opening screen for a new Antigravity
   chat instead; the link moves when you send a message there.
-- Switching sends nothing. `/hermes context` in Antigravity, or `/antigravity
+- Switching starts no model turn. With sync on, a short handoff joins your
+  next ordinary message. `/antigravity sync off` in Hermes stops sharing.
+  For a manual handoff, `/hermes context` in Antigravity, or `/antigravity
   context` in Hermes, puts recent messages from the other chat in the composer
   as a quoted draft, at most 8,000 characters and without tool output or
   approvals. Edit it, add your request and press Enter.
@@ -671,16 +676,25 @@ the usual CLI login; `accounts` and `context` are commands.
   thinking levels. Search by name or ID. Enter selects; Esc goes back.
   Neither sends your draft. `/model` and `/effort` also open these lists.
   If you type while the agent works, press Enter after it says Ready to send.
-- `/help` lists commands. `/usage` shows context use, not quota. `agy usage`
+- A switch from Hermes asks for its current effective effort, or the closest
+  level the selected model offers. For example, `max` maps to `xhigh` when
+  that's the highest choice. This works on resume too. A manual `/effort`
+  choice wins for the rest of the visit. Without a known Hermes level (for
+  example, starting directly from the shell), agy keeps its setting.
+- `/status` shows the confirmed model, effort, tools and sync. `/keys` lists
+  shortcuts. `/help` lists commands. `/usage` shows context use, not quota. `agy usage`
   in another terminal reports quota for `main`, not a named folder.
 - `/omh plan a release` recommends workflows locally. Enter on a suggestion
   fills the composer; edit it and press Enter again to send. `/dag plan a
   release` previews a dependency plan locally. Neither runs Hermes workers or
   installs skills.
-- When the agent asks for permission, review the action with ↑/↓ or Page
-  Up/Down. Enter defaults to denial. To allow it once, scroll to the end,
-  press →, check the selection and press Enter. Esc denies a request, closes
-  a menu or stops a running turn. Ctrl+C stops a turn even during a request.
+- `/permissions` explains how to review a request. Use ↑/↓, Page Up/Down or
+  Home/End to inspect the full action. On the last page press **→**, check
+  **› Allow once**, then press **Enter**. **Esc** denies. Typing or pasting
+  a reply is not a decision. A cancelled request needs a fresh attempt;
+  ask for smaller edits if it exceeds the review limit. If agy rejects an
+  action without asking, check its own policy. Hermes approvals do not apply.
+  Ctrl+C stops a turn even during a request.
 
 See [Antigravity session boundaries](OMH-TUI-BOUNDARY.md#antigravity-agent-mode)
 for what crosses the process boundary.
