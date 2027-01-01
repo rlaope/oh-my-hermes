@@ -929,7 +929,21 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     tools = request.get("tools") if turn else None
     if not tools:
         return None
-    names = [(tool.get("function") or tool).get("name") or "" for tool in tools]
+    # Ignore malformed function declarations without dropping the filter for
+    # their well-formed neighbours. Native provider tools only declare a type.
+    declarations = []
+    for tool in tools:
+        if not isinstance(tool, Mapping):
+            continue
+        inner = tool.get("function", tool)
+        if not isinstance(inner, Mapping):
+            continue
+        name = inner.get("name")
+        if isinstance(name, str) and name:
+            declarations.append((tool, name))
+        elif "function" not in tool and "name" not in tool and tool.get("type") not in (None, "function"):
+            declarations.append((tool, ""))
+    names = [name for _, name in declarations]
     wire = "" if _CREATE in names else "mcp__"  # Anthropic OAuth prefixes every tool, so there this is not an MCP name
     turn.narrowed = wire + _CREATE in names
     if not turn.narrowed:
@@ -989,7 +1003,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     # Responses API native tools can have a type and no name. Keep their original
     # shape on a person's request, but never admit them to a named allowlist.
     offered = [
-        (tool, name[len(wire):]) for tool, name in zip(tools, names)
+        (tool, name[len(wire):]) for tool, name in declarations
         if name.startswith(wire) and (name or turn.persons) and (
             not _WORK.fullmatch(name[len(wire):])
             or (turn.in_chat and bool(in_chat_run.IN_CHAT_WORK.fullmatch(name[len(wire):])))
@@ -1017,8 +1031,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
                 inner[key] = {**inner[key], "properties": fields}
             tool = {**tool, "function": inner} if "function" in tool else inner
         kept.append(tool)
-    mark = next((tool["cache_control"] for tool in tools if "cache_control" in tool), None)
-    if mark is not None and not any("cache_control" in tool for tool in kept):
+    mark = next((tool["cache_control"] for tool, _ in declarations if "cache_control" in tool), None)
+    if kept and mark is not None and not any("cache_control" in tool for tool in kept):
         kept[-1] = {**kept[-1], "cache_control": mark}
     return {**request, "tools": kept}
 
