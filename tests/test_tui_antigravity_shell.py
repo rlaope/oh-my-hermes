@@ -1,7 +1,10 @@
 """Terminal behavior should be shared; submissions and grants must not be."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
+from queue import Queue
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +13,7 @@ from omh.tui.antigravity_view import View
 from omh.tui.keys import (BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP,
                           WHEEL_DOWN, Key, Mouse, Paste)
 from omh.tui.width import line_width
-from test_tui_antigravity import rendered
+from test_tui_antigravity import recording, rendered
 from test_tui_antigravity_input import Editor
 from test_tui_modes import make_app
 
@@ -199,6 +202,58 @@ class TerminalTests(Editor, unittest.TestCase):
                 self.view.browser.close()
                 self.assertFalse(self.prompts() or self.view.done)
 
+    def test_side_question_crosses_one_fresh_offer_as_a_draft_and_compares_controls(self):
+        link, sent, shown = self.view.link, [], []
+        offers = []
+
+        def choose(terminal, target, exe, notice):
+            offers.append((target.sync, target.side_draft))
+            return False
+
+        def connection(exe, cwd):
+            wire = SimpleNamespace(incoming=Queue(), send=sent.append)
+            init, opened = recording('1-plain')[:2]
+            caps = init['result']['agentCapabilities']['sessionCapabilities']
+            caps['fork'] = {}
+            caps.pop('close', None)
+            if len(offers) == 2:
+                caps['close'] = {}
+                opened['result']['sessionId'] = 'side-chat'
+            wire.incoming.put(init)
+            wire.incoming.put(opened)
+            return nullcontext(wire)
+
+        keys = iter((b'/btw check the branch\x1b[13u', b'\x03', b'\x04'))
+        terminal = SimpleNamespace(write=shown.append, size=lambda: (115, 36), resized=lambda: False,
+                                   read=lambda timeout: next(keys) if timeout else b'')
+        with (patch.object(antigravity.shutil, 'which', return_value=str(self.root / 'agy.exe')),
+              patch.object(antigravity, 'connected', connection),
+              patch('omh.tui.antigravity_view.choose_bridge', choose)):
+            self.assertTrue(antigravity.visit(terminal, link))
+        self.assertEqual(offers, [(False, ''), (False, 'check the branch')])
+        self.assertEqual(link.agy, 'side-chat')
+        self.assertFalse(link.side_draft)
+        self.assertEqual([item['method'] for item in sent],
+                         ['initialize', 'session/new', 'initialize', 'session/fork', 'session/close'])
+        self.assertIn('Side question', ''.join(shown))
+        self.assertIn('Available controls changed', ''.join(shown))
+
+    def test_side_question_refusal_and_cancelled_offer_never_leave_a_future_draft(self):
+        self.chat.supports_fork = True
+        for question in ('/permissions', '!command'):
+            self.enter('/btw ' + question)
+            self.assertFalse(self.view.done or self.view.link.side_draft)
+        self.enter('/btw private question')
+        self.assertTrue(self.view.done)
+        link = self.view.link
+        link.open_new = False  # the outer visit loop consumed the request before the next offer
+        with (patch.object(antigravity.shutil, 'which', return_value=str(self.root / 'agy.exe')),
+              patch('omh.tui.antigravity_view.choose_bridge', return_value=None),
+              patch.object(antigravity, 'connected') as connected):
+            self.assertFalse(antigravity.visit(None, link))
+        connected.assert_not_called()
+        self.assertFalse(link.side_draft or self.prompts())
+
     def test_attachment_inspector_uses_only_the_selected_snapshot(self):
         self.chat.supports_embedded = True
         file = self.root / 'guide.md'
@@ -274,8 +329,12 @@ class TerminalTests(Editor, unittest.TestCase):
     def test_unpaintable_correction_never_applies_then_repaint_allows_it(self):
         self.view.key(Paste('some eligible words to check'))
         issue = proofread.Issue(0, 4, 'some', 'Capitalization', ('Some',))
-        draft = proofread.Snapshot.capture(self.view.composer, self.view._proof_owner())
-        self.view.proof = proofread.Review(draft, [issue])
+        with patch.object(proofread.Worker, 'start', return_value=True) as start:
+            self.view.key(Key(CHAR, 'p', alt=True))
+            job = start.call_args.args[0]
+        with patch.object(proofread.Worker, 'take', return_value=proofread.Outcome(job, [issue])):
+            self.assertTrue(self.view.poll_proofread())
+        self.view.proof.armed_until = 0
         self.frame(10, 2)
         self.view.key(Key(ENTER))
         self.assertTrue(self.view.composer.text.startswith('some '))

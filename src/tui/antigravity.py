@@ -235,6 +235,14 @@ def _check_storage(executable: str, cancel: Callable[[], bool]) -> str:
 
 def visit(terminal: Terminal, link: Link) -> bool:
     """Whether agy opened, once the person has left it. Borrows the terminal: no second raw-mode owner."""
+    try:
+        return _visits(terminal, link)
+    finally:
+        # A declined offer or startup error may never reach the branch editor.
+        link.side_draft = ''
+
+
+def _visits(terminal: Terminal, link: Link) -> bool:
     while _visit(terminal, link):
         if not link.next_session and not link.open_new:
             return True

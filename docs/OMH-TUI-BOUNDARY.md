@@ -256,7 +256,11 @@ Only session reports can populate the snapshot.
 
 ### Proofreading
 
-Proofreading is opt-in. The first successful Alt+P check on an eligible draft
+Proofreading is opt-in. In Antigravity's main composer, Alt+P asks the TUI
+to check the current draft once. It never saves a preference, runs on a timer
+or changes the local dictionary. A result for a different draft is discarded.
+
+In Hermes, the first successful Alt+P check on an eligible draft
 creates `<omh_home>/proofread/config.json` with `{"enabled": true}` if absent.
 The TUI shows a one-time notice after saving. A background task reads the
 preference on the first eligible draft and saves it after explicit

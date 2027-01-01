@@ -15,7 +15,6 @@ from ..mcp.bridge import _call_tool
 from ..paths import OmhPaths
 from ..skin_pack import effective_theme, theme_names
 from ..plugin_bundle.omh.hud_text import elapsed_text
-from . import proofread
 from .agent_runtime import AgentRuntime, LIVE_PAGES, SWITCH_AGENT
 from .agent_switch import Link, from_transcript, offer
 from .antigravity_accounts import MAIN, root
@@ -44,6 +43,7 @@ from .width import cell_width, truncate_left, truncate_line, without_last_cluste
 if TYPE_CHECKING:
     from .agent_sync import Sync
     from .antigravity import Wire
+    from .app import ManualDraftCheck
 
 COMMANDS = {
     "/model": "Pick an agy model · Ctrl+G while drafting",
@@ -428,10 +428,8 @@ class View:
             self.composer.set_vim(self.link.vim)
         self.plan_folded = self.mouse_chat = self.redraw = False
         self.suggestions = Suggestions()
-        self.checker = proofread.Worker()
-        self.proof: proofread.Review | None = None
+        self.checker: ManualDraftCheck | None = None
         self.proof_visible = False
-        self.proof_job: proofread.Job | None = None
         self.last_escape = float('-inf')
         self.heard_at = time.monotonic()
         self.last_second = -1
@@ -493,7 +491,8 @@ class View:
         self.close_sync()
         self.sync = None
         self.link.sync = False
-        self.proof = self.proof_job = None
+        self.checker = None
+        self.proof_visible = False
         self._recovery()
 
     def _recovery(self) -> None:
@@ -559,43 +558,27 @@ class View:
     def _proof_owner(self) -> tuple:
         return self.link.draft_key, self.chat.session_id
 
+    @property
+    def proof(self):
+        return self.checker.review if self.checker else None
+
     def _proofread(self) -> None:
-        job = proofread.prepare(self.composer, self._proof_owner(), os.environ)
-        if isinstance(job, str):
-            self.chat.feedback(job)
-        elif self.checker.start(job):
-            self.proof_job = job
-            self.chat.feedback('Checking this draft locally…')
+        if self.checker is None:
+            from .app import ManualDraftCheck
+
+            self.checker = ManualDraftCheck()
+        self.chat.feedback(self.checker.request(self.composer, self._proof_owner()))
 
     def poll_proofread(self) -> bool:
-        if not self.proof_job or not (outcome := self.checker.take()):
+        if self.checker is None:
             return False
-        job, self.proof_job = self.proof_job, None
-        if (outcome.job is not job or self.modal or self.lost
-                or not job.snapshot.matches(self.composer, self._proof_owner())):
+        notice = self.checker.poll(self.composer, self._proof_owner(), foreground=not (self.modal or self.lost))
+        if notice is None:
             return False
-        if corrections := proofread.corrections(outcome.issues):
-            self.proof_visible = False
-            self.proof = proofread.Review(job.snapshot, corrections, armed_until=time.monotonic() + .4)
-        else:
-            self.chat.feedback(outcome.error or 'No suggested corrections.')
+        if notice:
+            self.chat.feedback(notice)
+        self.proof_visible = False
         return True
-
-    def _correct(self, key: Key | Paste, review: proofread.Review) -> None:
-        if not review.snapshot.matches(self.composer, self._proof_owner()):
-            self.proof = None
-        elif not self.proof_visible and key == Key(ENTER):
-            return
-        elif choice := review.handle_key(key):
-            self.proof = None
-            self.proof_visible = False
-            if choice[0] == 'accept':
-                issue = review.issue
-                self.composer.replace(issue.start, issue.end, choice[1])
-                self.staged = True
-                if review.accepted(len(choice[1]) - len(issue.original),
-                                   proofread.Snapshot.capture(self.composer, self._proof_owner())):
-                    self.proof = review
 
     def mouse(self, event: Mouse, frame: Frame, top: int | None) -> None:
         """Navigate only. A pointer event is never a decision, even on a highlighted choice."""
@@ -1275,8 +1258,10 @@ class View:
         elif self.mode and not chat.permission:
             if self.mode.key(key, chat):
                 self.mode = None
-        elif self.proof and not chat.permission:
-            self._correct(key, self.proof)
+        elif self.checker and self.proof and not chat.permission:
+            if self.checker.key(key, self.composer, self._proof_owner(), visible=self.proof_visible):
+                self.staged = True
+                self.proof_visible = False
         elif self.browser.active and not chat.permission:
             if key == Key(RIGHT) and (target := self.browser.drill_target()):
                 self.panels.drill(target)
@@ -1591,6 +1576,8 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
     chat = Session(wire.send, link.paths, link.agy, tools, named_account=named, checked_version=checked_version)
     chat.transcript.cwd = str(link.cwd)
     view = View(chat, link.paths, _theme(link.paths), link=link, active_sync=active_sync)
+    # Consume only the incoming branch question. A new /btw belongs to the next offer.
+    side_draft, link.side_draft = link.side_draft, ''
     view.write = view.browser.write = terminal.write
     view.executable = getattr(wire, "executable", "")
     region, decoder = LiveRegion(terminal.write), KeyDecoder()
@@ -1636,11 +1623,11 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
 
                     if chat.fork_from:
                         link.agy = chat.session_id
-                        if link.side_draft and not view.has_draft:
-                            view.composer.replace(0, 0, link.side_draft)
+                        if side_draft and not view.has_draft:
+                            view.composer.replace(0, 0, side_draft)
                             chat.feedback('Side question · review the draft before sending.')
                             draining = True
-                    link.side_draft = ''
+                    side_draft = ''
                     record(link, 'fork' if chat.fork_from else 'antigravity')
                     signature = chat.capability_signature()
                     if link.capabilities.get(link.scope, signature) != signature:
@@ -1749,7 +1736,6 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
     finally:
         if set_mouse:
             set_mouse(previous_mouse, drag=previous_drag)
-        link.side_draft = ''
         if not chat.session_id and view.has_draft and link.hermes and not (link.detached or link.shell):
             # Failed or cancelled startup did not consume the inline draft.
             link.drafts[link.draft_key] = view.composer

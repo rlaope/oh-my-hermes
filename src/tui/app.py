@@ -2681,6 +2681,62 @@ def run_model_chain_picker(
     )
 
 
+class ManualDraftCheck:
+    """One explicit Alt+P in a guest main composer. No preference or dictionary writes.
+
+    Keep the local client here with the main editor. The guest supplies only
+    its visible composer and ownership key, never a URL or prebuilt request.
+    """
+
+    def __init__(self) -> None:
+        self.worker = proofread.Worker()
+        self.job: proofread.Job | None = None
+        self.review: proofread.Review | None = None
+
+    def request(self, composer: Composer, owner: tuple) -> str:
+        if composer.pending or composer.visual:
+            return "Finish the current edit before checking the draft."
+        if self.job is None:
+            job = proofread.prepare(composer, owner, os.environ)
+            if isinstance(job, str):
+                return job
+            if self.worker.start(job):
+                self.job = job
+        return "Checking this draft locally…"
+
+    def poll(self, composer: Composer, owner: tuple, *, foreground: bool) -> str | None:
+        if not self.job or not (outcome := self.worker.take()):
+            return None
+        job, self.job = self.job, None
+        if (outcome.job is not job or not foreground or composer.pending or composer.visual
+                or not job.snapshot.matches(composer, owner)):
+            return None
+        corrections = proofread.corrections(outcome.issues)
+        if not corrections:
+            return outcome.error or "No suggested corrections."
+        self.review = proofread.Review(job.snapshot, corrections, armed_until=time.monotonic() + proofread.ARM_SECONDS)
+        return ""
+
+    def key(self, event: Key | Paste, composer: Composer, owner: tuple, *, visible: bool) -> bool:
+        """Return whether an explicitly reviewed correction changed the draft."""
+        review = self.review
+        if not review or not review.snapshot.matches(composer, owner):
+            self.review = None
+            return False
+        if not visible and isinstance(event, Key) and event.name == ENTER:
+            return False
+        if not (choice := review.handle_key(event)):
+            return False
+        self.review = None
+        if choice[0] != "accept":
+            return False
+        issue = review.issue
+        composer.replace(issue.start, issue.end, choice[1])
+        if review.accepted(len(choice[1]) - len(issue.original), proofread.Snapshot.capture(composer, owner)):
+            self.review = review
+        return True
+
+
 # ── the loop ──────────────────────────────────────────────────────────────
 
 
