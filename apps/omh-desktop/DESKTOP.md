@@ -82,6 +82,25 @@ working directory. Existing Hermes tool permissions still apply. The desktop kee
 eight recent folder paths per profile. It also suggests known project folders from that
 profile’s conversations. A fresh draft never selects a folder automatically.
 
+## Reply details
+
+A reply observed live shows its duration, time to first visible token (TTFT),
+observed reasoning time and output tokens per second. **—** means no first
+token was observed. **(est.)** indicates that Desktop estimated tokens from
+streamed text (roughly four characters per token) or used the full turn
+when the generation interval was unavailable. Replayed turns do not start
+new timers.
+
+In **Settings → General**, turn on **Show and remember reasoning** to expand
+the display text Hermes shares while responding or after the turn. The
+setting starts off per profile. Desktop never reads hidden provider fields.
+The reasoning text can be sensitive. Switching this setting off removes
+saved text for the profile. The local store keeps timings for up to 512
+recent replies per profile and up to 512 Ki characters of opted-in display
+text (128 Ki per reply). Recognized credentials are excluded from saved text.
+Reopening a conversation restores details only for exact saved message IDs.
+Deleting or rewinding a conversation in Desktop clears the affected details.
+
 ## Usage and limits
 
 Choose **Usage and limits** in the command palette for a quick view. Choose an account at the

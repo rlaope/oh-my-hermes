@@ -1,3 +1,4 @@
+import { restoreReplies } from "./replyHistory.js"
 import { stopMarker } from "./turnRecovery.js"
 import { conversation } from "./state.js"
 import { projectArgs } from "./project.js"
@@ -146,6 +147,7 @@ export async function restoreSessions(s, rpc, context, current) {
         queue: c.queue, queuePaused: !!c.queue?.length,
         previousCommands, interruption, checkpoint, recall: undefined, turn: null,
         streamId: undefined, sealed: -1, turnStart: 0 })
+      restoreReplies(s, c)
       recoverHistory(c)
       if (!readOnly) context(c)
     } catch {
