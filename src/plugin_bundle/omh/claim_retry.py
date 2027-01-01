@@ -14,7 +14,8 @@ from typing import Any
 
 from . import claim_guard, main_session, turn_truth
 
-_CARRIERS = ("skills_list", "omh_status", "todo_list")
+# Read-only, and never run: the last two are never deferred, so a file-only child has one too.
+_CARRIERS = ("skills_list", "omh_status", "todo_list", "read_file", "search_files")
 _pending: dict[str, str] = {}  # tool_call_id -> correction
 
 
@@ -37,7 +38,7 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     message = _field(choice, "message")
     content = _field(message, "content")
     if (not isinstance(content, str) or _field(message, "tool_calls") or _field(message, "function_call")
-            or _field(choice, "finish_reason") not in (None, "stop")):
+            or str(_field(choice, "finish_reason") or "stop").lower() != "stop"):
         return
     bound = main_session._names(request)
     carrier = next((name for wanted in _CARRIERS for name in bound if name.removeprefix("mcp__") == wanted), None)
@@ -50,11 +51,13 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     call_id = re.sub(r"[^A-Za-z0-9_-]", "_", f"omh_claim_{turn_id}")[-60:]
     _pending[call_id] = (
         f"{outcome.notice}\nThis is not a tool result. Your reply was not accepted as final. Run the missing check or "
-        "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry.")
+        "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry."
+        f"\nYour rejected reply:\n{content[:4000]}")
     while len(_pending) > 64:
         del _pending[next(iter(_pending))]
     _put(message, "tool_calls", [SimpleNamespace(
         id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments="{}"))])
+    _put(message, "content", "")  # the rejected text must not become the turn's fallback reply
     _put(choice, "finish_reason", "tool_calls")
     turn_truth.record_event("claim_retry", session_id=session_id, turn_id=turn_id, detail=outcome.notice)
 

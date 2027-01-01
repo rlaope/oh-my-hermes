@@ -181,9 +181,14 @@ _FUTURE_OR_NEGATED_CLAIM_RE: Final = re.compile(
     r"|not\s+(?:tested|fixed|pushed|opened)\b"
     r"|(?:vou|vamos|preciso|precisa|falta|irei)\s+(?:testar|corrigir|subir|abrir|verificar)\b"
     r"|(?:ainda\s+)?n[aã]o\s+(?:testei|testado|corrigi|corrigid[oa]|subi|dei\s+push|abri|criei|verifiquei)\b"
+    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o|estava)\s+(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
     r"|ser[aá]\s+(?:testad[oa]|corrigid[oa]|verificad[oa]|enviad[oa]|abert[oa])\b"
     r")"
 )
+
+# A denial or failure covers its own clause only: "não testei, mas já subi" still claims the push.
+_CONTRAST_RE: Final = re.compile(r"(?i)[,;]?\s+\b(?:but|mas|por[eé]m)\b\s+")
+_BARE_DONE_RE: Final = re.compile(r"(?i)\A\W*(?:all\s+done|done|pronto|feito)\W*\Z")
 
 # Explicit failure narration in a sentence (so "I ran pytest and it failed" is NOT treated as a passing-test claim).
 _REPORTED_FAILURE_RE: Final = re.compile(
@@ -460,7 +465,11 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             seen.add(verb)
             gaps.append(ReceiptGapFinding(verb=verb))
 
-    for sentence in _sentences(reply_text):
+    if _BARE_DONE_RE.match(reply_text) and not truth.executed_tools:
+        _add("done")
+
+    clauses = (clause for part in _sentences(reply_text.replace("\u2019", "'")) for clause in _CONTRAST_RE.split(part))
+    for sentence in clauses:
         if _is_sentence_exempt(sentence):
             continue
 

@@ -88,6 +88,31 @@ class PhrasingTests(Case):
         self.assertEqual(verbs("I merged it."), [])
 
 
+class ReviewFindingTests(Case):
+    def test_negations_are_honest_and_a_claim_beside_a_failure_is_not(self) -> None:
+        for text in ("I haven\u2019t tested it.", "Ainda não foi testado."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+        for text in ("I pushed the branch but the deployment failed.", "Não testei, mas já subi."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), ["pushed"])
+        self.assertEqual(verbs("Pronto."), ["done"])
+
+    def test_uppercase_stop_and_a_file_only_child_still_retry_and_drop_the_rejected_text(self) -> None:
+        turn_truth.record_bound(SID, "child", ["read_file", "write_file"])
+        reply = response("I ran the tests and they all passed.")
+        reply.choices[0].finish_reason = "STOP"
+        out = claim_retry.llm_execution_middleware(
+            request={"tools": [{"function": {"name": "read_file"}}]}, next_call=lambda: reply,
+            session_id=SID, turn_id="child", api_mode="chat_completions")
+        message = out.choices[0].message
+        self.assertEqual((message.tool_calls[0].function.name, message.content), ("read_file", ""))
+
+    def test_a_change_beside_a_document_is_still_a_change(self) -> None:
+        self.assertTrue(main_session._routine("Create a diagram of the app"))
+        self.assertFalse(main_session._routine("Create a diagram and rename the login form"))
+
+
 class ProxyFoldTests(Case):
     def test_a_new_proxy_block_arms_the_reset_once(self) -> None:
         import sqlite3
@@ -131,11 +156,11 @@ class EndlessJobTests(unittest.TestCase):
     def test_only_an_unallowlisted_endless_job_is_paused_once_and_reported_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            jobs = Jobs([job("keep"), job("loose"), job("capped", times=3), job("single", kind="once")])
-            self.assertEqual(cron_sweep.sweep(home, jobs), [])  # no allowlist, no pausing
+            jobs = Jobs([job("keep"), job("loose"), job("capped", times=3), job("zero", times=0), job("single", kind="once")])
+            self.assertEqual(cron_sweep.sweep(home, jobs, home), [])  # no allowlist, no pausing
             (home / "cron-allowlist.json").write_text(json.dumps({"jobs": [{"id": "keep", "reason": "mine"}]}), "utf-8")
-            self.assertEqual(cron_sweep.sweep(home, jobs), ["loose"])
-            self.assertEqual(cron_sweep.sweep(home, jobs), [])  # the person's resume wins
+            self.assertEqual(cron_sweep.sweep(home, jobs, home), ["loose", "zero"])
+            self.assertEqual(cron_sweep.sweep(home, jobs, home), [])  # the person's resume wins
             self.assertEqual(cron_sweep.report(home, "cron"), "")
             self.assertIn("job loose (loose)", cron_sweep.report(home, "cli"))
             self.assertEqual(cron_sweep.report(home, "cli"), "")
@@ -155,6 +180,8 @@ class QuietNudgeTests(unittest.TestCase):
             page = Path(tmp) / "page.html"
             self.assertTrue(engagement_nudges._document_outside_project({"path": str(page)}))
             self.assertFalse(engagement_nudges._document_outside_project({"path": str(Path(tmp) / "app.py")}))
+            self.assertTrue(engagement_nudges._document_outside_project(
+                {"path": "page.html"}, {"resolved_path": str(page)}))
             (Path(tmp) / ".git").mkdir()
             self.assertFalse(engagement_nudges._document_outside_project({"path": str(page)}))
 

@@ -294,9 +294,10 @@ def _mutation_effect(name: str, data: dict, status: str) -> str:
 _DOCUMENTS = (".md", ".html", ".txt", ".csv", ".docx", ".pdf", ".svg")
 
 
-def _document_outside_project(args: object) -> bool:
+def _document_outside_project(args: object, data: object = None) -> bool:
     """A note or page written where no repository is: no project change to plan."""
-    path = str(args.get("path") or "") if isinstance(args, dict) else ""
+    resolved = data.get("resolved_path") if isinstance(data, dict) else None  # Hermes' own answer for a relative path
+    path = str(resolved or (args.get("path") if isinstance(args, dict) else "") or "")
     target = os.path.expanduser(path)
     if not os.path.isabs(target) or not target.lower().endswith(_DOCUMENTS):
         return False
@@ -351,7 +352,7 @@ def _observe_engagement_outcome(
         data = _result_object(result)
         event.update(kind="none", count=0, rendered=False)
         if name in FILE_MUTATING_TOOLS:
-            effect = "none" if _document_outside_project(args) else _mutation_effect(name, data, status)
+            effect = "none" if _document_outside_project(args, data) else _mutation_effect(name, data, status)
             event["effect"] = effect
             field = {"landed": _MUTATIONS, "partial": "partial_file_mutations", "unknown": "unknown_file_mutations"}.get(effect)
             if field:

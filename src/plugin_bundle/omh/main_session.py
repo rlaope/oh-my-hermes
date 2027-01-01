@@ -1419,14 +1419,26 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
     r"\b(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\b[^.?!\n]{0,40}?\b"
     r"(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note|diagrama|resumo|"
     r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)\b", re.IGNORECASE)
-_PROJECT_PART = re.compile(
-    r"\b(?:code|repo\w*|bug|tests?|app|module|function|endpoint|component|button|build|branch|commit|deploy|c[oó]digo|bot[aã]o)\b",
+# The document word names code ("a diagram component"), or the text goes into the repository.
+_IS_PROJECT_WORK = re.compile(
+    r"\b(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note)\s+"
+    r"(?:component|module|function|endpoint|page|button|handler|service|class|feature|generator|template)\b"
+    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b",
     re.IGNORECASE)
+_CLAUSE = re.compile(r"[.;,!?\n]|\b(?:and|then|also|e|depois|tamb[eé]m)\b", re.IGNORECASE)
+
+
+def _only_a_document(words: str) -> bool:
+    """A document is asked for, and no other clause asks for a change. What it is about does not count."""
+    if not _ASKS_FOR_A_DOCUMENT.search(words) or _IS_PROJECT_WORK.search(words):
+        return False
+    return not any(_ASKS_TO_CHANGE.search(clause) for clause in _CLAUSE.split(words)
+                   if not _ASKS_FOR_A_DOCUMENT.search(clause))
 
 
 def _routine(words: str) -> bool:
     """Only asks to see something or for a document: no project change to point at."""
-    if _ASKS_FOR_A_DOCUMENT.search(words) and not _PROJECT_PART.search(words):
+    if _only_a_document(words):
         return True
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 

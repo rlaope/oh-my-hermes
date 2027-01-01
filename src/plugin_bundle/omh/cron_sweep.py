@@ -6,6 +6,7 @@ swept once is never paused again: the person's resume wins. With no valid allowl
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Any
@@ -19,28 +20,31 @@ _UNATTENDED = frozenset({"cron", "kanban", "subagent", "webhook", "api_server", 
 
 
 def _endless(job: dict[str, Any]) -> bool:
-    schedule, repeat = job.get("schedule"), job.get("repeat")
+    schedule = job.get("schedule")
+    times, valid = cron_policy_gate._stored_repeat_times(job)  # Hermes reads times <= 0 as unlimited
     return (job.get("enabled") is True and job.get("state") != "paused"
             and isinstance(schedule, dict) and schedule.get("kind") in ("cron", "interval")
-            and (repeat.get("times") if isinstance(repeat, dict) else repeat) is None)
+            and valid and times is None)
 
 
 def _read(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def sweep(omh_home: Path, cron_jobs: Any) -> list[str]:
+def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
     """Pause what is new and return its ids."""
     entries, present, error = cron_policy_gate.load_allowlist(omh_home)
     if not present or error:
         return []
     path = Path(omh_home) / STATE_FILE
     paused: list[str] = []
-    with state_file_lock(path):
+    # Hermes' own store lock (reentrant), so no edit lands between the check and the pause.
+    store_lock = getattr(cron_jobs, "_jobs_lock", contextlib.nullcontext)
+    with state_file_lock(path), store_lock():
         swept = _read(path)
         for job in cron_jobs.load_jobs():
             job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
-            if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(omh_home), job)
+            if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(hermes_home), job)
                     or cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)):
                 continue
             if cron_jobs.pause_job(job_id, reason=REASON):
@@ -51,11 +55,12 @@ def sweep(omh_home: Path, cron_jobs: Any) -> list[str]:
     return paused
 
 
-def on_turn(omh_home: str | Path) -> None:
+def on_turn(omh_home: str | Path, hermes_home: str | Path) -> None:
     try:
         from cron import jobs as cron_jobs  # only inside Hermes
 
-        sweep(Path(omh_home), cron_jobs)
+        with cron_jobs.use_cron_store(hermes_home):
+            sweep(Path(omh_home), cron_jobs, Path(hermes_home))
     except Exception:  # noqa: BLE001 - a sweep fault must not cost the person their turn
         return
 
