@@ -6317,10 +6317,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return isinstance(event, Key) and event.name == ESCAPE
         if not (composer.pending or composer.visual):
             return False
-        if isinstance(event, Paste) or (
-            event.name == CHAR and event.ctrl and not event.alt and event.char == "v" and not composer.visual
-        ):
-            composer._drop_pending()  # the clipboard keeps its own meaning
+        if isinstance(event, Paste):
+            composer._drop_pending()  # a paste goes in as on the draft
+            return False
+        if event.name == CHAR and event.ctrl and not event.alt and event.char == "v":
+            composer._drop_pending()  # Ctrl+V ends a command and a selection; a field reads no clipboard
+            composer._clear_visual()
             return False
         return True
 
@@ -7494,6 +7496,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         span = self.composer.visual_span
         slot.draft_selection = (shown_at(span[0]), shown_at(span[1])) if span else None
         slot.field_insert = self.composer.vim and not self.composer.normal
+        slot.field_normal = self.composer.vim and self.composer.normal
 
     def _next_question(self, question: int) -> None:
         """After a key or a submit the open slot took, from its question number `question`: if it moved on.

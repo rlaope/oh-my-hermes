@@ -917,6 +917,35 @@ class AppOwnersTests(unittest.TestCase):
         app._on_input(ESC)  # leaves VISUAL, not the question
         self.assertEqual((reversed_text(), client.answers), ("", []))
 
+    def test_an_open_ended_questions_hint_says_esc_goes_to_normal(self) -> None:
+        app, _, _ = self.field_app({"questions": [{"qid": "q0", "question": "Why?"}]})
+
+        def shown() -> str:
+            return "".join(span.text for line in app._slot_lines(80, 20) for span in line)
+
+        type_text(app, "abc")
+        self.assertIn("esc normal", shown())
+        app._on_input(ESC)
+        self.assertIn("esc cancels", shown())
+
+    def test_ctrl_v_ends_a_selection_in_the_field(self) -> None:
+        app, _, _ = self.field_app()
+        type_and_escape(app, "abc", then="0vf")
+        app._on_input(Key(CHAR, "v", ctrl=True))
+        self.assertFalse(app.composer.visual)
+        self.assertFalse(app.composer.pending)
+
+    def test_a_scrolled_wide_field_keeps_the_selected_character_in_view(self) -> None:
+        app, _, _ = self.field_app({"questions": [{"qid": "q0", "question": "Why?", "choices": ["a", "b"]}]})
+        type_text(app, "x")
+        app._on_input(Paste("\u754c" * 30 + "b"))
+        app._on_input(ESC)
+        type_text(app, "v")
+        for width in range(30, 70):
+            with self.subTest(width=width):
+                rows = app._slot_lines(width, 20)
+                self.assertEqual("".join(s.text for line in rows for s in line if s.style.reverse), "b")
+
     def test_leaving_the_field_for_the_list_reopens_it_in_insert(self) -> None:
         app, client, _ = self.field_app({"questions": [{"qid": "q0", "question": "Why?", "choices": ["a", "b"]}]})
         type_and_escape(app, "abc")

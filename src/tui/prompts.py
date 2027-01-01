@@ -74,7 +74,7 @@ from .keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Paste, list_nav_step
 from .markdown import wrap_prefixed
 from .style import Line, Span, Style, fill, is_fill
 from .theme import CATCH_MARK, Theme
-from .width import TAB_CELLS, cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import TAB_CELLS, cell_width, char_width, clusters, line_width, truncate, truncate_left, truncate_line, wrap_line
 
 # The order is the distance from safe: deny first, then the narrowest allow
 # (selected as the slot opens, `APPROVAL_DEFAULT`), then the broadest. `always` is Hermes' permanent allow:
@@ -261,6 +261,8 @@ class PromptSlot:
     draft_selection: tuple[int, int] | None = None
     # The field is modal and in INSERT, so its next Esc only leaves INSERT and the key rows must not say it cancels.
     field_insert: bool = False
+    # The field is in NORMAL or VISUAL: the caret stands on a character, which a scrolled row keeps in view.
+    field_normal: bool = False
     # What the model wrote only into its reasoning before asking a clarify with no reply text (`silent_lead`),
     # drawn dim above the first question as its context; "" when the reply said it, or nothing could be read.
     silent_lead: str = ""
@@ -967,7 +969,7 @@ class PromptSlot:
             lead_rows = [*lead_rows[: LEAD_ROWS - 1], _ends_with_more(lead_rows[LEAD_ROWS - 1], width, theme)]
         head: list[Line] = [*lead_rows, *wrap_line(
             (Span("? ", theme.user), Span(str(question.get("question", "")) + counter, theme.text), *queued), width)]
-        return _keep_ends([*head, (Span("  type an answer and press enter · esc cancels", theme.hint),)], max_rows,
+        return _keep_ends([*head, (Span(self._field_keys(("  type an answer and press enter · esc cancels",))[0], theme.hint),)], max_rows,
                           width, theme)
 
     def _with_silent_lead(self, lead: str) -> str:
@@ -1104,16 +1106,18 @@ class PromptSlot:
             return tuple(spans)
         if cell_width(words) <= room:
             return (*mark, *styled(words)), start + cell_width(before)
+        under = next(iter(clusters(words[len(before):])), "") if self.field_normal else ""
         # Scroll: the caret's words end the row, unless it stands near the start.
         head = cell_width(before)
-        if head < room:
+        if head + cell_width(under) < room:
             return (*mark, *truncate_line(styled(words), room)), start + head
-        shown = truncate_left(before, room)
+        kept = before + under
+        shown = truncate_left(kept, room)
         # Words after the caret that the row cannot show: a dim `…` where they start, under the caret.
-        rest = (Span("…", theme.muted),) if len(before) < len(words) else ()
-        cut = len(before) - len(shown) + 1
-        body = (Span("…", theme.text), *styled(shown[1:], cut)) if shown != before else styled(shown)
-        return (*mark, *body, *rest), start + cell_width(shown)
+        rest = (Span("…", theme.muted),) if len(kept) < len(words) else ()
+        cut = len(kept) - len(shown) + 1
+        body = (Span("…", theme.text), *styled(shown[1:], cut)) if shown != kept else styled(shown)
+        return (*mark, *body, *rest), start + cell_width(shown) - cell_width(under)
 
     def _value_lines(self, width: int, theme: Theme, queued: Line) -> list[Line]:
         label = {
