@@ -2597,7 +2597,7 @@ async function act(element, shiftKey = false) {
     case "source":
       return chooseSource(s, idx, { rpc, confirmAction, render, clear: () => clearPrompt(c), notify })
     case "toggleReasoning":
-      toggleReasoning(s, localStorage)
+      toggleReasoning(s, undefined, notify)
       return render()
     case "toggleSnow":
     case "linkTarget":
