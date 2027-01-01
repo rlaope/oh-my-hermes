@@ -379,8 +379,9 @@ class CardGateTests(CardBoard):
         self.claim(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", "python3 app.py"), run=2)
         self.assertTrue(self.verify())
 
-    def test_a_workspace_without_git_says_what_to_do(self) -> None:
+    def test_a_workspace_with_unreadable_git_says_what_to_do(self) -> None:
         _remove(self.repo / ".git")
+        (self.repo / ".git").mkdir()
         self.claim()
         with self.assertRaisesRegex(ValueError, "git init"):
             self.verify()

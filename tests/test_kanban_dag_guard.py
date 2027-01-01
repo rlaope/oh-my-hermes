@@ -12,7 +12,7 @@ from _delegation_state import PARENT, homes
 from _module_patch import patch_modules
 from test_dag_tool import call, handoff, node, slots_table
 
-from omh.plugin_bundle.omh import dag_run
+from omh.plugin_bundle.omh import dag_run, kanban_dag_guard
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 
 
@@ -70,6 +70,22 @@ class KanbanDagGuardTests(unittest.TestCase):
         self.assertIn("OMH blocked kanban_request_review", review["message"])
         self.assertIn("OMH blocked kanban_complete", directive["message"])
         self.assertEqual(path.read_bytes(), before)
+
+    def test_recovery_checks_the_original_dispatch_without_worker_environment(self):
+        self.define(local=False)
+        self.accept("api")
+        self.accept("ui")
+
+        def allowed(run):
+            with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "", "HERMES_KANBAN_RUN_ID": "", "OMH_KANBAN_DAG_GUARD": ""}):
+                return kanban_dag_guard.recovery_allowed(
+                    omh_home=self.home.omh, hermes_home=self.home.hermes, board="dev", db=self.home.hermes / "dev.db",
+                    task_id="t_12345678", run_id=run, workspace=str(self.home.hermes))
+
+        self.assertFalse(allowed(42))
+        self.assertTrue(allowed(43))
+        self.accept("check")
+        self.assertTrue(allowed(42))
 
     def test_only_accepted_verification_lifts_the_guard(self):
         self.define(local=False)
