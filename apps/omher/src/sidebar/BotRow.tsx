@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { assignmentDetail, type Assignment } from "../swarm/activity";
 import { watchMenu } from "../lib/menuDismiss";
 import type { Bot, PlatformsRead } from "../lib/protocol";
 import { RowPlatforms } from "../platforms/PlatformSection";
@@ -244,6 +245,8 @@ export function BotRow({
   bot,
   chat,
   work,
+  assignment,
+  openTicket,
   connected = true,
   unread,
   active,
@@ -259,6 +262,8 @@ export function BotRow({
   bot: Bot;
   chat: Chat | undefined;
   work?: BotWork;
+  assignment?: Assignment;
+  openTicket?: (run: string, ticket: string) => void;
   connected?: boolean;
   unread: number;
   active: boolean;
@@ -298,6 +303,7 @@ export function BotRow({
   const running = connected && (!!work?.chat || (!chat?.stale && (bot.running || !!chat?.turn)));
   const threadActive = !!work?.chat && work.chat !== chat;
   const needs = asks.length || (work?.waiting ? 1 : 0);
+  const job = connected && !restarting && !needs && assignment && openTicket ? assignment : undefined;
   const quietText = (): string => {
     const st = chat?.turn?.status;
     return st && st !== WORKING && st !== THINKING ? st : t("work.waitModel");
@@ -391,6 +397,8 @@ export function BotRow({
             <span className={`bot-p${live ? " live" : ""}${needs ? " ask" : ""}`} data-testid="bot-sub">
               {needs ? (
                 <AskLine text={text} />
+              ) : job ? (
+                <span aria-hidden="true">{"\u00a0"}</span>
               ) : live ? (
                 <LiveStep chat={chat} text={text} />
               ) : p.live ? (() => {
@@ -407,7 +415,7 @@ export function BotRow({
                 text
               )}
             </span>
-            <RowPlatforms bot={bot.name} read={platforms} />
+            {!job && <RowPlatforms bot={bot.name} read={platforms} />}
             {needs > 0 && (
               // a plain amber dot, no number: a count here would read as unread (the strip carries the count)
               <span className="needs-dot" data-testid="needs" role="status" aria-label={t("row.needsAnswer")} title={t("row.needsAnswer")} />
@@ -415,6 +423,13 @@ export function BotRow({
           </span>
         </span>
       </button>
+      {job && <button type="button" className="bot-swarm side-swarm-state" data-phase={job.phase}
+        data-testid={`swarm-bot-${bot.name}`} title={assignmentDetail(job)}
+        aria-label={bot.display_name + " · " + assignmentDetail(job)}
+        onPointerDown={e => e.stopPropagation()}
+        onClick={() => openTicket?.(job.run, job.id)}>
+        {assignmentDetail(job)}
+      </button>}
       {menu?.onNewThread && (
         // a new thread one press away on hover, beside ⋯ (the same action as the menu's first line)
         <button

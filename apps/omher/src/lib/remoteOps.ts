@@ -74,6 +74,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "subagents.interrupt": ok("bot, session id and subagent id the server listed"),
   "subagents.roster": ok("bot name only"),
   "delegation.status": ok("bot name only"),
+  "swarm.control": { send: "never", key: HERE, why: "Local desktop coordinates selected bots only" },
   "omh.delegated_fast": { send: "never", key: BACKUP, why: "desktop-only delegated speed preference" },
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),

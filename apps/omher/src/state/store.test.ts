@@ -619,6 +619,7 @@ describe("unread", () => {
     const covering: Action[] = [
       { type: "ui.settings" },
       { type: "ui.tasks" },
+      { type: "ui.swarm" },
       { type: "ui.home" },
       { type: "ui.session", id: "term-1" },
       { type: "ui.automations" },

@@ -8,6 +8,13 @@ export const MAX_HELD_ITEMS = 20;
 export const MAX_RECOVERY = MAX_LEN + MAX_HELD_ITEMS * (MAX_LEN + 1);
 export type SavedDraft = string | string[];
 
+/** Swarm drafts are scoped to an assigned run and (optionally) one ticket. The new goal has no recipient yet. */
+export function swarmDraftKey(run?: string, ticket?: string): string {
+  return run ? "swarm/" + run + "/" + (ticket ?? "") : "swarm/";
+}
+export const isSwarmDraftKey = (key: string): boolean =>
+  /^swarm\/(?:[a-f0-9]{32}\/(?:[A-Za-z0-9][A-Za-z0-9_-]{0,31})?)?$/.test(key);
+
 // A computer named Room can own a bot called `room:alice`. A slash cannot occur in a peer or profile ID.
 const ROOM_PREFIX = "room/";
 export const roomDraftKey = (roomId: string): string => ROOM_PREFIX + roomId;

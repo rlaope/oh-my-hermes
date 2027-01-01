@@ -2050,10 +2050,10 @@ body.row-dragging .bot-w .bot-new {
     color var(--dur-focus) var(--ease-out-quint);
 }
 .side-mode-btn {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
   line-height: 20px;
-  padding: 0 6px;
+  padding: 0 3px;
   border-radius: 5px;
   color: var(--muted);
   font-size: 11px;
@@ -3361,4 +3361,61 @@ body.row-dragging .bot-w .bot-new {
 .window.narrow .uc-note {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.side-swarm {
+  margin-bottom: 8px;
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  padding: 6px var(--side-x);
+  color: var(--muted);
+  font-size: 12px;
+  border-radius: var(--r);
+}
+.side-swarm:hover { color: var(--ink); background: var(--hover); }
+.side-swarm[aria-current] { color: var(--ink); background: var(--active-row); }
+.side-swarm { min-width: 0; white-space: nowrap; }
+.side-swarm > svg { flex: none; }
+.side-swarm-state {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--accent);
+}
+.side-swarm > .side-swarm-state { margin-inline-start: auto; font-size: 11px; }
+.side-swarm-state[data-phase=blocked] { color: var(--warn-text); }
+.bot-swarm {
+  position: absolute;
+  inset-inline: calc(var(--side-x) + 44px) var(--side-x);
+  top: 26px;
+  line-height: 17px;
+  text-align: start;
+  border-radius: 3px;
+}
+.bot-swarm:hover { text-decoration: underline; }
+.side-swarm-extra { overflow-y: auto; max-height: min(24vh, 176px); margin-bottom: 6px; }
+.side-swarm-extra button {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  align-items: center;
+  text-align: start;
+  padding: 6px var(--side-x);
+  border-radius: var(--r);
+}
+.side-swarm-extra button:hover { background: var(--hover); }
+.side-swarm-extra button > span { min-width: 0; }
+.side-swarm-extra .ui-av { flex: none; }
+.side-swarm-extra strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

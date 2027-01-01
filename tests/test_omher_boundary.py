@@ -2007,7 +2007,8 @@ class DocPins(unittest.TestCase):
         # 134: local session YOLO requires a successful read and never writes the profile.
         # 135: desktop-only GPT-Live preferences and checked session admission, extending rule 99.
         # 136: Windows desktop opt-in WSL2 backend integration (`wsl.rs`), fixed `wsl.exe` spawn + loopback bridge.
-        self.assertEqual(numbers, [n for n in range(1, 137) if n != 125 or 125 in numbers])
+        # 137: desktop Swarm uses selected local and peer threads.
+        self.assertEqual(numbers, [n for n in range(1, 138) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
@@ -10730,6 +10731,22 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
         self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
+
+    def test_rule_137_swarm_uses_existing_desktop_threads(self) -> None:
+        self.assertIn("137. OMH Swarm", DOC.read_text(encoding="utf-8"))
+        bridge = BRIDGE.read_text(encoding="utf-8")
+        body = bridge.split("async def op_swarm_control(", 1)[1].split("\n    async def ", 1)[0]
+        for pin in ("not self.local_desktop", "self.read_only", 'p.get("phone")', "self._bot(bot)", "SwarmTransport(self)"):
+            self.assertIn(pin, body)
+        self.assertNotIn("swarm.control", bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
+        app = ROOT / "apps" / "omher"
+        self.assertIn('"swarm.control": { send: "never"', (app / "src/lib/remoteOps.ts").read_text(encoding="utf-8"))
+        self.assertNotIn("swarm.control", (app / "remote/phone-allow.json").read_text(encoding="utf-8"))
+        transport = bridge.split("class SwarmTransport:", 1)[1].split("class Bridge:", 1)[0]
+        self.assertEqual(set(re.findall(r'await self\._call\(bot, "([a-z.]+)"', transport)),
+                         {"thread.open", "thread.list", "thread.create", "chat.send", "chat.steer", "chat.interrupt"})
+        config = json.loads((app / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["bundle"]["resources"]["../bridge/omher_swarm.py"], "bridge/omher_swarm.py")
 
     def test_rule_134_session_yolo(self) -> None:
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")

@@ -312,6 +312,12 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
 
 Use `--accent-fill` under on-accent text and reserve the original gradient for decorative surfaces when it would lower contrast. The `--focus-ring` token separates keyboard focus from neutral dialog borders. Check all eight palettes in dark and light modes.
 
+### OMH Swarm
+
+The board is the primary workspace. Keep the right conversation panel visible at desktop widths and put it beneath the board when two panes cannot fit. Use existing surface, text, status and focus tokens. Pair each status glyph with a label. Keep the avatar and machine beside each ticket. Collapse unused space after completion. Preserve a direct route to evidence and retry.
+
+During work, show the current assignment on the bot row and a short activity summary on the Swarm entry. Prefer a needed decision over passive progress. Restore normal previews when work ends. Provide a keyboard accessible ticket shortcut alongside the existing chat action.
+
 ### Selected-text quote
 
 A selection within one completed Bot Chat answer can show one compact action above the selection (below it if clipped). Borrow the OpenClaw reference’s near-selection placement and single-line button treatment, not its palette or other actions. Use omher’s opaque `--pop`, `--line`, `--ink` and `--r` tokens, with the standard focus ring and no animation. Activating the button stages a removable “1 quote” chip above the message field, like the reference’s comment chip. The quoted text is available in the chip’s preview, separate from the draft. Focus returns to the composer; the action never sends. Selections spanning messages or outside visible answer text show no action.

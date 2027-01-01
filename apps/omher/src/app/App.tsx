@@ -28,6 +28,7 @@ import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
 import { RoomsPage } from "../pages/Rooms";
 import { AppsPage } from "../apps/AppsPage";
+import { SwarmPage } from "../swarm/SwarmPage";
 import { TasksPage } from "../tasks/TasksPage";
 import { threadFolderHere } from "../threads/folder";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
@@ -101,7 +102,8 @@ export function App() {
   useViewportPin(narrow);
   const s = useStore();
   const layout = useLayoutConfig();
-  const remote = useServerMode().mode === "remote";
+  const serverMode = useServerMode().mode;
+  const remote = serverMode === "remote";
   const uiZoom = useUiZoom();
   const effectiveZoom = layout.config.zoom ?? uiZoom;
   useThemeAttribute(s.ui.theme);
@@ -308,6 +310,8 @@ export function App() {
       <AppsPage />
     ) : s.ui.view === "tasks" ? (
       <TasksPage />
+    ) : s.ui.view === "swarm" && serverMode === "local" ? (
+      <SwarmPage target={s.ui.swarmTarget} />
     ) : s.ui.view === "threads" ? (
       <ThreadsOverview />
     ) : s.ui.view === "space" && s.ui.spaceId ? (

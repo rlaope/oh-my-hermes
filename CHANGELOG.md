@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher 1.5.0.** OMH Swarm splits a goal into tickets for local and connected SSH bots.
+  Follow the work in the sidebar, steer a ticket from the board, and have a separate bot
+  check the results. Retrying a rejected ticket keeps unrelated results intact.
+
 - **The OMH terminal keeps the picture behind it.** In omher, a terminal theme with
   a picture or a gradient now shows behind the OMH terminal too, and comes back
   when you leave a launch look that has its own background. The OH-MY-HERMES logo
