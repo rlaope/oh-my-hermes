@@ -11136,4 +11136,3 @@ class Wsl2BackendIsRule136(unittest.TestCase):
         assert_contains(self, ops, "export function wslRefusal(", "isWindowsHostPath")
         bridge_ts = (UI_SRC / "lib" / "bridge.ts").read_text(encoding="utf-8")
         assert_contains(self, bridge_ts, "if (wslMode())", "wsl_path_refused")
-
