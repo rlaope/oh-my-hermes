@@ -17,14 +17,11 @@ from _module_patch import patch_module_stubs
 
 from omh.plugin_bundle.omh import card_contract, pr_delivery, stewardship, stewardship_wip, todo_store
 
-try:
-    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as notify
-    import test_stewardship as base
-except ImportError:
-    kb = None
-    kbc = None
-    notify = None
-    base = None
+import test_stewardship as base
+
+kb = base.kb
+if kb is not None:
+    from hermes_cli import kanban_db_connect as kbc, kanban_db_notify as notify
 
 BOT = "bot-chat-1"
 _ISOLATED_ENV_KEYS = (
@@ -447,434 +444,433 @@ class LocalEvidenceTests(unittest.TestCase):
         self.assertEqual(self.keys(), ["wip:session:long"])
 
 
-if kb is not None and base is not None:
+@unittest.skipIf(kb is None, "Hermes is not installed")
+class StewardshipWipTests(base.StewardshipCase):
+    one_report_answered = base.StewardshipTests.one_report_answered
 
-    class StewardshipWipTests(base.StewardshipCase):
-        one_report_answered = base.StewardshipTests.one_report_answered
+    def add_msg(self, sid: str, role: str, content: str, *, tool_calls: str | None = None) -> None:
+        self.sql(
+            "INSERT INTO messages (session_id, role, content, tool_calls) VALUES (?,?,?,?)",
+            sid, role, content, tool_calls,
+        )
 
-        def add_msg(self, sid: str, role: str, content: str, *, tool_calls: str | None = None) -> None:
-            self.sql(
-                "INSERT INTO messages (session_id, role, content, tool_calls) VALUES (?,?,?,?)",
-                sid, role, content, tool_calls,
-            )
+    def test_idle_desktop_session_with_open_todo_files_one_card_and_no_duplicate(self) -> None:
+        sid = "desk-todo-1"
+        self.session(sid, "desktop", title="Port telemetry exporter", idle=2 * stewardship_wip.DAY)
+        self.add_msg(sid, "user", "Port the telemetry exporter to the new schema")
+        self.add_msg(
+            sid, "tool",
+            json.dumps({"todos": [{"content": "Update exporter tests", "status": "pending"}, {"content": "Read schema", "status": "completed"}]}),
+        )
+        self.add_msg(sid, "assistant", "Updated the exporter module; moving to tests next.")
+        self.one_report_answered(f"omh-steward:wip:session:{sid}:", BOT)
 
-        def test_idle_desktop_session_with_open_todo_files_one_card_and_no_duplicate(self) -> None:
-            sid = "desk-todo-1"
-            self.session(sid, "desktop", title="Port telemetry exporter", idle=2 * stewardship_wip.DAY)
-            self.add_msg(sid, "user", "Port the telemetry exporter to the new schema")
-            self.add_msg(
-                sid, "tool",
-                json.dumps({"todos": [{"content": "Update exporter tests", "status": "pending"}, {"content": "Read schema", "status": "completed"}]}),
-            )
-            self.add_msg(sid, "assistant", "Updated the exporter module; moving to tests next.")
-            self.one_report_answered(f"omh-steward:wip:session:{sid}:", BOT)
+    def test_idle_session_with_omh_todo_and_deferral_respect(self) -> None:
+        omh_home = Path(os.environ["OMH_HOME"])
+        digest = stewardship_wip._profile_digest(self.home)
+        # Active OMH todo -> files card
+        sid_open = "desk-omh-todo"
+        self.session(sid_open, "desktop", title="Refactor parser", idle=2 * stewardship_wip.DAY)
+        self.add_msg(sid_open, "user", "Refactor parser")
+        self.add_msg(sid_open, "assistant", "Started the refactor.")
+        p_open = todo_store.todo_path(omh_home, sid_open)
+        p_open.parent.mkdir(parents=True, exist_ok=True)
+        p_open.write_text(
+            json.dumps({
+                "schema_version": todo_store.TODO_SCHEMA_VERSION,
+                "session_ref": sid_open,
+                "profile_digest": digest,
+                "items": [{"text": "Finish parser edge cases", "state": "active"}],
+            }),
+            encoding="utf-8",
+        )
+        # Deferred OMH todo -> user pause stands, skipped
+        sid_def = "desk-omh-deferred"
+        self.session(sid_def, "desktop", title="Deferred migration", idle=2 * stewardship_wip.DAY)
+        self.add_msg(sid_def, "user", "Migrate legacy index")
+        self.add_msg(sid_def, "assistant", "Next step: run migration.")
+        p_def = todo_store.todo_path(omh_home, sid_def)
+        p_def.write_text(
+            json.dumps({
+                "schema_version": todo_store.TODO_SCHEMA_VERSION,
+                "session_ref": sid_def,
+                "profile_digest": digest,
+                "deferred_reason": "paused by user until next sprint",
+                "items": [{"text": "Run migration", "state": "pending"}],
+            }),
+            encoding="utf-8",
+        )
+        self.look()
+        self.assertEqual(len(self.filed(f"omh-steward:wip:session:{sid_open}:")), 1)
+        self.assertEqual(self.filed(f"omh-steward:wip:session:{sid_def}:"), [])
 
-        def test_idle_session_with_omh_todo_and_deferral_respect(self) -> None:
-            omh_home = Path(os.environ["OMH_HOME"])
-            digest = stewardship_wip._profile_digest(self.home)
-            # Active OMH todo -> files card
-            sid_open = "desk-omh-todo"
-            self.session(sid_open, "desktop", title="Refactor parser", idle=2 * stewardship_wip.DAY)
-            self.add_msg(sid_open, "user", "Refactor parser")
-            self.add_msg(sid_open, "assistant", "Started the refactor.")
-            p_open = todo_store.todo_path(omh_home, sid_open)
-            p_open.parent.mkdir(parents=True, exist_ok=True)
-            p_open.write_text(
-                json.dumps({
-                    "schema_version": todo_store.TODO_SCHEMA_VERSION,
-                    "session_ref": sid_open,
-                    "profile_digest": digest,
-                    "items": [{"text": "Finish parser edge cases", "state": "active"}],
-                }),
-                encoding="utf-8",
-            )
-            # Deferred OMH todo -> user pause stands, skipped
-            sid_def = "desk-omh-deferred"
-            self.session(sid_def, "desktop", title="Deferred migration", idle=2 * stewardship_wip.DAY)
-            self.add_msg(sid_def, "user", "Migrate legacy index")
-            self.add_msg(sid_def, "assistant", "Next step: run migration.")
-            p_def = todo_store.todo_path(omh_home, sid_def)
-            p_def.write_text(
-                json.dumps({
-                    "schema_version": todo_store.TODO_SCHEMA_VERSION,
-                    "session_ref": sid_def,
-                    "profile_digest": digest,
-                    "deferred_reason": "paused by user until next sprint",
-                    "items": [{"text": "Run migration", "state": "pending"}],
-                }),
-                encoding="utf-8",
-            )
-            self.look()
-            self.assertEqual(len(self.filed(f"omh-steward:wip:session:{sid_open}:")), 1)
-            self.assertEqual(self.filed(f"omh-steward:wip:session:{sid_def}:"), [])
+    def test_unanswered_user_and_interrupted_turn_vs_internal_notification_and_closed(self) -> None:
+        # Unanswered user turn -> filed
+        self.session("unanswered-1", "desktop", title="Fix cache race", idle=2 * stewardship_wip.DAY)
+        self.add_msg("unanswered-1", "user", "Please fix the cache invalidation race")
+        # Interrupted turn -> filed
+        self.session("interrupted-1", "desktop", title="Build audit script", idle=2 * stewardship_wip.DAY)
+        self.add_msg("interrupted-1", "user", "Write the audit script")
+        self.add_msg("interrupted-1", "assistant", "Gateway shutting down: this turn was interrupted and will not be run again.")
+        # Internal notification as last user row -> NOT unfinished work
+        self.session("notif-only", "desktop", title="Subagent notice", idle=2 * stewardship_wip.DAY)
+        self.add_msg("notif-only", "user", "Check status")
+        self.add_msg("notif-only", "assistant", "All done.")
+        self.add_msg("notif-only", "user", "Status: silent [INTERNAL NOTIFICATION — generated by the Hermes gateway]")
+        # Clearly closed session -> NOT unfinished work
+        self.session("closed-1", "desktop", title="Already shipped", idle=2 * stewardship_wip.DAY)
+        self.add_msg("closed-1", "user", "Check the PR")
+        self.add_msg("closed-1", "assistant", "Nothing is left on my side.")
 
-        def test_unanswered_user_and_interrupted_turn_vs_internal_notification_and_closed(self) -> None:
-            # Unanswered user turn -> filed
-            self.session("unanswered-1", "desktop", title="Fix cache race", idle=2 * stewardship_wip.DAY)
-            self.add_msg("unanswered-1", "user", "Please fix the cache invalidation race")
-            # Interrupted turn -> filed
-            self.session("interrupted-1", "desktop", title="Build audit script", idle=2 * stewardship_wip.DAY)
-            self.add_msg("interrupted-1", "user", "Write the audit script")
-            self.add_msg("interrupted-1", "assistant", "Gateway shutting down: this turn was interrupted and will not be run again.")
-            # Internal notification as last user row -> NOT unfinished work
-            self.session("notif-only", "desktop", title="Subagent notice", idle=2 * stewardship_wip.DAY)
-            self.add_msg("notif-only", "user", "Check status")
-            self.add_msg("notif-only", "assistant", "All done.")
-            self.add_msg("notif-only", "user", "Status: silent [INTERNAL NOTIFICATION — generated by the Hermes gateway]")
-            # Clearly closed session -> NOT unfinished work
-            self.session("closed-1", "desktop", title="Already shipped", idle=2 * stewardship_wip.DAY)
-            self.add_msg("closed-1", "user", "Check the PR")
-            self.add_msg("closed-1", "assistant", "Nothing is left on my side.")
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:wip:session:unanswered-1:")), 1)
+        self.assertEqual(len(self.filed("omh-steward:wip:session:interrupted-1:")), 1)
+        self.assertEqual(self.filed("omh-steward:wip:session:notif-only:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:session:closed-1:"), [])
 
-            self.look()
-            self.assertEqual(len(self.filed("omh-steward:wip:session:unanswered-1:")), 1)
-            self.assertEqual(len(self.filed("omh-steward:wip:session:interrupted-1:")), 1)
-            self.assertEqual(self.filed("omh-steward:wip:session:notif-only:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:session:closed-1:"), [])
-
-        def test_stopped_card_with_nobody_on_it_and_exclusions(self) -> None:
-            now = self.clock.now
-            with kbc.connect_closing() as conn:
-                # 1. Stopped blocked card after gave_up -> filed
-                stopped_id = kb.create_task(conn, title="Fix broken loader", body="Goal: fix loader", assignee="default", initial_status="blocked")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, stopped_id))
-                    conn.execute("INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'gave_up', '{}', ?)", (stopped_id, now - 3600))
-                # 2. Unassigned ready card -> filed
-                unassigned_id = kb.create_task(conn, title="Orphaned ready card", body="Goal: run check", assignee=None, initial_status="running")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, unassigned_id))
-                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, unassigned_id))
-                # 3. Running card -> excluded
-                running_id = kb.create_task(conn, title="Active worker", body="Goal: running", assignee="default", initial_status="running")
-                kb.claim_task(conn, running_id)
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, running_id))
-                # 4. Dependency-blocked card with open parent -> excluded
-                parent_id = kb.create_task(conn, title="Parent work", body="Goal: parent", assignee="default", initial_status="running")
-                child_id = kb.create_task(conn, title="Child waiting on parent", body="Goal: child", assignee="default", initial_status="blocked")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'dependency' WHERE id = ?", (now - 7200, child_id))
-                    conn.execute("INSERT INTO task_links (parent_id, child_id) VALUES (?, ?)", (parent_id, child_id))
-                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, child_id))
-                # 5. Fresh needs_input card waiting on human (< 24h) -> excluded
-                fresh_human_id = kb.create_task(conn, title="Waiting on Danilo", body="Goal: pick option", assignee="default", initial_status="blocked")
-                notify.add_notify_sub(conn, task_id=fresh_human_id, platform="local", chat_id=BOT, chat_type="dm", notifier_profile="default", delivery_mode="wake")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'needs_input' WHERE id = ?", (now - 7200, fresh_human_id))
-                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, fresh_human_id))
-                kb.add_comment(conn, fresh_human_id, "default", "Options are in the body.")
+    def test_stopped_card_with_nobody_on_it_and_exclusions(self) -> None:
+        now = self.clock.now
+        with kbc.connect_closing() as conn:
+            # 1. Stopped blocked card after gave_up -> filed
+            stopped_id = kb.create_task(conn, title="Fix broken loader", body="Goal: fix loader", assignee="default", initial_status="blocked")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, stopped_id))
+                conn.execute("INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'gave_up', '{}', ?)", (stopped_id, now - 3600))
+            # 2. Unassigned ready card -> filed
+            unassigned_id = kb.create_task(conn, title="Orphaned ready card", body="Goal: run check", assignee=None, initial_status="running")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, unassigned_id))
+                conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, unassigned_id))
+            # 3. Running card -> excluded
+            running_id = kb.create_task(conn, title="Active worker", body="Goal: running", assignee="default", initial_status="running")
+            kb.claim_task(conn, running_id)
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 7200, running_id))
+            # 4. Dependency-blocked card with open parent -> excluded
+            parent_id = kb.create_task(conn, title="Parent work", body="Goal: parent", assignee="default", initial_status="running")
+            child_id = kb.create_task(conn, title="Child waiting on parent", body="Goal: child", assignee="default", initial_status="blocked")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'dependency' WHERE id = ?", (now - 7200, child_id))
+                conn.execute("INSERT INTO task_links (parent_id, child_id) VALUES (?, ?)", (parent_id, child_id))
+                conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, child_id))
+            # 5. Fresh needs_input card waiting on human (< 24h) -> excluded
+            fresh_human_id = kb.create_task(conn, title="Waiting on Danilo", body="Goal: pick option", assignee="default", initial_status="blocked")
+            notify.add_notify_sub(conn, task_id=fresh_human_id, platform="local", chat_id=BOT, chat_type="dm", notifier_profile="default", delivery_mode="wake")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'needs_input' WHERE id = ?", (now - 7200, fresh_human_id))
                 conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, fresh_human_id))
-                # 6. User-paused card -> excluded
-                paused_id = kb.create_task(conn, title="Paused by Danilo", body="Goal: wait", assignee="default", initial_status="blocked")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'user_paused' WHERE id = ?", (now - 3 * stewardship_wip.DAY, paused_id))
-                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 3 * stewardship_wip.DAY, paused_id))
+            kb.add_comment(conn, fresh_human_id, "default", "Options are in the body.")
+            conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 7200, fresh_human_id))
+            # 6. User-paused card -> excluded
+            paused_id = kb.create_task(conn, title="Paused by Danilo", body="Goal: wait", assignee="default", initial_status="blocked")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ?, block_kind = 'user_paused' WHERE id = ?", (now - 3 * stewardship_wip.DAY, paused_id))
+                conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (now - 3 * stewardship_wip.DAY, paused_id))
 
-            self.look()
-            self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stopped_id}:")), 1)
-            self.assertEqual(len(self.filed(f"omh-steward:wip:card:{unassigned_id}:")), 1)
-            self.assertEqual(self.filed(f"omh-steward:wip:card:{running_id}:"), [])
-            self.assertEqual(self.filed(f"omh-steward:wip:card:{child_id}:"), [])
-            self.assertEqual(self.filed(f"omh-steward:wip:card:{fresh_human_id}:"), [])
-            self.assertEqual(self.filed(f"omh-steward:wip:card:{paused_id}:"), [])
-            # Next pass files no duplicate
-            before = len(self.filed("omh-steward:wip:card:"))
-            self.look(60)
-            self.assertEqual(len(self.filed("omh-steward:wip:card:")), before)
-            # Nor does a note on the stopped card, once its report is done.
-            with kbc.connect_closing() as conn:
-                for card in self.filed("omh-steward:wip:card:"):
-                    kb.complete_task(conn, card["id"], summary="waiting on a person")
-                kb.add_comment(conn, stopped_id, "default", "Still waiting.")
-            self.look(3600)
-            self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stopped_id}:")), 1)
+        self.look()
+        self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stopped_id}:")), 1)
+        self.assertEqual(len(self.filed(f"omh-steward:wip:card:{unassigned_id}:")), 1)
+        self.assertEqual(self.filed(f"omh-steward:wip:card:{running_id}:"), [])
+        self.assertEqual(self.filed(f"omh-steward:wip:card:{child_id}:"), [])
+        self.assertEqual(self.filed(f"omh-steward:wip:card:{fresh_human_id}:"), [])
+        self.assertEqual(self.filed(f"omh-steward:wip:card:{paused_id}:"), [])
+        # Next pass files no duplicate
+        before = len(self.filed("omh-steward:wip:card:"))
+        self.look(60)
+        self.assertEqual(len(self.filed("omh-steward:wip:card:")), before)
+        # Nor does a note on the stopped card, once its report is done.
+        with kbc.connect_closing() as conn:
+            for card in self.filed("omh-steward:wip:card:"):
+                kb.complete_task(conn, card["id"], summary="waiting on a person")
+            kb.add_comment(conn, stopped_id, "default", "Still waiting.")
+        self.look(3600)
+        self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stopped_id}:")), 1)
 
-        def test_merged_work_not_yet_released_files_one_card_and_skips_covered_or_released(self) -> None:
-            now = self.clock.now
-            with kbc.connect_closing() as conn:
-                # 1. Done card reporting merged work not yet released -> filed
-                done_unrel = kb.create_task(conn, title="Ship search fix", body="Goal: merge search fix", assignee="default", initial_status="running")
-                kb.claim_task(conn, done_unrel)
-                kb.complete_task(
-                    conn, done_unrel,
-                    summary="https://github.com/acme/app/pull/42 merged to main, but not yet released.",
-                    metadata={"merged": True, "released": False},
+    def test_merged_work_not_yet_released_files_one_card_and_skips_covered_or_released(self) -> None:
+        now = self.clock.now
+        with kbc.connect_closing() as conn:
+            # 1. Done card reporting merged work not yet released -> filed
+            done_unrel = kb.create_task(conn, title="Ship search fix", body="Goal: merge search fix", assignee="default", initial_status="running")
+            kb.claim_task(conn, done_unrel)
+            kb.complete_task(
+                conn, done_unrel,
+                summary="https://github.com/acme/app/pull/42 merged to main, but not yet released.",
+                metadata={"merged": True, "released": False},
+            )
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (now - 2 * stewardship_wip.DAY, done_unrel))
+            # 2. Done card that already has an open child release card -> skipped
+            done_covered = kb.create_task(conn, title="Ship auth fix", body="Goal: merge auth", assignee="default", initial_status="running")
+            kb.claim_task(conn, done_covered)
+            kb.complete_task(conn, done_covered, summary="https://github.com/acme/app/pull/99 merged to main, not yet released.")
+            release_child = kb.create_task(conn, title="Release auth fix", body="Goal: release #99", assignee="default", initial_status="running")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (now - 2 * stewardship_wip.DAY, done_covered))
+                conn.execute("INSERT INTO task_links (parent_id, child_id) VALUES (?, ?)", (done_covered, release_child))
+
+        self.one_report_answered("omh-steward:wip:release:acme/app#42:", BOT)
+        self.assertEqual(self.filed("omh-steward:wip:release:acme/app#99:"), [])
+
+    def test_open_pr_needing_action_comes_from_evidence_not_the_ledger_alone(self) -> None:
+        now = self.clock.now
+        omh_home = Path(os.environ["OMH_HOME"])
+        old_iso = datetime.fromtimestamp(now - 2 * stewardship_wip.DAY, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        # 1. Ledger PR open > 1 day with no live card -> filed
+        path = pr_delivery.opened_prs_path(omh_home, self.home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [
+            {
+                "schema_version": pr_delivery.OPENED_PR_SCHEMA_VERSION,
+                "url": "https://github.com/rlaope/oh-my-hermes/pull/5001",
+                "repository": "github.com/rlaope/oh-my-hermes",
+                "number": 5001,
+                "head_branch": "bot/fix-one",
+                "session_id": "s-1",
+                "recorded_at": old_iso,
+            },
+            {
+                "schema_version": pr_delivery.OPENED_PR_SCHEMA_VERSION,
+                "url": "https://github.com/rlaope/oh-my-hermes/pull/5002",
+                "repository": "github.com/rlaope/oh-my-hermes",
+                "number": 5002,
+                "head_branch": "bot/fix-two",
+                "session_id": "s-2",
+                "recorded_at": old_iso,
+            },
+        ]
+        path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        # PR #5002 is already tracked on a live card -> skipped
+        with kbc.connect_closing() as conn:
+            live = kb.create_task(
+                conn, title="Watch PR #5002", body="Tracking https://github.com/rlaope/oh-my-hermes/pull/5002",
+                assignee="default", initial_status="running",
+            )
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 100, live))
+        # 2. Idle session mentioning an open PR with failing CI -> filed once as wip:pr, NOT duplicated as wip:session
+        sid = "desk-pr-ci"
+        self.session(sid, "desktop", title="Fix drag-drop PR", idle=2 * stewardship_wip.DAY)
+        self.add_msg(sid, "user", "Check the drag-drop PR")
+        self.add_msg(sid, "assistant", "Opened https://github.com/rlaope/oh-my-hermes/pull/5003 — CI failed on test_tui; haven't checked CI logs yet.")
+
+        self.look()
+        # A ledger entry alone is no evidence that anything needs doing.
+        self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5001:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5002:"), [])
+        self.assertEqual(len(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5003:")), 1)
+        self.assertEqual(self.filed(f"omh-steward:wip:session:{sid}:"), [], "PR session must not also file a session card")
+
+    def test_personal_messaging_pauses_and_live_card_sessions_are_left_alone(self) -> None:
+        # 1. Messaging platform (telegram) -> left alone
+        self.session("tg-chat-1", "telegram", title="Work topic on telegram", idle=2 * stewardship_wip.DAY, local=False)
+        self.add_msg("tg-chat-1", "user", "Remind me to finish this")
+        self.add_msg("tg-chat-1", "assistant", "Next step: deploy fix.")
+        # 2. Local session with non-local origin_json -> left alone
+        self.session("wa-chat-1", "desktop", title="WhatsApp bridge", idle=2 * stewardship_wip.DAY, local=False)
+        self.add_msg("wa-chat-1", "user", "Check open step")
+        self.add_msg("wa-chat-1", "assistant", "Next step: follow up.")
+        # 3. Personal-life desktop session -> left alone
+        self.session("personal-1", "desktop", title="Dealing with grief and therapy", idle=2 * stewardship_wip.DAY)
+        self.add_msg("personal-1", "user", "Help me process my father's death")
+        self.add_msg("personal-1", "assistant", "Next step: talk to your therapist.")
+        # 4. User-paused desktop session -> left alone
+        self.session("paused-1", "desktop", title="Refactor indexer", idle=2 * stewardship_wip.DAY)
+        self.add_msg("paused-1", "user", "Pause this for now, deixa pra depois")
+        self.add_msg("paused-1", "assistant", "Understood, paused. Next step waits until you resume.")
+        self.session("url-1", "desktop", title="Site check", idle=2 * stewardship_wip.DAY)
+        self.add_msg("url-1", "user", "Is the site up?")
+        self.add_msg("url-1", "assistant", "The older links still open the app.")
+        # 5. Session idle < 1 day -> left alone
+        self.session("recent-1", "desktop", title="Active today", idle=3600)
+        self.add_msg("recent-1", "user", "Add validation")
+        self.add_msg("recent-1", "assistant", "Next step: write tests.")
+        # 6. Session already covered by a live card -> left alone
+        self.session("covered-1", "desktop", title="Already on card", idle=2 * stewardship_wip.DAY)
+        self.add_msg("covered-1", "user", "Ship feature")
+        self.add_msg("covered-1", "assistant", "Next step: finish tests.")
+        with kbc.connect_closing() as conn:
+            t = kb.create_task(conn, title="Live feature card", body="Goal: ship", assignee="default", initial_status="running")
+            notify.add_notify_sub(conn, task_id=t, platform="local", chat_id="covered-1", chat_type="dm", notifier_profile="default", delivery_mode="wake")
+
+        self.look()
+        self.assertEqual(self.filed("omh-steward:wip:"), [])
+
+    def chat(self, sid: str, user: str, reply: str, *, title: str = "Work", source: str = "desktop", parent: str | None = None) -> None:
+        self.session(sid, source, title=title, idle=2 * stewardship_wip.DAY, parent=parent)
+        self.add_msg(sid, "user", user)
+        self.add_msg(sid, "assistant", reply)
+
+    def test_private_chats_branches_and_message_text_stay_off_cards(self) -> None:
+        self.chat("health", "My biopsy came back positive", "Next step: book the follow up.", title="Health update")
+        self.session("tg-root", "telegram", local=False, idle=3 * stewardship_wip.DAY)
+        self.chat("tg-branch", "Tidy the list", "Next step: send it.", parent="tg-root")
+        self.chat("work", "Rotate the zebra-7 build cache", "Next step: rerun the zebra-7 build.")
+        self.look()
+        cards = self.filed("omh-steward:wip:")
+        self.assertEqual(len(cards), 1)
+        self.assertNotIn("zebra-7", cards[0]["body"])
+
+    def test_recorded_pause_and_courtesy_offer_file_nothing(self) -> None:
+        self.chat("deferred", "Migrate the index", "https://github.com/acme/app/pull/7 has failing CI.")
+        todo_store.write_todo(
+            Path(os.environ["OMH_HOME"]),
+            {"schema_version": todo_store.TODO_SCHEMA_VERSION, "session_ref": "deferred",
+             "deferred_reason": "paused by user", "items": [{"text": "Migrate", "state": "pending"}]},
+            hermes_home=self.home,
+        )
+        self.chat("courtesy", "Is the server up?", "Yes, the server is up. Want me to check it again tomorrow?")
+        with kbc.connect_closing() as conn:
+            paused = kb.create_task(conn, title="Held", body="Goal: x", assignee="default", initial_status="blocked")
+            kb.add_comment(conn, paused, "default", "Pause this for now")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
+                conn.execute("UPDATE task_events SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
+        self.look()
+        self.assertEqual(self.filed("omh-steward:wip:"), [])
+
+    def test_pr_is_read_from_its_own_clause_and_never_filed_twice(self) -> None:
+        self.chat(
+            "two-prs", "Check both PRs",
+            "https://github.com/acme/app/pull/42 passed all checks. https://github.com/acme/app/pull/43 still has failing CI.",
+        )
+        self.chat("not-merged", "Status?", "https://github.com/acme/app/pull/50 is not merged to main and not yet released.")
+        self.look()
+        self.look(60)
+        self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#43:")), 1)
+        self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#42:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:release:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:session:two-prs:"), [])
+
+    def test_waiting_cards_and_a_huge_pr_number_do_not_break_the_look(self) -> None:
+        then = self.clock.now - 3 * stewardship_wip.DAY
+        with kbc.connect_closing() as conn:
+            kb.create_task(conn, title="Huge", body="Goal: x acme/app#" + "9" * 4301, assignee="default", initial_status="running")
+            asked = kb.create_task(conn, title="Asked", body="Goal: x", assignee="default", initial_status="blocked")
+            notify.add_notify_sub(conn, task_id=asked, platform="local", chat_id=BOT, chat_type="dm", notifier_profile="default", delivery_mode="wake")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_at = ?", (then,))
+                conn.execute("UPDATE task_events SET created_at = ?", (then,))
+        self.chat("still-seen", "Fix the exporter", "Next step: run the exporter check.")
+        self.look()
+        self.assertEqual(self.filed(f"omh-steward:wip:card:{asked}:"), [])
+        self.assertEqual(len(self.filed("omh-steward:wip:session:still-seen:")), 1)
+
+    def test_old_unfinished_chat_is_not_hidden_by_newer_finished_ones(self) -> None:
+        for index in range(85):
+            self.chat(f"done-{index}", "Check it", "All done.")
+        self.chat("old-one", "Fix the exporter", "Next step: run the exporter check.")
+        self.sql("UPDATE sessions SET last_activity_at = ? WHERE id = 'old-one'", self.clock.now - 10 * stewardship_wip.DAY)
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:wip:session:old-one:")), 1)
+
+    def test_old_pauses_unmerged_prs_offers_and_renames_file_nothing_extra(self) -> None:
+        self.chat("old-pause", "Pause this for now", "Next step: run the check.")
+        self.add_msg("old-pause", "user", "thanks")
+        self.add_msg("old-pause", "assistant", "Next step: run the check.")
+        self.chat("late-health", "Tidy the notes", "Next step: send them.")
+        self.add_msg("late-health", "assistant", "The biopsy result is in the notes. Next step: file it.")
+        self.chat("unmerged", "Status?", "https://github.com/acme/app/pull/81 has not yet been merged and is not yet released.")
+        self.chat("offer", "CI?", "https://github.com/acme/app/pull/82 passed. Want me to check CI again tomorrow?")
+        self.chat(
+            "mixed", "Both?",
+            "https://github.com/acme/app/pull/41 passed, but https://github.com/acme/app/pull/42 has failing CI",
+        )
+        self.look()
+        self.assertEqual(self.filed("omh-steward:wip:release:"), [])
+        self.assertEqual(len(self.filed("omh-steward:wip:pr:")), 1)
+        self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#42:")), 1)
+        self.assertEqual(self.filed("omh-steward:wip:session:old-pause:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:session:late-health:"), [])
+        self.assertEqual(self.filed("omh-steward:wip:session:offer:"), [])
+        with kbc.connect_closing() as conn:
+            stuck = kb.create_task(conn, title="Stuck", body="Goal: x", assignee=None, initial_status="running")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (self.clock.now - 7200, stuck))
+                conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (self.clock.now - 7200, stuck))
+        self.look(60)
+        with kbc.connect_closing() as conn:
+            kb.complete_task(conn, self.filed(f"omh-steward:wip:card:{stuck}:")[0]["id"], summary="waiting")
+            with kb.write_txn(conn):
+                conn.execute(
+                    "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'edited', '{}', ?)",
+                    (stuck, self.clock.now - 7000),
                 )
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (now - 2 * stewardship_wip.DAY, done_unrel))
-                # 2. Done card that already has an open child release card -> skipped
-                done_covered = kb.create_task(conn, title="Ship auth fix", body="Goal: merge auth", assignee="default", initial_status="running")
-                kb.claim_task(conn, done_covered)
-                kb.complete_task(conn, done_covered, summary="https://github.com/acme/app/pull/99 merged to main, not yet released.")
-                release_child = kb.create_task(conn, title="Release auth fix", body="Goal: release #99", assignee="default", initial_status="running")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (now - 2 * stewardship_wip.DAY, done_covered))
-                    conn.execute("INSERT INTO task_links (parent_id, child_id) VALUES (?, ?)", (done_covered, release_child))
+        self.look(3600)
+        self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stuck}:")), 1)
 
-            self.one_report_answered("omh-steward:wip:release:acme/app#42:", BOT)
-            self.assertEqual(self.filed("omh-steward:wip:release:acme/app#99:"), [])
+    def test_a_just_closed_card_waits_a_day_before_its_pr_is_chased(self) -> None:
+        with kbc.connect_closing() as conn:
+            card = kb.create_task(conn, title="Fix", body="Goal: x", assignee="default", initial_status="running")
+            kb.complete_task(conn, card, summary="https://github.com/acme/app/pull/7 opened, CI failed.")
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (self.clock.now - 60, card))
+        self.look()
+        self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#7:"), [])
+        self.look(stewardship_wip.DAY)
+        self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#7:")), 1)
 
-        def test_open_pr_needing_action_comes_from_evidence_not_the_ledger_alone(self) -> None:
-            now = self.clock.now
-            omh_home = Path(os.environ["OMH_HOME"])
-            old_iso = datetime.fromtimestamp(now - 2 * stewardship_wip.DAY, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-            # 1. Ledger PR open > 1 day with no live card -> filed
-            path = pr_delivery.opened_prs_path(omh_home, self.home)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            rows = [
-                {
-                    "schema_version": pr_delivery.OPENED_PR_SCHEMA_VERSION,
-                    "url": "https://github.com/rlaope/oh-my-hermes/pull/5001",
-                    "repository": "github.com/rlaope/oh-my-hermes",
-                    "number": 5001,
-                    "head_branch": "bot/fix-one",
-                    "session_id": "s-1",
-                    "recorded_at": old_iso,
-                },
-                {
-                    "schema_version": pr_delivery.OPENED_PR_SCHEMA_VERSION,
-                    "url": "https://github.com/rlaope/oh-my-hermes/pull/5002",
-                    "repository": "github.com/rlaope/oh-my-hermes",
-                    "number": 5002,
-                    "head_branch": "bot/fix-two",
-                    "session_id": "s-2",
-                    "recorded_at": old_iso,
-                },
-            ]
-            path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-            # PR #5002 is already tracked on a live card -> skipped
-            with kbc.connect_closing() as conn:
-                live = kb.create_task(
-                    conn, title="Watch PR #5002", body="Tracking https://github.com/rlaope/oh-my-hermes/pull/5002",
-                    assignee="default", initial_status="running",
-                )
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (now - 100, live))
-            # 2. Idle session mentioning an open PR with failing CI -> filed once as wip:pr, NOT duplicated as wip:session
-            sid = "desk-pr-ci"
-            self.session(sid, "desktop", title="Fix drag-drop PR", idle=2 * stewardship_wip.DAY)
-            self.add_msg(sid, "user", "Check the drag-drop PR")
-            self.add_msg(sid, "assistant", "Opened https://github.com/rlaope/oh-my-hermes/pull/5003 — CI failed on test_tui; haven't checked CI logs yet.")
+    def test_long_tool_turn_and_compacted_todo_deferral(self) -> None:
+        self.session("long-turn", "desktop", title="Long turn", idle=2 * stewardship_wip.DAY)
+        self.add_msg("long-turn", "user", "Rebuild the index")
+        for n in range(30):
+            self.add_msg("long-turn", "tool", f"step {n}")
+        self.add_msg("long-turn", "assistant", "Next step: run the index check.")
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:wip:session:long-turn:")), 1)
+        omh_home = Path(os.environ["OMH_HOME"])
+        record = todo_store.todo_path(omh_home, "parent-plan")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(
+            json.dumps({
+                "schema_version": todo_store.TODO_SCHEMA_VERSION,
+                "session_ref": "parent-plan",
+                "deferred_reason": "next sprint",
+                "items": [{"text": "x", "state": "pending"}],
+            }),
+            encoding="utf-8",
+        )
+        with mock.patch.object(
+            todo_store, "todo_session_lineage", lambda ref, hermes_home=None: [ref, "parent-plan"]
+        ):
+            self.assertEqual(stewardship_wip._omh_open_todo(omh_home, self.home, "child-plan"), ("", True))
 
-            self.look()
-            # A ledger entry alone is no evidence that anything needs doing.
-            self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5001:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5002:"), [])
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5003:")), 1)
-            self.assertEqual(self.filed(f"omh-steward:wip:session:{sid}:"), [], "PR session must not also file a session card")
+    def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
+        for idx in range(5):
+            sid = f"wip-batch-{idx}"
+            self.session(sid, "desktop", title=f"Unfinished task {idx}", idle=(2 + idx) * stewardship_wip.DAY)
+            self.add_msg(sid, "user", f"Build component {idx}")
+            self.add_msg(sid, "assistant", f"Next step: finish verification for component {idx}.")
 
-        def test_personal_messaging_pauses_and_live_card_sessions_are_left_alone(self) -> None:
-            # 1. Messaging platform (telegram) -> left alone
-            self.session("tg-chat-1", "telegram", title="Work topic on telegram", idle=2 * stewardship_wip.DAY, local=False)
-            self.add_msg("tg-chat-1", "user", "Remind me to finish this")
-            self.add_msg("tg-chat-1", "assistant", "Next step: deploy fix.")
-            # 2. Local session with non-local origin_json -> left alone
-            self.session("wa-chat-1", "desktop", title="WhatsApp bridge", idle=2 * stewardship_wip.DAY, local=False)
-            self.add_msg("wa-chat-1", "user", "Check open step")
-            self.add_msg("wa-chat-1", "assistant", "Next step: follow up.")
-            # 3. Personal-life desktop session -> left alone
-            self.session("personal-1", "desktop", title="Dealing with grief and therapy", idle=2 * stewardship_wip.DAY)
-            self.add_msg("personal-1", "user", "Help me process my father's death")
-            self.add_msg("personal-1", "assistant", "Next step: talk to your therapist.")
-            # 4. User-paused desktop session -> left alone
-            self.session("paused-1", "desktop", title="Refactor indexer", idle=2 * stewardship_wip.DAY)
-            self.add_msg("paused-1", "user", "Pause this for now, deixa pra depois")
-            self.add_msg("paused-1", "assistant", "Understood, paused. Next step waits until you resume.")
-            self.session("url-1", "desktop", title="Site check", idle=2 * stewardship_wip.DAY)
-            self.add_msg("url-1", "user", "Is the site up?")
-            self.add_msg("url-1", "assistant", "The older links still open the app.")
-            # 5. Session idle < 1 day -> left alone
-            self.session("recent-1", "desktop", title="Active today", idle=3600)
-            self.add_msg("recent-1", "user", "Add validation")
-            self.add_msg("recent-1", "assistant", "Next step: write tests.")
-            # 6. Session already covered by a live card -> left alone
-            self.session("covered-1", "desktop", title="Already on card", idle=2 * stewardship_wip.DAY)
-            self.add_msg("covered-1", "user", "Ship feature")
-            self.add_msg("covered-1", "assistant", "Next step: finish tests.")
-            with kbc.connect_closing() as conn:
-                t = kb.create_task(conn, title="Live feature card", body="Goal: ship", assignee="default", initial_status="running")
-                notify.add_notify_sub(conn, task_id=t, platform="local", chat_id="covered-1", chat_type="dm", notifier_profile="default", delivery_mode="wake")
+        # During quiet hours: nothing filed
+        config = self.home / "config.yaml"
+        at = datetime.fromtimestamp(self.clock.now)
+        window = f"{at.hour:02d}:00-{(at.hour + 2) % 24:02d}:00"
+        original = config.read_text(encoding="utf-8")
+        config.write_text(f'{original}        stewardship_quiet: "{window}"\n', encoding="utf-8")
+        self.look()
+        self.assertEqual(self.filed("omh-steward:wip:"), [])
 
-            self.look()
-            self.assertEqual(self.filed("omh-steward:wip:"), [])
+        # Outside quiet hours: capped at _NEW_A_LOOK (3), then next pass files the remaining 2 with no duplicates
+        config.write_text(original, encoding="utf-8")
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:wip:session:")), stewardship._NEW_A_LOOK)
+        self.look(60)
+        self.assertEqual(len(self.filed("omh-steward:wip:session:")), 5)
+        self.look(60)
+        self.assertEqual(len(self.filed("omh-steward:wip:session:")), 5)
 
-        def chat(self, sid: str, user: str, reply: str, *, title: str = "Work", source: str = "desktop", parent: str | None = None) -> None:
-            self.session(sid, source, title=title, idle=2 * stewardship_wip.DAY, parent=parent)
-            self.add_msg(sid, "user", user)
-            self.add_msg(sid, "assistant", reply)
-
-        def test_private_chats_branches_and_message_text_stay_off_cards(self) -> None:
-            self.chat("health", "My biopsy came back positive", "Next step: book the follow up.", title="Health update")
-            self.session("tg-root", "telegram", local=False, idle=3 * stewardship_wip.DAY)
-            self.chat("tg-branch", "Tidy the list", "Next step: send it.", parent="tg-root")
-            self.chat("work", "Rotate the zebra-7 build cache", "Next step: rerun the zebra-7 build.")
-            self.look()
-            cards = self.filed("omh-steward:wip:")
-            self.assertEqual(len(cards), 1)
-            self.assertNotIn("zebra-7", cards[0]["body"])
-
-        def test_recorded_pause_and_courtesy_offer_file_nothing(self) -> None:
-            self.chat("deferred", "Migrate the index", "https://github.com/acme/app/pull/7 has failing CI.")
-            todo_store.write_todo(
-                Path(os.environ["OMH_HOME"]),
-                {"schema_version": todo_store.TODO_SCHEMA_VERSION, "session_ref": "deferred",
-                 "deferred_reason": "paused by user", "items": [{"text": "Migrate", "state": "pending"}]},
-                hermes_home=self.home,
-            )
-            self.chat("courtesy", "Is the server up?", "Yes, the server is up. Want me to check it again tomorrow?")
-            with kbc.connect_closing() as conn:
-                paused = kb.create_task(conn, title="Held", body="Goal: x", assignee="default", initial_status="blocked")
-                kb.add_comment(conn, paused, "default", "Pause this for now")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
-                    conn.execute("UPDATE task_events SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
-            self.look()
-            self.assertEqual(self.filed("omh-steward:wip:"), [])
-
-        def test_pr_is_read_from_its_own_clause_and_never_filed_twice(self) -> None:
-            self.chat(
-                "two-prs", "Check both PRs",
-                "https://github.com/acme/app/pull/42 passed all checks. https://github.com/acme/app/pull/43 still has failing CI.",
-            )
-            self.chat("not-merged", "Status?", "https://github.com/acme/app/pull/50 is not merged to main and not yet released.")
-            self.look()
-            self.look(60)
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#43:")), 1)
-            self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#42:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:release:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:session:two-prs:"), [])
-
-        def test_waiting_cards_and_a_huge_pr_number_do_not_break_the_look(self) -> None:
-            then = self.clock.now - 3 * stewardship_wip.DAY
-            with kbc.connect_closing() as conn:
-                kb.create_task(conn, title="Huge", body="Goal: x acme/app#" + "9" * 4301, assignee="default", initial_status="running")
-                asked = kb.create_task(conn, title="Asked", body="Goal: x", assignee="default", initial_status="blocked")
-                notify.add_notify_sub(conn, task_id=asked, platform="local", chat_id=BOT, chat_type="dm", notifier_profile="default", delivery_mode="wake")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET created_at = ?", (then,))
-                    conn.execute("UPDATE task_events SET created_at = ?", (then,))
-            self.chat("still-seen", "Fix the exporter", "Next step: run the exporter check.")
-            self.look()
-            self.assertEqual(self.filed(f"omh-steward:wip:card:{asked}:"), [])
-            self.assertEqual(len(self.filed("omh-steward:wip:session:still-seen:")), 1)
-
-        def test_old_unfinished_chat_is_not_hidden_by_newer_finished_ones(self) -> None:
-            for index in range(85):
-                self.chat(f"done-{index}", "Check it", "All done.")
-            self.chat("old-one", "Fix the exporter", "Next step: run the exporter check.")
-            self.sql("UPDATE sessions SET last_activity_at = ? WHERE id = 'old-one'", self.clock.now - 10 * stewardship_wip.DAY)
-            self.look()
-            self.assertEqual(len(self.filed("omh-steward:wip:session:old-one:")), 1)
-
-        def test_old_pauses_unmerged_prs_offers_and_renames_file_nothing_extra(self) -> None:
-            self.chat("old-pause", "Pause this for now", "Next step: run the check.")
-            self.add_msg("old-pause", "user", "thanks")
-            self.add_msg("old-pause", "assistant", "Next step: run the check.")
-            self.chat("late-health", "Tidy the notes", "Next step: send them.")
-            self.add_msg("late-health", "assistant", "The biopsy result is in the notes. Next step: file it.")
-            self.chat("unmerged", "Status?", "https://github.com/acme/app/pull/81 has not yet been merged and is not yet released.")
-            self.chat("offer", "CI?", "https://github.com/acme/app/pull/82 passed. Want me to check CI again tomorrow?")
-            self.chat(
-                "mixed", "Both?",
-                "https://github.com/acme/app/pull/41 passed, but https://github.com/acme/app/pull/42 has failing CI",
-            )
-            self.look()
-            self.assertEqual(self.filed("omh-steward:wip:release:"), [])
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:")), 1)
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#42:")), 1)
-            self.assertEqual(self.filed("omh-steward:wip:session:old-pause:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:session:late-health:"), [])
-            self.assertEqual(self.filed("omh-steward:wip:session:offer:"), [])
-            with kbc.connect_closing() as conn:
-                stuck = kb.create_task(conn, title="Stuck", body="Goal: x", assignee=None, initial_status="running")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (self.clock.now - 7200, stuck))
-                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (self.clock.now - 7200, stuck))
-            self.look(60)
-            with kbc.connect_closing() as conn:
-                kb.complete_task(conn, self.filed(f"omh-steward:wip:card:{stuck}:")[0]["id"], summary="waiting")
-                with kb.write_txn(conn):
-                    conn.execute(
-                        "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'edited', '{}', ?)",
-                        (stuck, self.clock.now - 7000),
-                    )
-            self.look(3600)
-            self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stuck}:")), 1)
-
-        def test_a_just_closed_card_waits_a_day_before_its_pr_is_chased(self) -> None:
-            with kbc.connect_closing() as conn:
-                card = kb.create_task(conn, title="Fix", body="Goal: x", assignee="default", initial_status="running")
-                kb.complete_task(conn, card, summary="https://github.com/acme/app/pull/7 opened, CI failed.")
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (self.clock.now - 60, card))
-            self.look()
-            self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#7:"), [])
-            self.look(stewardship_wip.DAY)
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#7:")), 1)
-
-        def test_long_tool_turn_and_compacted_todo_deferral(self) -> None:
-            self.session("long-turn", "desktop", title="Long turn", idle=2 * stewardship_wip.DAY)
-            self.add_msg("long-turn", "user", "Rebuild the index")
-            for n in range(30):
-                self.add_msg("long-turn", "tool", f"step {n}")
-            self.add_msg("long-turn", "assistant", "Next step: run the index check.")
-            self.look()
-            self.assertEqual(len(self.filed("omh-steward:wip:session:long-turn:")), 1)
-            omh_home = Path(os.environ["OMH_HOME"])
-            record = todo_store.todo_path(omh_home, "parent-plan")
-            record.parent.mkdir(parents=True, exist_ok=True)
-            record.write_text(
-                json.dumps({
-                    "schema_version": todo_store.TODO_SCHEMA_VERSION,
-                    "session_ref": "parent-plan",
-                    "deferred_reason": "next sprint",
-                    "items": [{"text": "x", "state": "pending"}],
-                }),
-                encoding="utf-8",
-            )
-            with mock.patch.object(
-                todo_store, "todo_session_lineage", lambda ref, hermes_home=None: [ref, "parent-plan"]
-            ):
-                self.assertEqual(stewardship_wip._omh_open_todo(omh_home, self.home, "child-plan"), ("", True))
-
-        def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
-            for idx in range(5):
-                sid = f"wip-batch-{idx}"
-                self.session(sid, "desktop", title=f"Unfinished task {idx}", idle=(2 + idx) * stewardship_wip.DAY)
-                self.add_msg(sid, "user", f"Build component {idx}")
-                self.add_msg(sid, "assistant", f"Next step: finish verification for component {idx}.")
-
-            # During quiet hours: nothing filed
-            config = self.home / "config.yaml"
-            at = datetime.fromtimestamp(self.clock.now)
-            window = f"{at.hour:02d}:00-{(at.hour + 2) % 24:02d}:00"
-            original = config.read_text(encoding="utf-8")
-            config.write_text(f'{original}        stewardship_quiet: "{window}"\n', encoding="utf-8")
-            self.look()
-            self.assertEqual(self.filed("omh-steward:wip:"), [])
-
-            # Outside quiet hours: capped at _NEW_A_LOOK (3), then next pass files the remaining 2 with no duplicates
-            config.write_text(original, encoding="utf-8")
-            self.look()
-            self.assertEqual(len(self.filed("omh-steward:wip:session:")), stewardship._NEW_A_LOOK)
-            self.look(60)
-            self.assertEqual(len(self.filed("omh-steward:wip:session:")), 5)
-            self.look(60)
-            self.assertEqual(len(self.filed("omh-steward:wip:session:")), 5)
-
-        def test_existing_detection_keeps_working_alongside_wip(self) -> None:
-            self.session("parent-live", "local")
-            self.session("sub-stuck", "subagent", age=3000, idle=1200, parent="parent-live")
-            self.session("goal-idle", "desktop", idle=3600)
-            self.sql("INSERT INTO state_meta VALUES (?, ?)", "goal:goal-idle", json.dumps({"goal": "finish goal", "status": "active"}))
-            self.session("wip-extra", "desktop", title="Idle without goal", idle=2 * stewardship_wip.DAY)
-            self.add_msg("wip-extra", "user", "Update docs")
-            self.add_msg("wip-extra", "assistant", "Next step: run docs check.")
-            self.look()
-            self.assertEqual(len(self.filed("omh-steward:subagent:")), 1)
-            self.assertEqual(len(self.filed("omh-steward:goal:")), 1)
-            self.assertEqual(len(self.filed("omh-steward:wip:session:wip-extra:")), 1)
+    def test_existing_detection_keeps_working_alongside_wip(self) -> None:
+        self.session("parent-live", "local")
+        self.session("sub-stuck", "subagent", age=3000, idle=1200, parent="parent-live")
+        self.session("goal-idle", "desktop", idle=3600)
+        self.sql("INSERT INTO state_meta VALUES (?, ?)", "goal:goal-idle", json.dumps({"goal": "finish goal", "status": "active"}))
+        self.session("wip-extra", "desktop", title="Idle without goal", idle=2 * stewardship_wip.DAY)
+        self.add_msg("wip-extra", "user", "Update docs")
+        self.add_msg("wip-extra", "assistant", "Next step: run docs check.")
+        self.look()
+        self.assertEqual(len(self.filed("omh-steward:subagent:")), 1)
+        self.assertEqual(len(self.filed("omh-steward:goal:")), 1)
+        self.assertEqual(len(self.filed("omh-steward:wip:session:wip-extra:")), 1)
 
 
 if __name__ == "__main__":
