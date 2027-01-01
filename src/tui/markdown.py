@@ -164,7 +164,7 @@ def strip_model_annotations(text: str) -> str:
             parsed = json.loads(match.group(1))
             if isinstance(parsed, list) and len(parsed) >= 2 and isinstance(parsed[1], str):
                 return parsed[1]
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
         return ""
 
