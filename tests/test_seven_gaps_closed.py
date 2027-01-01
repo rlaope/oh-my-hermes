@@ -81,6 +81,8 @@ class PhrasingTests(Case):
             with self.subTest(command=command):
                 terminal(command, f"t{at}")
                 self.assertEqual(verbs("All tests passed.", f"t{at}"), [])
+        terminal("sh test.sh 2>&1", "silent", output="")  # a script that printed nothing checked nothing
+        self.assertEqual(verbs("All tests passed.", "silent"), ["tested"])
         terminal("cat tools/verify_art_pass.sh", "read")
         self.assertEqual(verbs("All tests passed.", "read"), ["tested"])
 
@@ -98,6 +100,7 @@ class PhrasingTests(Case):
             ("git merge topic", "Already up to date."),
             ("git merge --squash topic", "Squash commit -- not updating HEAD"),
             ("git merge --no-commit --no-ff topic", "Automatic merge went well; stopped before committing as requested"),
+            ("gh pr view 1 --json state --jq '{state:\"MERGED\"}'", '{"state":"MERGED"}'),
         )
         for at, (command, output) in enumerate(finished + unfinished):
             with self.subTest(command=command, output=output):
@@ -182,6 +185,12 @@ class EndlessJobTests(unittest.TestCase):
             self.assertEqual(cron_sweep.sweep(home, jobs, home), [])  # the person's resume wins
             self.assertEqual(cron_sweep.report(home, "cron"), "")
             self.assertIn("job loose (loose)", cron_sweep.report(home, "cli"))
+            self.assertEqual(cron_sweep.report(home, "cli"), "")
+
+    def test_a_damaged_state_file_does_not_break_the_reply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / cron_sweep.STATE_FILE).write_text("[]", "utf-8")
             self.assertEqual(cron_sweep.report(home, "cli"), "")
 
 

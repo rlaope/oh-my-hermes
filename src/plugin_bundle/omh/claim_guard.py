@@ -249,7 +249,7 @@ _CLAIM_MERGED_RE: Final = re.compile(
 )
 
 _CLAIM_WORKS_RE: Final = re.compile(
-    r"(?i)(?:\b(?:it|this|that|everything)\s+(?:now\s+works|works\s+now|is\s+(?:now\s+working|working\s+now))\b"
+    r"(?i)(?:\b(?:it|this|that|everything)\s+(?:now\s+works|works\s+now|is\s+(?:now\s+working|working\s+now))\b(?!\s+as\s+an?\b)"
     r"|\b(?:agora\s+(?:est[aá]\s+|t[aá]\s+)?funciona(?:ndo)?|t[aá]\s+funcionando\s+agora)\b)"
 )
 

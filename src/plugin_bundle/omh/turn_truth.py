@@ -712,7 +712,8 @@ def _record_terminal_unlocked(
 
     # 1. Test/check receipt
     test_info = _classify_test_or_check(command)
-    if test_info is not None:
+    # A project's own script that printed nothing shows no check ran.
+    if test_info is not None and (output.strip() or not test_info[0].endswith((".sh", ".py"))):
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
         _append_bounded(
@@ -997,6 +998,8 @@ def _is_completed_merge(command: str, output: str) -> bool:
     tokens = segments[0]
     tool = _basename(tokens[0])
     asks = tokens[1:3] in (["pr", "merge"], ["pr", "view"]) if tool == "gh" else tokens[1:2] == ["merge"]
+    if tool == "gh" and any(t.split("=")[0] in ("-q", "--jq", "-t", "--template") for t in tokens):
+        return False  # a filter prints whatever it is told to, so its output proves nothing
     return tool in _MERGE_DONE and asks and bool(_MERGE_DONE[tool].search(output))
 
 

@@ -28,19 +28,20 @@ def _endless(job: dict[str, Any]) -> bool:
 
 
 def _read(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
 
 
 def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
     """Pause what is new and return its ids."""
-    entries, present, error = cron_policy_gate.load_allowlist(omh_home)
-    if not present or error:
-        return []
     path = Path(omh_home) / STATE_FILE
     paused: list[str] = []
     # Hermes' own store lock (reentrant), so no edit lands between the check and the pause.
     store_lock = getattr(cron_jobs, "_jobs_lock", contextlib.nullcontext)
     with state_file_lock(path), store_lock():
+        entries, present, error = cron_policy_gate.load_allowlist(omh_home)  # read under the lock
+        if not present or error:
+            return []
         swept = _read(path)
         for job in cron_jobs.load_jobs():
             job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
