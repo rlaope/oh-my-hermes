@@ -252,7 +252,8 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(client.named('prompt.submit')[-1]['text'], 'Elsewhere')
         self.assertIsNone(app.agent_sync)
         self.assertIsNone(agent_switch.for_hermes(self.paths, self.cwd, 'different', self.transcript).agy)
-        if os.name != 'nt':
+        # Exercise account scoping on every host without opening a Linux login directory.
+        with patch.object(agent_switch, 'root', return_value=self.root / 'accounts'):
             other = agent_switch.for_hermes(self.paths, self.cwd, 'original', self.transcript, account='alternate')
             self.assertIsNone(other.agy)
 
