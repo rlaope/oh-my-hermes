@@ -309,3 +309,49 @@ class RuntimeTests(Editor, unittest.TestCase):
         self.assertTrue(self.view.done)
         self.assertEqual(self.view.link.extra_dirs, (str(folder.resolve()),))
         self.assertFalse(self.prompts())
+
+    def test_named_recovery_cannot_switch_accounts_or_swap_the_chat_under_a_draft(self):
+        link = self.view.link
+        link.account, link.agy = 'work', self.chat.session_id
+        self.view.key(Paste('unsubmitted'))
+        link.recovery = self.view.composer, ['later']
+        link.sync = link.hooks = True
+        shown, keys = [], iter([b'l', b'o', b'f', b'h', b'\x1b[13u', b'n'])
+        terminal = SimpleNamespace(write=shown.append, size=lambda: (120, 42),
+                                   read=lambda timeout: next(keys) if timeout else b'')
+        with patch('omh.tui.antigravity_view.root', return_value=self.root):
+            self.assertIs(choose_bridge(terminal, link, '/usr/bin/agy'), False)
+        for option in ('Sign in', 'Sign out', 'New chat instead', 'Hooks + Sync'):
+            self.assertNotIn(option, ''.join(shown))
+        self.assertFalse(link.sync or link.hooks or link.replaces)
+        self.assertEqual(link.agy, self.chat.session_id)
+        chat = Session(self.sent.append, link.paths, link.agy, False)
+        reopened = View(chat, link.paths, self.view.theme, link=link)
+        self.assertTrue(reopened.paused)
+        self.assertEqual((reopened.composer.text, reopened.queue), ('unsubmitted', ['later']))
+        self.assertIsNone(link.recovery)
+        self.assertFalse(self.prompts())
+
+    def test_invalid_queue_changes_leave_paused_work_intact_until_a_fresh_resume(self):
+        self.enter('/queue pause')
+        self.enter('/queue waiting')
+        for op in ('move 1 0', 'cancel 2', 'edit -1', 'edit', 'move 1 1 1', 'cancel 0001'):
+            self.enter('/queue ' + op)
+            self.assertEqual(self.view.queue, ['waiting'], op)
+            self.assertTrue(self.view.paused)
+            self.assertFalse(self.view.composer.text or self.prompts())
+        self.enter('/queue resume')
+        self.assertEqual(self.prompts(), ['waiting'])
+        self.assertFalse(self.view.queue or self.view.paused)
+
+    def test_reasoning_uses_effort_choices_and_never_falls_through_to_a_prompt(self):
+        self.enter('/reasoning')
+        self.assertEqual(self.view.menu.key, 'thought_level')
+        self.view.key(Key(ESCAPE))
+        self.enter('/reasoning invalid-level')
+        self.assertEqual(len(self.sent), 2)
+        self.enter('/reasoning low')
+        self.assertEqual(self.sent[-1]['method'], 'session/set_config_option')
+        self.assertEqual(self.sent[-1]['params'], {'sessionId': self.chat.session_id,
+                                                   'configId': 'thought_level', 'value': 'low'})
+        self.assertFalse(self.prompts())

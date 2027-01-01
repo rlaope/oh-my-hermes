@@ -119,6 +119,8 @@ class ObserveTests(unittest.TestCase):
                          stop={'status': result, 'observed_at': self.now}, exit={'exit_reason': reason})
                     for who, result, reason in [('worker-a', 'completed', 'final_answer'),
                                                 ('worker-b', 'failed', 'budget_exhausted')]]
+        children[0]['exit'].update(truncated=False, schema_valid=True)
+        children[1]['exit'].update(truncated=True, schema_valid=False)
         children += [dict(subagent_id='old', child_session_id='old-child', parent_session_id='chat',
                           started_at=self.now - 7200),
                      dict(subagent_id='unrelated', child_session_id='bad', parent_session_id='other',
@@ -131,7 +133,13 @@ class ObserveTests(unittest.TestCase):
             self.assertIn(item, text)
         for item in ('stranger', 'unrelated', 'outsider'):
             self.assertNotIn(item, text)
-        self.assertNotIn('worker-a', self.observe('agents', 'Worker-B'))
+        failed = self.observe('agents', 'Worker-B')
+        self.assertNotIn('worker-a', failed)
+        completed = self.observe('agents', 'worker-a')
+        self.assertIn('final_answer', completed)
+        for warning in ('truncated', 'invalid result'):
+            self.assertIn(warning, failed)
+            self.assertNotIn(warning, completed)
         self.ledger([])
         self.assertNotIn('worker-b', self.observe('agents'))
 

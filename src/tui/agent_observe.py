@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 _MAX_ROWS = 200
 _MAX_CHARS = 320
+# delegation_ledger.exit_of: child budget exhaustion, not a gateway transcript tail.
+_LEDGER_EXIT_TRUNCATED = 'truncated'
 _READ_ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, LookupError, ArithmeticError,
                 RuntimeError, AttributeError, StopIteration)
 
@@ -169,7 +171,7 @@ def _agents(scope: _Scope, query: str) -> list[str]:
             fields.append(f'{tokens} tokens out')
         if reason := _text(result.get('exit_reason')):
             fields.append('result: ' + reason)
-        if result.get('truncated'):
+        if result.get(_LEDGER_EXIT_TRUNCATED) is True:
             fields.append('truncated')
         if result.get('schema_valid') is False:
             fields.append('invalid result')

@@ -212,3 +212,33 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
         self.view.key(Key(ENTER))
         self.assertEqual(self.view.link.workflow, '/persistent pause')
         self.assertFalse(self.prompts())
+
+    def test_wallpaper_respects_terminal_opt_out_and_small_frames(self):
+        self.view.link.look = 'aurora'
+        with patch.dict(os.environ, {'COLORTERM': 'truecolor'}, clear=True):
+            self.enter('/wallpaper on')
+            self.assertTrue(self.view.ambient(120, 44))
+            self.assertFalse(self.view.ambient(4, 2))
+            for setting, value in (('NO_COLOR', '1'), ('OMH_TUI_WALLPAPER', '0'), ('COLORTERM', '')):
+                with patch.dict(os.environ, {setting: value}):
+                    self.assertIsNone(self.view.ambient(120, 44))
+            self.enter('/wallpaper off')
+            self.assertIsNone(self.view.ambient(120, 44))
+        self.assertFalse(self.prompts())
+
+    def test_named_workspace_omits_personal_skills_and_hook_inspections(self):
+        personal = self.root / '.gemini/config/skills/private-guide'
+        personal.mkdir(parents=True)
+        (personal / 'SKILL.md').write_text('not a command')
+        with (patch.dict(os.environ, HOME=str(self.root)),
+              patch('omh.tui.antigravity_hooks.inspect_hooks', return_value=['checked']) as inspect):
+            for account in ('main', 'work'):
+                link = Link(self.view.paths, self.root, account=account)
+                self.view = View(self.chat, link.paths, self.view.theme, link=link)
+                self.enter('/workspace skills private-guide')
+                self.assertEqual('private-guide' in self.screen(), account == 'main')
+                self.view.key(Key(ESCAPE))
+                self.enter('/workspace hooks')
+                inspect.assert_called_with(self.root, personal=account == 'main')
+                self.view.key(Key(ESCAPE))
+        self.assertFalse(self.prompts())
