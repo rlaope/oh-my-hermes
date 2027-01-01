@@ -633,6 +633,41 @@ if kb is not None and base is not None:
             self.look()
             self.assertEqual(len(self.filed("omh-steward:wip:session:old-one:")), 1)
 
+        def test_old_pauses_unmerged_prs_offers_and_renames_file_nothing_extra(self) -> None:
+            self.chat("old-pause", "Pause this for now", "Next step: run the check.")
+            self.add_msg("old-pause", "user", "thanks")
+            self.add_msg("old-pause", "assistant", "Next step: run the check.")
+            self.chat("late-health", "Tidy the notes", "Next step: send them.")
+            self.add_msg("late-health", "assistant", "The biopsy result is in the notes. Next step: file it.")
+            self.chat("unmerged", "Status?", "https://github.com/acme/app/pull/81 has not yet been merged and is not yet released.")
+            self.chat("offer", "CI?", "https://github.com/acme/app/pull/82 passed. Want me to check CI again tomorrow?")
+            self.chat(
+                "mixed", "Both?",
+                "https://github.com/acme/app/pull/41 passed, but https://github.com/acme/app/pull/42 has failing CI",
+            )
+            self.look()
+            self.assertEqual(self.filed("omh-steward:wip:release:"), [])
+            self.assertEqual(len(self.filed("omh-steward:wip:pr:")), 1)
+            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#42:")), 1)
+            self.assertEqual(self.filed("omh-steward:wip:session:old-pause:"), [])
+            self.assertEqual(self.filed("omh-steward:wip:session:late-health:"), [])
+            self.assertEqual(self.filed("omh-steward:wip:session:offer:"), [])
+            with kbc.connect_closing() as conn:
+                stuck = kb.create_task(conn, title="Stuck", body="Goal: x", assignee=None, initial_status="running")
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE task_events SET created_at = ? WHERE task_id = ?", (self.clock.now - 7200, stuck))
+                    conn.execute("UPDATE tasks SET created_at = ? WHERE id = ?", (self.clock.now - 7200, stuck))
+            self.look(60)
+            with kbc.connect_closing() as conn:
+                kb.complete_task(conn, self.filed(f"omh-steward:wip:card:{stuck}:")[0]["id"], summary="waiting")
+                with kb.write_txn(conn):
+                    conn.execute(
+                        "INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'edited', '{}', ?)",
+                        (stuck, self.clock.now - 7000),
+                    )
+            self.look(3600)
+            self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stuck}:")), 1)
+
         def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
             for idx in range(5):
                 sid = f"wip-batch-{idx}"

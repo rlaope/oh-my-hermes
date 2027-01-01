@@ -34,11 +34,16 @@ _LOCAL_SOURCES = ("local", "tui", "desktop", "cli", "gui")
 _PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d{1,9})(?!\d)")
 _PR_SHORT = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,9})(?!\d)")
 _BARE_PR = re.compile(r"#(\d{1,9})(?!\d)")
-_CLAUSES = re.compile(r"(?<=[.;!?])\s+|\n+")
+_CLAUSES = re.compile(r"(?<=[.;!?])\s+|\n+|,?\s+(?=(?:but|while|although|whereas)\b)")
 _NOT_MERGED = re.compile(
-    r"(?i)\b(?:not|never|isn'?t|wasn'?t|hasn'?t been|once|before (?:it is |it'?s )?)\s*(?:yet |been )?"
+    r"(?i)\b(?:not|never|isn'?t|wasn'?t|hasn'?t|once|before (?:it is |it'?s )?)\s*(?:(?:yet|been) )*"
     r"merged(?: upstream| to main| into main)?\b"
 )
+# An offer of a follow-up is not work somebody asked for.
+_OFFER = re.compile(r"(?i)^\W*(?:want|would you like|do you want|should i|shall i|quer que|posso)\b")
+_RESUME = re.compile(r"(?i)\b(?:resume|go ahead|carry on|continue|pick (?:it|this) (?:back )?up|retoma|pode seguir|segue)\b")
+# Events that leave a card's state as it was.
+_NOT_STATE = "('commented', 'edited', 'reprioritized', 'attached', 'attachment_removed', 'linked', 'unlinked')"
 _LOCAL_SID = re.compile(r"\blocal-[0-9a-f]{8,}\b")
 
 # Personal-life cues beyond stewardship._PERSONAL (English and Portuguese).
@@ -51,7 +56,7 @@ _PERSONAL_EXTRA = re.compile(
 # Explicit pause or deferral made by the person stands.
 _USER_PAUSE = re.compile(
     r"(?i)\b(?:pause (?:this|it|here|for now)|paused by (?:user|the person)|put (?:this|it) on hold"
-    r"|on hold for now|leave (?:this|it) for later|stop here|don't touch|do not touch|let's stop"
+    r"|on hold for now|leave (?:this|it) for later|stop here|(?:don't|do not) touch (?:this|it)|let's stop"
     r"|deixa pra depois|pausa nisso|parei por aqui|deixou pra retomar"
     r"|retomar (?:depois|mais tarde|no ano que vem|semana que vem))\b"
 )
@@ -177,15 +182,38 @@ def _unnegated(text: str) -> str:
 def _acted_pr(tail: str, blob: str, cue: re.Pattern[str]) -> tuple[str, str] | None:
     """The PR named by the clause that carries the cue, never just the first one mentioned."""
     known = _pr_refs(blob)
-    for clause in _CLAUSES.split(tail):
-        if not cue.search(clause):
-            continue
+
+    def named(clause: str) -> tuple[str, str] | None:
         if here := _pr_refs(clause):
             return here[0]
         if number := _BARE_PR.search(clause):
             return next((ref for ref in known if ref[0].rsplit("#", 1)[1] == number.group(1)), None)
         return known[0] if len(known) == 1 else None
+
+    clauses = _CLAUSES.split(tail)
+    settled: set[str] = set()
+    if cue is _PR_ACTION:  # a merged PR needs no action, but is exactly what a release waits on
+        settled = {ref[0] for c in clauses if _PR_DONE.search(_unnegated(c)) and (ref := named(c))}
+    for clause in clauses:
+        if cue.search(clause) and not _OFFER.search(clause):
+            if (ref := named(clause)) and ref[0] not in settled:
+                return ref
     return None
+
+
+def _merged_unreleased(text: str) -> bool:
+    return bool(_MERGED.search(_unnegated(text))) and any(
+        _UNRELEASED.search(c) and not _NOT_MERGED.search(c) for c in _CLAUSES.split(text)
+    )
+
+
+def _card_paused(conn: Any, task_id: str) -> bool:
+    if not _table_cols(conn, "task_comments"):
+        return False
+    return any(
+        _USER_PAUSE.search(str(note["body"] or ""))
+        for note in conn.execute("SELECT body FROM task_comments WHERE task_id = ?", (task_id,)).fetchall()
+    )
 
 
 def _live_board(conn: Any, home: Path) -> LiveBoard:
@@ -267,7 +295,7 @@ def _from_messaging(home: Path, row: sqlite3.Row) -> bool:
         seen.add(parent)
         rows = stewardship._rows(home, "SELECT * FROM sessions WHERE id = ?", parent)
         current = rows[0] if rows else None
-    return False
+    return current is not None  # lineage too deep to prove local: leave the chat alone
 
 
 def _candidate_sessions(home: Path, now: float, board: LiveBoard) -> list[sqlite3.Row]:
@@ -412,13 +440,30 @@ def _session_context(home: Path, row: sqlite3.Row) -> tuple[list[sqlite3.Row], l
     if not user_texts:
         return None
     title = str(row["title"] or "") if "title" in row.keys() else ""
-    if _is_personal("\n".join([title, *user_texts])):
+    said = stewardship._rows(
+        home,
+        "SELECT role, content FROM messages WHERE session_id = ? AND role IN ('user', 'assistant') ORDER BY id",
+        sid,
+    )
+    paused = False
+    texts = [title]
+    for message in said:
+        text = str(message["content"] or "")
+        if "[INTERNAL NOTIFICATION" in text or text.lstrip().startswith("[kanban]"):
+            continue
+        texts.append(text)
+        # The person's latest pause or resume wins, however long ago it was said.
+        if message["role"] == "user":
+            if _USER_PAUSE.search(text):
+                paused = True
+            elif _RESUME.search(text):
+                paused = False
+    if paused or _is_personal("\n".join(texts)):
         return None
     # A deferral the person made stands for every check, not only the idle-session one.
     if _omh_open_todo(_omh_home(home), home, sid)[1]:
         return None
-    last_text = str(msgs[0]["content"] or "")
-    if _USER_PAUSE.search(user_texts[0]) or _USER_PAUSE.search(_tail(last_text)):
+    if _USER_PAUSE.search(_tail(str(msgs[0]["content"] or ""))):
         return None
     return msgs, user_texts, title
 
@@ -442,7 +487,6 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
     has_events = bool(_table_cols(conn, "task_events"))
     has_runs = bool(_table_cols(conn, "task_runs"))
     has_subs = bool(_table_cols(conn, "kanban_notify_subs"))
-    has_comments = bool(_table_cols(conn, "task_comments"))
     for card in board.open_cards:
         try:
             tid = str(card["id"])
@@ -477,12 +521,7 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
             assignee = str(card["assignee"] or "").strip() if "assignee" in task_cols else ""
             if block_kind == "user_paused":
                 continue
-            if has_comments and any(
-                _USER_PAUSE.search(str(note["body"] or ""))
-                for note in conn.execute(
-                    "SELECT body FROM task_comments WHERE task_id = ? ORDER BY id DESC LIMIT 5", (tid,)
-                ).fetchall()
-            ):
+            if _card_paused(conn, tid):
                 continue
             why = ""
             if status in ("blocked", "failed", "triage"):
@@ -499,10 +538,10 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
                     else 0
                 )
                 ev_kind = str(last_ev["kind"] or "") if last_ev else ""
-                # A comment after the park does not lift it: read the latest state event.
+                # A comment or an edit after the park does not lift it: read the latest state event.
                 gate = (
                     conn.execute(
-                        "SELECT kind, payload FROM task_events WHERE task_id = ? AND kind != 'commented' ORDER BY id DESC LIMIT 1",
+                        f"SELECT kind, payload FROM task_events WHERE task_id = ? AND kind NOT IN {_NOT_STATE} ORDER BY id DESC LIMIT 1",
                         (tid,),
                     ).fetchone()
                     if has_events
@@ -533,10 +572,10 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
                     continue
             else:
                 continue
-            # A note on the card is not a new state: it must not file a second card.
+            # A note or a rename is not a new state: it must not file a second card.
             state_ev = (
                 conn.execute(
-                    "SELECT id FROM task_events WHERE task_id = ? AND kind != 'commented' ORDER BY id DESC LIMIT 1", (tid,)
+                    f"SELECT id FROM task_events WHERE task_id = ? AND kind NOT IN {_NOT_STATE} ORDER BY id DESC LIMIT 1", (tid,)
                 ).fetchone()
                 if has_events
                 else None
@@ -567,11 +606,11 @@ def _recent_done_cards(conn: Any, now: float) -> list[sqlite3.Row]:
         return list(conn.execute(
             "SELECT t.*, r.summary AS run_summary, r.metadata AS run_metadata "
             "FROM tasks t LEFT JOIN task_runs r ON r.id = (SELECT MAX(id) FROM task_runs WHERE task_id = t.id) "
-            "WHERE t.status = 'done' AND t.completed_at BETWEEN ? AND ? ORDER BY t.completed_at DESC LIMIT 60",
+            "WHERE t.status = 'done' AND t.completed_at BETWEEN ? AND ? ORDER BY t.completed_at DESC",
             (now - WIP_WINDOW, now),
         ).fetchall())
     return list(conn.execute(
-        "SELECT * FROM tasks WHERE status = 'done' AND completed_at BETWEEN ? AND ? ORDER BY completed_at DESC LIMIT 60",
+        "SELECT * FROM tasks WHERE status = 'done' AND completed_at BETWEEN ? AND ? ORDER BY completed_at DESC",
         (now - WIP_WINDOW, now),
     ).fetchall())
 
@@ -618,17 +657,19 @@ def _unreleased_merges(
             tid = str(card["id"])
             if stewardship.is_diagnosis_key(card["idempotency_key"]) or tid in board.active_parent_ids:
                 continue
+            if _card_paused(conn, tid):
+                continue
             text, meta = _done_card_text(card)
             tail = _tail(text)
             merged_meta = (meta.get("merged") is True or str(meta.get("pr_state") or "").lower() == "merged") and (
                 meta.get("released") is False or meta.get("release_pending") is True
             )
-            merged_text = bool(
-                _MERGED.search(_unnegated(text)) and _UNRELEASED.search(text) and not _RELEASED_DONE.search(tail)
-            )
+            merged_text = _merged_unreleased(text) and not _RELEASED_DONE.search(tail)
             if not (merged_meta or merged_text):
                 continue
-            prs = _pr_refs(text)
+            refs = _pr_refs(text)
+            acted = _acted_pr(text, text, _UNRELEASED) or (refs[0] if len(refs) == 1 else None)
+            prs = [acted] if acted else []
             slug = prs[0][0] if prs else tid
             if (
                 slug in seen_slugs
@@ -665,7 +706,7 @@ def _unreleased_merges(
             if last["role"] != "assistant":
                 continue
             tail = _tail(str(last["content"] or ""))
-            if not (_MERGED.search(_unnegated(tail)) and _UNRELEASED.search(tail) and not _RELEASED_DONE.search(tail)):
+            if not _merged_unreleased(tail) or _RELEASED_DONE.search(tail):
                 continue
             acted = _acted_pr(tail, "\n".join(str(m["content"] or "") for m in msgs[:6]), _UNRELEASED)
             prs = [acted] if acted else []
@@ -749,10 +790,10 @@ def _open_prs(
             tid = str(card["id"])
             if stewardship.is_diagnosis_key(card["idempotency_key"]) or tid in board.active_parent_ids:
                 continue
+            if _card_paused(conn, tid):
+                continue
             text, meta = _done_card_text(card)
             tail = _tail(text)
-            if _PR_DONE.search(_unnegated(tail)):
-                continue
             extra = str(meta.get("published_pr") or "")
             contract = str(card["completion_contract"] or "") if "completion_contract" in card.keys() else ""
             acted = _acted_pr(tail, f"{extra}\n{contract}\n{text}", _PR_ACTION)
@@ -783,7 +824,7 @@ def _open_prs(
             if last["role"] != "assistant":
                 continue
             tail = _tail(str(last["content"] or ""))
-            if _PR_DONE.search(_unnegated(tail)) or _CLOSED.search(tail):
+            if _CLOSED.search(tail):
                 continue
             acted = _acted_pr(tail, "\n".join(str(m["content"] or "") for m in msgs[:10]), _PR_ACTION)
             if acted is None:
@@ -851,8 +892,9 @@ def _idle_sessions(
             elif last["role"] == "assistant" and str(last["tool_calls"] or "").strip() not in ("", "[]", "null"):
                 signal_kind, signal_detail = "pending_tool_call", "assistant ended with unreturned tool_calls"
             elif last["role"] == "assistant" and not _CLOSED.search(tail):
-                if match := _OPEN_ACTION.search(tail):
-                    signal_kind, signal_detail = "open_action", f"matched '{match.group(0)}' in closing message"
+                if _OPEN_ACTION.search(tail):
+                    # The matched words stay in the transcript: a card never quotes the chat.
+                    signal_kind, signal_detail = "open_action", "the closing message leaves a step open"
             if not signal_kind:
                 continue
             idle_h = int((now - float(row["last_activity_at"])) // 3600)
@@ -876,7 +918,9 @@ def checks(conn: Any, home: Path, now: float) -> list[tuple[str, Any]]:
     """Named, error-isolated WIP checks to run inside `stewardship._look` outside quiet hours."""
     board = _live_board(conn, home)
     sessions = _candidate_sessions(home, now, board)
-    claimed_sessions: set[str] = set()
+    # A chat with an open session card gets no second card under another name.
+    session_prefix = f"{stewardship.PREFIX}wip:session:"
+    claimed_sessions = {p[len(session_prefix):-1] for p in board.active_wip_prefixes if p.startswith(session_prefix)}
     read: dict[str, Any] = {}
 
     def context(row: sqlite3.Row) -> tuple[list[sqlite3.Row], list[str], str] | None:
