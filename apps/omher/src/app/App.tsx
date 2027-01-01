@@ -28,6 +28,7 @@ import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
 import { RoomsPage } from "../pages/Rooms";
 import { AppsPage } from "../apps/AppsPage";
+import { SwarmPage } from "../swarm/SwarmPage";
 import { TasksPage } from "../tasks/TasksPage";
 import { threadFolderHere } from "../threads/folder";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
@@ -308,6 +309,8 @@ export function App() {
       <AppsPage />
     ) : s.ui.view === "tasks" ? (
       <TasksPage />
+    ) : s.ui.view === "swarm" && !remote ? (
+      <SwarmPage target={s.ui.swarmTarget} />
     ) : s.ui.view === "threads" ? (
       <ThreadsOverview />
     ) : s.ui.view === "space" && s.ui.spaceId ? (

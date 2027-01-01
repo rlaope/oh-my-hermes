@@ -4810,6 +4810,39 @@
       },
       "result": "{ subagent_id: string; available: boolean; text: string; truncated: boolean }"
     },
+    "swarm.control": {
+      "params": {
+        "action": {
+          "optional": false,
+          "type": "\"list\" | \"get\" | \"start\" | \"message\" | \"retry\" | \"cancel\" | \"resume\""
+        },
+        "assignee": {
+          "optional": true,
+          "type": "string"
+        },
+        "bots": {
+          "optional": true,
+          "type": "string[]"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "run": {
+          "optional": true,
+          "type": "string"
+        },
+        "text": {
+          "optional": true,
+          "type": "string"
+        },
+        "ticket": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ runs?: import(\"../swarm/types\").SwarmSummary[]; run?: import(\"../swarm/types\").SwarmRun }"
+    },
     "system.telemetry": {
       "params": {
         "peer": {

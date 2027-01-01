@@ -5,7 +5,7 @@
 // chat, which omher draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
 import type { ChatRef, RunLink } from "../lib/runs";
 import type { PanelTabId } from "../state/store";
-import { draftText, isRoomDraftKey, validDraft, type SavedDraft } from "./drafts";
+import { draftText, isRoomDraftKey, isSwarmDraftKey, validDraft, type SavedDraft } from "./drafts";
 import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents";
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
@@ -240,7 +240,7 @@ export function isBotDraftKey(k: string, bots: readonly string[]): boolean {
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k) || isRoomDraftKey(k)));
+  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k) || isRoomDraftKey(k) || isSwarmDraftKey(k)));
   return known
     ? { ...snap, drafts }
     : { ...snap, bot: null, thread: null, panelOpen: false, runsFull: false, runId: null, drafts };
@@ -250,7 +250,7 @@ export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
 export interface ResumeInput {
   bot: string | null;
   bots: readonly string[];
-  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms" | "space";
+  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "swarm" | "threads" | "rooms" | "space";
   session: string | null;
   /** The thread open in the bot's chat (`ui.thread`). */
   thread?: string | null;
@@ -277,7 +277,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   });
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
-  const keep = (k: string) => isBotDraftKey(k, i.bots) || isRoomDraftKey(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const keep = (k: string) => isBotDraftKey(k, i.bots) || isRoomDraftKey(k) || isSwarmDraftKey(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   return {
     v: RESUME_VERSION,
     at: now,

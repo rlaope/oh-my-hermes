@@ -1350,10 +1350,24 @@ export interface SecureAskFields {
   computer_only?: true;
 }
 
+export interface SwarmParams {
+  action: "list" | "get" | "start" | "message" | "retry" | "cancel" | "resume";
+  run?: string;
+  ticket?: string;
+  text?: string;
+  bots?: string[];
+  key?: string;
+  assignee?: string;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
 export interface OpMap {
+  "swarm.control": {
+    params: SwarmParams;
+    result: { runs?: import("../swarm/types").SwarmSummary[]; run?: import("../swarm/types").SwarmRun };
+  };
   hello: { params: Record<string, never>; result: HelloResult };
   "updates.component": { params: { component: "omh" | "hermes"; mode: "inspect" | "manual" | "background" }; result: ComponentUpdate };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
