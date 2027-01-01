@@ -230,6 +230,14 @@ class SecondReviewTests(Case):
             with self.subTest(words=words):
                 self.assertTrue(main_session._routine(words))
 
+    def test_work_on_a_product_screen_or_an_automation_keeps_the_note(self) -> None:
+        for words in ("Create a chart showing monthly sales at the top of the report page",
+                      "Crie uma mensagem explicando as regras da senha abaixo do campo de senha na tela de cadastro",
+                      "Generate an email to the account owner automatically whenever an invoice becomes overdue",
+                      "Could you generate a chart and embed it in the dashboard?"):
+            with self.subTest(words=words):
+                self.assertFalse(main_session._routine(words))
+
     def test_deferred_carrier_turn_stream_clear_hook_isolation_and_bounded_allowlist(self) -> None:
         import sys
         from types import ModuleType

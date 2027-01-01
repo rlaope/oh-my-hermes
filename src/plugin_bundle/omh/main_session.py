@@ -1429,7 +1429,13 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
 _MORE_THAN_A_DOCUMENT = re.compile(
     r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;:,!?\n]\s*\S"
     r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b"
-    r"|(?<![\w-])component(?:e)?s?(?![\w-])", re.IGNORECASE)
+    # it names a place in a product, or a thing that has to happen on its own
+    r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
+    r"formul[aá]rio|painel)s?(?![\w-])|\b(?:whenever|every time|automatically|sempre que|automaticamente)\b", re.IGNORECASE)
+# Asking for something to be made is a request even when it ends in "?".
+_ASKS_TO_MAKE = re.compile(
+    r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
+    r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)(?![\w-])", re.IGNORECASE)
 
 
 def _only_a_document(words: str) -> bool:
@@ -1441,6 +1447,8 @@ def _routine(words: str) -> bool:
     """Only asks to see something or for a document: no project change to point at."""
     if _only_a_document(words):
         return True
+    if _ASKS_TO_MAKE.match(words):
+        return False
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 
 
