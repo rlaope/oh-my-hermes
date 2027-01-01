@@ -188,7 +188,7 @@ _FUTURE_OR_NEGATED_CLAIM_RE: Final = re.compile(
 
 # A denial or failure covers its own clause only: "não testei, mas já subi" still claims the push.
 _CONTRAST_RE: Final = re.compile(r"(?i)[,;]?\s+\b(?:but|mas|por[eé]m)\b\s+")
-_BARE_DONE_RE: Final = re.compile(r"(?i)\A\W*(?:all\s+done|done|pronto|feito)\W*\Z")
+_BARE_DONE_RE: Final = re.compile(r"(?i)\A[\s*_]*(?:all\s+done|done|pronto|feito)[\s.!*_✅]*\Z")
 
 # Explicit failure narration in a sentence (so "I ran pytest and it failed" is NOT treated as a passing-test claim).
 _REPORTED_FAILURE_RE: Final = re.compile(
@@ -465,12 +465,12 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             seen.add(verb)
             gaps.append(ReceiptGapFinding(verb=verb))
 
-    if _BARE_DONE_RE.match(reply_text) and not truth.executed_tools:
+    if _BARE_DONE_RE.match(turn_truth.strip_non_active_text(reply_text)) and not truth.executed_tools:
         _add("done")
 
-    clauses = (clause for part in _sentences(reply_text.replace("\u2019", "'")) for clause in _CONTRAST_RE.split(part))
-    for sentence in clauses:
-        if _is_sentence_exempt(sentence):
+    clauses = ((part, clause) for part in _sentences(reply_text.replace("\u2019", "'")) for clause in _CONTRAST_RE.split(part))
+    for whole, sentence in clauses:
+        if _is_sentence_exempt(whole):
             continue
 
         # "unverified" / "não verificado" admits a gap and claims nothing; `\bverified` does not match inside it.
@@ -480,12 +480,14 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
 
         # Sentences explicitly reporting a failure ("ran pytest and it failed") are not positive pass claims.
         reporting_failure = _REPORTED_FAILURE_RE.search(sentence) is not None
+        # "I tested it, but pytest failed" is honest; "I pushed it, but the deploy failed" still claims the push.
+        no_pass_claimed = _REPORTED_FAILURE_RE.search(whole) is not None
 
-        if not reporting_failure and _CLAIM_TESTED_RE.search(sentence):
+        if not no_pass_claimed and _CLAIM_TESTED_RE.search(sentence):
             if not has_passing_test:
                 _add("tested")
 
-        if not reporting_failure and _CLAIM_FIXED_RE.search(sentence):
+        if not no_pass_claimed and _CLAIM_FIXED_RE.search(sentence):
             if not (has_file_edit and (has_passing_test or has_passing_verify)):
                 _add("fixed")
 
@@ -497,7 +499,7 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             if not has_merge:
                 _add("merged")
 
-        if not reporting_failure and _CLAIM_WORKS_RE.search(sentence):
+        if not no_pass_claimed and _CLAIM_WORKS_RE.search(sentence):
             if not (has_passing_verify or has_passing_test):
                 _add("works")
 

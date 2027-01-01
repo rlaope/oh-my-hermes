@@ -186,5 +186,80 @@ class QuietNudgeTests(unittest.TestCase):
             self.assertFalse(engagement_nudges._document_outside_project({"path": str(page)}))
 
 
+class SecondReviewTests(Case):
+    def test_the_retry_carrier_is_not_evidence(self) -> None:
+        call = run_model("I fixed the bug.").choices[0].message.tool_calls[0]
+        for name in ("skills_list", "read_file", "omh_status", "search_files"):
+            turn_truth.record_tool({"session_id": SID, "turn_id": TID, "tool_name": name, "args": {},
+                                    "tool_call_id": call.id, "result": "correction", "status": "ok"})
+        self.assertEqual(verbs("I fixed the bug and it works now."), ["fixed", "works"])
+        self.assertEqual(verbs("Done."), ["done"])
+
+    def test_done_as_a_question_or_quotation_claims_nothing(self) -> None:
+        for text in ("Done?", "Pronto?", '"Done."', "> Done.", "```\nDone.\n```"):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+
+    def test_contrast_keeps_exemptions_and_failure_reports(self) -> None:
+        terminal("pytest -q", exit_code=1)
+        for text in ("I tested the fix, but pytest failed.", "I tested it, but it crashed with exit code 1.",
+                     "If enabled, it won't block, but all tests pass."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+        self.assertEqual(verbs("I pushed the branch but the deployment failed."), ["pushed"])
+
+    def test_a_document_word_does_not_hide_a_change_request(self) -> None:
+        for words in ("Create a diagram but fix the login bug", "Crie um diagrama mas corrija o bug de login",
+                      "Add a button to generate a report", "Fix the endpoint to generate a report",
+                      "Write tests for the email sender", "Create a component for the diagram",
+                      "Crie um botão para gerar relatório", "Crie um componente de diagrama",
+                      "Create a diagram and rename the login form"):
+            with self.subTest(words=words):
+                self.assertFalse(main_session._routine(words))
+        for words in ("Create a diagram of the app", "Make a diagram explaining this work"):
+            with self.subTest(words=words):
+                self.assertTrue(main_session._routine(words))
+
+    def test_deferred_carrier_turn_stream_clear_hook_isolation_and_bounded_allowlist(self) -> None:
+        import sys
+        from types import ModuleType
+        from omh.plugin_bundle.omh.hooks import result_transforms, tool_hooks
+
+        turn_truth.record_bound(SID, "deferred", ["terminal", "tool_search", "tool_describe", "tool_call"])
+        fake_agent = SimpleNamespace(session_id=SID, _current_streamed_assistant_text="All tests passed.")
+        fake_mod = ModuleType(turn_truth.HERMES_TURN_AGENT_MODULE)
+        setattr(fake_mod, turn_truth.HERMES_TURN_AGENT_READER, lambda: fake_agent)
+        with mock.patch.dict(sys.modules, {turn_truth.HERMES_TURN_AGENT_MODULE: fake_mod}):
+            out = run_model("All tests passed.", turn_id="deferred",
+                            tools=("terminal", "tool_search", "tool_describe", "tool_call"))
+        call = out.choices[0].message.tool_calls[0]
+        self.assertEqual((call.function.name, json.loads(call.function.arguments)),
+                         ("tool_search", {"queries": ["status"]}))
+        self.assertEqual(fake_agent._current_streamed_assistant_text, "")
+        self.assertIsNone(tool_hooks.pre_tool_call(tool_call_id=call.id, tool_name="tool_search", session_id=SID))
+        self.assertIsNone(tool_hooks.post_tool_call(tool_call_id=call.id, tool_name="tool_search", session_id=SID,
+                                                    turn_id="deferred", status="ok", result="correction"))
+        self.assertIsNone(result_transforms.transform_tool_result(tool_call_id=call.id, tool_name="tool_search",
+                                                                  session_id=SID, turn_id="deferred", result="ok"))
+        self.assertEqual(turn_truth.get(SID, "deferred").executed_tools, frozenset())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home, hermes_home = Path(tmp) / "omh", Path(tmp) / "hermes"
+            omh_home.mkdir()
+            (omh_home / "cron-allowlist.json").write_text(json.dumps({
+                "jobs": [{"id": "bounded_only", "max_repeat": 3, "reason": "bounded cap only"}]
+            }), encoding="utf-8")
+            store = [{"id": "bounded_only", "name": "Bounded entry but endless stored", "enabled": True,
+                      "state": "scheduled", "schedule": {"kind": "interval", "minutes": 30},
+                      "repeat": {"times": None, "completed": 0}}]
+            paused: list[str] = []
+            cron_jobs = SimpleNamespace(
+                load_jobs=lambda: list(store),
+                pause_job=lambda jid, reason="": paused.append(jid) or True,
+            )
+            self.assertEqual(cron_sweep.sweep(omh_home, cron_jobs, hermes_home), ["bounded_only"])
+            self.assertEqual(paused, ["bounded_only"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ from .pr_delivery import parse_pr_url
 from .pr_delivery_gate import _last_output_line
 
 MAX_TURNS: Final = 256
+CLAIM_CALL_PREFIX: Final = "omh_claim_"
 MAX_RECEIPTS_PER_KIND: Final = 64
 MAX_EVENTS: Final = 256
 MAX_NEXT_TURN_NOTES: Final = 64
@@ -368,6 +369,8 @@ def record_gate(
 
 def record_tool(kwargs: Mapping[str, object]) -> None:
     """Record raw ``post_tool_call`` outcome and metadata-only receipts for ``(session_id, turn_id)``."""
+    if str(kwargs.get("tool_call_id") or "").startswith(CLAIM_CALL_PREFIX):
+        return  # the forced retry's carrier never ran, so it proves nothing
     if not isinstance(kwargs, Mapping):
         return
     sid = _norm_id(kwargs.get("session_id"))

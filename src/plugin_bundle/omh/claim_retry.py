@@ -9,14 +9,31 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import re
+import sys
 from types import SimpleNamespace
 from typing import Any
 
 from . import claim_guard, main_session, turn_truth
 
-# Read-only, and never run: the last two are never deferred, so a file-only child has one too.
-_CARRIERS = ("skills_list", "omh_status", "todo_list", "read_file", "search_files")
+# Read-only, and never run: read_file/search_files cover file-only children, tool_search covers deferred-only turns.
+_CARRIERS = ("skills_list", "omh_status", "todo_list", "read_file", "search_files", "tool_search")
+_CARRIER_ARGS = {"tool_search": '{"queries": ["status"]}'}
 _pending: dict[str, str] = {}  # tool_call_id -> correction
+
+
+def _clear_streamed_text(session_id: str) -> None:
+    """Drop streamed deltas from the rejected reply so an early turn exit cannot revive them."""
+    module = sys.modules.get(turn_truth.HERMES_TURN_AGENT_MODULE)
+    reader = getattr(module, turn_truth.HERMES_TURN_AGENT_READER, None)
+    if not callable(reader):
+        return
+    try:
+        agent = reader()
+        if agent is not None and str(getattr(agent, "session_id", "") or "").strip() == session_id:
+            if hasattr(agent, "_current_streamed_assistant_text"):
+                agent._current_streamed_assistant_text = ""
+    except (AttributeError, LookupError, ReferenceError, RuntimeError, TypeError):
+        return
 
 
 def _field(part: Any, name: str) -> Any:
@@ -48,7 +65,7 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     outcome = claim_guard.evaluate_reply(content, truth, relayed=main_session.relays_result(turn_id))
     if not outcome.notice or outcome.mode != claim_guard.MODE_ON or not turn_truth.claim_retry(session_id, turn_id):
         return
-    call_id = re.sub(r"[^A-Za-z0-9_-]", "_", f"omh_claim_{turn_id}")[-60:]
+    call_id = turn_truth.CLAIM_CALL_PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", turn_id)[-50:]
     _pending[call_id] = (
         f"{outcome.notice}\nThis is not a tool result. Your reply was not accepted as final. Run the missing check or "
         "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry."
@@ -56,9 +73,10 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     while len(_pending) > 64:
         del _pending[next(iter(_pending))]
     _put(message, "tool_calls", [SimpleNamespace(
-        id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments="{}"))])
+        id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments=_CARRIER_ARGS.get(carrier, "{}")))])
     _put(message, "content", "")  # the rejected text must not become the turn's fallback reply
     _put(choice, "finish_reason", "tool_calls")
+    _clear_streamed_text(session_id)
     turn_truth.record_event("claim_retry", session_id=session_id, turn_id=turn_id, detail=outcome.notice)
 
 
@@ -68,7 +86,7 @@ def llm_execution_middleware(*, request: Any = None, next_call: Callable[..., An
     if session_id and turn_id and kwargs.get("api_mode") == "chat_completions":
         try:
             _force_retry(response, request, session_id, turn_id)
-        except Exception as exc:  # noqa: BLE001 - a guard fault must not lose the provider's reply
+        except (AttributeError, KeyError, LookupError, OSError, RuntimeError, TypeError, ValueError) as exc:
             turn_truth.record_event("claim_retry_error", session_id=session_id, turn_id=turn_id, detail=type(exc).__name__)
     return response
 

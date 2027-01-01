@@ -1414,26 +1414,28 @@ def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
         answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
 
 
-# Asks for a text or picture about something, with no word for the project's own parts.
+# Opens by asking for a text or picture. A preposition before the document word ("a button to generate a report",
+# "a component for the diagram") means something else is asked for, so the project note stays.
 _ASKS_FOR_A_DOCUMENT = re.compile(
-    r"\b(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\b[^.?!\n]{0,40}?\b"
+    r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
+    r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\s+(?:me\s+)?"
+    r"(?:(?!(?:for|to|of|with|in|on|para|pra|de|do|da|com|no|na)\b)[\w-]+\s+){0,3}?"
     r"(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note|diagrama|resumo|"
     r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)\b", re.IGNORECASE)
 # The document word names code ("a diagram component"), or the text goes into the repository.
 _IS_PROJECT_WORK = re.compile(
     r"\b(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note)\s+"
-    r"(?:component|module|function|endpoint|page|button|handler|service|class|feature|generator|template)\b"
+    r"(?:component|module|function|endpoint|page|button|handler|service|class|feature|generator|template|sender)\b"
     r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b",
     re.IGNORECASE)
-_CLAUSE = re.compile(r"[.;,!?\n]|\b(?:and|then|also|e|depois|tamb[eé]m)\b", re.IGNORECASE)
+_CLAUSE = re.compile(r"[.;,!?\n]|\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b", re.IGNORECASE)
 
 
 def _only_a_document(words: str) -> bool:
-    """A document is asked for, and no other clause asks for a change. What it is about does not count."""
+    """A document is asked for, and no later clause asks for a change. What it is about does not count."""
     if not _ASKS_FOR_A_DOCUMENT.search(words) or _IS_PROJECT_WORK.search(words):
         return False
-    return not any(_ASKS_TO_CHANGE.search(clause) for clause in _CLAUSE.split(words)
-                   if not _ASKS_FOR_A_DOCUMENT.search(clause))
+    return not any(_ASKS_TO_CHANGE.search(clause) for clause in _CLAUSE.split(words)[1:])
 
 
 def _routine(words: str) -> bool:

@@ -223,6 +223,8 @@ def _stamped(directive: dict[str, object], gate: str, kwargs: Mapping[str, objec
 
 def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     """Return only host-supported pre-tool directives."""
+    if str(kwargs.get("tool_call_id") or "").startswith(turn_truth.CLAIM_CALL_PREFIX):
+        return None
     timing = _PreToolTiming()
     try:
         directive = _pre_tool_call(kwargs, timing)
@@ -649,6 +651,8 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
     leaves one fetch receipt per URL (`research_receipts`): hashes, lengths
     and a query-free display URL, never page text, titles or arguments.
     """
+    if str(kwargs.get("tool_call_id") or "").startswith(turn_truth.CLAIM_CALL_PREFIX):
+        return None
     if str(kwargs.get("tool_name", "") or "") == "omh_jev_ask":
         # First, before any early return: the call is finished, so its arm
         # no longer contests another turn's call (`jev_consent`).

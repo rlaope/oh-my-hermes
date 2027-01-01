@@ -178,6 +178,8 @@ def transform_tool_result(**kwargs: Any) -> str | None:
 
 
 def _transform_tool_result(**kwargs: Any) -> str | None:
+    if str(kwargs.get("tool_call_id") or "").startswith(claim_guard.turn_truth.CLAIM_CALL_PREFIX):
+        return None
     session_id = str(kwargs.get("session_id", "") or "")
     annotated = annotate_execute_code_result(
         tool_name=kwargs.get("tool_name"),

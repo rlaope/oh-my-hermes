@@ -44,8 +44,9 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
         swept = _read(path)
         for job in cron_jobs.load_jobs():
             job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
+            entry = cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)
             if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(hermes_home), job)
-                    or cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)):
+                    or (entry is not None and entry.allow_unbounded)):
                 continue
             if cron_jobs.pause_job(job_id, reason=REASON):
                 swept[job_id] = {"name": name, "told": False}
@@ -61,7 +62,7 @@ def on_turn(omh_home: str | Path, hermes_home: str | Path) -> None:
 
         with cron_jobs.use_cron_store(hermes_home):
             sweep(Path(omh_home), cron_jobs, Path(hermes_home))
-    except Exception:  # noqa: BLE001 - a sweep fault must not cost the person their turn
+    except (ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
         return
 
 
@@ -82,6 +83,6 @@ def report(omh_home: str | Path, platform: object) -> str:
             for job_id in news:
                 swept[job_id]["told"] = True
             write_text_atomic(path, json.dumps(swept, indent=1))
-    except Exception:  # noqa: BLE001 - same
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
         return ""
     return f"[OMH cron] Paused, endless and not allowlisted: {listed}. Undo: `hermes cron resume <id>`."
