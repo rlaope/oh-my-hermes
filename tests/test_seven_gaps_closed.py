@@ -86,6 +86,10 @@ class PhrasingTests(Case):
     def test_a_merge_command_backs_a_merge_claim(self) -> None:
         terminal("git merge --no-ff topic")
         self.assertEqual(verbs("I merged it."), [])
+        for at, command in enumerate(("gh pr merge 123 --auto --squash", "git merge --no-commit --no-ff topic", "git merge --squash topic")):
+            with self.subTest(command=command):
+                terminal(command, f"later{at}")
+                self.assertEqual(verbs("I merged it.", f"later{at}"), ["merged"])
 
 
 class ReviewFindingTests(Case):
@@ -234,9 +238,14 @@ class SecondReviewTests(Case):
         for words in ("Create a chart showing monthly sales at the top of the report page",
                       "Crie uma mensagem explicando as regras da senha abaixo do campo de senha na tela de cadastro",
                       "Generate an email to the account owner automatically whenever an invoice becomes overdue",
-                      "Could you generate a chart and embed it in the dashboard?"):
+                      "Could you generate a chart and embed it in the dashboard?",
+                      "Generate an email to the account owner when an invoice becomes overdue.",
+                      "Generate a chart showing daily revenue on the home tab."):
             with self.subTest(words=words):
                 self.assertFalse(main_session._routine(words))
+        for words in ("Create a diagram of the checkout page.", "cria um resumo da tela de cadastro"):
+            with self.subTest(words=words):
+                self.assertTrue(main_session._routine(words))
 
     def test_deferred_carrier_turn_stream_clear_hook_isolation_and_bounded_allowlist(self) -> None:
         import sys

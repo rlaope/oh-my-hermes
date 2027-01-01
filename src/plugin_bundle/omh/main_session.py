@@ -1431,7 +1431,14 @@ _MORE_THAN_A_DOCUMENT = re.compile(
     r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b"
     # it names a place in a product, or a thing that has to happen on its own
     r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
-    r"formul[aá]rio|painel)s?(?![\w-])|\b(?:whenever|every time|automatically|sempre que|automaticamente)\b", re.IGNORECASE)
+    r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer)s?(?![\w-])"
+    r"|\b(?:when(?:ever)?|every time|automatically|quando|sempre que|automaticamente)\b", re.IGNORECASE)
+# A screen named as what the text is about ("a diagram of the checkout page") is not a place to put it.
+_ITS_SUBJECT = re.compile(
+    r"\s*(?:of|about|explaining|describing|summari[sz]ing|sobre|explicando|descrevendo|resumindo|do|da)\s+"
+    r"(?:(?:the|our|a|an|o|as|os)\s+)?(?:(?!(?:on|in|at|to|for|below|above|when|na|no|em|para|quando)\b)[\w'’-]+\s+){0,2}?"
+    r"(?:page|screen|field|button|form|modal|dashboard|tab|menu|p[aá]gina|tela|campo|bot[aã]o|formul[aá]rio|painel)s?"
+    r"(?:\s+de\s+[\w-]+)?\s*[.!?]*\s*", re.IGNORECASE)
 # Asking for something to be made is a request even when it ends in "?".
 _ASKS_TO_MAKE = re.compile(
     r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
@@ -1440,7 +1447,8 @@ _ASKS_TO_MAKE = re.compile(
 
 def _only_a_document(words: str) -> bool:
     """A document is asked for and nothing else. When in doubt the project note stays."""
-    return bool(_ASKS_FOR_A_DOCUMENT.search(words)) and not _MORE_THAN_A_DOCUMENT.search(words)
+    asked = _ASKS_FOR_A_DOCUMENT.search(words)
+    return bool(asked) and bool(_ITS_SUBJECT.fullmatch(words, asked.end()) or not _MORE_THAN_A_DOCUMENT.search(words))
 
 
 def _routine(words: str) -> bool:

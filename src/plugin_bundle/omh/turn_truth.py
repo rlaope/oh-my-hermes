@@ -733,10 +733,7 @@ def _record_terminal_unlocked(
             )
         return
 
-    merge = _non_cd_segments(command)
-    if merge and len(merge) == 1 and not _RUNS_NOTHING.intersection(merge[0]) and (
-            (_basename(merge[0][0]) == "gh" and merge[0][1:3] == ["pr", "merge"])
-            or (_basename(merge[0][0]) == "git" and merge[0][1:2] == ["merge"] and "--abort" not in merge[0])):
+    if _is_completed_merge(command, output):
         _append_bounded(state.deliveries, DeliveryReceipt(kind="merge", repo="", ref="", sha="", pr_url="", exit_code=0))
         return
 
@@ -982,6 +979,23 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
 _RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
+
+
+# Exit 0 without a merge: queued for later, or stopped before the commit.
+_MERGE_LATER = re.compile(r"will be (?:automatically )?(?:merged|added)|merge queue|stopped before committing|not updating HEAD", re.IGNORECASE)
+
+
+def _is_completed_merge(command: str, output: str) -> bool:
+    segments = _non_cd_segments(command)
+    if not segments or len(segments) != 1 or _MERGE_LATER.search(output):
+        return False
+    tokens = segments[0]
+    flags = {token.split("=", 1)[0] for token in tokens}
+    if flags & _RUNS_NOTHING:
+        return False
+    if _basename(tokens[0]) == "gh":
+        return tokens[1:3] == ["pr", "merge"] and not flags & {"--auto", "--disable-auto"}
+    return _basename(tokens[0]) == "git" and tokens[1:2] == ["merge"] and not flags & {"--abort", "--quit", "--no-commit", "--squash"}
 
 
 def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:
