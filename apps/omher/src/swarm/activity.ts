@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getStore, useBridgeConnection } from "../state/store";
+import { getStore, useBridgeConnection, type Actions } from "../state/store";
 import { t } from "../i18n";
 import type { SwarmActivityTicket, SwarmRun, SwarmSummary } from "./types";
 
@@ -54,65 +54,104 @@ export function useSwarmActivity(enabled: boolean) {
   useEffect(() => {
     setItems([]);
     if (!enabled || connection === null) return;
-    const rows = new Map<string, Snapshot>();
-    const seen = new Map<string, number>();
-    let stopped = false;
-    let loading = false;
-    let listed = false;
-    let timer: number | undefined;
-    function receive(row: Snapshot) {
-      if (stopped || (rows.get(row.id)?.updated ?? -1) > row.updated) return;
-      if (listed && !live(row) && row.status !== "blocked") {
-        rows.delete(row.id);
-        seen.delete(row.id);
-        return;
-      }
-      seen.set(row.id, Date.now());
-      rows.set(row.id, row);
-    }
-    function render() {
-      if (stopped) return;
-      window.clearTimeout(timer);
-      const values = [...rows.values()];
-      setItems(assignments(values));
-      if (!document.hidden && (!listed || values.some(live))) {
-        timer = window.setTimeout(refresh, listed ? 3000 : 10000);
-      }
-    }
-    const observe = (row: Snapshot) => { receive(row); render(); };
-    async function refresh() {
-      if (stopped || loading || document.hidden) return;
-      loading = true;
-      const control = getStore().actions.swarm;
-      try {
-        if (!listed) {
-          const { runs } = await control({ action: "list" });
-          for (const run of runs ?? []) if (!rows.has(run.id) && (live(run) || run.status === "blocked")) receive(run);
-          listed = true;
-        } else {
-          for (const [id, row] of rows) {
-            if (stopped || document.hidden) break;
-            if (!live(row) || Date.now() - (seen.get(id) ?? 0) < 2500) continue;
-            const { run } = await control({ action: "get", run: id });
-            if (run?.id === id && rows.get(id) === row) receive(summary(run));
-          }
-        }
-      } catch {
-        // Connection changes clear stale rows. A transient read can recover on the next tick.
-      } finally {
-        loading = false;
-        render();
-      }
-    }
-    listeners.add(observe);
-    document.addEventListener("visibilitychange", refresh);
-    void refresh();
-    return () => {
-      stopped = true;
-      window.clearTimeout(timer);
-      listeners.delete(observe);
-      document.removeEventListener("visibilitychange", refresh);
-    };
+    return watchSwarmActivity(getStore().actions.swarm, setItems);
   }, [enabled, connection]);
   return enabled && connection !== null ? items : [];
+}
+
+export function watchSwarmActivity(control: Actions["swarm"], setItems: (items: Assignment[]) => void) {
+  const rows = new Map<string, Snapshot>();
+  const seen = new Map<string, number>();
+  const inFlight = new Set<string>();
+  let stopped = false;
+  let listing = false;
+  let listed = false;
+  let timer: number | undefined;
+
+  function receive(row: Snapshot) {
+    if (stopped || (rows.get(row.id)?.updated ?? -1) > row.updated) return;
+    if (listed && !live(row) && row.status !== "blocked") {
+      rows.delete(row.id);
+      seen.delete(row.id);
+      return;
+    }
+    seen.set(row.id, Date.now());
+    rows.set(row.id, row);
+  }
+
+  function cancelTimer() {
+    window.clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function schedule() {
+    if (stopped || listing || document.hidden || (listed && ![...rows.values()].some(live))) {
+      cancelTimer();
+    } else if (timer === undefined) {
+      // Board snapshots arrive every two seconds. Never move an existing deadline
+      // when one arrives or another run may never get its three-second refresh.
+      timer = window.setTimeout(refresh, listed ? 3000 : 10000);
+    }
+  }
+
+  function render() {
+    if (stopped) return;
+    setItems(assignments([...rows.values()]));
+    schedule();
+  }
+
+  async function read(row: Snapshot) {
+    const id = row.id;
+    inFlight.add(id);
+    seen.set(id, Date.now());
+    try {
+      const { run } = await control({ action: "get", run: id });
+      if (!stopped && run?.id === id && rows.get(id) === row) {
+        receive(summary(run));
+        render();
+      }
+    } catch {
+      // A failed read only affects this run. Retry it on the next tick.
+    } finally {
+      inFlight.delete(id);
+    }
+  }
+
+  async function refresh() {
+    cancelTimer();
+    if (stopped || listing || document.hidden) return;
+    if (!listed) {
+      listing = true;
+      try {
+        const { runs } = await control({ action: "list" });
+        for (const run of runs ?? []) if (!rows.has(run.id) && (live(run) || run.status === "blocked")) receive(run);
+        listed = true;
+      } catch {
+        // Retry connection setup with a longer delay than normal refreshes.
+      } finally {
+        listing = false;
+        render();
+      }
+      return;
+    }
+    // Keep a slow or disconnected peer from holding up healthy runs. Bound
+    // the bridge load and give the oldest unobserved run the next free slot.
+    const last = (r: Snapshot) => seen.get(r.id) ?? 0;
+    for (const row of [...rows.values()].sort((a, b) => last(a) - last(b))) {
+      if (inFlight.size >= 4) break;
+      if (live(row) && !inFlight.has(row.id) && Date.now() - last(row) >= 2500) void read(row);
+    }
+    schedule();
+  }
+
+  const observe = (row: Snapshot) => { receive(row); render(); };
+  listeners.add(observe);
+  document.addEventListener("visibilitychange", refresh);
+  void refresh();
+  return () => {
+    stopped = true;
+    cancelTimer();
+    listeners.delete(observe);
+    document.removeEventListener("visibilitychange", refresh);
+  };
 }
