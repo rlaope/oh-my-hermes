@@ -21,6 +21,11 @@ All notable changes will be documented here.
 - **Hermes no longer offers `omh` as a context engine.** The plugin list showed
   an `omh` engine that does not exist, and picking it fell back to the built-in
   compressor. `context.engine: omh_local` works as before.
+- **Memory now finds what a long message is about.** A message over 250
+  characters with no question in it searched memory with its last sentence
+  only, so a request that ended with "answer in one line" recalled nothing
+  about the request. The start of the message is now searched along with its
+  last sentence.
 - **`omh codegraph` now reads C and C++.** Unreal, CMake and plain C projects
   get their types, functions and methods, their `#include` links, and the link
   from a header to the sources that implement it, so `omh codegraph tests`

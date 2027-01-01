@@ -284,6 +284,14 @@ class QueryContextTests(unittest.TestCase):
                 self.assertStable(raw, raw, "")
 
 
+# (request, filler detail, closing line that names no topic); long only in total.
+LONG_REQUESTS = (
+    ("Move the billing export to the new bucket.", " Keep the old one readable.", "Answer without asking me back."),
+    ("청구서 내보내기를 새 버킷으로 옮겨 줘.", " 예전 버킷은 읽을 수 있게 남겨 둬.", "되묻지 말고 끝까지 해 줘."),
+    ("請求書の出力先を新しいバケットに移して。", "古い方は読めるまま残して。", "確認せずに進めて。"),
+)
+
+
 HOST_NOTICES = (
     "[IMPORTANT: Background process proc_demo completed normally (exit code 0).",
     "[IMPORTANT: 2 background processes completed. Results follow.]",
@@ -424,6 +432,65 @@ class SanitizeMemoryQueryTests(unittest.TestCase):
 
     def test_tail_sentence_skips_log_lines(self) -> None:
         self.assertQuery("tail_sentence", "The nightly job stalls after the warmup step finishes.", "tail_sentence")
+
+    def test_long_request_keeps_its_start_beside_the_last_sentence(self) -> None:
+        # Nothing is pasted: every sentence is the person's own, and the last
+        # one says nothing about the topic.
+        for request, detail, closing in LONG_REQUESTS:
+            for gap in (" ", "\n", "\n\n"):
+                with self.subTest(closing=closing, gap=gap):
+                    raw = request + gap + detail * 20 + gap + closing
+                    self.assertGreater(len(raw), QUERY_MAX_CHARS)
+                    result = sanitize_memory_query(raw)
+                    self.assertEqual(result.method, "tail_sentence")
+                    self.assertTrue(result.clean.startswith(request), result.clean)
+                    self.assertTrue(result.clean.endswith(closing), result.clean)
+                    self.assertLessEqual(result.clean_length, QUERY_MAX_CHARS)
+                    self.assertEqual(sanitize_memory_query(result.clean).clean, result.clean)
+
+    def test_start_is_cut_at_a_word_boundary(self) -> None:
+        # One sentence longer than the whole cap, then a short one.
+        words = "rotate the billing export credentials before the audit " * 8
+        closing = "Reply with the status."
+        clean = sanitize_memory_query(f"{words.strip()}.\n{closing}").clean
+        kept = clean.removesuffix(" " + closing)
+        self.assertNotEqual(kept, clean)
+        self.assertTrue(words.startswith(kept + " "))
+        self.assertGreater(len(clean), QUERY_MAX_CHARS - len("credentials "))
+        self.assertLessEqual(len(clean), QUERY_MAX_CHARS)
+
+    def test_last_sentence_that_fills_the_cap_leaves_no_room(self) -> None:
+        for length in (QUERY_MAX_CHARS - 1, QUERY_MAX_CHARS):
+            with self.subTest(length=length):
+                closing = ("keep the nightly window " * 20)[:length - 1].rstrip().ljust(length - 1, "x") + "."
+                self.assertEqual(sanitize_memory_query(f"Move the export job.\n{closing}").clean, closing)
+
+    def test_last_sentence_over_the_cap_keeps_the_start(self) -> None:
+        request = "Move the billing export to the new bucket."
+        raw = f"{request}\n{'keep the nightly window open for it ' * 10}"
+        result = sanitize_memory_query(raw)
+        self.assertEqual(result.method, "tail_sentence")
+        self.assertTrue(result.clean.startswith(f"{request} keep the nightly window"))
+        self.assertLessEqual(result.clean_length, QUERY_MAX_CHARS)
+
+    def test_pasted_log_and_code_stay_out_of_a_long_request(self) -> None:
+        raw = f"The export job fails on the second node.\n{LOG}\n```\nretry_budget = 3\n```\nFix it before the nightly run."
+        self.assertEqual(
+            sanitize_memory_query(raw).clean,
+            "The export job fails on the second node. Fix it before the nightly run.",
+        )
+
+    def test_host_text_quoted_mid_line_does_not_empty_a_long_request(self) -> None:
+        # "Look." is too short to keep, so the quoted marker would lead the
+        # query and read as a real notice on the next pass.
+        request = "Move the billing export to the new bucket." + " Keep the old one readable." * 10
+        for marker in (*HOST_NOTICES, SKILL_PREFIX + '"demo" skill]', AUTO_HEADER):
+            relay = f"[bot] [alerts] {marker}\n[mina] {request}"
+            for raw in (f"Look. {marker}\n{request}", f"{request}\nLook. {marker}", relay):
+                with self.subTest(marker=marker, start=raw[:6]):
+                    result = sanitize_memory_query(raw)
+                    self.assertIn("Move the billing export to the new bucket.", result.clean)
+                    self.assertFalse(result.host_only)
 
     def test_fenced_lines_are_not_sentences(self) -> None:
         result = sanitize_memory_query(FIXTURES["fenced"])
