@@ -152,6 +152,8 @@ export function settingsPage(s) {
         "wide preferenceAction") +
       '<h3>Conversation</h3>' +
       (!s.offline && !c.readOnly ? approvalControl(c) : "") +
+      switchRow("toggleReasoning", "spark", "Show and remember reasoning",
+        "Save display text shared by Hermes on this device for this profile. Turning this off removes saved reasoning.", !!s.showReasoning) +
       switchRow("compactUpdates", "chat", "Compact progress updates",
         "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
       switchRow("showTabBar", "stack", "Show open conversation tabs",

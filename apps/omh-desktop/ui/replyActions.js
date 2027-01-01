@@ -1,4 +1,5 @@
-import { btn, ic, icon } from "./art.js"
+import { duration } from "./replyTiming.js"
+import { btn, esc, ic, icon } from "./art.js"
 import { replyTime } from "./activityClock.js"
 
 const pending = new WeakSet()
@@ -11,17 +12,25 @@ const last = (c, i) => i === c.messages.length - 1 && !c.running && !c.pending
 export function replyTelemetry(row) {
   const t = row?.telemetry
   if (!t || !Number.isFinite(t.elapsedMs) || t.elapsedMs <= 0) return ""
-  const sec = t.elapsedMs / 1000
-  const parts = [sec < 10 ? sec.toFixed(1) + "s" : Math.round(sec) + "s"]
-  if (Number.isFinite(t.ttftMs) && t.ttftMs > 0 && t.ttftMs <= t.elapsedMs) {
-    const ttft = t.ttftMs / 1000
-    parts.push("TTFT " + (ttft < 10 ? ttft.toFixed(1) + "s" : Math.round(ttft) + "s"))
-  }
+  const parts = [duration(t.elapsedMs)]
+  const timed = Number.isFinite(t.ttftMs) && t.ttftMs >= 0 && t.ttftMs <= t.elapsedMs
+  parts.push("TTFT " + (timed ? duration(t.ttftMs) : "—"))
+  if (Number.isFinite(t.reasoningMs) && t.reasoningMs >= 0 && t.reasoningMs <= t.elapsedMs)
+    parts.push("think " + duration(t.reasoningMs))
   if (Number.isFinite(t.outputTokens) && t.outputTokens > 0) {
-    const genSec = t.ttftMs > 0 && t.elapsedMs > t.ttftMs ? (t.elapsedMs - t.ttftMs) / 1000 : sec
-    if (genSec > 0.05) parts.push(Math.round(t.outputTokens / genSec) + " tok/s")
+    if (Number.isFinite(t.tokensPerSecond)) {
+      const rate = t.tokensPerSecond < 1 ? t.tokensPerSecond.toFixed(2) : Math.round(t.tokensPerSecond)
+      parts.push(rate + " tok/s" + (t.estimated ? " (est.)" : ""))
+    }
   }
   return '<span class="replyTelemetry" title="Observed turn timing">' + parts.join(" · ") + "</span>"
+}
+
+export function reasoningBlock(text, index, ms) {
+  if (!text) return ""
+  return '<details class="log replyReasoning" data-row="thought-' + index + '"><summary>' +
+    icon("right") + (Number.isFinite(ms) ? "Thought for " + duration(ms) : "Thinking…") +
+    '</summary><pre>' + esc(text) + '</pre></details>'
 }
 
 export function replyActions(c, i) {

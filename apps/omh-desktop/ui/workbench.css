@@ -258,6 +258,7 @@ mark.chatMatch.current {
 :root[data-platform="other"] .imageViewer header { margin-left: 24px; }
 
 /* Observed turn telemetry */
+.replyReasoning pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--dim); }
 .replyTelemetry {
   margin-left: 8px;
   font-size: 11.5px;
