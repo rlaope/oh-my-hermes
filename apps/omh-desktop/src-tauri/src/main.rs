@@ -30,7 +30,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 const MAX_STDOUT_LINE: usize = 16 * 1024 * 1024;
@@ -350,7 +350,7 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
                 let text = String::from_utf8_lossy(&line);
                 if let Ok(msg) = serde_json::from_str::<Value>(text.trim_end()) {
                     if msg.is_object() {
-                        let _ = handle.emit_to("main", "omh-message", msg);
+                        links::emit_to_app_windows(&handle, "omh-message", msg);
                     }
                 }
             }
@@ -365,7 +365,7 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
 
 fn disconnected(app: &tauri::AppHandle, generation: u64, pid: u32) {
     if let Some(adapter) = app.state::<Client>().take(generation, pid) {
-        let _ = app.emit_to("main", "omh-disconnected", ());
+        links::emit_to_app_windows(app, "omh-disconnected", Value::Null);
         adapter.detach();
     }
 }
@@ -578,7 +578,9 @@ fn main() {
         })
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("desktop-navigation")
-                .on_navigation(|view, url| view.label() != "main" || links::main_navigation(url))
+                .on_navigation(|view, url| {
+                    !links::is_app_window(view.label()) || links::main_navigation(url)
+                })
                 .build(),
         )
         .on_window_event(links::on_window_event)
@@ -587,6 +589,8 @@ fn main() {
             appearance::desktop_transparency,
             wallpaper::desktop_wallpaper,
             links::desktop_open_link,
+            links::desktop_new_window,
+            links::desktop_popout_panel,
             preview::desktop_preview_start,
             preview::desktop_preview_stop,
             preview::desktop_preview_status,

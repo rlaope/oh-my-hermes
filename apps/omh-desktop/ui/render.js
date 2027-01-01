@@ -20,6 +20,7 @@ import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "
 import { collectPullRequests } from "./pullRequests.js"
 import { stopMarker } from "./turnRecovery.js"
 import { revealedText } from "./textReveal.js"
+import { windowedSlice, WINDOW_MESSAGE_LIMIT } from "./domPatch.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -527,9 +528,12 @@ function progressNotes(c, start) {
 
 export function transcript(c, catalog = builtins, compactUpdates = true) {
   const fold = conversationFold(c)
-  const notes = compactUpdates ? progressNotes(c, fold.start) : null
-  const rows = c.messages.slice(fold.start).map((r, offset) => {
-    const i = fold.start + offset
+  const win = windowedSlice(c.messages, WINDOW_MESSAGE_LIMIT, !!c.showAllMessages)
+  const startIdx = Math.max(fold.start, win.start)
+  const hiddenByWindow = startIdx > fold.start ? startIdx - fold.start : 0
+  const notes = compactUpdates ? progressNotes(c, startIdx) : null
+  const rows = c.messages.slice(startIdx).map((r, offset) => {
+    const i = startIdx + offset
     if (r.role === "user") {
       const workflow = r.history && historyWorkflow(r.text)
       const message = workflow ? workflow.prompt : r.text
@@ -581,8 +585,16 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       "</div></div>"
     )
   })
-  placeAgentMarks(c, rows, fold.start)
-  if (fold.html) rows.splice(fold.cut - fold.start, 0, fold.html)
+  placeAgentMarks(c, rows, startIdx)
+  if (fold.html && fold.cut >= startIdx) rows.splice(fold.cut - startIdx, 0, fold.html)
+  if (hiddenByWindow > 0) {
+    rows.unshift(
+      '<div class="earlierMsgsBar" data-patch-key="earlier-msgs">' +
+      btn("showEarlierMessages", icon("clock") + "Show " + hiddenByWindow +
+        " earlier message" + (hiddenByWindow === 1 ? "" : "s"), "soft earlierMsgsBtn") +
+      "</div>"
+    )
+  }
   if (!c.running) rows.push(reviewRow(c))
   if (c.running && c.reasoningText) {
     const streaming = c.messages.at(-1)?.streaming

@@ -4,6 +4,7 @@ import { setupSidebarResize } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
+import { patchHtml } from "./domPatch.js"
 import { createTextReveal, revealedText } from "./textReveal.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
@@ -85,6 +86,12 @@ const modelCache = createModelCache()
 const app = $("#app")
 const syncSidebarResize = setupSidebarResize(app, localStorage, fit)
 let announceRelease = releaseNotice(localStorage)
+const urlParams = new URLSearchParams(globalThis.location?.search || "")
+const popoutPanel = ["overview", "files", "artifacts", "preview", "rules", "dag"].includes(urlParams.get("popout"))
+  ? urlParams.get("popout")
+  : ""
+const popoutSession = urlParams.get("session") || ""
+if (popoutPanel) globalThis.document?.body?.classList?.add("popoutMode")
 const s = {
   env: null,
   desktopVersion: desktopRelease,
@@ -114,8 +121,8 @@ const s = {
   groupBy: "status",
   folded: new Set(),
   ...preferences(),
-  drawer: false,
-  workbenchTab: "overview",
+  drawer: !!popoutPanel,
+  workbenchTab: popoutPanel && popoutPanel !== "dag" ? popoutPanel : "overview",
   workbenchWidth: savedPanelWidth(localStorage),
   workbench: {
     fileMode: "tree",
@@ -408,8 +415,10 @@ function render() {
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
+  // Reconcile #mainView incrementally so text selection, focus, open disclosures,
+  // and mounted localhost preview iframes survive live updates without teardown.
   const main = $("#mainView")
-  if (main && paintedNav === navigation) main.innerHTML = content
+  if (main && paintedNav === navigation) patchHtml(main, content)
   else {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
     paintedNav = navigation
@@ -1121,7 +1130,8 @@ async function connect(offline = false) {
     s.proofread = null
     s.places = { tab: "board", loading: false, data: null, error: "" }
     s.page = ""
-    s.drawer = false
+    s.drawer = !!popoutPanel
+    if (popoutPanel && popoutPanel !== "dag") s.workbenchTab = popoutPanel
     s.catalog = builtins
     s.pick = null
     if (!s.offline) loadCatalog()
@@ -2844,6 +2854,23 @@ async function act(element, shiftKey = false) {
     }
     case "placesRefresh":
       return loadPlaces(true)
+    case "showEarlierMessages":
+      c.showAllMessages = true
+      return render()
+    case "newWindow": {
+      if (!window.__TAURI__?.core?.invoke) return
+      await window.__TAURI__.core.invoke("desktop_new_window")
+      return
+    }
+    case "wbPopout": {
+      if (!window.__TAURI__?.core?.invoke) return
+      const panel = s.modal?.inspectDag ? "dag" : (s.workbenchTab || "overview")
+      await window.__TAURI__.core.invoke("desktop_popout_panel", {
+        panel,
+        sessionId: c.stored || c.id || null,
+      })
+      return
+    }
     case "searchResult": {
       const hit = m?.searchResults?.[Number(idx)]
       const q = m?.searchQuery || ""
@@ -3856,6 +3883,11 @@ document.addEventListener("keydown", (e) => {
   if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
+  if (command && e.shiftKey && !e.altKey && key === "n" && !s.modal) {
+    e.preventDefault()
+    action(() => window.__TAURI__?.core?.invoke?.("desktop_new_window"))
+    return
+  }
   if (command && !e.altKey && (key === "=" || key === "+" || key === "-" || key === "0") && !s.modal) {
     if (key === "0") {
       e.preventDefault()
