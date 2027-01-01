@@ -4,7 +4,7 @@ import { keys } from "./shortcuts.js"
 import { isNewer } from "./updates.js"
 
 // Shipped with the UI. A remote update check must never announce an uninstalled build.
-export const desktopRelease = "0.1.27"
+export const desktopRelease = "0.1.28"
 const seenKey = "omh.desktop.lastRelease"
 
 export function releaseNotice(storage) {
@@ -34,6 +34,18 @@ export function showRelease(s, storage, modal, automatic = false) {
       s.tabs.some(c => c.running || c.pending || c.gap || c.interruption || c.checkpoint || c.decisions.length) ||
       s.sessions.some(row => row.needs_you))) return false
   const highlights = [
+    ["grid", "Docked Workbench & localhost preview",
+      "Explore workspace files, inline artifact review, live localhost previews with element inspection, Overview PR cards, and offline skill-eval fit in one resizable panel."],
+    ["stack", "Places hub, OMH tools & live DAG controls",
+      "Inspect Work Board, Signals, Cron Inbox and Artifacts in Places; run read-only OMH Doctor, local model discovery, opt-in Proofread, and Pause/Resume/Stop DAG nodes live."],
+    ["palette", "Multi-window, custom text size & smoother updates",
+      "Open extra Desktop windows or pop out Workbench tabs, tune chat font size (14px default), and enjoy incremental DOM patching with non-blocking adapter lanes."],
+  ]
+  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
+    "Mac builds through 0.1.28 use ad hoc signing without Apple notarization."])
+  highlights.push(["download", "Check your download",
+    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
+  const steering = [
     ["chat", "Follow live replies",
       "New text appears smoothly, even when a long reply arrives in bursts."],
     ["pencil", "Steer the current reply",
@@ -41,10 +53,6 @@ export function showRelease(s, storage, modal, automatic = false) {
     ["clock", "Queue follow-ups",
       "Enable Queue follow-ups in Settings › General to stack messages above the composer. Choose Send now to send one immediately."],
   ]
-  if (s.setupAvailable) highlights.push(["shield", "macOS may block this app",
-    "Mac builds through 0.1.27 use ad hoc signing without Apple notarization."])
-  highlights.push(["download", "Check your download",
-    "Open the Oh-My-Hermes Desktop release on GitHub. Compare your download’s SHA-256 checksum with the value in the matching .sha256 file."])
   const responsiveness = [
     ["chat", "Keep typing as replies arrive",
       "Desktop updates the part of a reply that’s still streaming and spends less time refreshing inactive views."],
@@ -112,6 +120,7 @@ export function showRelease(s, storage, modal, automatic = false) {
   }
   modal("What’s new", '<div class="releaseNotes"><div class="releaseBadge">' + icon("spark") +
     'OMH Desktop ' + desktopRelease + '</div>' + list(highlights) +
+    earlier("0.1.27", steering) +
     earlier("0.1.26", responsiveness) + earlier("0.1.25", projects) + earlier("0.1.24", archive) +
     earlier("0.1.23", sidebar) + earlier("0.1.22", conversations) + earlier("0.1.21", edits) +
     earlier("0.1.20", prior) +

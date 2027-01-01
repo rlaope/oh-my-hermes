@@ -9,7 +9,7 @@ omher's build products, terminal emulator, chat history, profiles or process man
 Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
 for this computer. Each package has an adjacent SHA256 checksum.
 
-**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.28** use ad hoc signing without Apple notarization.
 macOS may block the app from opening on both Apple Silicon and Intel Macs.
 
 | System | Package | Setup |
@@ -679,7 +679,7 @@ Apple notarization, ticket validation and Gatekeeper assessment after extraction
 with both ditto and the Desktop updater. Missing credentials or failed checks
 block publication. The workflow downloads each published file to verify its bytes.
 
-**0.1.27 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
+**0.1.28 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
 `adhoc_macos=true` and `notarize_only=false` publishes the verified packages
 with their ad hoc Mac signatures. This skips Developer ID signing and Apple
 notarization. The workflow rejects this option for any other version.
