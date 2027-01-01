@@ -28,7 +28,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-from importlib import import_module
 from typing import Any, Final
 
 CONTEXT_ENGINE_NAME: Final = "omh_local"
@@ -496,11 +495,8 @@ def register_local_context_engine(ctx: object, *, read_posture: object) -> None:
     if mode == "off" or (mode != "on" and selected_engine != "omh_local"):
         return
     try:
-        ce_mod = import_module("agent.context_engine")
-        base_cls = getattr(ce_mod, "ContextEngine", None)
-    except ModuleNotFoundError:
-        return
-    if base_cls is None:
+        from agent.context_engine import ContextEngine as base_cls  # type: ignore[import-not-found]
+    except ImportError:
         return
     ctx_len = posture["context_length"] if isinstance(posture.get("context_length"), int) else 32_768
     try:
