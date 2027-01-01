@@ -5,7 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { openKami } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
-const mock = mockReply(mockPort(), "x1", "checked-result");
+const MOCK = mockPort();
+const mock = mockReply(MOCK, "x1", "checked-result");
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
@@ -119,6 +120,284 @@ async function installVoiceStubs(page: Page, opts: { noAudioContext?: boolean; r
 }
 
 test.beforeEach(mockResetHook(mock));
+
+for (const theme of ["dark", "light"] as const) {
+  test(`live picker uses Core choices without opening a call (${theme})`, async ({ page }) => {
+    await installVoiceStubs(page);
+    await page.addInitScript((value) => localStorage.setItem("omher.theme", value), theme);
+    await mock("mock.voice", { info: { catalogs, liveAvailable: true, picker: {
+      auth: "subscription", route: "subscription", ready: ["subscription", "api_key"],
+      modes: ["subscription", "api_key"], voices: ["sol", "hanul"], models: [],
+    } } });
+    await page.goto("/");
+    await page.getByTestId("voice-call-mode").click();
+    await page.getByTestId("voice-mode-live").click();
+    await expect(page.getByTestId("live-model")).toHaveCount(0);
+    await page.getByTestId("live-voice").selectOption("hanul", { timeout: 4000 });
+    await expect(page.getByTestId("live-voice")).toHaveValue("hanul");
+    await page.getByTestId("live-auth").selectOption("api_key");
+    await expect(page.getByTestId("live-voice").locator("option[value=hanul]")).toHaveCount(0);
+    await page.getByTestId("live-model").selectOption("next");
+    await expect(page.getByTestId("live-model")).toHaveValue("next");
+    expect((await calls("voice.set_mode")).map(c => c.params.setting)).toEqual([
+      { field: "voice", value: "hanul", route: "subscription" },
+      { field: "auth", value: "api_key", route: "subscription" },
+      { field: "model", value: "next", route: "api_key" },
+    ]);
+    expect(await calls("voice.live_session")).toHaveLength(0);
+  });
+}
+
+const catalogs = {
+  subscription: { voices: ["sol", "hanul"], models: [] },
+  api_key: { voices: ["cedar"], models: ["next"] },
+};
+
+const pickerInfo = {
+  catalogs,
+  mode: "gpt-live", liveAvailable: true, voice: "sol", model: "fixed",
+  picker: { auth: "subscription", route: "subscription", ready: ["subscription", "api_key"],
+    modes: ["subscription", "api_key"], voices: ["sol", "hanul"], models: [] },
+};
+
+test("ambiguous live settings suggest repair instead of sign-in", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: { ...pickerInfo, liveAvailable: false, voice: "custom…" } });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  await expect(page.getByTestId("live-voice")).toBeEnabled();
+  await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+  const setup = page.getByTestId("voice-live-setup");
+  await expect(setup).toContainText("Choose a voice or model");
+  await expect(setup).not.toContainText("OPENAI_API_KEY");
+});
+
+for (const field of ["auth", "voice"] as const) {
+  test(`pending ${field} save survives dismissal and blocks quick start`, async ({ page }) => {
+    await installVoiceStubs(page);
+    await page.addInitScript(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ call: ["kami"] })));
+    await mock("mock.voice", { info: pickerInfo });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const seen: string[] = [];
+    await page.routeWebSocket(url => url.port === String(MOCK), ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(async raw => {
+        const { op, setting } = JSON.parse(String(raw));
+        if (op === "voice.live_status" || setting) seen.push(op);
+        if (setting) await gate;
+        server.send(raw);
+      });
+    });
+    await page.goto("/");
+    await page.getByTestId("voice-call-mode").click();
+    await page.getByTestId(`live-${field}`).selectOption(field === "auth" ? "api_key" : "hanul");
+    await expect.poll(() => seen.at(-1)).toBe("voice.set_mode");
+    if (field === "auth") await page.getByTestId("voice-call-cancel").click();
+    else await page.getByTestId("voice-call-cancel").press("Escape");
+    await page.getByTestId("voice-call").click();
+    await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+    expect(seen.at(-1)).toBe("voice.set_mode");
+    release();
+    await expect.poll(() => seen.at(-1)).toBe("voice.live_status");
+    if (field === "auth") {
+      await expect(page.getByTestId("live-auth")).toHaveValue("api_key");
+      await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+      await page.getByTestId("live-voice").selectOption("cedar");
+    }
+    await expect(page.getByTestId("live-voice")).toHaveValue(field === "auth" ? "cedar" : "hanul");
+    await expect(page.getByTestId("voice-call-start")).toBeEnabled();
+    expect(await calls("voice.live_session")).toHaveLength(0);
+  });
+}
+
+test("saved Auto with prior consent cannot start even on an older picker", async ({ page }) => {
+  await installVoiceStubs(page);
+  await page.addInitScript(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ call: ["kami"] })));
+  await mock("mock.voice", { info: { ...pickerInfo, picker: { ...pickerInfo.picker,
+    auth: "auto", modes: ["auto", "subscription", "api_key", "nous"] } } });
+  await page.goto("/");
+  await page.getByTestId("voice-call").click();
+  const auth = page.getByTestId("live-auth");
+  await expect(auth).toBeVisible();
+  await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+  await expect(auth.locator("option:enabled")).toHaveText([/ChatGPT/, /OpenAI API/]);
+  await expect(auth.locator("option:checked")).toBeDisabled();
+  expect(await calls("voice.set_mode")).toHaveLength(0);
+  expect(await calls("voice.live_session")).toHaveLength(0);
+  expect(await page.evaluate(() => (window as any).__voiceCallStub.liveTracks)).toBe(0);
+  await auth.selectOption("subscription");
+  await expect(auth).toHaveValue("subscription");
+  await expect(page.getByTestId("voice-call-start")).toBeEnabled();
+  expect((await calls("voice.set_mode")).map(c => c.params.setting)).toEqual([
+    { field: "auth", value: "subscription", route: "subscription" },
+  ]);
+  expect(await calls("voice.live_session")).toHaveLength(0);
+});
+
+for (const [lang, needed, ready] of [
+  ["en", "Setup needed", "Ready"], ["ko", "설정 필요", "준비됨"],
+  ["ja", "設定が必要", "準備完了"], ["zh", "需要设置", "就绪"],
+]) {
+  test(`picker setup ignores unsupported advice and requires an explicit credential (${lang})`, async ({ page }) => {
+    await installVoiceStubs(page);
+    await page.addInitScript(value => localStorage.setItem("omher.lang", value), lang);
+    const empty = { ...pickerInfo.picker, auth: "auto", choose_auth: true, route: null, ready: [], voices: [] };
+    await mock("mock.voice", { info: { ...pickerInfo, picker: empty, voice: "", liveAvailable: false,
+      reason: "Sign in to Nous to use voice" } });
+    await page.goto("/");
+    await page.getByTestId("voice-call-mode").click();
+    const badge = page.getByTestId("voice-mode-live").locator(".voice-mode-tag");
+    const setup = page.getByTestId("voice-live-setup");
+    const start = page.getByTestId("voice-call-start");
+    const auth = page.getByTestId("live-auth");
+    await expect(badge).toHaveText(needed);
+    await expect(start).toBeDisabled();
+    await expect(setup).toContainText("OPENAI_API_KEY");
+    expect(await setup.innerText()).not.toContain("Nous");
+    await mock("mock.voice", { info: { liveAvailable: true, picker: { ...empty, ready: ["nous"], route: "nous" } } });
+    await page.getByTestId("voice-recheck").click();
+    await expect(auth).toBeEnabled();
+    await expect(setup).toHaveCount(0);
+    await expect(badge).toHaveText(needed);
+    await expect(start).toBeDisabled();
+    expect(await calls("voice.set_mode")).toHaveLength(0);
+    await auth.selectOption("api_key");
+    await expect(auth).toHaveValue("api_key");
+    await expect(start).toBeDisabled();
+    await expect(setup).toBeVisible();
+    await mock("mock.voice", { info: { liveAvailable: true, picker: { ...empty, auth: "api_key",
+      choose_auth: false, ready: ["api_key"], route: "api_key", voices: ["cedar"] } } });
+    await page.getByTestId("voice-recheck").click();
+    await expect(badge).toHaveText(ready);
+    await expect(start).toBeEnabled();
+    await expect(setup).toHaveCount(0);
+    expect(await calls("voice.live_session")).toHaveLength(0);
+  });
+}
+
+test("picker focus survives keyboard save and Escape restores the call button", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: pickerInfo });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  await expect(page.getByTestId("voice-mode-live")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const auth = page.getByTestId("live-auth");
+  await expect(auth).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(auth).toHaveValue("api_key");
+  await expect(auth).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("voice-call")).toBeFocused();
+});
+
+test("stale billing preference cannot launch twice or open the mic", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: pickerInfo });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  const start = page.getByTestId("voice-call-start");
+  await expect(start).toBeEnabled();
+  const before = (await calls("voice.live_status")).length;
+  await mock("mock.voice", { info: { picker: { ...pickerInfo.picker, auth: "auto" } } });
+  await start.focus();
+  await start.evaluate(el => { el.click(); el.click(); });
+  await expect(page.getByTestId("live-auth")).toHaveValue("auto");
+  await expect(page.getByTestId("voice-mode-live")).toBeFocused();
+  expect(await calls("voice.live_status")).toHaveLength(before + 1);
+  expect(await calls("voice.live_session")).toHaveLength(0);
+  expect(await page.evaluate(() => (window as any).__voiceCallStub.liveTracks)).toBe(0);
+});
+
+test("unreleased billing routes and uncertain writes require review", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: { ...pickerInfo, picker: { ...pickerInfo.picker,
+    choose_auth: true, auth: "nous", route: "nous", modes: ["subscription", "api_key"] } } });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+  await expect(page.getByTestId("voice-mode-live").locator(".voice-mode-tag")).toHaveText("Setup needed");
+  await mock("mock.voice", { next: { op: "set_mode", code: "voice_failed", message: "readback failed" } });
+  await page.getByTestId("live-auth").selectOption("api_key");
+  await expect(page.getByTestId("voice-call-card").getByRole("alert")).toBeVisible();
+  await page.getByTestId("voice-call-cancel").click();
+  await mock("mock.voice", { info: pickerInfo });
+  await page.getByTestId("voice-call").click();
+  await expect(page.getByTestId("live-auth")).toHaveValue("subscription");
+  await expect(page.getByTestId("voice-call-start")).toBeEnabled();
+});
+
+test("subscription rejects an API ID even if an older picker omits choose_voice", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: pickerInfo });
+  await page.routeWebSocket(url => url.port === String(MOCK), ws => {
+    const server = ws.connectToServer();
+    server.onMessage(raw => {
+      const reply = JSON.parse(String(raw));
+      if (reply.result?.picker) reply.result.voice = "voice_private_demo";
+      ws.send(JSON.stringify(reply));
+    });
+  });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  await expect(page.getByTestId("live-auth")).toHaveValue("subscription");
+  await expect(page.getByTestId("voice-call-start")).toBeDisabled();
+  await expect(page.getByTestId("voice-mode-live").locator(".voice-mode-tag")).toHaveText("Setup needed");
+  await expect(page.getByTestId("live-voice")).not.toContainText("voice_private_demo");
+});
+
+test("retry after failed save keeps Escape in the dialog", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: pickerInfo, next: { op: "set_mode", code: "voice_failed", message: "uncertain" } });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  await page.getByTestId("live-voice").selectOption("hanul");
+  await page.getByTestId("voice-call-card").getByRole("alert").getByRole("button").press("Enter");
+  await expect(page.getByTestId("voice-call-start")).toBeEnabled();
+  await expect(page.getByTestId("voice-mode-live")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("voice-call")).toBeFocused();
+});
+
+test("narrow picker wraps the controls without clipping Start", async ({ page }) => {
+  await installVoiceStubs(page);
+  await page.setViewportSize({ width: 480, height: 640 });
+  await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
+  await mock("mock.voice", { info: { ...pickerInfo, model: "future-" + "x".repeat(73), voice: "marin",
+    picker: { ...pickerInfo.picker, auth: "api_key", route: "api_key", voices: ["marin"], models: ["next"] } } });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  const start = page.getByTestId("voice-call-start");
+  await start.focus();
+  expect(await page.getByTestId("voice-call-card").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(await start.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
+});
+
+test("changing mode cancels pending live admission and preserves keyboard focus", async ({ page }) => {
+  await installVoiceStubs(page);
+  await mock("mock.voice", { info: pickerInfo });
+  await page.goto("/");
+  await page.getByTestId("voice-call-mode").click();
+  const start = page.getByTestId("voice-call-start");
+  await expect(start).toBeEnabled();
+  await mock("mock.voice", { ms: 850 });
+  await start.press("Enter");
+  await expect(start).toBeDisabled();
+  const chained = page.getByTestId("voice-mode-chained");
+  await chained.click();
+  await expect(chained).toHaveAttribute("aria-checked", "true");
+  await expect(start).toBeEnabled();
+  await expect(chained).toBeFocused();
+  // A subsequent request is answered after the first check has settled.
+  await page.getByTestId("voice-mode-live").click();
+  await page.getByTestId("live-voice").selectOption("hanul");
+  await page.getByTestId("voice-call-cancel").focus();
+  await expect(page.getByTestId("live-voice")).toHaveValue("hanul");
+  await expect(page.getByTestId("voice-call-cancel")).toBeFocused();
+  expect(await calls("voice.live_session")).toHaveLength(0);
+  expect(await page.evaluate(() => (window as any).__voiceCallStub.liveTracks)).toBe(0);
+});
 
 test("first voice call press shows Chained vs GPT-Live mode selection card with keyboard navigation, setup hint, Chained fallback, and solid matte badge", async ({ page }) => {
   await installVoiceStubs(page);

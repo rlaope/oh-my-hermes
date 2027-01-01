@@ -4939,6 +4939,10 @@
           "optional": false,
           "type": "string"
         },
+        "expected": {
+          "optional": true,
+          "type": "LiveExpectation"
+        },
         "history": {
           "optional": true,
           "type": "VoiceLiveHistoryMessage[]"
@@ -4968,6 +4972,10 @@
         "mode": {
           "optional": false,
           "type": "VoiceChatMode"
+        },
+        "setting": {
+          "optional": true,
+          "type": "LiveSetting"
         }
       },
       "result": "VoiceLiveStatus"
