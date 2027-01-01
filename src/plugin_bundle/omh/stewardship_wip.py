@@ -970,7 +970,8 @@ def _idle_sessions(
                 f"wip:session:{sid}:{evidence}",
                 f"Unfinished session: {title or sid}",
                 f"check whether session {sid} still has unfinished work ({signal_kind}), verify it is not already "
-                "done or on a live card, and name the safe local next step or exactly what it waits on.",
+                "done or on a live card, and name the safe local next step or exactly what it waits on. Read the chat's last "
+                "turns first and write the report as soon as they answer this; name what you did not read.",
                 f"session: {sid}\nsource: {row['source']}\ntitle: {title or sid}\nidle: {idle_h}h\n"
                 f"signal: {signal_kind} ({signal_detail})\n"
                 f"read it with: session_search(session_id=\"{sid}\")",
