@@ -165,7 +165,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           app=$(ls -d apps/omher/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app)
-          lipo -verify_arch "${{ matrix.arch }}" "$app/Contents/MacOS/omher"
+          lipo "$app/Contents/MacOS/omher" -verify_arch "${{ matrix.arch }}"
           test -f "$app/Contents/Resources/bridge/omher_bridge.py"
           test -f "$app/Contents/Resources/bridge/omher_swarm.py"
           codesign --verify --deep --strict "$app"
