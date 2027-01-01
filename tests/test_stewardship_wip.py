@@ -481,7 +481,7 @@ if kb is not None and base is not None:
             self.one_report_answered("omh-steward:wip:release:acme/app#42:", BOT)
             self.assertEqual(self.filed("omh-steward:wip:release:acme/app#99:"), [])
 
-        def test_open_pr_needing_action_from_ledger_and_session_skips_live_card_pr(self) -> None:
+        def test_open_pr_needing_action_comes_from_evidence_not_the_ledger_alone(self) -> None:
             now = self.clock.now
             omh_home = Path(os.environ["OMH_HOME"])
             old_iso = datetime.fromtimestamp(now - 2 * stewardship_wip.DAY, tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -524,7 +524,8 @@ if kb is not None and base is not None:
             self.add_msg(sid, "assistant", "Opened https://github.com/rlaope/oh-my-hermes/pull/5003 — CI failed on test_tui; haven't checked CI logs yet.")
 
             self.look()
-            self.assertEqual(len(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5001:")), 1)
+            # A ledger entry alone is no evidence that anything needs doing.
+            self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5001:"), [])
             self.assertEqual(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5002:"), [])
             self.assertEqual(len(self.filed("omh-steward:wip:pr:rlaope/oh-my-hermes#5003:")), 1)
             self.assertEqual(self.filed(f"omh-steward:wip:session:{sid}:"), [], "PR session must not also file a session card")
@@ -563,6 +564,74 @@ if kb is not None and base is not None:
 
             self.look()
             self.assertEqual(self.filed("omh-steward:wip:"), [])
+
+        def chat(self, sid: str, user: str, reply: str, *, title: str = "Work", source: str = "desktop", parent: str | None = None) -> None:
+            self.session(sid, source, title=title, idle=2 * stewardship_wip.DAY, parent=parent)
+            self.add_msg(sid, "user", user)
+            self.add_msg(sid, "assistant", reply)
+
+        def test_private_chats_branches_and_message_text_stay_off_cards(self) -> None:
+            self.chat("health", "My biopsy came back positive", "Next step: book the follow up.", title="Health update")
+            self.session("tg-root", "telegram", local=False, idle=3 * stewardship_wip.DAY)
+            self.chat("tg-branch", "Tidy the list", "Next step: send it.", parent="tg-root")
+            self.chat("work", "Rotate the zebra-7 build cache", "Next step: rerun the zebra-7 build.")
+            self.look()
+            cards = self.filed("omh-steward:wip:")
+            self.assertEqual(len(cards), 1)
+            self.assertNotIn("zebra-7", cards[0]["body"])
+
+        def test_recorded_pause_and_courtesy_offer_file_nothing(self) -> None:
+            self.chat("deferred", "Migrate the index", "https://github.com/acme/app/pull/7 has failing CI.")
+            todo_store.write_todo(
+                Path(os.environ["OMH_HOME"]),
+                {"schema_version": todo_store.TODO_SCHEMA_VERSION, "session_ref": "deferred",
+                 "deferred_reason": "paused by user", "items": [{"text": "Migrate", "state": "pending"}]},
+                hermes_home=self.home,
+            )
+            self.chat("courtesy", "Is the server up?", "Yes, the server is up. Want me to check it again tomorrow?")
+            with kbc.connect_closing() as conn:
+                paused = kb.create_task(conn, title="Held", body="Goal: x", assignee="default", initial_status="blocked")
+                kb.add_comment(conn, paused, "default", "Pause this for now")
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE tasks SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
+                    conn.execute("UPDATE task_events SET created_at = ?", (self.clock.now - 3 * stewardship_wip.DAY,))
+            self.look()
+            self.assertEqual(self.filed("omh-steward:wip:"), [])
+
+        def test_pr_is_read_from_its_own_clause_and_never_filed_twice(self) -> None:
+            self.chat(
+                "two-prs", "Check both PRs",
+                "https://github.com/acme/app/pull/42 passed all checks. https://github.com/acme/app/pull/43 still has failing CI.",
+            )
+            self.chat("not-merged", "Status?", "https://github.com/acme/app/pull/50 is not merged to main and not yet released.")
+            self.look()
+            self.look(60)
+            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#43:")), 1)
+            self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#42:"), [])
+            self.assertEqual(self.filed("omh-steward:wip:release:"), [])
+            self.assertEqual(self.filed("omh-steward:wip:session:two-prs:"), [])
+
+        def test_waiting_cards_and_a_huge_pr_number_do_not_break_the_look(self) -> None:
+            then = self.clock.now - 3 * stewardship_wip.DAY
+            with kbc.connect_closing() as conn:
+                kb.create_task(conn, title="Huge", body="Goal: x acme/app#" + "9" * 4301, assignee="default", initial_status="running")
+                asked = kb.create_task(conn, title="Asked", body="Goal: x", assignee="default", initial_status="blocked")
+                notify.add_notify_sub(conn, task_id=asked, platform="local", chat_id=BOT, chat_type="dm", notifier_profile="default", delivery_mode="wake")
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE tasks SET created_at = ?", (then,))
+                    conn.execute("UPDATE task_events SET created_at = ?", (then,))
+            self.chat("still-seen", "Fix the exporter", "Next step: run the exporter check.")
+            self.look()
+            self.assertEqual(self.filed(f"omh-steward:wip:card:{asked}:"), [])
+            self.assertEqual(len(self.filed("omh-steward:wip:session:still-seen:")), 1)
+
+        def test_old_unfinished_chat_is_not_hidden_by_newer_finished_ones(self) -> None:
+            for index in range(85):
+                self.chat(f"done-{index}", "Check it", "All done.")
+            self.chat("old-one", "Fix the exporter", "Next step: run the exporter check.")
+            self.sql("UPDATE sessions SET last_activity_at = ? WHERE id = 'old-one'", self.clock.now - 10 * stewardship_wip.DAY)
+            self.look()
+            self.assertEqual(len(self.filed("omh-steward:wip:session:old-one:")), 1)
 
         def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
             for idx in range(5):

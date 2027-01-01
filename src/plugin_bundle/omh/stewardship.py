@@ -674,8 +674,12 @@ def _look(home: Path, now: float) -> list[str]:
             from . import stewardship_wip
 
             for name, run_check in step("unfinished work", lambda: stewardship_wip.checks(conn, home, now)):
+                if filed >= _NEW_A_LOOK:
+                    break
                 for key, title, question, facts, owner in step(name, run_check):
-                    if filed < _NEW_A_LOOK and (task := step(title, lambda: report(conn, home, PREFIX + key, title, question, facts, owner))):
+                    if filed >= _NEW_A_LOOK:
+                        break
+                    if task := step(title, lambda: report(conn, home, PREFIX + key, title, question, facts, owner)):
                         filed += 1
                         lines.append(f"- {title}: filed {task}" + ("" if owner else ", no Bot Chat to tell"))
         if not night:

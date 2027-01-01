@@ -10,7 +10,6 @@ waits on.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 import hashlib
 import json
 import logging
@@ -19,7 +18,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, pr_delivery, runtime_paths, stewardship, todo_store
+from . import card_contract, runtime_paths, stewardship, todo_store
 
 logger = logging.getLogger(__name__)
 
@@ -29,17 +28,25 @@ CARD_STOPPED = 1800
 CARD_WAIT_HUMAN = DAY
 _MAX_TODO_BYTES = 512 * 1024
 _TAIL_CHARS = 700
+_LINEAGE = 32
 
 _LOCAL_SOURCES = ("local", "tui", "desktop", "cli", "gui")
-_PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)")
-_PR_SHORT = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)\b")
+_PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d{1,9})(?!\d)")
+_PR_SHORT = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,9})(?!\d)")
+_BARE_PR = re.compile(r"#(\d{1,9})(?!\d)")
+_CLAUSES = re.compile(r"(?<=[.;!?])\s+|\n+")
+_NOT_MERGED = re.compile(
+    r"(?i)\b(?:not|never|isn'?t|wasn'?t|hasn'?t been|once|before (?:it is |it'?s )?)\s*(?:yet |been )?"
+    r"merged(?: upstream| to main| into main)?\b"
+)
 _LOCAL_SID = re.compile(r"\blocal-[0-9a-f]{8,}\b")
 
 # Personal-life cues beyond stewardship._PERSONAL (English and Portuguese).
 _PERSONAL_EXTRA = re.compile(
     r"(?i)\b(?:relationship|dating|romantic|breakup|prescription|symptom|dentist|orthodont\w*"
     r"|my (?:daughter|son|child|family)|minha (?:filha|m[ãa]e|fam[íi]lia)|meu (?:filho|pai)"
-    r"|pronto atendimento|relacionamento)\b"
+    r"|pronto atendimento|relacionamento|biopsy|cancer|tumou?r|chemo\w*|pregnan\w*|miscarriage|hospital"
+    r"|surgery|medication|hiv|health update|bi[óo]psia|c[âa]ncer|cirurgia|rem[ée]dio|gr[áa]vid\w+)\b"
 )
 # Explicit pause or deferral made by the person stands.
 _USER_PAUSE = re.compile(
@@ -57,11 +64,11 @@ _INTERRUPTED = re.compile(
     r"(?i)gateway shutting down: this turn was interrupted|interrupted by gateway shutdown|turn was interrupted"
 )
 _OPEN_ACTION = re.compile(
-    r"(?i)\b(?:open step|next step|remaining steps?|pr[oó]ximo passo|still open(?! (?:the|a|an|it|in|on)\b)|still needs?|left to do|unfinished"
+    r"(?i)\b(?:open step|next step|remaining steps?|pr[oó]ximo passo|(?<!was )still open(?! (?:the|a|an|it|in|on)\b)|still needs?|left to do|unfinished"
     r"|not yet (?:done|finished|verified|tested|merged|shipped|released|pushed|checked)"
     r"|haven'?t checked|still untested|waiting (?:on|for) (?:your|you|approval|acceptance|decision)"
     r"|awaiting (?:your|acceptance|approval|decision)|say [\"'][^\"']+[\"'] and i(?:'ll| will)"
-    r"|want me to|pendente|falta (?:fazer|rodar|verificar|enviar|aprovar)|blocked on|needs? action"
+    r"|pendente|falta (?:fazer|rodar|verificar|enviar|aprovar)|blocked on|needs? action"
     r"|i(?:'ll| will) then|once ci is green)\b"
 )
 _PR_ACTION = re.compile(
@@ -104,17 +111,6 @@ def _safe_json(raw: object) -> Any:
     try:
         return json.loads(raw)
     except (ValueError, TypeError, RecursionError):
-        return None
-
-
-def _iso_ts(value: object) -> float | None:
-    if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
-    except ValueError:
         return None
 
 
@@ -168,9 +164,28 @@ def _omh_home(home: Path) -> Path | None:
 
 def _profile_digest(home: Path) -> str:
     try:
-        return hashlib.sha256(str(home.resolve()).encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(str(home.resolve()).encode("utf-8")).hexdigest()
     except OSError:
-        return hashlib.sha256(str(home).encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(str(home).encode("utf-8")).hexdigest()
+
+
+def _unnegated(text: str) -> str:
+    """Drop "not merged" and the like, so a negated merge never reads as a merge."""
+    return _NOT_MERGED.sub(" ", text)
+
+
+def _acted_pr(tail: str, blob: str, cue: re.Pattern[str]) -> tuple[str, str] | None:
+    """The PR named by the clause that carries the cue, never just the first one mentioned."""
+    known = _pr_refs(blob)
+    for clause in _CLAUSES.split(tail):
+        if not cue.search(clause):
+            continue
+        if here := _pr_refs(clause):
+            return here[0]
+        if number := _BARE_PR.search(clause):
+            return next((ref for ref in known if ref[0].rsplit("#", 1)[1] == number.group(1)), None)
+        return known[0] if len(known) == 1 else None
+    return None
 
 
 def _live_board(conn: Any, home: Path) -> LiveBoard:
@@ -239,6 +254,22 @@ def _session_platform_is_local(row: sqlite3.Row) -> bool:
     return not platform or platform == "local"
 
 
+def _from_messaging(home: Path, row: sqlite3.Row) -> bool:
+    """True when the chat, or any chat it branched from, lives outside the local surfaces."""
+    seen: set[str] = set()
+    current: sqlite3.Row | None = row
+    while current is not None and len(seen) < _LINEAGE:
+        if current["source"] not in (*_LOCAL_SOURCES, "subagent") or not _session_platform_is_local(current):
+            return True
+        parent = str(current["parent_session_id"] or "") if "parent_session_id" in current.keys() else ""
+        if not parent or parent in seen:
+            return False
+        seen.add(parent)
+        rows = stewardship._rows(home, "SELECT * FROM sessions WHERE id = ?", parent)
+        current = rows[0] if rows else None
+    return False
+
+
 def _candidate_sessions(home: Path, now: float, board: LiveBoard) -> list[sqlite3.Row]:
     """Non-archived local/desktop/tui/cli/gui sessions idle > 1 day (within WIP_WINDOW), without /goal or a live card."""
     cols = stewardship._session_cols(home)
@@ -254,7 +285,9 @@ def _candidate_sessions(home: Path, now: float, board: LiveBoard) -> list[sqlite
         where.append("COALESCE(hidden, 0) = 0")
     rows = stewardship._rows(
         home,
-        f"SELECT * FROM sessions WHERE {' AND '.join(where)} ORDER BY last_activity_at DESC LIMIT 80",
+        f"SELECT * FROM sessions WHERE {' AND '.join(where)} "
+        "AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id AND m.role = 'user') "
+        "ORDER BY last_activity_at DESC",
         now - WIP_WINDOW,
         now - DAY,
     )
@@ -276,7 +309,7 @@ def _candidate_sessions(home: Path, now: float, board: LiveBoard) -> list[sqlite
             continue
         if has_title and str(row["title"] or "").strip() == "Bot Chat":
             continue
-        if not _session_platform_is_local(row):
+        if _from_messaging(home, row):
             continue
         local_chat = stewardship._local(row) if "session_key" in cols and "origin_json" in cols else ""
         if local_chat and (local_chat == board.bot_chat or local_chat in board.active_sessions):
@@ -334,7 +367,7 @@ def _omh_open_todo(omh_home: Path | None, home: Path, sid: str) -> tuple[str, bo
         ]
         open_items = [text for text in open_items if text]
         if open_items:
-            return f"{len(open_items)} open OMH todo(s): {open_items[0][:120]}", False
+            return f"{len(open_items)} open OMH todo(s)", False
     if str(record.get("plan_stage") or "") == "awaiting_acceptance":
         return "plan awaiting acceptance", False
     return "", False
@@ -359,7 +392,7 @@ def _hermes_open_todos(home: Path, sid: str) -> str:
         if isinstance(item, dict) and str(item.get("status") or "").lower() in ("pending", "in_progress")
     ]
     open_items = [text for text in open_items if text]
-    return f"{len(open_items)} open todo item(s): {open_items[0][:120]}" if open_items else ""
+    return f"{len(open_items)} open todo item(s)" if open_items else ""
 
 
 def _session_context(home: Path, row: sqlite3.Row) -> tuple[list[sqlite3.Row], list[str], str] | None:
@@ -379,7 +412,10 @@ def _session_context(home: Path, row: sqlite3.Row) -> tuple[list[sqlite3.Row], l
     if not user_texts:
         return None
     title = str(row["title"] or "") if "title" in row.keys() else ""
-    if _is_personal("\n".join([title, *user_texts[:6]])):
+    if _is_personal("\n".join([title, *user_texts])):
+        return None
+    # A deferral the person made stands for every check, not only the idle-session one.
+    if _omh_open_todo(_omh_home(home), home, sid)[1]:
         return None
     last_text = str(msgs[0]["content"] or "")
     if _USER_PAUSE.search(user_texts[0]) or _USER_PAUSE.search(_tail(last_text)):
@@ -441,14 +477,13 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
             assignee = str(card["assignee"] or "").strip() if "assignee" in task_cols else ""
             if block_kind == "user_paused":
                 continue
-            if has_comments:
-                latest_user_comment = conn.execute(
-                    "SELECT body FROM task_comments WHERE task_id = ? AND author IN ('user', 'human', 'person') "
-                    "ORDER BY id DESC LIMIT 1",
-                    (tid,),
-                ).fetchone()
-                if latest_user_comment and _USER_PAUSE.search(str(latest_user_comment["body"] or "")):
-                    continue
+            if has_comments and any(
+                _USER_PAUSE.search(str(note["body"] or ""))
+                for note in conn.execute(
+                    "SELECT body FROM task_comments WHERE task_id = ? ORDER BY id DESC LIMIT 5", (tid,)
+                ).fetchall()
+            ):
+                continue
             why = ""
             if status in ("blocked", "failed", "triage"):
                 if block_kind == "dependency" and _has_incomplete_parent(conn, tid):
@@ -475,13 +510,18 @@ def _stopped_cards(conn: Any, home: Path, now: float, board: LiveBoard) -> list[
                 )
                 initial_human_gate = status == "blocked" and runs == 0 and gate is not None and gate["kind"] == "blocked" and "initial_status" in str(gate["payload"] or "")
                 waiting_human_input = status == "blocked" and block_kind == "needs_input" and subs > 0
-                if (initial_human_gate or waiting_human_input) and idle_s < CARD_WAIT_HUMAN:
+                if gate is not None and _USER_PAUSE.search(str(gate["payload"] or "")):
+                    continue
+                # A subscribed question is already on a waiting card: somebody was asked.
+                if waiting_human_input or (initial_human_gate and (subs > 0 or idle_s < CARD_WAIT_HUMAN)):
                     continue
                 why = f"status={status}, last_event={ev_kind or 'none'}, idle={int(idle_s // 3600)}h, subscribers={subs}"
             elif status in ("todo", "ready"):
+                if _has_incomplete_parent(conn, tid):
+                    continue
                 if not assignee:
                     why = f"status={status} with no assignee for {int(idle_s // 60)}m"
-                elif status == "todo" and idle_s >= DAY and not _has_incomplete_parent(conn, tid):
+                elif status == "todo" and idle_s >= DAY:
                     why = f"status=todo with no open parent for {int(idle_s // 3600)}h"
                 else:
                     continue
@@ -555,6 +595,7 @@ def _unreleased_merges(
     board: LiveBoard,
     sessions: list[sqlite3.Row],
     claimed_sessions: set[str],
+    context: Any,
 ) -> list[Finding]:
     """Merged work whose local records show it is still not released."""
     found: list[Finding] = []
@@ -582,7 +623,9 @@ def _unreleased_merges(
             merged_meta = (meta.get("merged") is True or str(meta.get("pr_state") or "").lower() == "merged") and (
                 meta.get("released") is False or meta.get("release_pending") is True
             )
-            merged_text = bool(_MERGED.search(text) and _UNRELEASED.search(text) and not _RELEASED_DONE.search(tail))
+            merged_text = bool(
+                _MERGED.search(_unnegated(text)) and _UNRELEASED.search(text) and not _RELEASED_DONE.search(tail)
+            )
             if not (merged_meta or merged_text):
                 continue
             prs = _pr_refs(text)
@@ -614,7 +657,7 @@ def _unreleased_merges(
             sid = str(row["id"])
             if sid in claimed_sessions:
                 continue
-            ctx = _session_context(home, row)
+            ctx = context(row)
             if ctx is None:
                 continue
             msgs, _, title = ctx
@@ -622,11 +665,13 @@ def _unreleased_merges(
             if last["role"] != "assistant":
                 continue
             tail = _tail(str(last["content"] or ""))
-            if not (_MERGED.search(tail) and _UNRELEASED.search(tail) and not _RELEASED_DONE.search(tail)):
+            if not (_MERGED.search(_unnegated(tail)) and _UNRELEASED.search(tail) and not _RELEASED_DONE.search(tail)):
                 continue
-            recent_blob = "\n".join(str(m["content"] or "") for m in msgs[:6])
-            prs = _pr_refs(recent_blob)
+            acted = _acted_pr(tail, "\n".join(str(m["content"] or "") for m in msgs[:6]), _UNRELEASED)
+            prs = [acted] if acted else []
             slug = prs[0][0] if prs else sid
+            # Claimed even when already covered: it must not come back as a generic session card.
+            claimed_sessions.add(sid)
             if (
                 slug in seen_slugs
                 or slug in released_refs
@@ -636,7 +681,6 @@ def _unreleased_merges(
             ):
                 continue
             seen_slugs.add(slug)
-            claimed_sessions.add(sid)
             label = prs[0][1] if prs else (title or sid)
             evidence = hashlib.sha256(f"session:{sid}\n{last['id']}\n{slug}".encode()).hexdigest()[:12]
             found.append((
@@ -644,8 +688,7 @@ def _unreleased_merges(
                 f"Unreleased merge: {title or label}",
                 f"verify whether merged work from session {sid} ({label}) is still unreleased; remember releasing waits "
                 "for the person — name the safe local check and exactly what release approval it waits on.",
-                f"session: {sid}\ntitle: {title or sid}\nref: {label}\nlast message: {tail[:600]}\n"
-                f"transcript: {home / 'state.db'}, table messages",
+                f"session: {sid}\nref: {label}\ntranscript: {home / 'state.db'}, table messages",
                 owner,
             ))
         except stewardship.ERRORS as err:
@@ -660,8 +703,9 @@ def _open_prs(
     board: LiveBoard,
     sessions: list[sqlite3.Row],
     claimed_sessions: set[str],
+    context: Any,
 ) -> list[Finding]:
-    """Open PRs needing action from OMH's PR ledger, cards, or idle local sessions."""
+    """Open PRs whose local cards or idle sessions show an action waiting. The forge is not read."""
     found: list[Finding] = []
     seen_prs: set[str] = set()
     owner = stewardship.bot(home)
@@ -672,18 +716,22 @@ def _open_prs(
         if stewardship.is_diagnosis_key(card["idempotency_key"]):
             continue
         text, meta = _done_card_text(card)
-        if str(meta.get("pr_state") or "").lower() in ("merged", "closed") or meta.get("merged") is True or _PR_DONE.search(_tail(text)):
+        if (
+            str(meta.get("pr_state") or "").lower() in ("merged", "closed")
+            or meta.get("merged") is True
+            or _PR_DONE.search(_unnegated(_tail(text)))
+        ):
             for slug, _ in _pr_refs(text):
                 settled_prs.add(slug)
 
-    def _emit_pr(slug: str, url: str, label: str, facts: str, sig: str) -> bool:
+    def _emit_pr(slug: str, url: str, label: str, facts: str, sig: str) -> None:
         if (
             slug in seen_prs
             or slug in settled_prs
             or slug in board.active_prs
             or f"{stewardship.PREFIX}wip:pr:{slug}:" in board.active_wip_prefixes
         ):
-            return False
+            return
         seen_prs.add(slug)
         evidence = hashlib.sha256(f"{slug}\n{sig}".encode()).hexdigest()[:12]
         found.append((
@@ -694,31 +742,8 @@ def _open_prs(
             facts,
             owner,
         ))
-        return True
 
-    # 1. OMH PR-delivery opened ledger (local JSONL written by pr_delivery.py).
-    omh_home = _omh_home(home)
-    if omh_home is not None:
-        for row in pr_delivery._opened_rows(omh_home, home):
-            try:
-                url = str(row.get("url") or "").strip()
-                parsed = pr_delivery.parse_pr_url(url)
-                recorded_at = _iso_ts(row.get("recorded_at"))
-                if parsed is None or recorded_at is None or not (now - WIP_WINDOW <= recorded_at <= now - DAY):
-                    continue
-                slug = _norm_pr(parsed[0], parsed[1])
-                _emit_pr(
-                    slug,
-                    url,
-                    slug,
-                    f"pr: {url}\nbranch: {row.get('head_branch') or 'unknown'}\n"
-                    f"session: {row.get('session_id') or 'unknown'}\nrecorded_at: {row.get('recorded_at')}",
-                    f"opened:{row.get('recorded_at')}",
-                )
-            except stewardship.ERRORS as err:
-                logger.warning("omh: stewardship skipped opened PR row (%s)", err)
-
-    # 2. Recent done cards with an open PR still needing action.
+    # 1. Recent done cards with an open PR still needing action.
     for card in done_cards:
         try:
             tid = str(card["id"])
@@ -726,14 +751,14 @@ def _open_prs(
                 continue
             text, meta = _done_card_text(card)
             tail = _tail(text)
-            if _PR_DONE.search(tail):
+            if _PR_DONE.search(_unnegated(tail)):
                 continue
             extra = str(meta.get("published_pr") or "")
             contract = str(card["completion_contract"] or "") if "completion_contract" in card.keys() else ""
-            prs = _pr_refs(f"{extra}\n{contract}\n{text}")
-            if not prs or not _PR_ACTION.search(tail):
+            acted = _acted_pr(tail, f"{extra}\n{contract}\n{text}", _PR_ACTION)
+            if acted is None:
                 continue
-            slug, url = prs[0]
+            slug, url = acted
             _emit_pr(
                 slug,
                 url,
@@ -744,13 +769,13 @@ def _open_prs(
         except stewardship.ERRORS as err:
             logger.warning("omh: stewardship skipped PR check for card %s (%s)", card["id"], err)
 
-    # 3. Idle (>1 day) local sessions referencing an open PR needing action.
+    # 2. Idle (>1 day) local sessions referencing an open PR needing action.
     for row in sessions:
         try:
             sid = str(row["id"])
             if sid in claimed_sessions:
                 continue
-            ctx = _session_context(home, row)
+            ctx = context(row)
             if ctx is None:
                 continue
             msgs, _, title = ctx
@@ -758,22 +783,21 @@ def _open_prs(
             if last["role"] != "assistant":
                 continue
             tail = _tail(str(last["content"] or ""))
-            if _PR_DONE.search(tail) or _CLOSED.search(tail):
+            if _PR_DONE.search(_unnegated(tail)) or _CLOSED.search(tail):
                 continue
-            recent_blob = "\n".join(str(m["content"] or "") for m in msgs[:10])
-            prs = _pr_refs(recent_blob)
-            if not prs or not _PR_ACTION.search(tail):
+            acted = _acted_pr(tail, "\n".join(str(m["content"] or "") for m in msgs[:10]), _PR_ACTION)
+            if acted is None:
                 continue
-            slug, url = prs[0]
-            if _emit_pr(
+            slug, url = acted
+            # Claimed even when already covered: it must not come back as a generic session card.
+            claimed_sessions.add(sid)
+            _emit_pr(
                 slug,
                 url,
                 f"{slug} ({title or sid})",
-                f"session: {sid}\ntitle: {title or sid}\npr: {url}\nlast message: {tail[:600]}\n"
-                f"transcript: {home / 'state.db'}, table messages",
+                f"session: {sid}\npr: {url}\ntranscript: {home / 'state.db'}, table messages",
                 f"session:{sid}:{last['id']}",
-            ):
-                claimed_sessions.add(sid)
+            )
         except stewardship.ERRORS as err:
             logger.warning("omh: stewardship skipped PR check for session %s (%s)", row["id"], err)
     return found
@@ -785,6 +809,7 @@ def _idle_sessions(
     board: LiveBoard,
     sessions: list[sqlite3.Row],
     claimed_sessions: set[str],
+    context: Any,
 ) -> list[Finding]:
     """Idle (>1 day) local/desktop/tui/cli/gui sessions without `/goal` that have an open action."""
     found: list[Finding] = []
@@ -795,17 +820,23 @@ def _idle_sessions(
             sid = str(row["id"])
             if sid in claimed_sessions or f"{stewardship.PREFIX}wip:session:{sid}:" in board.active_wip_prefixes:
                 continue
-            ctx = _session_context(home, row)
+            ctx = context(row)
             if ctx is None:
                 continue
             msgs, _, title = ctx
             last = msgs[0]
             last_text = str(last["content"] or "")
             tail = _tail(last_text)
-
-            omh_todo, deferred = _omh_open_todo(omh_home, home, sid)
-            if deferred:
+            # A PR this chat ends on is already on a live, waiting or diagnosis card.
+            if any(
+                slug in board.active_prs
+                or f"{stewardship.PREFIX}wip:pr:{slug}:" in board.active_wip_prefixes
+                or f"{stewardship.PREFIX}wip:release:{slug}:" in board.active_wip_prefixes
+                for slug, _ in _pr_refs(tail)
+            ):
                 continue
+
+            omh_todo = _omh_open_todo(omh_home, home, sid)[0]
 
             signal_kind = ""
             signal_detail = ""
@@ -814,9 +845,9 @@ def _idle_sessions(
             elif (hermes_todo := _hermes_open_todos(home, sid)) and not _CLOSED.search(tail):
                 signal_kind, signal_detail = "open_todo", hermes_todo
             elif last["role"] == "user" and "[INTERNAL NOTIFICATION" not in last_text and not last_text.lstrip().startswith("[kanban]"):
-                signal_kind, signal_detail = "unanswered_user", tail[:220]
+                signal_kind, signal_detail = "unanswered_user", "the last message is the person's"
             elif last["role"] == "assistant" and _INTERRUPTED.search(last_text):
-                signal_kind, signal_detail = "interrupted_turn", tail[:220]
+                signal_kind, signal_detail = "interrupted_turn", "the last reply says it was interrupted"
             elif last["role"] == "assistant" and str(last["tool_calls"] or "").strip() not in ("", "[]", "null"):
                 signal_kind, signal_detail = "pending_tool_call", "assistant ended with unreturned tool_calls"
             elif last["role"] == "assistant" and not _CLOSED.search(tail):
@@ -832,7 +863,7 @@ def _idle_sessions(
                 f"check whether session {sid} still has unfinished work ({signal_kind}), verify it is not already "
                 "done or on a live card, and name the safe local next step or exactly what it waits on.",
                 f"session: {sid}\nsource: {row['source']}\ntitle: {title or sid}\nidle: {idle_h}h\n"
-                f"signal: {signal_kind} ({signal_detail})\nlast message: {tail[:600]}\n"
+                f"signal: {signal_kind} ({signal_detail})\n"
                 f"transcript: {home / 'state.db'}, table messages",
                 owner,
             ))
@@ -846,9 +877,17 @@ def checks(conn: Any, home: Path, now: float) -> list[tuple[str, Any]]:
     board = _live_board(conn, home)
     sessions = _candidate_sessions(home, now, board)
     claimed_sessions: set[str] = set()
+    read: dict[str, Any] = {}
+
+    def context(row: sqlite3.Row) -> tuple[list[sqlite3.Row], list[str], str] | None:
+        sid = str(row["id"])
+        if sid not in read:
+            read[sid] = _session_context(home, row)
+        return read[sid]
+
     return [
         ("stopped cards", lambda: _stopped_cards(conn, home, now, board)),
-        ("unreleased merges", lambda: _unreleased_merges(conn, home, now, board, sessions, claimed_sessions)),
-        ("open PRs", lambda: _open_prs(conn, home, now, board, sessions, claimed_sessions)),
-        ("idle sessions", lambda: _idle_sessions(home, now, board, sessions, claimed_sessions)),
+        ("unreleased merges", lambda: _unreleased_merges(conn, home, now, board, sessions, claimed_sessions, context)),
+        ("open PRs", lambda: _open_prs(conn, home, now, board, sessions, claimed_sessions, context)),
+        ("idle sessions", lambda: _idle_sessions(home, now, board, sessions, claimed_sessions, context)),
     ]

@@ -5407,7 +5407,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
   (a local, TUI or desktop conversation idle over a day with an open action, a
   non-goal card stopped with nobody on it, merged work not yet released, or an
   open PR needing action, skipping items already on a live or waiting card and
-  any pause the person made). Each problem becomes one diagnosis task
+  any pause the person made; GitHub is not read, so a PR or release counts
+  only when a card or chat shows what is waiting, and a chat that names
+  health or personal life is skipped). Each problem becomes one diagnosis task
   per evidence, at most 3 new ones per look. The report wakes the parent session
   or your Bot Chat, whose `Ack:` and `Decision:` are kept on the task. A report
   nobody answered in an hour goes to the main Bot Chat, at most twice, then
