@@ -339,7 +339,8 @@ class ViewTests(unittest.TestCase):
                     return data
 
                 self.drive(read, write, sent, lambda: now[0])
-                self.assertEqual([m['method'] for m in sent[2:]], ['session/prompt', 'session/prompt', 'session/cancel'])
+                self.assertEqual([m['method'] for m in sent[2:]],
+                                 ['session/prompt', 'session/prompt', 'session/cancel', 'session/close'])
                 self.assertEqual([m['params']['prompt'][0]['text'] for m in sent[2:4]], ['first', 'draft!?'])
 
     def test_cancelling_session_listing_requires_enter_after_ready(self):

@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import base64
+from bisect import bisect_left
 from collections.abc import Callable, Iterator
 import os
 from pathlib import Path
 import sys
+from threading import Event, Lock, Thread
 
 from ..plugin_bundle.omh.next_prompt import split_next_prompt
 from . import clipboard
 from .diff_pager import DIFF_TITLE, DIFF_USAGE, DiffContext, DiffPager, DiffReader, parse_diff_arg
 from .escapes import strip_escapes
 from .fuzzy import search_key
-from .keys import BACKSPACE, CHAR, END, ENTER, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, RIGHT, Key, Paste, list_nav_step
+from .history import SEARCH_ACCEPT, SEARCH_CANCEL, HistorySearch, _shown_line
+from .keys import BACKSPACE, CHAR, END, ENTER, ESCAPE, HOME, PAGE_DOWN, PAGE_UP, RIGHT, Key, Paste
 from .markdown import clean_text
 from .pager import HistoryPager, Pager
 from .session_picker import picker_frame, picker_row
@@ -22,6 +25,7 @@ from .transcript import NOTICE_WARN, AssistantBlock, NoticeBlock, Transcript, Us
 from .width import truncate_line, without_last_cluster, wrap
 
 _FILTER_LIMIT = 256
+_LIVE_INTERVAL = 2.0
 Message = UserBlock | AssistantBlock
 
 
@@ -51,6 +55,150 @@ def _messages(transcript: Transcript, *, prompts_only: bool = False, copy: bool 
             yield UserBlock(text)
 
 
+def _report_lines(lines: list[str]) -> list[str]:
+    return [clean_text(line) for line in strip_escapes("\n".join(lines)).split("\n")]
+
+
+class _LiveReport:
+    """One worker and one reply slot per opening, even for the same title."""
+
+    def __init__(self, reader: Callable[[], list[str]]) -> None:
+        self._lock = Lock()
+        self._request = Event()
+        self._request.set()
+        self._closed = False
+        self._pending: list[str] | None = None
+        Thread(target=self._run, args=(reader,), name="agy-status", daemon=True).start()
+
+    def _run(self, reader: Callable[[], list[str]]) -> None:
+        while True:
+            self._request.wait(_LIVE_INTERVAL)
+            with self._lock:
+                if self._closed:
+                    return
+                self._request.clear()
+            # No lock, terminal access or mutable browser state in the read.
+            try:
+                lines = reader()
+                if not isinstance(lines, list):
+                    raise TypeError("Expected report lines")
+                reply = _report_lines(lines) if lines else ["No status to show."]
+            except (OSError, ValueError, TypeError, LookupError, RuntimeError, OverflowError):
+                reply = ["Status unavailable · r retry"]  # never display exception details
+            with self._lock:
+                if self._closed:
+                    return
+                # Only this worker clears the event. An r during a slow read
+                # supersedes its answer and schedules exactly one follow-up.
+                if not self._request.is_set():
+                    self._pending = reply
+
+    def refresh(self) -> None:
+        with self._lock:
+            self._pending = None
+            self._request.set()
+
+    def take(self) -> list[str] | None:
+        with self._lock:
+            reply, self._pending = self._pending, None
+            return reply
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._pending = None
+            self._request.set()  # don't join a reader that may still be in local I/O
+
+
+def _valid_input(key: Key | Paste, query: str) -> bool:
+    if isinstance(key, Key) and (key.name != CHAR or key.ctrl or key.alt):
+        return True
+    text = key.text if isinstance(key, Paste) else key.char
+    return len(query) + len(text) <= _FILTER_LIMIT and text.isprintable()
+
+
+class _Pages(HistoryPager):
+    """Use the shared pager's search keys, with hits in lazy (block, row) coordinates."""
+
+    SEARCHABLE = True
+
+    def __init__(self, title: str, items: list[Message] | list[str]) -> None:
+        self.items = items
+        self._hits: list[tuple[int, int]] = []
+        super().__init__(title, count=len(items), render=self._render)
+
+    def _render(self, index: int, width: int, theme: Theme) -> list[Line]:
+        item = self.items[index]
+        if isinstance(item, str):
+            style = theme.brand if not index else theme.text
+            return [(Span(part, style),) for part in wrap(item, width)]
+        if self.title == "History" and isinstance(item, UserBlock):
+            item = UserBlock("You: " + item.text)  # label only; never part of a recalled prompt
+        return block_rows(item, width, theme, expanded=True, kitty_previews=False)
+
+    def _find_matches(self, query: str) -> list[int]:
+        self._hits = []
+        if not query or self._drawn is None:
+            return []
+        # Don't materialize the whole transcript on each key. Only potential
+        # matches need layout, including separate hits within a long reply.
+        needle = search_key(query)
+        for index, item in enumerate(self.items):
+            text = item if isinstance(item, str) else item.text
+            if needle in search_key(text):
+                for offset, row in enumerate(self._rows(index, *self._drawn)):
+                    if needle in search_key("".join(span.text for span in row)):
+                        self._hits.append((index, offset))
+        return [item for item, _ in self._hits]
+
+    def _update_search_matches(self, rows: int, *, jump: bool) -> None:
+        self._search_matches = self._find_matches(self._search_query)
+        self._search_index = bisect_left(self._hits, (self.item, self.offset)) % len(self._hits) if self._hits else -1
+        if jump:
+            self._jump_to_match(rows)
+
+    def _jump_to_match(self, rows: int) -> None:
+        if 0 <= self._search_index < len(self._hits):
+            self.item, self.offset = self._hits[self._search_index]
+            self._step, self._to_end = 0, None
+            self._settle_if_drawn(rows)
+
+    def replace_report(self, lines: list[str], rows: int) -> bool:
+        """Anchor the viewport and the selected search hit independently."""
+        if lines == self.items:
+            return False
+
+        def anchor(index: int) -> int:
+            # Reports have text, not IDs. Prefer the same row nearest its old
+            # position, otherwise keep its ordinal, clamped if the list shrank.
+            same = (i for i, line in enumerate(lines) if line == self.items[index])
+            return min(same, key=lambda i: abs(i - index), default=min(index, len(lines) - 1))
+
+        selected = None
+        if self._search_matches:
+            item, offset = self._hits[self._search_index]
+            selected = anchor(item), offset
+        self.item = anchor(self.item)
+        self.items, self.count = lines, len(lines)
+        self._kept_for = None  # forget cached blocks and the last page, not navigation state
+        if self._drawn is not None:
+            self._keep_for(*self._drawn)
+            self._settle_if_drawn(rows)
+            if self._search_query:
+                self._update_search_matches(rows, jump=selected is None)
+                if selected in self._hits:
+                    self._search_index = self._hits.index(selected)
+        return True
+
+    def _page(self, cols: int, rows: int, theme: Theme) -> tuple[list[Line], str]:
+        if self._search_query and self._drawn != (cols, theme):
+            # A search can arrive in the same input batch as the command.
+            self._keep_for(cols, theme)
+            self._drawn = (cols, theme)
+            self._update_search_matches(rows, jump=True)
+        return super()._page(cols, rows, theme)
+
+
 class Browser:
     """One chat's browser. The view owns the editor and all submission decisions."""
 
@@ -62,11 +210,12 @@ class Browser:
         self._name = ""
         self._pager: Pager | None = None
         self._reader: DiffReader | None = None
+        self._live: _LiveReport | None = None
         self._workspace = ""
         self._items: list[Message] = []
-        self._matches: list[Message] = []
+        self._history: _Pages | None = None
+        self._rewind: HistorySearch | None = None
         self._query = ""
-        self._index = 0
         self._page = 1
         self._height = 1
         self._small = False
@@ -88,18 +237,28 @@ class Browser:
         else:
             self._name = name
             self._items = list(_messages(self.transcript, prompts_only=name == "/rewind"))
-            self._filter(clean_text(arg)[:_FILTER_LIMIT])
+            self._items.reverse()  # oldest first for both HistoryPager and HistorySearch
+            query = clean_text(arg)[:_FILTER_LIMIT]
+            if name == "/rewind":
+                self._prompts(query)
+            else:
+                self._filter(query)
         return True
 
     def report(self, title: str, lines: list[str]) -> None:
         self.close()
         self._name = "report"
+        self._pager = _Pages(clean_text(title), _report_lines(lines))
 
-        def render(index: int, width: int, theme: Theme) -> list[Line]:
-            style = theme.brand if not index else theme.text
-            return [(Span(part, style),) for part in wrap(lines[index], max(1, width))]
+    def live(self, title: str, reader: Callable[[], list[str]]) -> None:
+        """Open a status pager. Supply a bounded, read-only callback scoped to this visit.
 
-        self._pager = HistoryPager(title, count=len(lines), render=render)
+        It runs off the input thread immediately, periodically and on r. A read
+        may finish after close; it must not update the view or perform actions.
+        """
+        self.report(title, ["Loading…"])
+        self._workspace = str(self.transcript.cwd)
+        self._live = _LiveReport(reader)
 
     def _copy(self, arg: str, completed: AssistantBlock | None) -> NoticeBlock:
         if arg.strip():
@@ -141,8 +300,16 @@ class Browser:
         reader.start(self._pager.current_context())
 
     def poll(self) -> bool:
-        """The foreground loop can mark its frame dirty when a Git read arrives."""
+        """Install a ready local snapshot; tell the foreground loop whether to repaint."""
         reader, pager = self._reader, self._pager
+        if self._live is not None and isinstance(pager, _Pages):
+            if str(self.transcript.cwd) != self._workspace:
+                self._live.close()
+                self._live = None
+                pager.replace_report(["Status unavailable · session workspace changed"], self._height)
+                return True
+            lines = self._live.take()
+            return lines is not None and pager.replace_report(lines, self._height)
         if reader is None or not isinstance(pager, DiffPager):
             return False
         if str(self.transcript.cwd) != self._workspace:
@@ -155,39 +322,46 @@ class Browser:
 
     def close(self) -> None:
         """Dismiss the browser, also on view teardown or a session change."""
+        if self._live is not None:
+            self._live.close()
+            self._live = None
         if self._reader is not None:
             self._reader.close()
             self._reader = None
         self._name = self._query = ""
         self._pager = self.caret = None
         self._items = []
-        self._matches = []
+        self._history = self._rewind = None
         self._page = 1
         self._small = False
 
     def _filter(self, query: str) -> None:
         self._query = query
-        self._index = 0
         needle = search_key(query)
-        self._matches = [item for item in self._items if not needle or needle in search_key(item.text)]
+        matches = [item for item in self._items if needle in search_key(item.text)] if query else self._items
+        self._pager = self._history = _Pages("History", matches)
+
+    def _prompts(self, query: str) -> None:
+        self._name = "/rewind"
+        self._pager = self._history = None
+        prompts = [m.text for m in self._items if isinstance(m, UserBlock)]
+        self._rewind = HistorySearch(prompts, "", query=query)
 
     def _picker_lines(self, cols: int, theme: Theme) -> list[Line]:
-        rewind = self._name == "/rewind"
-        title = "Rewind · edit only, history stays" if rewind else "History"
-        action = "Enter edit text · → read" if rewind else "Enter read"
-        count = len(self._matches)
-        head = (Span(f" {title}  {self._index + 1 if count else 0}/{count}", theme.brand),)
+        search = self._rewind
+        assert search is not None
+        matches = search.matches()
+        count = len(matches)
+        head = (Span(f" Rewind · edit only, history stays  {search.skip + 1 if count else 0}/{count}", theme.brand),)
 
         def row(number: int) -> Line:
-            message = self._matches[number]
-            role = "" if rewind else "You: " if isinstance(message, UserBlock) else "Antigravity: "
-            label = message.text.strip().split("\n", 1)[0]
-            return picker_row(number == self._index, role, label[:cols * 2], "", cols, theme)
+            label = _shown_line(matches[number], search_key(search.query), cols - 3)
+            return picker_row(number == search.skip, "", label[:cols * 2], "", cols, theme)
 
-        empty = " No matches · Backspace to edit" if self._items else " No prompts yet" if rewind else " No messages yet"
-        frame = picker_frame(head, count, self._index, row, empty, self._query, cols, theme, self._height - 1)
+        empty = " No matches · Backspace to edit" if search.entries else " No prompts yet"
+        frame = picker_frame(head, count, search.skip, row, empty, search.query, cols, theme, self._height - 1)
         self._page, self.caret = frame.page, frame.caret
-        return [*frame.lines, (Span(f" {action} · ↑↓ move · Esc back", theme.hint),)]
+        return [*frame.lines, (Span(" Enter edit text · → read · Ctrl+R older · ↑↓ move · Esc back", theme.hint),)]
 
     def _pager_lines(self, pager: Pager, cols: int, theme: Theme) -> list[Line]:
         # Use the pager's layout, never frame(): the outer live region owns
@@ -200,9 +374,20 @@ class Browser:
                 pager.top = sys.maxsize
         pager._size = size
         body, position = pager._page(cols, self._height, theme)
-        if isinstance(pager, HistoryPager):
-            return [*body, (Span(" Esc back · ↑↓ scroll · PgUp/PgDn · Home/End", theme.hint),)]
-        footer = pager.footer(position, theme)
+        if isinstance(pager, _Pages):
+            if pager is self._history:
+                if not body:
+                    body = [(Span(" No matches · Backspace to edit" if self._items else " No messages yet", theme.muted),)]
+                action = "Enter read · Ctrl+R edit"
+                if self._query:
+                    action = f"Filter: {self._query} · {action}"
+            else:
+                action = "j/k line · space/b page · g/G ends"
+                if self._live is not None:
+                    action = "Live · r refresh · " + action
+            footer = [(Span(f" q back · {pager.title} · / search · {action} · {position}", theme.hint),)]
+        else:
+            footer = pager.footer(position, theme)
         if pager.search_active or pager._search_query:
             footer = pager._apply_search_footer(footer, theme)
         return [*body, *footer]
@@ -223,44 +408,70 @@ class Browser:
             lines = self._picker_lines(cols, theme)
         return [truncate_line(line, cols) for line in lines]
 
+    def _prompt_key(self, key: Key | Paste) -> str | None:
+        search = self._rewind
+        assert search is not None
+        if not _valid_input(key, search.query):
+            return None
+        if isinstance(key, Key) and key.name == ENTER and (key != Key(ENTER) or not search.current()):
+            return None
+        if key == Key(RIGHT):
+            if prompt := search.current():
+                self._pager = _Pages("message", [UserBlock(prompt)])
+        elif key in (Key(HOME), Key(END), Key(PAGE_UP), Key(PAGE_DOWN)):
+            last = max(0, len(search.matches()) - 1)
+            moves = {Key(HOME): -last, Key(END): last, Key(PAGE_UP): -self._page, Key(PAGE_DOWN): self._page}
+            search.skip = min(last, max(0, search.skip + moves[key]))
+        else:
+            action = search.handle_key(key)
+            if action in (SEARCH_ACCEPT, SEARCH_CANCEL):
+                self.close()
+                return search.current() if action == SEARCH_ACCEPT else None
+        return None
+
+    def _history_key(self, pager: _Pages, key: Key | Paste) -> bool:
+        if key == Key(CHAR, "r", ctrl=True):
+            self._prompts(pager._search_query or self._query)
+        elif key in (Key(ENTER), Key(RIGHT)) and pager.items:
+            index = pager._search_matches[pager._search_index] if pager._search_matches else pager.item
+            self._pager = _Pages("message", [pager.items[index]])
+        elif key == Key(BACKSPACE):
+            self._filter(without_last_cluster(self._query))
+        elif isinstance(key, Paste) or (
+            key.name == CHAR and not (key.ctrl or key.alt) and key.char not in "jk bGg/qnN"
+        ):
+            if _valid_input(key, self._query):
+                self._filter(self._query + (key.text if isinstance(key, Paste) else key.char))
+        else:
+            return False
+        return True
+
     def key(self, key: Key | Paste) -> str | None:
         """Only plain Enter on a rewind row returns text for the person to edit."""
         if not self.active:
             return None
-        if key == Key(CHAR, "c", ctrl=True) or (self._pager is None and key == Key(CHAR, "d", ctrl=True)):
+        pager = self._pager
+        if key == Key(CHAR, "c", ctrl=True) or (pager is None and key == Key(CHAR, "d", ctrl=True)):
             self.close()
-        elif self._pager is not None:
+        elif self._small and key != Key(ESCAPE):
+            return None
+        elif pager is None:
+            return self._prompt_key(key)
+        elif self._live is not None and key == Key(CHAR, "r") and not pager.search_active:
+            if str(self.transcript.cwd) == self._workspace:
+                self._live.refresh()
+            else:
+                self.poll()
+        else:
             self.poll()
-            if self._pager.search_active and (isinstance(key, Paste) or key.name == CHAR):
-                text = key.text if isinstance(key, Paste) else key.char
-                if len(text) + len(self._pager._search_query) > _FILTER_LIMIT or not text.isprintable():
+            if pager.search_active:
+                if not _valid_input(key, pager._search_query):
                     return None
-            if not self._pager.handle_key(key, self._height):
-                if isinstance(self._pager, DiffPager) or self._name == "report":
+            elif pager is self._history and self._history_key(pager, key):
+                return None
+            if not pager.handle_key(key, self._height):
+                if pager is self._history or self._name in ("/diff", "report"):
                     self.close()
                 else:
-                    self._pager = None
-        elif key == Key(ESCAPE):
-            self.close()
-        elif self._small:
-            return None
-        elif key in (Key(ENTER), Key(RIGHT)) and self._matches:
-            message = self._matches[self._index]
-            if key == Key(ENTER) and self._name == "/rewind" and isinstance(message, UserBlock):
-                self.close()
-                return message.text
-            self._pager = HistoryPager(
-                "message", count=1, render=lambda _, width, theme: block_rows(message, width, theme, kitty_previews=False),
-            )
-        elif key == Key(BACKSPACE):
-            self._filter(without_last_cluster(self._query))
-        elif isinstance(key, Paste) or key.name == CHAR and not (key.ctrl or key.alt):
-            text = key.text if isinstance(key, Paste) else key.char
-            if len(text) + len(self._query) <= _FILTER_LIMIT and text.isprintable():
-                self._filter(self._query + text)
-        elif self._matches:
-            last = len(self._matches) - 1
-            moves = {Key(HOME): -last, Key(END): last, Key(PAGE_UP): -self._page, Key(PAGE_DOWN): self._page}
-            step = moves.get(key, list_nav_step(key))
-            self._index = min(last, max(0, self._index + step))
+                    self._pager = self._history
         return None

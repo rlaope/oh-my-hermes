@@ -1,4 +1,4 @@
-"""Local editor attachments. Only a subsequent submit produces ACP image blocks."""
+"""Local editor attachments. Only a subsequent submit sends ACP blocks."""
 from __future__ import annotations
 
 from base64 import b64encode
@@ -82,7 +82,7 @@ def attach(editor: Composer, cwd: Path, path: str | None, supported: bool) -> No
     editor.insert_image(f"[Image {number}]", Image(mime, data))
 
 
-def submission_error(editor: Composer) -> str:
+def submission_error(editor: Composer, *, image: bool = True, audio: bool = True, embedded: bool = True) -> str:
     text = editor.expanded()
     if editor.images and text.lstrip().startswith(('/', '!')):
         return "Send images with a message, not a command. Draft kept."
@@ -90,4 +90,17 @@ def submission_error(editor: Composer) -> str:
     images = [editor.images[ch][1] for ch in editor.text if ch in editor.images]
     if len(images) > 8 or sum(len(item.data) for item in images) > IMAGE_LIMIT or len(json.dumps(text)) > 2**20:
         return "Message too large. Reduce the text or images and try again. Draft kept."
+    if images:
+        from .antigravity import MAX_FRAME
+
+        size = len(json.dumps(text))
+        for item in images:
+            block = item.block()
+            if not {'image': image, 'audio': audio, 'resource': embedded}.get(block['type']):
+                return 'This session cannot send one of these attachments. Draft kept.'
+            size += len(json.dumps(block, separators=(',', ':')))
+        # A text resource can grow considerably under JSON escaping. Allow room
+        # for the bounded sync excerpt, session ID and envelope before consuming the editor.
+        if size > MAX_FRAME - 256 * 1024:
+            return 'Attachments too large after encoding. Draft kept.'
     return ''

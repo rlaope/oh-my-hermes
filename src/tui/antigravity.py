@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import BinaryIO
+from typing import BinaryIO, TYPE_CHECKING
 
 from ..install.generation_hold import hold_running_generation
 from ..maintenance.hermes_resume import NOTHING_SAID_LINE
@@ -23,7 +23,16 @@ from .antigravity_session import AgentError, Frame
 from .launch import exit_on_signals
 from .terminal import Terminal, terminal_blocker
 
+if TYPE_CHECKING:
+    from .agent_sync import Sync
+
 MAX_FRAME = 8 * 1024 * 1024
+
+
+class Disconnected(AgentError):
+    """A transport failure, not a malformed frame or an account error."""
+
+
 # What agy and its tools need from the terminal: the OS login, a desktop, the network. Not Hermes' environment or
 # any provider key; agy signs in with its own.
 PASSED_ENV = ("HOME", "USER", "LOGNAME", "SHELL", "PATH", "TERM", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP",
@@ -91,7 +100,7 @@ class Wire:
             return
         except OSError:
             pass
-        self._deliver(AgentError("Antigravity disconnected. Check `agy acp --help`. Nothing was retried."))
+        self._deliver(Disconnected("Antigravity disconnected. Check `agy acp --help`. Nothing was retried."))
 
     def write(self, stream: BinaryIO) -> None:
         try:
@@ -100,12 +109,12 @@ class Wire:
                     stream.write(data)
                     stream.flush()
         except OSError:
-            self._deliver(AgentError("Antigravity closed its input. Nothing was retried."))
+            self._deliver(Disconnected("Antigravity closed its input. Nothing was retried."))
 
 
 @contextmanager
 def connected(executable: str, cwd: Path | None = None, *, gemini_dir: Path | None = None,
-              probe: Path | None = None):
+              probe: Path | None = None, hooks: Sync | None = None):
     argv = [executable, "acp", "--process-per-session"]
     if probe is not None:
         # The disposable check must not discover the person's home, desktop bus, workspace or agy settings.
@@ -116,6 +125,15 @@ def connected(executable: str, cwd: Path | None = None, *, gemini_dir: Path | No
     else:
         env = {key: os.environ[key] for key in PASSED_ENV if key in os.environ}
     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    if hooks is not None:
+        from .antigravity_hooks import hooks_ready
+
+        link = hooks.link
+        if (not link.hooks or link.account != MAIN or link.extra_dirs or link.cwd != cwd or probe or gemini_dir
+                or hooks.visit.actor != 'antigravity' or hooks.current().chat != link.agy or not hooks_ready(link.cwd)):
+            raise AgentError('Hook visit not authorized for this chat.')
+        env.update(OMH_AGY_HOOKS='1', OMH_AGY_VISIT=hooks.visit.name, OMH_HOME=str(link.paths.omh_home),
+                   HERMES_HOME=str(link.paths.hermes_home))
     if gemini_dir is not None:
         env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true"
         argv += ["--gemini-dir", str(gemini_dir)]
@@ -157,15 +175,26 @@ def _check_storage(executable: str, cancel: Callable[[], bool]) -> str:
 def visit(terminal: Terminal, link: Link) -> bool:
     """Whether agy opened, once the person has left it. Borrows the terminal: no second raw-mode owner."""
     while _visit(terminal, link):
-        if not link.next_session:
+        if not link.next_session and not link.open_new:
             return True
         # Drop the previous visit's process, account lock, MCP grant, sync and context before
         # offering another. An inline visit still returns to the original live Hermes terminal.
-        target = resolve(link.paths, link.cwd, 'agy:' + link.next_session, account=link.account)
+        if link.open_new:
+            target = Link(link.paths, link.cwd, account=link.account)
+        else:
+            target = resolve(link.paths, link.cwd, 'agy:' + link.next_session, account=link.account)
+        link.open_new = False
         link.next_session = link.context = ''
-        link.sync = False
-        link.detached = not link.shell
-        link.agy, link.hermes = target.agy, target.hermes if link.shell else None
+        link.workflow = ''
+        link.returning = False
+        link.sync = link.hooks = False
+        # The live inline Hermes chat may not yet have a row in its history database.
+        if link.shell:
+            link.hermes = target.hermes
+        elif not (link.hermes and target.agy and target.agy == link.agy == link.pairs().get(link.hermes)):
+            link.hermes = None
+            link.detached = True
+        link.agy = target.agy
         link.replaces = link.unlinked = None
     return False
 
@@ -182,6 +211,23 @@ def _visit(terminal: Terminal, link: Link) -> bool:
     notice = ""
     try:
         while (choice := choose_bridge(terminal, link, executable, notice)) is not None:
+            if link.hooks and not named and choice is True:
+                from .agent_sync import ERRORS, Sync
+
+                # Only an already bound pair can grant access before SessionStart.
+                grant = Sync(link, 'antigravity')
+                try:
+                    try:
+                        grant.open()
+                        grant.current()
+                    except ERRORS:
+                        raise AgentError('No active paired visit for hooks. Choose Sync without hooks first.') from None
+                    with connected(executable, link.cwd, hooks=grant) as wire:
+                        interact(terminal, wire, link, True, active_sync=grant)
+                    return True
+                finally:
+                    grant.close()
+                    link.hooks = False
             if not named:
                 with connected(executable, link.cwd) as wire:
                     interact(terminal, wire, link, choice)
@@ -194,6 +240,10 @@ def _visit(terminal: Terminal, link: Link) -> bool:
                     with connected(executable, link.cwd, gemini_dir=gemini) as wire:
                         interact(terminal, wire, link, choice, checked_version=checked_version)
                     return True
+                # A sign-in change can outlive a failed confirmation. Do not offer old drafts to it.
+                for key in list(link.drafts):
+                    if key[0] == link.scope:
+                        del link.drafts[key]
                 action = "Finish Google sign-in in your browser" if signing_in else "Signing out"
                 with account_wait(terminal, link, action) as cancel:
                     with connected(executable, gemini.parent, gemini_dir=gemini) as wire:

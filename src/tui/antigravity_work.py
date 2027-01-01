@@ -16,6 +16,7 @@ def workflow(text: object) -> bool:
     if not isinstance(text, str) or not text.isprintable() or not safe(text, 4000):
         return False
     return (text in ('/kanban', '/kanban needs', '/kanban resume', '/dag', '/persistent', '/persistent status')
+            or text in ('/persistent pause', '/persistent resume', '/persistent stop')
             or text.rstrip().startswith(('/dag ', '/agents ')))
 
 

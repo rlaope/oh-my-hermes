@@ -2900,6 +2900,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.sid = ""
         self.stored_id = ""
         self.agent_context = ""
+        self.agent_drafts: dict[tuple[str, str, str], Composer] = {}
         self.agent_sync: Sync | None = None
         self.agent_arrived = False
         self.agent_input_changed = False
@@ -3972,6 +3973,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._hold_persistent("Stored session changed")
         left, self.stored_id = self.stored_id, stored
         self._close_agent_sync()
+        self.agent_drafts.clear()
         self.agent_context = ""
         self._restore_persistent()
         self._stop_dag_history_reader()
@@ -5117,7 +5119,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         left = sorted(task for task, sid in self.side_tasks.items() if self.sid and sid == self.sid)
         return RELAUNCH_LOSES_SIDE_ANSWERS.format(tasks=", ".join(left)) if left else ""
 
-    def _relaunch_hold(self) -> str | None:
+    def _relaunch_hold(self, *, keep_draft: bool = False) -> str | None:
         """Why a restart waits, as a notice to say once ("" to wait without one: another question is open, a session
         switch that may move the id the restart resumes is out, or the person reads a pager or picks from a list);
         None when it can go now.
@@ -5140,7 +5142,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return ""
         if self._pending_wait() is not None or any(call.command is not None for call in self.pending.values()):
             return RELAUNCH_AFTER_WAIT
-        if self._auto_continue_held():  # a draft, a steer or a rewind open, a queued line, a held submit
+        if self._auto_continue_held(keep_draft=keep_draft):  # queued work, a rewind or a held submit
             return RELAUNCH_AFTER_DRAFT
         return None
 
@@ -6617,6 +6619,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.slot is None and self.list_selected is None and self.tree_selected is None and self._leader_key(event):
             return
         if self.slot is None and (self._agent_list_key(event) or self._kanban_key(event)):
+            return
+        if self.slot is None and event == Key(CHAR, 'g', alt=True):
+            # A shortcut leaves the live editor intact, including its paste tokens and undo history.
+            self._antigravity('', keep_draft=True)
             return
         if self.slot is None and (
             self._mode_key(event) or self._effort_key(event) or self._guide_key(event) or self._search_open_key(event)
@@ -9892,10 +9898,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.auto_continue = (self.stored_id or self.sid, self.clock() + AUTO_CONTINUE_SECONDS)
         return AUTO_CONTINUE_SECONDS
 
-    def _auto_continue_held(self) -> str:
+    def _auto_continue_held(self, *, keep_draft: bool = False) -> str:
         """Why the person's own state holds a `continue` the TUI would send itself; "" when nothing does."""
         # Main's own state only: a view's draft, `s` or held submit is that subagent's.
-        if self._draft().text.strip() or (self.agent_steer is not None and self.viewing is None) \
+        if (not keep_draft and self._draft().text.strip()) or (self.agent_steer is not None and self.viewing is None) \
                 or self.rewind is not None:
             return AUTO_CONTINUE_DRAFTED
         if self.pending_queue.rows or self.queued or self.starting is not None or any(
@@ -11215,7 +11221,31 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.agent_input_changed = True
                 self.transcript.add_notice("Workflow draft only. Review and press Enter in Hermes to run it.")
 
-    def _antigravity(self, arg: str) -> None:
+    def _runtime_command(self, name: str, arg: str) -> None:
+        from .agent_runtime import AgentRuntime
+
+        location = self._agent_location()
+        if not location or self.viewing is not None:
+            self.transcript.add_notice('Use this control in the main chat with a local workspace.', NOTICE_WARN)
+            return
+        runtime = AgentRuntime('hermes', *location)
+        if name == '/defaults':
+            def apply(key: str, value: str) -> None:
+                if key == 'model':
+                    self._switch_model(value)
+                else:
+                    self._effort_command(value)
+
+            lines = runtime.defaults(arg, {'model': self.model, 'thought_level': self.effort_shown}, apply)
+        elif name == '/sync' and arg == 'off':
+            self._close_agent_sync()
+            lines = ['Sync off. Stored checkpoints remain private to this pair.']
+        else:
+            lines = runtime.report(self.agent_sync if self._sync_here() else None, name, arg)
+        if lines:
+            self._show_output(name, '\n'.join(lines), whole=True)
+
+    def _antigravity(self, arg: str, *, keep_draft: bool = False) -> None:
         from .antigravity_accounts import MAIN, names, valid_name
         from .antigravity_session import AgentError
 
@@ -11234,7 +11264,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if arg not in ("", "context") and not valid_name(arg):
             self.transcript.add_notice("Use /antigravity [name], /antigravity accounts or /antigravity context. Nothing sent.")
             return
-        if self.viewing is not None or self._relaunch_hold() is not None or self._draft().images:
+        if (self.viewing is not None or self._relaunch_hold(keep_draft=keep_draft) is not None
+                or (self._draft().images and not keep_draft) or (keep_draft and self._pending_setting_block())):
             self.transcript.add_notice("Use /antigravity at an idle main prompt with no queued work or draft.", NOTICE_WARN)
             return
         if arg == "context":
@@ -11263,6 +11294,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         try:
             link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
             link.effort = self.effort_shown
+            link.drafts = self.agent_drafts
+            link.timestamps = self._timestamps_shown()
+            link.wallpaper = self._wallpaper_shown()
+            link.look, link.light, link.motion = self._shown_look(), self._ground_light(), self.motion
             self._close_agent_sync()
             if visit(self.terminal, link):
                 self._agent_left("Back in Hermes", link)
@@ -11276,6 +11311,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _local_handlers(self) -> dict[str, Callable[[str], None]]:
         return {
             "antigravity": self._antigravity,
+            "workspace": lambda arg: self._runtime_command('/workspace', arg),
+            "sync": lambda arg: self._runtime_command('/sync', arg),
+            "defaults": lambda arg: self._runtime_command('/defaults', arg),
             "help": self._help,
             "keys": self._keys,
             "whats-new": self._whats_new_command,

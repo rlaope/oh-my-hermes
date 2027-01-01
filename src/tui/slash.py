@@ -97,7 +97,10 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("whats-new", LOCAL, "Show what changed in this version of OMH (also said once after an update)",
                  ("whatsnew",)),
     SlashCommand("quit", LOCAL, "Leave the OMH TUI", ("exit",)),
-    SlashCommand("antigravity", LOCAL, "Switch to Google's agent [name]; /antigravity accounts lists names; context quotes messages"),
+    SlashCommand("antigravity", LOCAL, "Switch to Google's agent [name]; Alt+G keeps the draft; accounts lists names; context quotes messages"),
+    SlashCommand("workspace", LOCAL, "Paired work · live, skills, hooks, memory or todos"),
+    SlashCommand("sync", LOCAL, "Inspect paired sharing · preview, refresh, pause, resume or off"),
+    SlashCommand("defaults", LOCAL, "Per-agent preferences and the bare omh launch choice"),
     SlashCommand("new", LOCAL, "Start a new session", ("clear", "reset")),
     SlashCommand("sessions", LOCAL, "Browse local profiles' sessions (an id or exact title asks the gateway to switch)",
                  ("switch", "session", "resume"), echo_bare=False, menu_aliases=("resume",)),
@@ -288,6 +291,7 @@ def parse_slash(text: str) -> SlashInvocation | None:
 # Closed: each name is here for the reason beside it, measured from what the command does.
 RUNS_DURING_TURN = frozenset({
     "antigravity",  # refuse immediately while busy; a change of input owner must never be queued
+    "sync",  # pausing or retiring a grant must not wait for a model response
     "persistent",  # pause, stop or inspect immediately, even during a turn
     "stop",  # Hermes' /stop: interrupts the running turn, which is what it is for
     "steer",  # puts text into the running turn (Ctrl+Enter's command)

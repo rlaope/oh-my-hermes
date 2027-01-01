@@ -167,7 +167,9 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.see('Tab commands')
             self.send(b'\x04')
             self.see('nothing to resume')
-            init, opened, changed = self.requests()
+            init, opened, changed, closed = self.requests()
+            self.assertEqual(closed['method'], 'session/close')
+            self.assertEqual(closed['params'], {'sessionId': changed['params']['sessionId']})
             self.assertEqual(changed['method'], 'session/set_config_option')
             self.assertEqual(changed['params']['value'], 'gemini-4-carbon')
 
@@ -213,6 +215,30 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.see('Tab commands')
             self.send(b'\x04')
 
+    def test_file_menu_stages_a_snapshot_and_needs_another_enter(self):
+        with self.launch('1-plain'):
+            path = self.log.parent / 'manual.txt'
+            path.write_text('snapshot')
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'read @man\t')
+            self.see('Workspace files')
+            self.send(b'\x1b[13u\r')
+            self.see('[File 1: manual.txt]')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertEqual(len(self.requests()), 2)
+            path.write_text('changed')
+            self.send(b'\r')
+            self.terminal.pump(5, until=lambda: len(self.requests()) == 3 and 'Ready' in self.screen())
+            self.see('Ready')
+            self.send(b'\x04')
+            self.see('Resume: omh --antigravity --resume ')
+            requests = self.requests()
+            self.assertEqual([r['method'] for r in requests],
+                             ['initialize', 'session/new', 'session/prompt', 'session/close'])
+            self.assertEqual(requests[2]['params']['prompt'][1]['resource']['text'], 'snapshot')
+            self.assertEqual(requests[3]['params'], {'sessionId': requests[2]['params']['sessionId']})
+
     def test_resume_without_extra_tools_or_replay(self):
         sid = recording('2-resume')[1]['result']['sessionId']
         with self.launch('2-resume', '--resume', sid):
@@ -224,4 +250,5 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertEqual(opened['params']['mcpServers'], [])
             self.send(b'\x04')
             self.see('Resume: omh --antigravity --resume ' + sid)
-            self.assertEqual(self.requests(), [init, opened])
+            self.assertEqual(self.requests(), [init, opened, {'jsonrpc': '2.0', 'id': 3, 'method': 'session/close',
+                                                            'params': {'sessionId': sid}}])

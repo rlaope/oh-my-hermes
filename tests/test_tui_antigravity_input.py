@@ -152,6 +152,7 @@ class QueueTests(Editor, unittest.TestCase):
         self.check_tool_warning('Permission cancelled')
 
     def test_full_queue_rejects_overflow_and_clears_even_while_stopping(self):
+        self.chat.supports_steer = False  # legacy stop-and-send path
         self.enter('first')
         self.enter('/queue ' + 'x' * 64001)
         self.assertFalse(self.view.queue)
@@ -205,6 +206,7 @@ class QueueTests(Editor, unittest.TestCase):
         self.assertEqual(self.view.composer.text, 'draft')
 
     def test_steer_waits_for_cancel_before_continuing(self):
+        self.chat.supports_steer = False
         self.enter('first')
         self.enter('/queue later')
         self.enter('/steer change direction')
@@ -227,6 +229,7 @@ class QueueTests(Editor, unittest.TestCase):
         self.assertEqual(self.prompts(), ['first', 'manual', 'later'])
 
     def test_failed_steer_never_retries_and_queue_can_be_cleared(self):
+        self.chat.supports_steer = False
         self.enter('first')
         self.enter('/steer change')
         self.chat.receive({'jsonrpc': '2.0', 'id': self.chat.sequence, 'error': {'code': -1}})

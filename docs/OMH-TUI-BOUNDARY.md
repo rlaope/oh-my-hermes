@@ -18,19 +18,25 @@ claim a dropped Hermes session. It accepts `--resume`, `-p` and the optional
 `--agy-account` selection below.
 
 Before any child starts, the terminal shows the working directory, executable
-and data homes and asks whether to offer OMH tools. Esc cancels. On Y, N or confirmed S,
+and data homes and asks whether to offer OMH tools. Esc cancels. On Y, N or confirmed S or H,
 `src/tui/antigravity.py` runs `agy acp --process-per-session` directly, with
 an allowlist of OS, path, locale, desktop, proxy, certificate and SSH agent
 variables (`PASSED_ENV`), not the parent's provider keys or Hermes'
-environment. The installed agent owns authentication, network access,
+environment. Only H adds the two home paths and a scoped hook grant under
+the [hook rules](AGENT-SYNC.md#optional-lifecycle-hooks). The installed agent owns authentication, network access,
 model calls, tools, permission policy, its own configuration and history.
 OMH does not sandbox it. The terminal speaks Agent Client Protocol (ACP)
 over stdio; no listener, prompt file, automatic retry or fallback. Leaving
-closes the pipes and waits for the child, terminating it if needed.
+requests `session/close` if advertised, closes the pipes and waits for the
+child, terminating it if needed. Sending close is not a receipt.
 
 `antigravity_session.py` initializes ACP v1 with no client file or terminal
-capabilities. It requests `session/new` or, only for the ID given, selected or linked,
-`session/load` with the working directory. History is for display, never
+capabilities. The view advertises form elicitation. It accepts only supported
+forms for the active turn; a question cannot answer a permission request.
+`session/new` opens a chat; only the selected, supplied or linked ID can
+request `session/load` or fast `session/resume`. `session/fork` requires the
+current chat and optional agent-supplied message ID. Requests with extra
+directories require agent support and a fresh disclosure. History is for display, never
 resubmitted. A Hermes ID never reaches agy. Y supplies this installation's `omh mcp serve` for that request
 only, scoped to the homes shown. It offers status, recommendations, probes,
 planning, worktree and evidence queries, and governed memory lookup and
@@ -42,8 +48,11 @@ writes a global MCP entry, changes permission rules or installs skills.
 The terminal renders streamed text, tool activity and reported context use.
 The person's submitted text goes to `session/prompt`; stop sends
 `session/cancel`. Ordinary drafts never auto-submit. Only explicit `/queue`
-text advances after successful completion. `/steer` uses cancel and a new
-turn, not mid-turn injection. The queue is in memory, not a retry log. Tab searches local
+text advances after successful completion. Google agy 1.5+ supports a concurrent
+`session/prompt` to steer. OMH correlates the original result and steering
+acknowledgements before releasing the queue. A steered request cannot
+acknowledge a checkpoint. Other peers retain cancel then a new turn. Neither
+failed steering nor disconnect triggers a replay. Tab searches local
 and advertised commands and inserts a choice without running it. Ctrl+G
 (model) and Ctrl+T (thinking level) preserve the draft. They filter labels
 and IDs locally and use `session/set_config_option` with the original agent
@@ -51,8 +60,9 @@ value, never alter approval mode, and show the confirmed settings. `/omh <task>`
 stages a workflow suggestion in the editor. `/dag <goal>` is a local preview,
 not Hermes DAG execution. `/dag run GOAL`, `/agents TASK`, `/kanban hermes` and
 `/persistent status` can transfer a visible command into an idle Hermes
-editor after selection. The transfer is not submission. `/hooks` controls a
-visit-local bell, not executable hooks. On an inline switch, the effective
+editor after selection. The transfer is not submission. `/hooks` inspects
+optional integrations and controls the visit-local bell; it cannot install them.
+On an inline switch, the effective
 Hermes effort is matched once to the nearest advertised `thought_level`
 after new/load. The lower level wins a tie. A timeout or refusal never
 submits a draft or changes Hermes. Only agent-reported values are shown.
@@ -63,12 +73,25 @@ different chat selected during an inline visit does not inherit the link,
 sync or manual context. `/history` and `/rewind` read visible message text;
 rewind stages an edit, not a rollback. `/copy` uses the terminal clipboard
 route. `/diff` uses the local Git pager. Attachments are held locally until
-submission and sent as image blocks only with agent support.
+submission. ACP image, audio and embedded resource blocks each require
+their own capability. Text and binary resources carry the selected file URI.
+The grant for additional folders does not mean tools are sandboxed there.
 
-`/usage` counts only prompts from this visit, separately from reported
-context use. Missing counters are not estimated. Only explicit `/usage quota`
+`/usage local` counts prompts from this visit separately from context use.
+`/usage` also requests the advertised native command on Google agy 1.5.31+
+on the same connection. Its output is not an assistant turn or a synced
+message. Missing counters are not estimated. Only explicit `/usage quota`
 can start a separate bounded `agy usage --json` query, using the visit's
-executable and the default account. No named-account quota query or fallback.
+executable and the default account. No separate named-account CLI query or fallback.
+
+`agent_runtime.py` provides local command, preference and workspace controls
+to both editors. Gateway submission and ACP submission stay separate. The
+private defaults store is keyed by both homes and runtime/account, outside
+the project. Only a fresh argument-free interactive `omh` can honor the
+opt-in agent choice, never ahead of an interrupted Hermes session. Alt+G
+keeps the editors in memory by workspace, account and pair; neither these
+drafts nor the queue become a saved handoff. Live readers recheck the visit
+and cannot issue worker actions, write the native board or start a workflow.
 
 Only a `session/request_permission` for the active turn can open an approval.
 `antigravity_view.py` shows the escaped tool call, defaults to denial and

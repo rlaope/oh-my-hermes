@@ -20,7 +20,7 @@ import sys
 import time
 from typing import TYPE_CHECKING, NoReturn
 
-from ..paths import resolve_paths
+from ..paths import OmhPaths, resolve_paths
 from ..system.stdin_probe import stdin_is_tty
 
 if TYPE_CHECKING:
@@ -158,6 +158,7 @@ def bare_launch_args(argv: list[str]) -> argparse.Namespace | None:
         args, unknown = parser.parse_known_args(argv)
     except _NotBare:
         return None
+    args._argv = argv  # As in commands.main: a literal `omh` is distinct from a launch with any options.
     return None if unknown else args
 
 
@@ -183,6 +184,10 @@ def run_bare_launch(args: argparse.Namespace) -> int:
         print("omh: --worktree opens a new worktree session and cannot be combined with --resume or --continue.",
               file=sys.stderr)
         return 2
+    if getattr(args, "_argv", None) == [] and stdin_is_tty() and sys.stdout.isatty():
+        preferred = _preferred_antigravity(args)
+        if preferred is not None:
+            return _run_antigravity(args, preferred)
     launched = _launch_hermes_tui(args)
     if launched is not None:
         return launched
@@ -190,7 +195,41 @@ def run_bare_launch(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run_antigravity(args: argparse.Namespace) -> int:
+def _antigravity_paths(args: argparse.Namespace) -> OmhPaths | None:
+    """Select the exact homes shown at consent, including Hermes' sticky profile."""
+    paths = _paths(args)
+    home = _shared_launch_home(paths.hermes_home, args.tui_profile)
+    return replace(paths, omh_home=_tui_omh_home(args, paths), hermes_home=home) if home is not None else None
+
+
+def _preferred_antigravity(args: argparse.Namespace) -> OmhPaths | None:
+    """A saved choice is for a fresh visit only. Never redirect a relaunch or an interrupted conversation."""
+    from ..tui.agent_preferences import load_preferences
+    from ..tui.launch import PICK_SESSION_ENV, UPDATED_ENV, WORKTREE_LAUNCH_ENV
+
+    if any(os.environ.get(key) for key in (UPDATED_ENV, PICK_SESSION_ENV, WORKTREE_LAUNCH_ENV,
+                                           "HERMES_TUI_RESUME", "HERMES_TUI_GATEWAY_URL")):
+        return None
+    paths = _antigravity_paths(args)
+    if paths is None or load_preferences(paths, "hermes").get("default_agent") != "antigravity":
+        return None
+    # Preview only. The normal Hermes launch checks its prerequisites and owns the actual claim under lock.
+    if _auto_resume_applies(args, paths):
+        from ..tui.live_sessions import resumable
+
+        homes = {str(paths.hermes_home)}
+        if (own := _own_claim_home(args, paths)) is not None:
+            homes.add(str(own))
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            cwd = ""
+        if resumable(paths.omh_home, hermes_homes=homes, cwd=cwd, environ=os.environ) is not None:
+            return None
+    return paths
+
+
+def _run_antigravity(args: argparse.Namespace, paths: OmhPaths | None = None) -> int:
     """Google's agy in this terminal, then the OMH TUI when the person asked for Hermes there (`/hermes`)."""
     from ..tui.agent_switch import Link, valid_resume
     from ..tui.antigravity import run
@@ -201,16 +240,14 @@ def _run_antigravity(args: argparse.Namespace) -> int:
         print("omh: use one --agy-account NAME: 1–32 lowercase letters, digits or hyphens, starting with a letter. "
               "The names accounts and context are reserved.", file=sys.stderr)
         return 2
-    paths = _paths(args)
-    # Where Hermes' own launcher opens this launch: the chats looked in are the ones the way back can open.
-    home = _shared_launch_home(Path(paths.hermes_home), args.tui_profile)
-    if home is None or any(getattr(args, dest, None) is not None for dest in ("tui_new", "tui_worktree", "tui_continue")) or (
+    paths = paths or _antigravity_paths(args)  # Never reselect a different home after consulting its default.
+    if paths is None or any(getattr(args, dest, None) is not None for dest in ("tui_new", "tui_worktree", "tui_continue")) or (
         args.tui_resume is not None and not valid_resume(args.tui_resume)
     ):
         print("omh: --antigravity takes --agy-account NAME, --resume ID (agy or Hermes) and -p NAME.", file=sys.stderr)
         return 2
-    result = run(replace(paths, omh_home=_tui_omh_home(args, paths), hermes_home=home), args.tui_resume,
-                 account=selected[0], other=_own_claim_home(args, paths), shell=("omh", *_home_argv(args), "--antigravity"))
+    result = run(paths, args.tui_resume, account=selected[0], other=_own_claim_home(args, paths),
+                 shell=("omh", *_home_argv(args), "--antigravity"))
     if not isinstance(result, Link):
         return result
     # Only an explicit /hermes reaches here. Never forward the Google ID to Hermes.

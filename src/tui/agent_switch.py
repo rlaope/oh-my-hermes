@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import os
@@ -17,6 +17,7 @@ from ..paths import OmhPaths
 from .antigravity_accounts import MAIN, root, valid_name
 from .antigravity_session import AgentError, valid_session_id
 from .antigravity_work import workflow
+from .composer import Composer
 from .live_sessions import _locked, _read_regular, _write_private
 from .markdown import clean_text
 from .transcript import AssistantBlock, Transcript, UserBlock
@@ -139,10 +140,28 @@ class Link:
 
     account: str = MAIN
     sync: bool = False  # fresh confirmation, never read from the saved links
+    hooks: bool = False  # separate from Sync, never written to a handoff
     effort: str = ''  # live Hermes setting, never saved with the pair
     next_session: str = ''  # local browser selection, requires a fresh visit
     detached: bool = False  # don't replace the inline Hermes pairing when browsing
     workflow: str = ''  # user-selected, one-time prefill; never submit on arrival
+    # Opening intent lasts only to the next offer. None of this is serialized in the pair or handoff.
+    open_new: bool = False
+    fast_resume: bool = False
+    fork_from: str = ''
+    fork_point: str = ''
+    extra_dirs: tuple[str, ...] = ()
+    recovery: tuple[Composer, list[str]] | None = field(default=None, repr=False)
+    drafts: dict[tuple[str, str, str], Composer] = field(default_factory=dict, repr=False)
+    timestamps: bool = False
+    wallpaper: bool = False
+    look: str = ''
+    light: bool = False
+    motion: bool = False
+
+    @property
+    def draft_key(self) -> tuple[str, str, str]:
+        return self.scope, self.hermes or '', self.agy or ''
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):

@@ -6,7 +6,7 @@ objects below are *local* input to the same renderer as an ordinary OMH chat.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 import re
@@ -17,16 +17,25 @@ from typing import Any
 from ..mcp.bridge import build_mcp_manifest
 from ..paths import OmhPaths
 from ..version import __version__
+from .antigravity_events import ToolDetail, display_text
 from .antigravity_usage import Stats
 from .gateway import Event
 from .gateway_contract import REASONING_LEVELS
 from .markdown import clean_text
-from .transcript import NOTICE_INFO, NOTICE_WARN, AssistantBlock, NoticeBlock, Transcript
+from .transcript import (
+    NOTICE_INFO, NOTICE_WARN, STEER_REFUSED, STEER_TAKEN, AssistantBlock, NoticeBlock, SteerBlock, Transcript,
+)
 
 Frame = dict[str, Any]
 PROMPT = "session/prompt"
+USAGE = "/usage"  # local pending state, not an ACP method or a conversation turn
+_USAGE_LIMIT = 16 * 1024
+_POINT_LIMIT = 256
 CONFIGURE = "session/set_config_option"
 LIST = "session/list"
+LOAD = "session/load"
+RESUME = "session/resume"
+FORK = "session/fork"
 MODES = ("default", "accept-edits", "auto", "plan")
 MAX_PERMISSION = 1024 * 1024  # complete escaped structured call, including repeated edit fields
 
@@ -57,6 +66,29 @@ def _text(value: object) -> str:
 
 def _records(value: object) -> list[Frame]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _object(value: object) -> Frame:
+    return value if isinstance(value, dict) else {}
+
+
+def _agy_version(result: Frame) -> tuple[int, int]:
+    """Only release builds of Google's v1 server get version-specific extensions."""
+    info = _object(result.get("agentInfo"))
+    if info.get("name") == "Antigravity ACP Server":
+        match = re.fullmatch(r"1\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})", _text(info.get("version")))
+        if match:
+            return int(match[1]), int(match[2])
+    return 0, 0
+
+
+def _message_id(value: object) -> bool:
+    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}", _text(value)) is not None
+
+
+def _media(block: Frame, kind: str) -> bool:
+    return (block.get("type") == kind and _text(block.get("mimeType")).startswith(kind + "/")
+            and bool(_text(block.get("data"))))
 
 
 def nearest_effort(want: str, choices: dict[str, str]) -> str:
@@ -127,6 +159,26 @@ class Permission:
         raise ValueError("too large to review in full; ask for smaller edits")
 
 
+@dataclass
+class _Turn:
+    """The original prompt owns the outcome. Its steering requests can finish in either order."""
+    request_id: int
+    response: Frame | None = None
+    steered: bool = False
+    steering: dict[int, SteerBlock] = field(default_factory=dict)
+
+    def receive(self, frame: Frame, transcript: Transcript) -> None:
+        request_id = frame["id"]
+        if request_id == self.request_id and self.response is None:
+            self.response = frame
+        elif block := self.steering.pop(request_id, None):
+            result = frame.get("result")
+            if isinstance(result, dict) and result.get("stopReason", "end_turn") == "end_turn":
+                transcript.steer_answered(block, STEER_TAKEN)
+            else:
+                transcript.steer_answered(block, STEER_REFUSED, "Guidance not confirmed; not retried")
+
+
 class Session:
     def __init__(self, send: Callable[[Frame], None], paths: OmhPaths, resume: str | None, tools: bool,
                  *, named_account: str | None = None, checked_version: str | None = None) -> None:
@@ -134,22 +186,46 @@ class Session:
         self.named_account = named_account
         self.checked_version = checked_version
         self.resume = resume
+        self.fast_resume = False
+        self.fork_from = ""
+        self.fork_point = ""
+        self.extra_dirs: tuple[str, ...] = ()
+        self._source = ""
+        self._closed = False
         self.servers = [_bridge(paths)] if tools else []
         self.transcript = Transcript()
         self.transcript.agent_name = "Antigravity"
         self.transcript.cwd = os.getcwd()
         self.session_id = ""
+        self.title = ""
+        self.fork_points: list[tuple[str, str]] = []
+        self._previews: dict[str, str] = {}
         self.pending = ""
         self.sequence = 0
+        self._turn: _Turn | None = None
         self.stopping = False
         self.permission: Permission | None = None
         self._waiting: list[Permission] = []
         self.model = ""
         self.usage = ""
+        self._usage_text = ""
+        self._usage_compatible = False
+        self.supports_usage = False
         self.stats = Stats()
         self.supports_images = False
+        self.supports_steer = False
+        self.supports_audio = False
+        self.supports_embedded = False
+        self.supports_dirs = False
+        self.supports_resume = False
+        self.supports_fork = False
+        self.supports_fork_point = False
+        self.supports_close = False
         self.supports_list = False
         self.on_list: Callable[[list[tuple[str, str]], str], None] | None = None
+        self.on_question: Callable[[int | str, Frame], bool] | None = None
+        self.on_question_end: Callable[[], bool | None] | None = None
+        self._forms = False
         self.commands: list[str] = []
         self.plan: list[str] = []
         self.choices: dict[str, dict[str, str]] = {}
@@ -157,39 +233,184 @@ class Session:
         self.inherit_effort = ""
         self.config_deadline = 0.0
         self.config_label = ""
-        self._tools: dict[str, str] = {}
+        self._tools: dict[str, ToolDetail] = {}
         self.copy_reply: AssistantBlock | None = None
         self.on_complete: Callable[[Transcript], None] | None = None
         self.on_settled: Callable[[str, bool], None] | None = None
 
+    def _frame(self, method: str, **params: Any) -> Frame:
+        return {"jsonrpc": "2.0", "id": self.sequence + 1, "method": method, "params": params}
+
     def _request(self, method: str, **params: Any) -> None:
-        self.sequence += 1
-        self.pending = method
-        self.send({"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params})
+        frame = self._frame(PROMPT if method == USAGE else method, **params)
+        self.sequence, self.pending = frame["id"], method
+        self.send(frame)
 
     def start(self) -> None:
-        self._request("initialize", protocolVersion=1, clientCapabilities={},
+        if self.sequence or self.session_id or self._closed:
+            raise AgentError("Already connected. Open a new connection to change chats.")
+        self._forms = self.on_question is not None
+        client = {"elicitation": {"form": {}}} if self._forms else {}
+        self._request("initialize", protocolVersion=1, clientCapabilities=client,
                       clientInfo={"name": "omh", "version": __version__})
+
+    def _open(self, result: Frame) -> None:
+        if type(result.get("protocolVersion")) is not int or result["protocolVersion"] != 1:
+            raise AgentError("This terminal requires ACP protocol version 1.")
+        if self.named_account and require_isolated_agent(result) != self.checked_version:
+            raise AgentError("The agy version changed after the isolation check. No chat opened.")
+        caps = _object(result.get("agentCapabilities"))
+        prompts = _object(caps.get("promptCapabilities"))
+        sessions = _object(caps.get("sessionCapabilities"))
+        self.supports_images = prompts.get("image") is True
+        self.supports_audio = prompts.get("audio") is True
+        self.supports_embedded = prompts.get("embeddedContext") is True
+        self.supports_dirs = isinstance(sessions.get("additionalDirectories"), dict)
+        self.supports_resume = isinstance(sessions.get("resume"), dict)
+        self.supports_close = isinstance(sessions.get("close"), dict)
+        self.supports_fork = isinstance(sessions.get("fork"), dict)
+        version = _agy_version(result)
+        self.supports_steer = version >= (5, 0)
+        self._usage_compatible = version >= (5, 31)
+        self.supports_fork_point = self.supports_fork and version >= (5, 28)
+        self.supports_list = isinstance(sessions.get("list"), dict) and caps.get("loadSession") is True
+
+        params: Frame = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
+        if not isinstance(self.extra_dirs, tuple) or len(self.extra_dirs) > 16:
+            raise AgentError("Expected up to 16 additional directories.")
+        if self.extra_dirs:
+            if not self.supports_dirs:
+                raise AgentError("This agy does not support additional directories. No chat opened.")
+            seen = {os.path.normcase(self.transcript.cwd)}
+            for path in self.extra_dirs:
+                if (not isinstance(path, str) or not path.isprintable() or len(path) > 4096
+                        or not os.path.isabs(path) or os.path.realpath(path) != path or not os.path.isdir(path)
+                        or os.path.normcase(path) in seen):
+                    raise AgentError("Invalid or duplicate additional directory. No chat opened.")
+                seen.add(os.path.normcase(path))
+            params["additionalDirectories"] = list(self.extra_dirs)
+
+        if self.resume is not None and not valid_session_id(self.resume):
+            raise AgentError("Invalid Antigravity session id.")
+        if self.fork_from != "" or self.fork_point != "":
+            if not valid_session_id(self.fork_from) or (self.resume and self.resume != self.fork_from):
+                raise AgentError("Invalid or conflicting source for session/fork.")
+            if not self.supports_fork:
+                raise AgentError("This agy does not support session/fork. No chat opened.")
+            if self.fork_point != "":
+                if not self.supports_fork_point or not _message_id(self.fork_point):
+                    raise AgentError("Invalid or unsupported fork point. No chat opened.")
+                params["_meta"] = {"jetbrains": {"air": {"fork": {"messageId": self.fork_point}}}}
+            self._source = self.fork_from
+            self._request(FORK, sessionId=self._source, **params)
+        elif self.resume:
+            method = RESUME if self.fast_resume is True and self.supports_resume else LOAD
+            if method == LOAD and caps.get("loadSession") is not True:
+                raise AgentError("This agy does not support session/load. No new session was opened.")
+            self._source = self.resume
+            self._request(method, sessionId=self._source, **params)
+        else:
+            self._request("session/new", **params)
+
+    def close(self) -> None:
+        """Retire this binding once. The visit owns the pipes and the process."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._turn and not self.stopping and self.on_question_end:
+            self.on_question_end()
+        self._turn = None
+        self.pending = ""
+        self.permission = None
+        self._waiting.clear()
+        if self.session_id and self.supports_close:
+            self._request("session/close", sessionId=self.session_id)
 
     def feedback(self, text: str, level: str = NOTICE_INFO) -> None:
         """Local feedback during a turn must not end a streaming reply or running tool."""
         self.transcript.add_aside(NoticeBlock(text, level))
 
-    def submit(self, text: str, *, outgoing: str | None = None, images: tuple[Frame, ...] = ()) -> None:
-        if self.pending or not self.session_id or not text.strip():
-            return
+    def _check_attachments(self, images: tuple[Frame, ...], resources: tuple[Frame, ...]) -> None:
         if images and not self.supports_images:
             raise AgentError("This agent does not advertise image prompts.")
+        if any(not _media(_object(image), "image") for image in images):
+            raise AgentError("Invalid image prompt.")
+        for block in resources:
+            kind = _object(block).get("type")
+            if kind == "audio":
+                if not self.supports_audio:
+                    raise AgentError("This agent does not advertise audio prompts.")
+                if _media(block, "audio"):
+                    continue
+            elif kind == "resource":
+                if not self.supports_embedded:
+                    raise AgentError("This agent does not advertise embedded context.")
+                resource = _object(block.get("resource"))
+                if (_text(resource.get("uri")) and ("text" in resource) != ("blob" in resource)
+                        and isinstance(resource.get("text", resource.get("blob")), str)):
+                    continue
+            raise AgentError("Invalid or unsupported ACP attachment.")
+
+    def submit(self, text: str, *, outgoing: str | None = None, images: tuple[Frame, ...] = (),
+               resources: tuple[Frame, ...] = ()) -> None:
+        if self._closed or self.pending or not self.session_id or not text.strip():
+            return
+        if any(re.match(r"\s*/usage(?:\s|$)", line) for line in (text, outgoing or "")):
+            raise AgentError("Use the explicit native /usage control. Nothing sent.")
+        self._check_attachments(images, resources)
+        prompt = [{"type": "text", "text": outgoing or text}, *images, *resources]
+        frame = self._frame(PROMPT, sessionId=self.session_id, prompt=prompt)
+        # Wire imports Session. Match its compact ASCII encoding and newline before admitting a turn.
+        from .antigravity import MAX_FRAME
+
+        try:
+            size = len(json.dumps(frame, separators=(",", ":"), allow_nan=False)) + 1
+        except (TypeError, ValueError, RecursionError):
+            raise AgentError("Invalid ACP prompt. Nothing sent.") from None
+        if size > MAX_FRAME:
+            raise AgentError("Message too large for this terminal. It was not sent.")
         self.inherit_effort = ""  # no unsolicited change from a late settings update mid-chat
         self.transcript.add_user(text)
         self._event("message.start")
         self.stats.start()
-        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": outgoing or text}, *images])
+        self._turn = _Turn(frame["id"])
+        self.sequence, self.pending = frame["id"], PROMPT
+        self.send(frame)
+
+    def native_usage(self) -> bool:
+        """Explicit, advertised history lookup on this connection. Never fall back to chat or another login."""
+        if self._closed or self.pending or not self.session_id or not self.supports_usage:
+            return False
+        self._usage_text = ""
+        self._request(USAGE, sessionId=self.session_id, prompt=[{"type": "text", "text": USAGE}])
+        return True
+
+    def _finish_usage(self, frame: Frame, stopped: bool) -> None:
+        text, self._usage_text = self._usage_text, ""
+        result = frame.get("result")
+        if stopped or _object(result).get("stopReason") == "cancelled":
+            self.feedback("Native /usage cancelled.")
+        elif not isinstance(result, dict) or result.get("stopReason", "end_turn") != "end_turn" or not text.strip():
+            self.feedback("Native /usage unavailable. Nothing was retried.", NOTICE_WARN)
+        else:
+            self.feedback("Antigravity /usage · includes history\n" + display_text(text, _USAGE_LIMIT, lines=True))
+
+    def steer(self, text: str) -> bool:
+        """True means sent, not accepted. Never requeue an ambiguous or refused steer."""
+        turn = self._turn
+        if (not self.supports_steer or not turn or turn.response is not None or self.stopping
+                or len(turn.steering) >= 16 or not text.strip() or len(text) > 64000
+                or text.lstrip().startswith(("/", "!"))):
+            return False
+        turn.steered = True
+        turn.steering[self.sequence + 1] = self.transcript.add_steer(text)
+        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": text}])
+        return True
 
     def configure(self, key: str, value: str, *, reviewed: bool = False) -> bool:
         if key == "mode" and (not reviewed or value not in MODES or self.permission is not None):
             return False
-        if self.pending or not self.session_id or value not in self.choices.get(key, {}):
+        if self._closed or self.pending or not self.session_id or value not in self.choices.get(key, {}):
             return False
         self.inherit_effort = ""
         self.config_label = "effort" if key == "thought_level" else key
@@ -198,7 +419,7 @@ class Session:
         return True
 
     def list_sessions(self, cursor: str = "") -> None:
-        if self.pending or not self.session_id or not self.supports_list:
+        if self._closed or self.pending or not self.session_id or not self.supports_list:
             self.transcript.add_notice("No session browser available. Use /session for the resume command.")
             return
         self.config_deadline = time.monotonic() + 10
@@ -211,7 +432,7 @@ class Session:
             sid = row.get("sessionId")
             if row.get("cwd") != self.transcript.cwd or not valid_session_id(sid):
                 continue
-            title = clean_text(_text(row.get("title"))[:160])
+            title = display_text(row.get("title"), 160)
             choices[sid] = f"{title} · {sid}" if title else sid
             if len(choices) >= 512:
                 break
@@ -230,9 +451,11 @@ class Session:
         if self.pending == LIST:
             self.pending = ""  # ignore late list replies; there's no active prompt to stop
             return
-        if self.pending != PROMPT or self.stopping:
+        if self.pending not in (PROMPT, USAGE) or self.stopping:
             return
         self.stopping = True
+        if self._turn and self.on_question_end:
+            self.on_question_end()
         while self.permission:
             self.answer(None)
         self.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
@@ -248,6 +471,8 @@ class Session:
             self._reply(ask.request_id, "" if allow is None else ask.allow if allow else ask.deny)
 
     def receive(self, frame: Frame) -> None:
+        if self._closed:
+            return
         if frame.get("jsonrpc") != "2.0":
             raise AgentError("Expected an ACP 1.0 agent. Check `agy acp --help`.")
         request_id = frame.get("id")
@@ -255,12 +480,17 @@ class Session:
             params = frame.get("params")
             if not isinstance(params, dict):
                 params = {}
-            bound = self.session_id or (self.resume if self.pending == "session/load" else None)
+            bound = self.session_id or (self._source if self.pending in (LOAD, RESUME) else None)
             here = bool(bound) and params.get("sessionId") == bound
             if request_id is None:
                 update = params.get("update")
                 if here and frame["method"] == "session/update" and isinstance(update, dict):
                     self._update(update)
+            elif frame["method"] in ("elicitation/create", "session/request_elicitation"):
+                if (self._forms and self.on_question and here and self._turn and not self.stopping
+                        and not self.permission and self.on_question(request_id, params)):
+                    return
+                self.send({"jsonrpc": "2.0", "id": request_id, "result": {"action": "cancel"}})
             elif frame["method"] == "session/request_permission":
                 if here and self.pending == PROMPT and not self.stopping:
                     if any(ask and ask.request_id == request_id for ask in (self.permission, *self._waiting)):
@@ -284,16 +514,30 @@ class Session:
                 self.send({"jsonrpc": "2.0", "id": request_id,
                            "error": {"code": -32601, "message": "Method not supported"}})
             return
-        if type(request_id) is not int or request_id != self.sequence or not self.pending:
+        if type(request_id) is not int or not self.pending:
+            return
+        unanswered = self.permission is not None
+        turn = self._turn
+        if turn:
+            turn.receive(frame, self.transcript)
+            if turn.response is None or turn.steering:
+                return
+            frame, self._turn = turn.response, None
+            if not self.stopping and self.on_question_end:
+                unanswered = bool(self.on_question_end()) or unanswered
+        elif request_id != self.sequence:
             return  # stale reply; in particular, never end a different turn
         method, self.pending = self.pending, ""
         stopped = self.stopping
-        unanswered = self.permission is not None
         self.permission = None
         self._waiting.clear()
         self.stopping = False
         self._tools.clear()
+        if method == USAGE:
+            self._finish_usage(frame, stopped)
+            return
         if "error" in frame:
+            self._previews.clear()
             error = frame["error"]
             code = error.get("code") if isinstance(error, dict) else None
             if code == -32000:
@@ -302,8 +546,8 @@ class Session:
                                      "press O to sign out, then L to sign in.")
                 raise AgentError("Antigravity needs sign-in. Run `agy login` in a terminal, then try again.")
             reason = f" (ACP {code})" if type(code) is int else ""
-            if method == "session/load":
-                raise AgentError(f"agy could not reopen chat {self.resume}{reason}. It may have been deleted. "
+            if method in (LOAD, RESUME):
+                raise AgentError(f"agy could not reopen chat {self._source}{reason}. It may have been deleted. "
                                  "Press F on the opening screen to start a new chat instead.")
             message = f"Antigravity refused {method}{reason}."
             if method == PROMPT:
@@ -322,34 +566,20 @@ class Session:
         if not isinstance(result, dict):
             raise AgentError("Incomplete response from agy.")
         if method == "initialize":
-            if result.get("protocolVersion") != 1:
-                raise AgentError("This terminal requires ACP protocol version 1.")
-            if self.named_account and require_isolated_agent(result) != self.checked_version:
-                raise AgentError("The agy version changed after the isolation check. No chat opened.")
-            params = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
-            caps = result.get("agentCapabilities")
-            prompts = caps.get("promptCapabilities") if isinstance(caps, dict) else None
-            self.supports_images = isinstance(prompts, dict) and prompts.get("image") is True
-            sessions = caps.get("sessionCapabilities") if isinstance(caps, dict) else None
-            self.supports_list = (isinstance(sessions, dict) and isinstance(sessions.get("list"), dict)
-                                  and caps.get("loadSession") is True)
-            if self.resume:
-                if not isinstance(caps, dict) or not caps.get("loadSession"):
-                    raise AgentError("This agy does not support session/load. No new session was opened.")
-                self._request("session/load", sessionId=self.resume, **params)
-            else:
-                self._request("session/new", **params)
+            self._open(result)
         elif method == LIST:
             self._listed(result)
         elif method == PROMPT:
-            # A terminal response overtaking a live approval is not a completed turn.
+            # A terminal response overtaking a live approval or form is not a completed turn.
             # Apply the same decision to the checkpoint, statistics and queue.
             if unanswered:
                 result = {**result, "stopReason": "unanswered"}
             self.stats.finish(result, stopped)
             reason = result.get("stopReason")
-            self._finish_reply(interrupted=stopped or reason != "end_turn")
-            if reason == "end_turn" and not stopped and self.on_complete:
+            complete = reason == "end_turn" and not stopped
+            self._finish_reply(interrupted=not complete)
+            self._settle_points(complete)
+            if complete and turn and not turn.steered and self.on_complete:
                 self.on_complete(self.transcript)
             if reason not in ("end_turn", "cancelled"):
                 self.transcript.add_notice(f"Antigravity stopped: {clean_text(_text(reason)) or 'unknown reason'}.", NOTICE_WARN)
@@ -357,13 +587,18 @@ class Session:
                 self.on_settled(_text(reason), stopped)
         else:
             if method != CONFIGURE:
-                sid = result.get("sessionId", self.resume)
-                if not valid_session_id(sid) or (self.resume and self.resume != sid):
+                expected = self._source if method in (LOAD, RESUME) else None
+                sid = result.get("sessionId", expected)
+                if (not valid_session_id(sid) or (expected and expected != sid)
+                        or (method == FORK and sid == self._source)):
                     raise AgentError("Antigravity returned an invalid or different session id.")
                 self.session_id = sid
-                if method == "session/load":
+                if "title" in result:
+                    self.title = display_text(result["title"], 160)
+                if method == LOAD:
                     # Load streams history before its response, not as part of our first turn.
                     self._finish_reply()
+                    self._settle_points(True)
                 models = result.get("models")
                 if isinstance(models, dict):
                     self.model = clean_text(_text(models.get("currentModelId")))
@@ -403,17 +638,43 @@ class Session:
         if reply := self.transcript.last_completed_assistant:
             self.copy_reply = reply
 
+    def _preview(self, key: str, role: str, text: str) -> None:
+        """Remember only an agent-issued id and the first part of its streamed menu label."""
+        if not self.supports_fork_point or not _message_id(key):
+            return
+        label = self._previews.get(key, role + " · ")
+        self._previews[key] = label + text[:161 - len(label)]
+        if len(self._previews) > _POINT_LIMIT:
+            del self._previews[next(iter(self._previews))]
+
+    def _settle_points(self, complete: bool) -> None:
+        # Publication waits for the matching load/prompt response, including any steering acknowledgements.
+        if complete and self._previews:
+            known = {key for _, key in self.fork_points}
+            self.fork_points.extend((display_text(label, 160), key) for key, label in self._previews.items()
+                                    if key not in known)
+            del self.fork_points[:-_POINT_LIMIT]
+        self._previews.clear()
+
     def _update(self, update: Frame) -> None:
         kind = update.get("sessionUpdate")
-        if kind == "config_option_update":
-            self._settings(update)
+        if kind == "session_info_update" and "title" in update:
+            self.title = display_text(update["title"], 160)
         elif kind == "available_commands_update":
-            self.commands = [clean_text(_text(row.get("name"))) for row in _records(update.get("availableCommands"))]
+            names = [_text(row.get("name")) for row in _records(update.get("availableCommands"))]
+            self.supports_usage = self._usage_compatible and "usage" in names
+            self.commands = [clean_text(name) for name in names]
+        elif self.pending == USAGE:
+            content = _object(update.get("content"))
+            if kind == "agent_message_chunk" and content.get("type") == "text":
+                self._usage_text += _text(content.get("text"))[:_USAGE_LIMIT + 1 - len(self._usage_text)]
+        elif kind == "config_option_update":
+            self._settings(update)
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             if type(used) is int and type(size) is int:
                 self.usage = f"{used:,}/{size:,} ctx"
-        elif self.pending in (PROMPT, "session/load"):
+        elif self.pending in (PROMPT, LOAD):
             content = update.get("content")
             if kind == "plan":
                 self.plan = []
@@ -424,21 +685,31 @@ class Session:
                         self.plan.append(f"[{status.replace('_', ' ')}] {label}")
             elif kind in ("agent_message_chunk", "user_message_chunk") and isinstance(content, dict):
                 if content.get("type") == "text" and (text := _text(content.get("text"))):
+                    role = "Antigravity" if kind == "agent_message_chunk" else "You"
+                    self._preview(_text(update.get("messageId")), role, text)
                     if kind == "agent_message_chunk":
                         self._event("message.delta", text=text)
-                    elif self.pending == "session/load":
+                    elif self.pending == LOAD:
                         if self.transcript.blocks and isinstance(self.transcript.blocks[-1], AssistantBlock):
                             self._finish_reply()
                         self.transcript.add_user(text, recorded=True)
             elif kind in ("tool_call", "tool_call_update"):
-                tool_id = _text(update.get("toolCallId"))
-                if not tool_id:
-                    return
-                name = _text(update.get("name")) or _text(update.get("kind")) or "tool"
-                if tool_id not in self._tools:
-                    self._tools[tool_id] = name
-                    self._event("tool.start", tool_id=tool_id, name=name, context=_text(update.get("title")))
-                status = update.get("status")
-                if status in ("completed", "failed"):
-                    self._event("tool.complete", tool_id=tool_id, name=self._tools.pop(tool_id),
-                                result={"success": status == "completed"})
+                self._tool(update)
+
+    def _tool(self, update: Frame) -> None:
+        tool_id = _text(update.get("toolCallId"))
+        if not tool_id or len(tool_id) > 256 or not tool_id.isprintable():
+            return
+        tool = self._tools.get(tool_id)
+        if tool is None:
+            name = display_text(update.get("name"), 96) or display_text(update.get("kind"), 96) or "tool"
+            tool = self._tools[tool_id] = ToolDetail(name)
+            tool.update(update)
+            context = display_text(update.get("title"), 384) or tool.locations
+            self._event("tool.start", tool_id=tool_id, name=name, context=context)
+        else:
+            tool.update(update)
+        status = update.get("status")
+        if status in ("completed", "failed"):
+            del self._tools[tool_id]
+            self._event("tool.complete", tool_id=tool_id, **tool.completion(status == "completed"))

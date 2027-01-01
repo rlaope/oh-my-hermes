@@ -1,11 +1,12 @@
 """OMH keyboard, composer, scrollback and local workflow previews for `omh --antigravity`."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import re
 from threading import Thread
 import time
 from typing import Literal, TYPE_CHECKING
@@ -13,10 +14,12 @@ from typing import Literal, TYPE_CHECKING
 from ..mcp.bridge import _call_tool
 from ..paths import OmhPaths
 from ..skin_pack import effective_theme, theme_names
+from .agent_runtime import AgentRuntime, LIVE_PAGES, SWITCH_AGENT
 from .agent_switch import Link, from_transcript, offer
 from .antigravity_accounts import MAIN, root
 from .antigravity_browse import Browser
-from .antigravity_input import attach, submission_error
+from .antigravity_input import IMAGE_LIMIT, Image, attach, submission_error
+from .antigravity_questions import Question
 from .antigravity_review import ModeReview, preview
 from .antigravity_session import AgentError, CONFIGURE, LIST, PROMPT, Session, nearest_effort
 from .antigravity_work import Work, workflow
@@ -34,6 +37,7 @@ from .transcript import NOTICE_WARN
 from .width import cell_width, truncate_left, truncate_line, without_last_cluster, wrap
 
 if TYPE_CHECKING:
+    from .agent_sync import Sync
     from .antigravity import Wire
 
 COMMANDS = {
@@ -43,11 +47,11 @@ COMMANDS = {
     "/hermes context": "Quote recent Hermes messages in a draft",
     "/omh ": "Add a task to find a workflow locally",
     "/dag ": "Preview a goal · /dag run GOAL to stage in Hermes",
-    "/agents ": "Stage /agents TASK in Hermes · status for checkpoint",
-    "/persistent": "Stage Hermes help or status · type changes there",
-    "/kanban": "Shared tasks · /kanban hermes for native tickets",
+    "/agents ": "Live workers with Sync · TASK to stage in Hermes",
+    "/persistent": "Live with Sync · stage pause, resume or stop in Hermes",
+    "/kanban": "Shared tasks · live to inspect tickets · hermes to manage",
     "/todos": "Inspect the agy plan and any synced steps",
-    "/hooks": "Visit alerts · bell or off",
+    "/hooks": "Check optional integration · visit alerts: bell or off",
     "/usage": "Show visit tokens and context · /usage quota queries main only",
     "/status": "Show this visit's model, effort, tools and sync",
     "/permissions": "Review requests or change the native agy mode",
@@ -57,26 +61,64 @@ COMMANDS = {
     "/keys": "Show keyboard shortcuts",
     "/session": "Show the resume command",
     "/sessions": "Browse agy chats in this folder · new consent on switch",
+    "/new": "Open a separate chat after a fresh access choice",
+    "/resume": "Choose a conversation · fast resume when available",
+    "/reconnect": "Reopen this session without resending any messages",
+    "/branch": "Fork this chat · /fork at to pick an earlier turn",
+    "/fork": "Branch without changing the original pair",
+    "/roots": "Show workspace folders · add PATH or clear with fresh consent",
+    "/file": "Pick a workspace file · @name then Tab in a message",
+    "/cost": "Usage, including native figures when available",
+    "/reasoning": "Choose the thinking level",
     "/history": "Find and inspect messages in this chat",
     "/rewind": "Edit a previous message · keeps the original history",
     "/diff": "Inspect Git changes here",
     "/copy": "Copy the last completed reply",
     "/image ": "Attach a local image by path",
     "/paste": "Stage clipboard image or text · Ctrl+V",
-    "/queue ": "Queue text after a successful turn · clear / resume",
+    "/queue ": "Queue text · move, edit, cancel, pause, resume or clear",
     "/steer ": "Stop this turn, then send new guidance as the next turn",
     "/help": "List commands and keys",
     "/exit": "Leave this chat",
+    "/defaults": "Save or apply choices · agent hermes|antigravity for bare omh",
+    "/timestamps": "Turn times · on or off",
+    "/wallpaper": "Living background · on or off",
+    "/skills": "Browse skills by name · refresh",
+    "/workspace": "Shared dashboard · live for current activity",
+    "/memory": "Browse project records · capture proposes for review",
+    "/sync": "Check paired sharing · preview, refresh, pause, resume or off",
+    "/places": "Live Hermes overview with Sync",
+    "/inbox": "Open questions and pending decisions",
+    "/signals": "Inspect signals for the paired workspace",
+    "/artifacts": "Browse generated artifacts",
+    "/bots": "Inspect bot status",
 }
 
 
 def _commands(chat: Session) -> list[tuple[str, str]]:
-    rows = [(f"{name.rstrip()}   {hint}", name) for name, hint in COMMANDS.items()]
+    unavailable = _unavailable(chat)
+    rows = []
+    for name, hint in COMMANDS.items():
+        if name.rstrip() in unavailable:
+            continue
+        if name == '/steer ' and chat.supports_steer:
+            hint = 'Guide the active turn without stopping · Ctrl+Enter'
+        rows.append((f"{name.rstrip()}   {hint}", name))
     local = {name.split()[0] for name in COMMANDS} | {"/quit"}
+    native = []
     for name in dict.fromkeys(chat.commands):
         if name and name.isprintable() and not any(c.isspace() for c in name) and "/" not in name and "/" + name not in local:
-            rows.append((f"/{name}   agy command", "/" + name))
-    return rows
+            native.append((f"/{name}   agy command", "/" + name))
+    return rows[:24] + native + rows[24:]
+
+
+def _unavailable(chat: Session) -> list[str]:
+    advertised = {'/branch': chat.supports_fork, '/fork': chat.supports_fork,
+                  '/resume': chat.supports_list, '/sessions': chat.supports_list,
+                  '/image': chat.supports_images, '/file': chat.supports_embedded or chat.supports_audio,
+                  '/roots': chat.supports_dirs, '/model': bool(chat.choices.get('model')),
+                  '/effort': bool(chat.choices.get('thought_level')), '/reasoning': bool(chat.choices.get('thought_level'))}
+    return [key for key, supported in advertised.items() if not supported]
 
 
 def _theme(paths: OmhPaths) -> Theme:
@@ -136,8 +178,13 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
     paths = link.paths
     region, decoder, theme = LiveRegion(terminal.write), KeyDecoder(), _theme(paths)
     named = link.account != MAIN
-    confirm: Literal["login", "logout", "sync"] | None = None
-    link.sync = False
+    hook_ready = False
+    if link.hermes and not (named or link.detached or link.extra_dirs or link.recovery):
+        from .antigravity_hooks import hooks_ready
+
+        hook_ready = hooks_ready(link.cwd)
+    confirm: Literal["login", "logout", "sync", "hooks"] | None = None
+    link.sync = link.hooks = False
     reviewed = False
     new_offer = True
     account = f"Account: {link.account}"
@@ -149,6 +196,12 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
         while True:
             cols, rows = terminal.size()
             label = f"Resume {link.agy}" if link.agy else "New chat"
+            if link.fork_from:
+                label = f"Branch from {link.fork_from}" + (f" at {link.fork_point}" if link.fork_point else "")
+            elif link.fast_resume and link.agy:
+                label += " · fast if available"
+            if link.extra_dirs:
+                label += '\nAdditional access: ' + '\n'.join(link.extra_dirs)
             if link.replaces:
                 label += f" instead of {link.replaces}"
             if link.hermes:
@@ -156,9 +209,13 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
             keys_shown = "Y  Offer tools     N  Local previews only     "
             if link.hermes:
                 keys_shown += "S  Sync + tools     "
-            if named:
+            can_hook = hook_ready and link.agy
+            if can_hook:
+                keys_shown += 'H  Hooks + Sync     '
+            if named and not link.recovery:
                 keys_shown += "L  Sign in     O  Sign out     "
-            if link.agy or link.replaces:
+            can_swap = (link.agy or link.replaces) and not (link.recovery or link.extra_dirs or link.fork_from)
+            if can_swap:
                 keys_shown += "F  New chat instead     " if link.agy else "F  Resume instead     "
             card = [(), *_rows("OMH  /  Antigravity", theme.brand, cols),
                     *_rows(account, theme.user, cols),
@@ -169,13 +226,16 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
                            "worktrees and governed memory reads and capture.", theme.user, cols),
                     *_rows(f"OMH: {paths.omh_home}  ·  Hermes: {paths.hermes_home}", theme.muted, cols), (),
                     *_rows(keys_shown + "Esc  Back", theme.accent, cols)]
-            if confirm == "sync":
+            if confirm in ('sync', 'hooks'):
+                extra = (' Share both home paths and a live board grant with agy and its subprocesses. '
+                         'Installed OMH hooks can supply project context and record progress. Trusted tools only.'
+                         if confirm == 'hooks' else '')
                 card = [(), *_rows("Sync this pair for this visit and return to Hermes?", theme.brand, cols),
                         *_rows(account, theme.user, cols), *_rows(f"{label} · {link.cwd}", theme.muted, cols), (),
                         *_rows("Adds OMH tools. Save recent visible excerpts, plan, tasks, branch and changed file "
                                "names privately in OMH. Attach changes and eligible project memory to your next "
                                "request in each chat. Google and your Hermes provider can receive them. "
-                               "No turn starts on switch. Use /antigravity sync off back in Hermes to stop.",
+                               "No turn starts on switch. Use /sync off to stop." + extra,
                                theme.text, cols), (), *_rows("Enter  Confirm     Esc  Cancel", theme.accent, cols)]
             elif confirm:
                 question = ("Sign in with Google in your browser? agy will save this login in a file, not the keyring. "
@@ -209,8 +269,9 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
                     continue
                 if confirm:
                     if key == Key(ENTER):
-                        if confirm == "sync":
+                        if confirm in ('sync', 'hooks'):
                             link.sync = True
+                            link.hooks = confirm == 'hooks'
                             return True
                         return confirm
                     continue
@@ -220,9 +281,11 @@ def choose_bridge(terminal: Terminal, link: Link, executable: str,
                         return choice == "y"
                     if choice == "s" and link.hermes:
                         confirm = "sync"
-                    if named and choice in ("l", "o"):
+                    if choice == 'h' and can_hook:
+                        confirm = 'hooks'
+                    if named and not link.recovery and choice in ("l", "o"):
                         confirm = "login" if choice == "l" else "logout"
-                    if choice == "f" and (link.agy or link.replaces):
+                    if choice == "f" and can_swap:
                         link.swap()
                         new_offer = True
     finally:
@@ -252,7 +315,7 @@ class Menu:
     def navigate(self, key: Key | Paste) -> None:
         if step := list_nav_step(key):
             self.index = (self.index + step) % max(1, len(self.matches()))
-        elif self.key != "draft":
+        elif self.key not in ("draft", "recovery"):
             if key == Key(BACKSPACE):
                 self.query = without_last_cluster(self.query)
             elif isinstance(key, Paste):
@@ -293,19 +356,23 @@ class Menu:
 
 
 class View:
-    def __init__(self, chat: Session, paths: OmhPaths, theme: Theme, *, link: Link | None = None) -> None:
+    def __init__(self, chat: Session, paths: OmhPaths, theme: Theme, *, link: Link | None = None,
+                 active_sync: Sync | None = None) -> None:
         self.chat, self.paths, self.theme = chat, paths, theme
         self.link = link or Link(paths, Path.cwd())
+        self.runtime = AgentRuntime('antigravity', paths, self.link.cwd, self.link.account)
         chat.inherit_effort = self.link.effort
         self.sync = None
         if self.link.sync and self.link.hermes and chat.servers:
             from .agent_sync import Sync
 
-            self.sync = Sync(self.link, 'antigravity')
+            self.sync = active_sync or Sync(self.link, 'antigravity')
             chat.servers[0]['args'].extend(['--agent-visit', self.sync.visit.name])
             chat.on_complete = self.sync.complete
         self.used = False
         self.composer = Composer()
+        if self.link.hermes and not (self.link.shell or self.link.detached or self.link.replaces or self.link.recovery):
+            self.composer = self.link.drafts.pop(self.link.draft_key, self.composer)
         self.browser = Browser(chat.transcript, self.link.cwd, None)
         self.work = Work()
         self.write = None
@@ -315,12 +382,34 @@ class View:
         self.quota_reply: Queue[str] = Queue(1)
         self.queue: list[str] = []
         self.paused = self.steering = False
+        self.question: Question | None = None
+        self.question_id: int | str = ''
+        self.lost = False
+        self.file_start = 0
+        self.fast_list = False
+        chat.on_question = self._question
+        chat.on_question_end = self._end_question
+        chat.fast_resume = self.link.fast_resume
+        chat.fork_from, chat.fork_point = self.link.fork_from, self.link.fork_point
+        chat.extra_dirs = self.link.extra_dirs
+        self.link.fast_resume = False
+        self.link.fork_from = self.link.fork_point = ''
+        if self.link.recovery and chat.resume and self.link.agy == chat.resume:
+            self.composer, self.queue = self.link.recovery
+            self.link.recovery = None
+            self.paused = True
         chat.on_settled = self._settled
         chat.on_list = self._sessions
         self.next_page = ""
         self.menu: Menu | None = None
         self.mode: ModeReview | None = None
-        self.hud = "full"
+        saved = self.runtime.preferences()
+        self.hud = saved.get('hud', 'full')
+        self.timestamps = saved.get('timestamps', 'on' if self.link.timestamps else 'off') == 'on'
+        self.wallpaper = saved.get('wallpaper', 'on' if self.link.wallpaper else 'off') == 'on'
+        self.started_at: float | None = None
+        if saved.get('theme'):
+            self._display('theme', saved['theme'])
         self.done = False
         self.staged = False
         self.ask = None
@@ -332,6 +421,94 @@ class View:
         self.page = 1
         self.offset = self.last = 0
         self.reviewable = False
+
+    def _question(self, request_id: int | str, params: dict) -> bool:
+        if self.question:
+            return self.question_id == request_id
+        try:
+            self.question = Question.read(params)
+        except (ValueError, RecursionError):
+            return False
+        self.question_id = request_id
+        return True
+
+    def _end_question(self) -> bool:
+        unanswered = self.question is not None
+        self.question = None
+        self.question_id = ''
+        return unanswered
+
+    def disconnected(self) -> None:
+        """The peer may already have executed a prompt. Retain only local, unsubmitted input."""
+        self.lost = self.paused = True
+        self._end_question()
+        self.chat.permission = self.mode = None
+        self.browser.close()
+        self.close_sync()
+        self.sync = None
+        self.link.sync = False
+        self.menu = Menu('Disconnected · delivery unknown · nothing retried', 'recovery',
+                         [('Leave this visit', ''), ('Reconnect · fresh consent, queue paused', self.chat.session_id)])
+
+    def _reopen(self, name: str, arg: str) -> None:
+        link, chat = self.link, self.chat
+        if self.staged or self.queue or chat.pending or not chat.session_id:
+            chat.feedback('Finish the draft or queue before changing chats.', NOTICE_WARN)
+            return
+        if name in ('/sessions', '/resume') and not arg:
+            self.fast_list = name == '/resume'
+            chat.list_sessions()
+            return
+        if name == '/roots':
+            from .antigravity_media import validate_root
+
+            if not arg:
+                self.browser.report('Workspace folders', [str(link.cwd), *link.extra_dirs,
+                                                           '/roots add PATH · /roots clear · requires another offer'])
+                return
+            if not chat.supports_dirs:
+                chat.feedback('No additional directories advertised.')
+                return
+            if arg == 'clear':
+                link.extra_dirs = ()
+            elif arg.startswith('add ') and len(link.extra_dirs) < 15:
+                try:
+                    folder = validate_root(link.cwd, arg[4:].strip())
+                except ValueError as error:
+                    chat.feedback(str(error), NOTICE_WARN)
+                    return
+                if folder in self._roots():
+                    chat.feedback('Already in the workspace.')
+                    return
+                link.extra_dirs += (str(folder),)
+            else:
+                chat.feedback('Use /roots add PATH or /roots clear. Up to 15 extra folders.')
+                return
+        elif name in ('/fork', '/branch'):
+            if not chat.supports_fork:
+                chat.feedback('No native branching advertised. Nothing sent.')
+                return
+            if arg == 'at':
+                if chat.supports_fork_point and chat.fork_points:
+                    self.menu = Menu('Branch at a message', 'fork', list(chat.fork_points))
+                else:
+                    chat.feedback('No supported message points. Use /fork for the current tip.')
+                return
+            if arg:
+                chat.feedback('Use /fork or /fork at.')
+                return
+            link.fork_from = chat.session_id
+        elif arg:
+            chat.feedback('Use /resume to pick a chat, /new or /reconnect.')
+            return
+        if name not in ('/roots', '/reconnect'):
+            link.extra_dirs = ()
+        if name in ('/roots', '/reconnect'):
+            link.next_session = chat.session_id
+            link.fast_resume = name == '/reconnect'
+        else:
+            link.open_new = True
+        self.done = True
 
     def close_sync(self) -> None:
         if self.sync:
@@ -396,7 +573,7 @@ class View:
             notice("Use /agents TASK to stage a task in Hermes, or /agents status for the shared checkpoint.")
             return
         if action.chips or not workflow(command):
-            notice("Use a short, visible command. Type persistent changes directly in Hermes.", NOTICE_WARN)
+            notice("Use a short, visible command. Start new persistent work directly in Hermes.", NOTICE_WARN)
             return
         self.menu = Menu("Switch to Hermes? Nothing runs on return", "workflow",
                          [("Keep editing here", ""), ("Stage in Hermes: " + command, command)])
@@ -417,6 +594,60 @@ class View:
             return
         self.browser.report(name, lines)
 
+    def _defaults(self, arg: str) -> None:
+        chat = self.chat
+
+        def apply(key: str, value: str) -> None:
+            if value not in chat.choices.get(key, {}):
+                chat.feedback('Saved option unavailable in this session. Nothing changed.', NOTICE_WARN)
+            elif chat.selected.get(key) == value:
+                chat.feedback('Already selected.')
+            else:
+                self._setting('/model' if key == 'model' else '/effort', value)
+
+        settings = {k: chat.selected.get(k, '') for k in ('model', 'thought_level')}
+        settings.update(theme=self.theme.name, hud=self.hud, timestamps='on' if self.timestamps else 'off',
+                        wallpaper='on' if self.wallpaper else 'off')
+        if lines := self.runtime.defaults(arg, settings, apply):
+            chat.feedback('\n'.join(lines))
+
+    def _shared(self, name: str, arg: str, action: ComposerAction) -> None:
+        if arg and (action.chips or self.staged):
+            self.chat.feedback('Use a visible command in an empty editor.', NOTICE_WARN)
+            return
+        if name == '/sync' and arg == 'off':
+            self.close_sync()
+            self.sync = None
+            self.link.sync = self.link.hooks = False
+            self.chat.feedback('Sync off. Stored checkpoints remain private to this pair.')
+            return
+        if name == '/defaults':
+            self._defaults(arg)
+            return
+        lines = self.runtime.report(self.sync, name, arg)
+        if name == '/todos' and self.chat.plan:
+            lines = ['Antigravity plan', *self.chat.plan, *lines]
+        self.browser.report(name, lines)
+
+    def _live(self, name: str, arg: str) -> None:
+        page = name[1:]
+        query = arg.removeprefix('live').strip() if arg.split()[:1] == ['live'] else arg
+        if not self.sync or not self.link.agy:
+            self.chat.feedback('Choose Sync at entry and establish a pair to inspect live Hermes work.')
+            return
+        # Only the explicit foreground command may open the grant; a background refresh cannot.
+        self.runtime.report(self.sync, '/sync', 'status')
+        self.browser.live(name + ' · read-only', self.runtime.reader(self.sync, page, query))
+
+    def ambient(self, cols: int, rows: int):
+        from .wallpaper import scene
+
+        if (not self.wallpaper or os.environ.get('NO_COLOR') or os.environ.get('OMH_TUI_WALLPAPER') == '0'
+                or (not self.link.wallpaper and os.environ.get('COLORTERM') not in ('truecolor', '24bit'))):
+            return None
+        seconds = time.monotonic() if self.link.motion else 0.0
+        return scene(self.link.look or self.theme.name, cols, rows, seconds, self.link.light)
+
     def ring(self) -> None:
         if self.bell and self.write:
             self.write("\a")
@@ -425,13 +656,15 @@ class View:
         from .antigravity_usage import quota
 
         chat, account, exe = self.chat, self.link.account, self.executable
-        if not arg:
+        if arg in ('', 'local'):
             hint = ("/usage quota · run `agy usage` for main" if account == MAIN else
-                    f"Account: {account}. No named quota lookup is supported.")
+                    f"Account: {account}. No separate named-account quota query.")
             context = chat.usage or "No context usage reported yet."
             chat.transcript.add_notice(f"{chat.stats.report()}\n{context}\n{hint}")
+            if not arg:
+                chat.native_usage()
         elif arg != "quota":
-            chat.transcript.add_notice("Use /usage or /usage quota.")
+            chat.transcript.add_notice("Use /usage, /usage local or /usage quota.")
         elif account != MAIN or not exe:
             chat.transcript.add_notice(quota(account, exe))  # returns locally without a subprocess
         elif self.quota_reader:
@@ -464,9 +697,18 @@ class View:
         parts = text.strip().split(maxsplit=1)
         if not parts:
             return
-        name = parts[0]
+        name = {'/cost': '/usage', '/reasoning': '/effort'}.get(parts[0], parts[0])
         arg = parts[1] if len(parts) == 2 else ""
-        if name in ("/image", "/paste"):
+        if name in ('/new', '/branch', '/fork', '/resume', '/sessions', '/reconnect', '/roots'):
+            self._reopen(name, arg)
+        elif name == '/file':
+            if self.staged:
+                chat.feedback('Use @name and Tab to attach to the waiting draft.')
+            elif arg:
+                self._file(arg)
+            else:
+                self._files('', 0)
+        elif name in ("/image", "/paste"):
             if self.staged or (name == "/paste" and arg):
                 transcript.add_notice("Use /image PATH or /paste in an empty editor. Ctrl+V adds to a draft.")
             else:
@@ -495,6 +737,13 @@ class View:
             self._setting(name, arg)
         elif name in ("/theme", "/hud"):
             self._display(name[1:], arg)
+        elif name in ('/timestamps', '/wallpaper'):
+            if arg not in ('', 'on', 'off'):
+                chat.feedback(f'Use {name} on or off.')
+            else:
+                value = arg == 'on' if arg else not getattr(self, name[1:])
+                setattr(self, name[1:], value)
+                chat.feedback(f"{name[1:].title()} {'on' if value else 'off'} for this visit.")
         elif name == "/details":
             expanded = transcript.toggle_details()
             transcript.add_notice("Live tool details " + ("expanded" if expanded else "collapsed"))
@@ -502,7 +751,16 @@ class View:
             if arg in ("bell", "off"):
                 self.bell = arg == "bell"
             transcript.add_notice(f"Visit alerts: {'bell' if self.bell else 'off'} · /hooks bell or /hooks off\n"
-                                  "Rings for a permission request or turn end. No global hooks installed.")
+                                  "Rings for a permission request or turn end. This command installs no hooks.")
+            if not arg or arg == 'status':
+                self._shared(name, arg, action)
+        elif name[1:] in LIVE_PAGES and name.startswith('/') and (
+                name in ('/places', '/inbox', '/signals', '/artifacts', '/bots')
+                or arg.split()[:1] == ['live'] or (not arg and self.sync and name in ('/agents', '/dag', '/persistent'))):
+            self._live(name, arg)
+        elif name in ('/memory', '/workspace', '/sync', '/defaults', '/skills') or (
+                name == '/todos' and (self.sync or arg)):
+            self._shared(name, arg, action)
         elif name == "/kanban" and arg in ("hermes", "needs", "resume"):
             self._transfer(action, "/kanban" if arg == "hermes" else text.strip())
         elif name in ("/todos", "/kanban") or (name in ("/dag", "/agents") and arg == "status"):
@@ -518,6 +776,8 @@ class View:
             self._preview(name, arg)
         elif name in ("/help", "/omh", "/"):
             listing = "\n".join(label for label, _ in _commands(chat))
+            if missing := _unavailable(chat):
+                listing += '\nUnavailable here: ' + ', '.join(missing)
             transcript.add_notice(f"Tab   Find a command and put it in the editor\n{listing}\n"
                                   "Esc   Stop a turn or close a menu      Ctrl+D   Leave")
         elif name == "/status":
@@ -530,7 +790,7 @@ class View:
         elif name == "/keys":
             transcript.add_notice("Tab commands · Ctrl+G model · Ctrl+T effort · ↑↓ draft history\n"
                                   "Ctrl+O details · Ctrl+V paste · Ctrl+R history · Esc stop or go back\n"
-                                  "Ctrl+C cancel turn · /hermes return · Ctrl+D leave")
+                                  "Ctrl+C cancel turn · /hermes return · Alt+G switch with draft · Ctrl+D leave")
         elif name == "/permissions":
             transcript.add_notice("agy controls permissions. For each request, review with PgUp/PgDn or Home/End. "
                                   "At the end press → for Allow once, then Enter. Esc denies. "
@@ -540,11 +800,6 @@ class View:
             transcript.add_notice("Finish the waiting draft before recalling an earlier message.")
         elif self.browser.open(name, arg, completed=chat.copy_reply):
             return
-        elif name == "/sessions":
-            if self.staged or self.queue:
-                transcript.add_notice("Finish the draft or queue before switching chats.")
-            else:
-                chat.list_sessions()
         elif name == "/session":
             link, paired = self.link, self.link.agy == chat.session_id
             linked = f"  ·  Linked to Hermes {link.hermes}" if link.hermes and paired else ""
@@ -558,7 +813,8 @@ class View:
                 self.staged = True
             transcript.add_notice("Unrecognized command. /help lists this session's commands. Nothing sent.", NOTICE_WARN)
         else:
-            self._send(text, tuple(image.block() for _, image in action.images))
+            self._send(text, tuple(item.block() for _, item in action.images if isinstance(item, Image)),
+                       tuple(item.block() for _, item in action.images if not isinstance(item, Image)))
 
     def _sessions(self, rows: list[tuple[str, str]], cursor: str) -> None:
         if cursor:
@@ -577,7 +833,39 @@ class View:
         else:
             self.staged = True
 
-    def _send(self, text: str, images: tuple[dict[str, str], ...] = ()) -> None:
+    def _roots(self) -> tuple[Path, ...]:
+        return (self.link.cwd, *map(Path, self.link.extra_dirs))
+
+    def _files(self, query: str, start: int) -> None:
+        from .antigravity_media import candidates
+
+        try:
+            rows = candidates(self._roots(), query)
+        except (ValueError, OSError):
+            rows = []
+        if not rows:
+            self.chat.feedback('No matching workspace files. Use /roots to check the folders.')
+            return
+        self.file_start = start
+        self.menu = Menu('Workspace files · Enter attaches a snapshot', 'file', rows)
+
+    def _file(self, path: str, start: int | None = None) -> None:
+        from .antigravity_media import read_attachment
+
+        editor, chat = self.composer, self.chat
+        try:
+            item = read_attachment(self._roots(), path, audio=chat.supports_audio, embedded=chat.supports_embedded)
+        except ValueError as error:
+            chat.feedback(str(error), NOTICE_WARN)
+            return
+        if len(editor.images) >= 8 or item.size + sum(len(x.data) for _, x in editor.images.values()) > IMAGE_LIMIT:
+            chat.feedback('At most eight attachments and 4 MiB total per message.', NOTICE_WARN)
+            return
+        label = f'[File {len(editor.images) + 1}: {item.label}]'
+        editor.replace(editor.caret if start is None else start, editor.caret, label, [(label, item)])
+        self.staged = True
+
+    def _send(self, text: str, images: tuple[dict[str, str], ...] = (), resources: tuple[dict, ...] = ()) -> None:
         self._link()
         outgoing = text
         if self.sync:
@@ -590,20 +878,40 @@ class View:
                 self.sync = None
                 self.link.sync = False
                 self.chat.transcript.add_notice(NOTICE, NOTICE_WARN)
-        self.chat.submit(text, outgoing=outgoing, images=images)
+        self.chat.submit(text, outgoing=outgoing, images=images, resources=resources)
+        self.started_at = time.monotonic()
 
     def _queue(self, name: str, arg: str) -> None:
         chat = self.chat
         notice = chat.feedback
         if name == "/queue" and not arg:
             entries = [f"{i}. {clean_text(' '.join(row[:140].split()))}" for i, row in enumerate(self.queue, 1)]
-            notice("\n".join(["Queue · /queue TEXT · clear / resume", *entries]))
+            notice("\n".join(["Queue · /queue TEXT · clear / pause / resume · edit N / cancel N / move FROM TO", *entries]))
         elif name == "/queue" and arg == "clear":
             self.queue.clear()
             self.paused = self.steering = False
             notice("Queue cleared. No further messages scheduled.")
         elif chat.stopping:
             notice("Waiting for the stop. Nothing queued.", NOTICE_WARN)
+        elif name == '/queue' and arg == 'pause':
+            self.paused = True
+            notice('Queue paused · /queue resume')
+        elif name == '/queue' and arg.split(maxsplit=1)[0] in ('move', 'edit', 'cancel'):
+            op, *indices = arg.split()
+            if len(indices) != (2 if op == 'move' else 1) or not all(
+                    re.fullmatch('[1-9][0-9]?', n) and int(n) <= len(self.queue) for n in indices):
+                notice('Use existing queue numbers: edit N / cancel N / move FROM TO.', NOTICE_WARN)
+                return
+            if op == 'edit' and self.staged:
+                notice('Finish the waiting draft first.', NOTICE_WARN)
+                return
+            row = self.queue.pop(int(indices[0]) - 1)
+            if op == 'move':
+                self.queue.insert(int(indices[1]) - 1, row)
+            elif op == 'edit':
+                self.composer.replace(0, 0, '/queue ' + row)
+                self.staged = self.paused = True
+            notice('Queue paused · /queue resume' if self.paused else f'Queue updated · {len(self.queue)} waiting')
         elif name == "/queue" and arg == "resume":
             self.paused = False
             if not self.queue:
@@ -612,10 +920,13 @@ class View:
                 self._send(self.queue.pop(0))
         elif not arg or arg.startswith(("/", "!")):
             notice(f"Use {name} with plain text, not commands. Nothing sent.", NOTICE_WARN)
+        elif name == '/steer' and chat.pending == PROMPT and chat.supports_steer:
+            if not chat.steer(arg):
+                notice('Cannot steer this turn. Nothing retried. Use ↑ to edit.', NOTICE_WARN)
         elif len(self.queue) >= 16 or len(arg) > 64000:
             notice("Queue limit: 16 messages of 64,000 characters each. Use ↑ to edit.", NOTICE_WARN)
         elif name == "/steer" and chat.pending == PROMPT:
-            # ACP has cancel but no live injection. Wait for this specific request to finish.
+            # Legacy peers: wait for this specific cancellation before the next turn.
             self.queue.insert(0, arg)
             self.steering = True
             notice("Stopping · guidance will start a new turn. /queue clear withdraws it.")
@@ -627,6 +938,9 @@ class View:
             notice("Queue paused · /queue resume" if self.paused else f"Queued · {len(self.queue)} waiting")
 
     def _settled(self, reason: str, stopped: bool) -> None:
+        if self.timestamps and self.started_at is not None and reason == 'end_turn' and not stopped:
+            self.chat.transcript.add_turn_summary(time.monotonic() - self.started_at, None, ended_at=time.time())
+        self.started_at = None
         if self.sync:
             self.sync.discard()  # before a queued turn acquires its own request
         self.ring()
@@ -681,16 +995,46 @@ class View:
 
     @property
     def modal(self):
-        return self.chat.permission or self.mode or self.menu or self.browser.active
+        return self.chat.permission or self.question or self.mode or self.menu or self.browser.active
+
+    @property
+    def selection(self):
+        if self.chat.permission:
+            return self.allow
+        if self.question:
+            return self.question.generation
+        if self.menu and self.menu.key in ('recovery', 'fork', 'file'):
+            return self.menu.index, self.menu.query
+        return self.mode.selected if self.mode else None
 
     def key(self, key: Key | Paste) -> None:
         chat = self.chat
         submit = isinstance(key, Key) and key.name == ENTER and not (key.alt or key.shift)
         self.staged = False
-        if self.mode:
+        if self.lost:
+            menu = self.menu
+            if key in (Key(ESCAPE), Key(CHAR, 'c', ctrl=True), Key(CHAR, 'd', ctrl=True)):
+                self.done = True
+            elif menu and not menu.too_small:
+                if key == Key(ENTER):
+                    if menu.index == 1:
+                        self.link.next_session = chat.session_id
+                        self.link.fast_resume = True
+                        self.link.recovery = self.composer, list(self.queue)
+                    self.done = True
+                else:
+                    menu.navigate(key)
+        elif self.question and not chat.permission:
+            result = self.question.key(key)
+            if result is not None:
+                chat.send({'jsonrpc': '2.0', 'id': self.question_id, 'result': result})
+                self._end_question()
+                if key == Key(CHAR, 'c', ctrl=True):
+                    chat.cancel()
+        elif self.mode and not chat.permission:
             if self.mode.key(key, chat):
                 self.mode = None
-        elif self.browser.active:
+        elif self.browser.active and not chat.permission:
             if (draft := self.browser.key(key)) is not None and not self.composer.text:
                 self.composer.handle(Paste(draft))
                 self.staged = True
@@ -738,6 +1082,12 @@ class View:
                 label, value = matches[menu.index]
                 if menu.key in ("draft", "command"):
                     self.composer.replace(0, len(self.composer.text), value)
+                elif menu.key == 'file':
+                    self._file(value, self.file_start)
+                elif menu.key == 'fork':
+                    if chat.supports_fork_point and (label, value) in chat.fork_points:
+                        self.link.fork_point = value
+                        self._reopen('/fork', '')
                 elif menu.key == "workflow":
                     if value and workflow(value) and not self.queue and not chat.pending:
                         self.link.workflow = value
@@ -750,6 +1100,8 @@ class View:
                         chat.list_sessions(self.next_page)
                     elif value != chat.session_id and not self.composer.text and not self.queue:
                         self.link.next_session = value
+                        self.link.fast_resume = self.fast_list
+                        self.link.extra_dirs = ()
                         self.done = True
                 elif chat.choices.get(menu.key, {}).get(value) != label or chat.selected.get(menu.key) != menu.current:
                     chat.transcript.add_notice("The available settings changed. Reopen the picker to choose again.", NOTICE_WARN)
@@ -759,6 +1111,17 @@ class View:
                     chat.configure(menu.key, value)
             else:
                 menu.navigate(key)
+        elif key == SWITCH_AGENT:
+            link = self.link
+            if chat.pending or self.queue or not chat.session_id:
+                chat.feedback('Wait for the active turn and finish the queue before switching.', NOTICE_WARN)
+            elif self.composer.text and (link.shell or not link.hermes or link.detached or link.unlinked or link.replaces):
+                chat.feedback('Finish the draft first. This chat has no inline return path.', NOTICE_WARN)
+            else:
+                if self.composer.text:
+                    link.drafts[link.draft_key] = self.composer
+                link.returning = True
+                self._leave()
         elif key == Key(ESCAPE) and chat.pending:
             self.steering = False
             chat.cancel()
@@ -768,7 +1131,8 @@ class View:
             self.browser.open("/history")
         elif key == Key(CHAR, "v", ctrl=True):
             self._attach(None)
-        elif submit and (error := submission_error(self.composer)):
+        elif submit and (error := submission_error(self.composer, image=chat.supports_images,
+                                                 audio=chat.supports_audio, embedded=chat.supports_embedded)):
             chat.feedback(error, NOTICE_WARN)
         elif submit and chat.pending:
             # Only explicit requests. Enter on an ordinary busy draft stays a no-op.
@@ -776,6 +1140,13 @@ class View:
                 action = self.composer.handle(key)
                 if action.kind == SUBMIT:
                     self._command(action)
+            elif key == Key(ENTER, ctrl=True) and not self.composer.images and chat.supports_steer:
+                draft = self.composer.expanded()
+                if (not self.composer.text[:self.composer.caret].endswith('\\') and chat.steer(draft)):
+                    self.composer.handle(Key(ENTER))
+                    self.staged = True
+                else:
+                    chat.feedback('Cannot steer with this draft right now. Nothing sent.', NOTICE_WARN)
         elif not chat.pending and key in (Key(CHAR, "g", ctrl=True), Key(CHAR, "t", ctrl=True)):
             self._setting("/model" if key.char == "g" else "/effort")
         else:
@@ -787,6 +1158,8 @@ class View:
                 if not text or (text.startswith("/") and self.composer.caret == len(text)
                                 and not any(c.isspace() for c in text) and not self.composer.pastes):
                     self.menu = Menu("Commands", "command", _commands(chat), query=text[1:])
+                elif match := re.search(r'(?<!\S)@([^\s@]*)$', text[:self.composer.caret]):
+                    self._files(match[1], match.start())
             elif action.kind == SUBMIT and not chat.pending:
                 self._command(action)
 
@@ -837,6 +1210,10 @@ class View:
         if chat.permission:
             slot = self._permission(cols, rows)
             info = [Span(" ↑↓ PgUp/PgDn Home/End · ←→ choose · Enter confirm · Esc deny", theme.warn)]
+        elif self.question:
+            slot = self.question.lines(cols, rows, theme)
+            caret = self.question.caret
+            info.append(Span('Clarification · not a tool permission', theme.muted))
         elif self.mode:
             slot = self.mode.lines(cols, rows, theme)
             info = [Span("←→ choose · Enter confirm · Esc cancel", theme.warn)]
@@ -866,22 +1243,27 @@ class View:
         if not slot and (mode := chat.selected.get("mode")) and mode != "default":
             info.append(Span("  ·  " + mode, theme.warn))
         if not slot and self.hud == "full":
-            for label in (chat.model, chat.selected.get("thought_level"), chat.usage, "OMH tools offered" if chat.servers else "no extra tools"):
+            for label in (chat.model, chat.selected.get("thought_level"), chat.usage, chat.title,
+                          "OMH tools offered" if chat.servers else "no extra tools"):
                 if label:
                     info.append(Span("  ·  " + clean_text(label), theme.muted))
         tail = [*chat.transcript.live_lines(cols, theme, max_rows=rows), ()]  # a blank row over the input, room permitting
-        hint = "Draft only · /queue TEXT · /steer TEXT stops then sends" if chat.pending else (
+        steer = 'Ctrl+Enter steers' if chat.supports_steer else '/steer TEXT stops then sends'
+        hint = f"Draft only · /queue TEXT · {steer}" if chat.pending else (
             "Ask Antigravity   Tab commands   Ctrl+G model   Ctrl+T effort   /hermes  /help")
         return build_frame(cols=cols, rows=rows, composer=None if slot else self.composer, info=truncate_line(tuple(info), cols),
                            theme=theme, rule_label="Antigravity", slot=slot, slot_limit=max(1, rows - 1), tail=tail, tail_spacer=True,
                            slot_caret=caret, placeholder=hint)
 
 
-def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked_version: str | None = None) -> None:
+def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked_version: str | None = None,
+             active_sync: Sync | None = None) -> None:
+    from .antigravity import Disconnected
+
     named = link.account if link.account != MAIN else None
     chat = Session(wire.send, link.paths, link.agy, tools, named_account=named, checked_version=checked_version)
     chat.transcript.cwd = str(link.cwd)
-    view = View(chat, link.paths, _theme(link.paths), link=link)
+    view = View(chat, link.paths, _theme(link.paths), link=link, active_sync=active_sync)
     view.write = view.browser.write = terminal.write
     view.executable = getattr(wire, "executable", "")
     region, decoder = LiveRegion(terminal.write), KeyDecoder()
@@ -895,25 +1277,31 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
             started, lines = True, [(), *lines]
         return lines
 
-    chat.start()
     heard = time.monotonic()
     dirty = True
-    draining = False
+    draining = bool(view.composer.text or view.queue)
     settling = False
     ready_at = float("-inf")
     try:
+        chat.start()
         while not view.done:
             was_busy = bool(chat.pending)
-            for _ in range(64):
+            for _ in range(0 if view.lost else 64):
                 try:
                     message = wire.incoming.get_nowait()
                 except Empty:
+                    break
+                if isinstance(message, Disconnected) and chat.session_id:
+                    view.disconnected()
+                    draining = dirty = True
                     break
                 if isinstance(message, AgentError):
                     raise message
                 opening, heard = not chat.session_id, time.monotonic()
                 previous = view.modal
                 chat.receive(message)
+                if opening and chat.session_id and chat.fork_from:
+                    link.agy = chat.session_id
                 if previous is not view.modal:
                     draining = True
                     if chat.permission:
@@ -936,10 +1324,13 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
             if dirty:
                 stable = settled(cols, rows)
                 frame = view.frame(cols, rows)
-                region.render(frame.lines, frame.cursor, cols, flush=stable, screen_rows=rows)
+                region.render(frame.lines, frame.cursor, cols, flush=stable, screen_rows=rows,
+                              ambient=view.ambient(cols, rows))
                 if was_busy and not chat.pending:
                     settling = True
                 dirty = False
+            elif view.wallpaper and link.motion and (cells := view.ambient(cols, rows)):
+                region.paint_ambient(cells, rows)
             if draining:
                 # Include input queued while writing the new prompt or selection.
                 if _draining(terminal, decoder):
@@ -965,7 +1356,7 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                         and (settling or (event.arrived_at is not None and event.arrived_at <= ready_at))):
                     continue
                 modal = view.modal
-                selected = view.mode.selected if view.mode else view.allow
+                selected = view.selection
                 if event == Key(CHAR, "z", ctrl=True):
                     terminal.suspend()
                 else:
@@ -977,12 +1368,17 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                         settling = True
                 dirty = True
                 # Stop on the actual editor change, including commands with extra whitespace or paste chips.
-                if view.done or view.staged or modal is not view.modal or selected != (view.mode.selected if view.mode else view.allow):
+                if view.done or view.staged or modal is not view.modal or selected != view.selection:
                     if chat.permission and modal is not chat.permission:
                         view.ring()
                     draining = True
                     break
     finally:
+        if not chat.session_id and view.composer.text and link.hermes and not (link.detached or link.shell):
+            # Failed or cancelled startup did not consume the inline draft.
+            link.drafts[link.draft_key] = view.composer
+        with suppress(AgentError, OSError):
+            chat.close()
         view.browser.close()
         view.close_sync()
         if view.quota_reader:

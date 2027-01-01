@@ -613,7 +613,9 @@ MCP tools for this visit, including access to governed project memory.
 **N** starts the agent without adding that server. **S**, when a Hermes chat is
 available, opens a separate [sync review](AGENT-SYNC.md). Confirm with Enter
 to include OMH tools and share work for this visit and the return to Hermes.
-All three choices let Google's
+For an existing main-account pair with an intact hook bundle, **H** opens a separate review for Sync
+and optional [lifecycle hooks](AGENT-SYNC.md#optional-lifecycle-hooks).
+All choices that open a chat let Google's
 agent use its own tools, configured integrations and account. Prompts, file
 contents and tool results can reach Google. **Esc** goes back before it starts.
 
@@ -645,6 +647,12 @@ the usual CLI login; `accounts` and `context` are commands.
 - `/antigravity` switches from Hermes and `/hermes` returns to the same chat.
   Hermes has to be idle, with nothing queued or drafted; otherwise the switch
   is refused, not queued. News from Hermes waits until you return.
+- **Alt+G** switches between an idle Hermes editor and the main-account
+  visit without submitting either draft. Each editor retains its own text,
+  cursor and attachments in memory. Return to a named account explicitly.
+  Finish pending work first; a shell launch or detached chat cannot hold a
+  draft for a different process. Switching or closing the Hermes session
+  clears its in-memory drafts.
 - Your first message to a new Antigravity chat links it to the Hermes chat.
   After that, switching reopens the same pair for that account, folder and
   Hermes home. Press **F** on the opening screen for a new Antigravity
@@ -666,6 +674,14 @@ the usual CLI login; `accounts` and `context` are commands.
 - `/session` and the line printed on exit show the command that reopens the
   chat. Start in the same folder for an Antigravity chat with no Hermes chat.
 - Write `hermes:<id>` or `agy:<id>` if OMH says an ID is ambiguous.
+- For a fresh interactive launch, `/defaults agent antigravity` in either
+  terminal makes plain `omh` offer Antigravity on `main`. Use `/defaults
+  agent hermes` to restore Hermes. Arguments, noninteractive launches and
+  Hermes recovery take precedence. This never chooses a named login or
+  accepts the access offer. `/defaults save` remembers confirmed choices
+  for this runtime and account, not permissions. Use `/defaults apply model`
+  or `/defaults apply effort` separately; `/defaults clear` clears that
+  profile's settings without changing the launch choice.
 
 **In an Antigravity chat**
 
@@ -683,14 +699,30 @@ the usual CLI login; `accounts` and `context` are commands.
   example, starting directly from the shell), agy keeps its setting.
 - `/queue TEXT` sends plain text now if idle or after the current turn
   succeeds. `/queue` shows the list. A stop or error pauses it; use
-  `/queue resume` or `/queue clear`. `/steer TEXT` stops the current turn
-  and starts a **new** one with that guidance once agy acknowledges the stop.
+  `/queue resume` or `/queue clear`. You can also `pause`, `cancel N`,
+  `move FROM TO` or `edit N`. Editing withdraws the row and pauses the queue.
+  On supported Google clients `/steer TEXT` or **Ctrl+Enter** on plain text
+  guides a running turn. Older or unrecognized agents get a labeled fallback:
+  `/steer` stops the turn and sends a new one after the stop. No automatic
+  retry after a refused or uncertain send.
 - `/image PATH` stages a PNG, JPEG or WebP when agy accepts images (up to
   eight images, 4 MiB total). `/paste` or **Ctrl+V** stages clipboard text
   or a local clipboard image where supported. Edit before sending.
+- Use `/file PATH`, `/file` or **Tab** after `@name` for a snapshot of a
+  workspace text file, PDF, audio or video. Files and images share the count
+  and size limits. Review what you select: even an ordinary file may contain
+  private data. The picker skips hidden paths, links and common sensitive
+  names; its checks do not guarantee content is safe to share. `/roots add
+  PATH` and `/roots clear` reopen the chat with a new access review.
 - `/sessions` lists chats in this folder when agy supports listing and
   loading them. Picking a different chat ends the visit and asks again about
   tools. Browsing from Hermes leaves the original pairing in place.
+- `/resume` uses fast resume when available (no history replay); `/sessions`
+  loads history. `/new` opens an independent chat. Use `/fork` or `/branch`
+  at the tip, or `/fork at` to select a reported message ID. Each requires a
+  fresh choice. `/reconnect` reopens the current chat. After a disconnect,
+  choose **Reconnect** to keep only the local draft and paused queue, not to
+  resend the last prompt. Check the result before submitting more work.
 - `/history` or **Ctrl+R** searches messages. `/rewind` puts earlier prompt
   text in the editor without deleting messages, restoring files or sending
   anything. `/copy` copies the last completed reply. On resume it uses the
@@ -699,9 +731,13 @@ the usual CLI login; `accounts` and `context` are commands.
   pager; use `/diff staged` to see the index.
 - `/status` shows the confirmed model, effort, mode, tools and sync. `/keys`
   and `/help` list controls. `/details` or **Ctrl+O** toggles live tool
-  details. `/theme` and `/hud` change this visit's display. `/hooks bell`
+  details, including reported locations, text output and inline changes.
+  `/theme`, `/hud`, `/timestamps` and `/wallpaper` change this visit's
+  display. A scene needs a supported look and color terminal. `/hooks bell`
   rings on approval requests and turn endings; `/hooks off` silences it.
-- `/usage` shows this visit's turns, reported token counts and context use.
+- `/usage local` shows this visit's turns, reported tokens and context use.
+  `/usage` or `/cost` also requests the native cumulative report only if
+  a compatible agy advertises that command. `/reasoning` aliases `/effort`.
   `/usage quota` separately runs `agy usage --json` for `main` only. Named
   accounts never fall back to the default login.
 - `/omh plan a release` recommends workflows locally. Enter on a suggestion
@@ -711,12 +747,21 @@ the usual CLI login; `accounts` and `context` are commands.
 - `/todos` shows the agent's plan and any synced steps. With [sync](AGENT-SYNC.md)
   enabled, open `/kanban` before using `/kanban add TITLE`, `claim ID`,
   `block ID`, `release ID` or `done ID`. `/agents status` and `/dag status`
-  show the last shared delegation checkpoint, not live worker state.
+  show the last shared delegation checkpoint, not live worker state. With
+  Sync, `/agents`, `/dag`, `/persistent`, `/kanban live` and `/workspace live`
+  refresh local records. Filter with `live TEXT`, search with **/**, refresh
+  with **r**. `/places`, `/inbox`, `/signals`, `/artifacts` and `/bots` are
+  read-only. `/workspace` shows the shared snapshot and revision. `/skills`
+  lists available names, not proof of activation; `/skills refresh` rescans.
 - To use Hermes itself, try `/kanban hermes`, `/agents TASK`,
   `/dag run GOAL` or `/persistent status`. Choose **Stage in Hermes**,
-  review the draft there and press Enter to run it. `/agents` alone asks
-  for the task to stage. Type changes to persistent
-  work directly in Hermes. No worker starts just by switching.
+  review the draft there and press Enter to run it. Without Sync, `/agents`
+  alone asks for a task. `/persistent pause`, `resume` and `stop` also stage
+  commands. Start new persistent work directly in Hermes. No worker starts
+  just by switching. Inspect updated records back in the paired view.
+- For an agent's clarification form, choose or enter each answer and check
+  **Review answers** before confirming. **Esc** cancels the form, **Ctrl+D**
+  declines it and **Ctrl+C** interrupts the turn. This is not a tool approval.
 - `/permissions` lists the native session modes agy offers. A change needs
   separate confirmation: review the effect, press **→** to select **Apply**,
   then **Enter**. Some modes let agy act without asking. Leave the default
