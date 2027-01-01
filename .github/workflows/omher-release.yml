@@ -47,6 +47,11 @@ on:
         description: Existing omher-vX.Y.Z tag to (re)build
         required: true
         type: string
+      intel_macos:
+        description: Build both macOS targets on Intel when hosted Apple Silicon capacity is unavailable
+        required: false
+        default: false
+        type: boolean
       republish:
         description: >-
           Point omher-latest at this tag again even when it is already the published version (a deliberate
@@ -77,10 +82,12 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
+            arch: arm64
             bundles: app,dmg
             label: macos-arm64
           - os: macos-latest
             target: x86_64-apple-darwin
+            arch: x86_64
             bundles: app,dmg
             label: macos-x64
           - os: windows-latest
@@ -92,7 +99,8 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bundles: appimage,deb
             label: linux-x64
-    runs-on: ${{ matrix.os }}
+    # Change only the build host on a retry. Both Rust targets and the updater labels stay fixed.
+    runs-on: ${{ matrix.os == 'macos-latest' && (github.run_attempt > 1 || inputs.intel_macos) && 'macos-15-intel' || matrix.os }}
     defaults:
       run:
         shell: bash
@@ -157,6 +165,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           app=$(ls -d apps/omher/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app)
+          lipo -verify_arch "${{ matrix.arch }}" "$app/Contents/MacOS/omher"
           test -f "$app/Contents/Resources/bridge/omher_bridge.py"
           test -f "$app/Contents/Resources/bridge/omher_swarm.py"
           codesign --verify --deep --strict "$app"
