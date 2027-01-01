@@ -1360,6 +1360,19 @@ export interface SwarmParams {
   assignee?: string;
 }
 
+export interface SuggestionProfileState {
+  /** Registered host id, or `local` for this computer. */
+  host: string;
+  profile: string;
+  /** null is unset, not an explicit off. */
+  configured: boolean | null;
+  effective: boolean;
+  writable: boolean;
+  revision: string;
+  /** Readback is from separate config process, not the running gateway. */
+  runtime_verified: false;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
@@ -1371,6 +1384,11 @@ export interface OpMap {
   hello: { params: Record<string, never>; result: HelloResult };
   "updates.component": { params: { component: "omh" | "hermes"; mode: "inspect" | "manual" | "background" }; result: ComponentUpdate };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
+  "suggestion.profile.get": { params: { bot: string }; result: SuggestionProfileState };
+  "suggestion.profile.set": {
+    params: { bot: string; enabled: boolean; expected: string; confirmed: true };
+    result: SuggestionProfileState;
+  };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
   /** `reply_to` = an elsewhere session id: the bridge adds that thread as context for the bot.
    *  omher posts nothing. */
@@ -2637,8 +2655,7 @@ export type BridgeEvent =
       error?: string;
       /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
       quiet?: boolean;
-      /** The opt-in next-prompt suggestion of a turn that ended complete (BOUNDARY rule 96): the reply's own
-       *  `omh-next` block (`hermes`) or OMH's state (`state`). The composer only fills itself with it; nothing sends it. */
+      /** @deprecated Legacy client decode shape only. The bridge never supplies this; use `prompt.suggestion`. */
       suggestion?: { text: string; source: "hermes" | "state" };
       /** Running notify/watch background processes still waiting to wake this session (BOUNDARY rule 100). */
       bg_waiting?: number;
@@ -2646,6 +2663,10 @@ export type BridgeEvent =
   /** Running notify/watch background process count changed while the session is between turns (BOUNDARY rule 100). */
   | (EventBase & { event: "chat.bg"; bg_waiting: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
+  /** Official Hermes candidate, delivered once and only to the socket that submitted its completed turn. */
+  | (EventBase & { event: "prompt.suggestion"; text: string; turn_id: string; admission_key: string })
+  /** Invalidate prior candidates immediately; refresh configuration when pending is false. */
+  | (EventBase & { event: "suggestion.profile.changed"; pending: boolean })
   | (EventBase & { event: "elsewhere.update"; snapshot?: string })
   /** `removed`: the computer the person took out of omher; its bots do not come back. */
   | (EventBase & { event: "bots.update"; removed?: string })

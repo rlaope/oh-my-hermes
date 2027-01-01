@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_omher_surface import OMHER, hermes_client
 from test_tui_catalog import catalog_app
 from test_tui_modes import SID, make_app, type_text
 from omh.plugin_bundle.omh import next_prompt
@@ -126,6 +127,41 @@ class ContractTests(unittest.TestCase):
 
 
 class PluginHookTests(unittest.TestCase):
+    def test_same_tui_platform_skips_instruction_only_for_the_omher_client(self) -> None:
+        with patch.object(llm_hooks.runtime_paths, "_host", return_value=None):
+            with hermes_client({"name": "hermes-tui"}):
+                self.assertEqual(self._instruction("hermes"), INSTRUCTION)
+            with hermes_client(OMHER):
+                self.assertEqual(self._instruction("hermes"), "")
+
+    def test_omher_does_not_strip_literal_blocks_from_direct_replies(self) -> None:
+        for text in (REPLY + BLOCK, REPLY + "\n\n```omh-next\nRun", BLOCK.lstrip()):
+            with self.subTest(text=text), hermes_client(OMHER):
+                self.assertIsNone(result_transforms.transform_llm_output(
+                    response_text=text, platform="tui", turn_id="t1", session_id="s1",
+                ), "None tells Hermes to keep the reply unchanged")
+
+    def test_omher_keeps_restored_literal_blocks_and_still_runs_the_honest_stop(self) -> None:
+        sid = "sess-omher-next-honest"
+        stop = "\n\nThe wait failed; I stopped."
+        for text in (REPLY + BLOCK, REPLY + "\n\n```omh-next\nRun"):
+            with self.subTest(text=text), hermes_client(OMHER), patch.object(
+                result_transforms, "honest_stop_output", side_effect=lambda **kwargs: kwargs["response_text"] + stop,
+            ):
+                verify_hooks._stash_answer(sid, text)
+                self.assertEqual(result_transforms.transform_llm_output(
+                    session_id=sid, response_text=verify_hooks.ROUND_END_SENTINEL, platform="tui", turn_id="t1",
+                ), text + stop)
+
+    def test_omher_does_not_strip_a_literal_block_from_a_transformed_reply(self) -> None:
+        for client, expected in ((OMHER, REPLY + BLOCK), (None, REPLY)):
+            with self.subTest(client=client), hermes_client(client), patch.object(
+                result_transforms, "honest_stop_output", return_value=REPLY + BLOCK,
+            ):
+                self.assertEqual(result_transforms.transform_llm_output(
+                    response_text=REPLY, session_id="s1", platform="tui", turn_id="t1",
+                ), expected)
+
     def test_transform_strips_the_block_before_the_reply_is_kept(self) -> None:
         # What this hook returns is the row Hermes persists: transcripts, exports, memory and summaries read it.
         kept = result_transforms.transform_llm_output(response_text=REPLY + BLOCK, turn_id="t1", session_id="s1")

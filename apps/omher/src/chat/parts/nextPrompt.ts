@@ -1,17 +1,16 @@
-// The opt-in next-prompt suggestion's keys on the composer (BOUNDARY rule 96). The chat's last turn offered one prompt
-// (`turn.end` `suggestion`); the empty box shows it as ghost text. A key here only fills the box with it or drops it:
+// The official Hermes suggestion's keys on the composer (BOUNDARY rule 96). The empty box shows it as ghost text.
+// A key here only fills the box with it or drops it:
 // nothing is ever sent, Enter stays the person's.
 
-import { commandQuery } from "./commands";
 import { findTokens, SIGIL } from "./skillTokens";
 import { threadCommand } from "./threadCommand";
 
-/** A suggestion this composer would take as a command when sent: `./thread` (a new thread), a `$` lead, a `$skill`
- *  token anywhere in it (`toWire` lifts it to a leading `/skill`; `names` are the bot's skills) or a whole `/` or `$`
- *  word (the command menu). Such a suggestion is not shown; the bridge refuses the same leads, and OMH's contract
- *  already refuses `/` and `!`. */
-export function commandLike(text: string, names: readonly string[]): boolean {
-  return !!threadCommand(text) || text.trimStart().startsWith(SIGIL) || findTokens(text, names).length > 0 || !!commandQuery(text);
+/** Do not offer leading commands or text that can be hoisted into a skill invocation.
+ *  When skills are not loaded, reject potential skill tokens without requesting a list on receipt. */
+export function commandLike(text: string, names: readonly string[] | null): boolean {
+  if (threadCommand(text) || /^[\/!$]/.test(text.trimStart())) return true;
+  const possible = names ?? [...text.matchAll(/\$([\p{L}\p{N}_-]+)/gu)].map((m) => m[1]);
+  return text.includes(SIGIL) && findTokens(text, possible).length > 0;
 }
 
 /** The parts of a key event the suggestion reads (a React or DOM KeyboardEvent). */

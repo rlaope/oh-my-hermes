@@ -1109,6 +1109,34 @@
         }
       }
     },
+    "prompt.suggestion": {
+      "fields": {
+        "admission_key": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        },
+        "turn_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
     "rewound": {
       "fields": {
         "bot": {
@@ -1548,6 +1576,26 @@
           "type": "string"
         },
         "tool": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "suggestion.profile.changed": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "pending": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "session": {
           "optional": true,
           "type": "string"
         }
@@ -4809,6 +4857,36 @@
         }
       },
       "result": "{ subagent_id: string; available: boolean; text: string; truncated: boolean }"
+    },
+    "suggestion.profile.get": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "SuggestionProfileState"
+    },
+    "suggestion.profile.set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "confirmed": {
+          "optional": false,
+          "type": "true"
+        },
+        "enabled": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "expected": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "SuggestionProfileState"
     },
     "swarm.control": {
       "params": {

@@ -678,6 +678,104 @@ class Reply:
         self.after = after
 
 
+SUGGESTION_PROFILE_OPS = frozenset({"suggestion.profile.get", "suggestion.profile.set"})
+SUGGESTION_PROFILE_ERRORS = {
+    "suggestion_unsupported": "This Hermes installation does not support these profile settings.",
+    "suggestion_unknown": "Could not determine the profile setting or its policy safely.",
+    "suggestion_locked": "Hermes policy locks suggestion generation for this profile.",
+    "suggestion_conflict": "The profile setting changed. Read it again before making another change.",
+    "suggestion_unverified": "Could not confirm the save. Read the profile setting again; do not retry automatically.",
+}
+
+# The same bootstrapped Hermes interpreter on the target host, with exactly one profile's home.
+# Neither the command, the config key, the backend, nor the home comes from a request field.
+_SUGGESTION_PROFILE_SCRIPT = """
+import hashlib, json, os, sys
+from pathlib import Path
+
+def run():
+    try:
+        from agent.prompt_suggestion import enabled
+        from hermes_cli.config import ConfigStore, DEFAULT_CONFIG
+        from hermes_cli.config_backend import ConfigLockedError, ConfigVersionConflictError, supports_file_tooling
+        from hermes_cli.config_store import check_key_write_locks
+        from hermes_cli.managed_scope import load_managed_config
+    except ImportError:
+        return {'error': 'suggestion_unsupported'}
+    key = 'display.prompt_suggestions'
+    if (not callable(enabled) or type(DEFAULT_CONFIG.get('display', {}).get('prompt_suggestions')) is not bool
+            or not supports_file_tooling()):
+        return {'error': 'suggestion_unsupported'}
+    home = Path(os.environ['HERMES_HOME'])
+    if not home.is_dir() or home.resolve() != home or (home / 'config.yaml').resolve() != home / 'config.yaml':
+        return {'error': 'suggestion_unknown'}
+    store = ConfigStore.for_home(home)
+    version = store.cas_version()
+    # The ordinary runtime can recover damaged config/policy. A settings writer must not.
+    load_managed_config(strict=True)
+    raw = store.read('raw', on_error='raise', backup=False)
+    merged = store.read('merged', on_error='raise', backup=False)
+    display = raw.get('display', {})
+    if not isinstance(display, dict):
+        return {'error': 'suggestion_unknown'}
+    configured = display.get('prompt_suggestions')
+    effective = merged.get('display', {}).get('prompt_suggestions')
+    if (('prompt_suggestions' in display and type(configured) is not bool) or type(effective) is not bool):
+        return {'error': 'suggestion_unknown'}
+    writable = True
+    try:
+        check_key_write_locks(home, (key,))
+    except ConfigLockedError:
+        writable = False
+    if version != store.cas_version():
+        return {'error': 'suggestion_conflict'}
+    revision = hashlib.sha256(repr((home, version, configured, effective, writable)).encode()).hexdigest()
+    payload = json.load(sys.stdin)
+    if payload is None:
+        return {'configured': configured, 'effective': effective, 'writable': writable, 'revision': revision}
+    desired = payload['enabled']
+    if not writable:
+        return {'error': 'suggestion_locked'}
+    if revision != payload['expected']:
+        return {'error': 'suggestion_conflict'}
+    if type(desired) is not bool:
+        return {'error': 'suggestion_unknown'}
+    if configured is not desired:
+        try:
+            store.patch_keys(set_keys={key: desired}, expected_version=version)
+        except ConfigLockedError:
+            return {'error': 'suggestion_locked'}
+        except ConfigVersionConflictError:
+            return {'error': 'suggestion_conflict'}
+        except Exception:
+            return {'error': 'suggestion_unverified'}
+    return {'saved': True}
+
+try:
+    result = run()
+except Exception:
+    result = {'error': 'suggestion_unknown'}
+print(json.dumps(result))
+"""
+
+
+def _suggestion_profile_backend(home: Path, payload: dict | None) -> dict:
+    env = {**os.environ, "HERMES_HOME": str(home),
+           "PYTHONPATH": os.pathsep.join(p for p in sys.path if p and os.path.isabs(p))}
+    # Do not expose stderr: other profile config or credentials can be in diagnostics.
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        child = subprocess.run(
+            [sys.executable, "-B", "-P", "-X", "utf8", "-c", _SUGGESTION_PROFILE_SCRIPT],
+            input=json.dumps(payload), text=True, encoding="utf-8", stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=env, timeout=8, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        result = json.loads(child.stdout)
+        if isinstance(result, dict):
+            return result
+    return {"error": "suggestion_unverified" if payload is not None else "suggestion_unknown"}
+
+
 def _named(exc: BaseException, name: str) -> bool:
     return any(c.__name__ == name for c in type(exc).__mro__)
 
@@ -18438,6 +18536,8 @@ class PeerLink:
         self.threads: dict[str, set[str]] = {}
         self.her: dict[str, str] = {}
         self.thread_running: set[tuple[str, str]] = set()
+        self.suggestion_receipts = {}  # (bot, session, admission key) -> (page socket, profile epoch)
+        self.suggestion_turns = {}  # (bot, session) -> (admission key, completed)
         # rule 45: its bridge's last `bots.platforms` answer as checked here, when it came, and the ask under way;
         # in memory only, gone with the link
         self.platforms: dict | None = None
@@ -18526,7 +18626,8 @@ class PeerLink:
 
     async def close(self) -> None:
         self.on_lost = None
-        self.connected = False
+        # Explicit replacement/detach owns the notifications, but must still settle in-flight calls.
+        await self._lost()
         if self.ws is not None:
             with contextlib.suppress(Exception):
                 await self.ws.close()
@@ -18676,96 +18777,74 @@ def thread_name(title: str) -> str:
     return "" if _THREAD_PLACEHOLDER.fullmatch(name) else name
 
 
-# ---------------------------------------------------------------- the next-prompt suggestion (rule 96)
-# With `omh theme suggest on` saved, the OMH plugin asks Hermes, in the same turn, to end a reply with a fenced
-# `omh-next` block holding the one prompt the person would likely send next (omher's chats have no source, so Hermes
-# runs them on the `tui` platform the plugin asks on). The bridge reads OMH's own contract for it, never a copy of it
-# (`omh.plugin_bundle.omh.next_prompt`, stdlib-only): the block is hidden while the reply streams, stripped from the
-# final text, and its text goes to the page on `turn.end`, where the composer only ever fills itself with it.
-
-_NEXT_PROMPT: list = []  # the contract once looked up: [module], or [None] when no OMH found has it
-# What the contract must offer the bridge; an OMH without all of it counts as none.
-NEXT_PROMPT_NEEDS = ("split_next_prompt", "saved_mode", "state_suggestion", "MODE_HERMES", "NEXT_FENCE_INFO")
-# A suggestion omher's own composer would take as a command when sent: `./thread` (a new thread, threadCommand.ts)
-# or a `$skill` lead (sent as `/skill`). The contract already refuses `/` and `!`.
-OMHER_COMMAND_LEAD = re.compile(r"\$|\./thread(?=\s|$)")
+# Rule 96: accept data from Hermes, not reply syntax or an alternate generator.
+def _official_suggestion_text(value):
+    if (not isinstance(value, str) or not value or value != value.strip() or len(value) > 120
+            or not all(c.isprintable() for c in value)
+            or re.match(r"[/!$]|\./thread(?=\s|$)", value)):
+        return None
+    return value
 
 
-def next_prompt_contract():
-    """OMH's `next_prompt` module, the contract of the plugin that asks Hermes for the block, or None when no OMH on
-    this computer has it (then no plugin asks for one either, and replies pass as they are). Looked up once per bridge
-    run: an `omh update` that brings the contract is read when omher starts its bridge again. An OMH that is found but
-    lacks a part of it, or fails to import at all, is cached as none too, so a reply never pays for the lookup twice."""
-    if not _NEXT_PROMPT:
-        try:
-            _ensure_omh_importable()
-            from omh.plugin_bundle.omh import next_prompt
-        except Exception:  # a broken or older OMH (ImportError, SyntaxError, ...): pass replies through as they are
-            log.warning("next-prompt contract unavailable", exc_info=True)
-            next_prompt = None
-        if next_prompt is not None and not all(hasattr(next_prompt, name) for name in NEXT_PROMPT_NEEDS):
-            next_prompt = None
-        _NEXT_PROMPT.append(next_prompt)
-    return _NEXT_PROMPT[0]
+class SuggestionTurn:
+    def __init__(self):
+        self.receipts = {}  # admission id -> (owner socket, gateway connection, session, profile epoch)
+        self.anchor = None  # (admission id, screen turn id, session, replay epoch, sequence)
+        self.complete_seq = None
+
+    def start(self, params, payload, *, duplicate):
+        if duplicate:
+            return
+        if self.anchor:
+            self.receipts.pop(self.anchor[0], None)
+        self.anchor = None
+        self.complete_seq = None
+        aid, turn_id = _event_admission(params, payload), payload.get("turn_id")
+        sid, epoch, seq = (params.get(k) for k in ("session_id", "replay_epoch", "seq"))
+        if all(isinstance(x, str) and 0 < len(x) <= 512 for x in (aid, turn_id, sid, epoch)) and type(seq) is int:
+            self.anchor = (aid, turn_id, sid, epoch, seq)
+
+    def complete(self, params, payload, eligible):
+        self.complete_seq = None
+        if self.anchor is None:
+            return
+        aid, _, sid, epoch, first_seq = self.anchor
+        seq = params.get("seq")
+        if (eligible and aid == _event_admission(params, payload) and sid == params.get("session_id")
+                and epoch == params.get("replay_epoch") and type(seq) is int and seq > first_seq):
+            self.complete_seq = seq
+
+    def take(self, params, payload):
+        if self.anchor is None or self.complete_seq is None:
+            return None
+        aid, turn_id, sid, epoch, _ = self.anchor
+        seq = params.get("seq")
+        # Hermes clears its active execution stamp before idle publication; the turn id is the join.
+        if (turn_id != payload.get("turn_id") or sid != params.get("session_id")
+                or epoch != params.get("replay_epoch") or type(seq) is not int or seq <= self.complete_seq):
+            return None
+        return self.receipts.pop(aid, None)
 
 
-def next_prompt_shown(raw: str, sent: str, np, final: bool = False) -> str:
-    """What the page gets next of one streamed segment: the part of the segment shown so far that `sent` (what the
-    page already has of it) does not hold; the page only ever appends. At the segment's end (`final`) the segment
-    shown is `split_next_prompt`'s: without the `omh-next` block that ends it, any other block kept as reply text.
-    While it streams only what that can still be is held back: the block that ends the segment so far, closed or still
-    open (it is closed here to ask the contract), and a last line that may yet open one (one or more backticks of
-    "```omh-next"). A block that text followed is reply text and goes out with that text. "" when nothing new shows."""
-    shown = np.split_next_prompt(raw)[0]
-    if not final:
-        closed = raw + "\n```"
-        cut = np.split_next_prompt(closed)[0]
-        if cut != closed:  # a block was still open at the end: held as the ending block it may become
-            shown = cut
-        head, _newline, last = shown.rpartition("\n")
-        if last.strip() and ("```" + np.NEXT_FENCE_INFO).startswith(last.strip()):
-            shown = head
-    return shown[len(sent):] if shown.startswith(sent) else ""
+class ReplySegments:
+    """Folder-chat note text only; never changes the streamed or final transcript."""
 
-
-class NextStream:
-    """Rule 96: one chat's streamed segment, the lengths received (`raw`) and already delivered to the page
-    (`sent`); the segment's key and progress id, and of the last segment a boundary closed as a possible final
-    reply, its suggestion (`block`) and its reply text without the block (`said`)."""
-
-    def __init__(self) -> None:
-        self.reset()
-
-    def reset(self, block: str = "", said: str = "") -> None:
+    def __init__(self):
         self.chunks = io.StringIO()
-        self.raw = self.sent = 0
-        self.tail = ""
-        self.has_fence = False
-        self.key: tuple | None = None
-        self.seg: str | None = None
-        self.block = block
-        self.said = said
+        self.key = None
+        self.last = ""
 
-    def append(self, text: str, np) -> str:
-        """Keep ordinary deltas append-only. A possible fence always goes through OMH's full parser."""
-        holding = self.sent < self.raw
+    def seal(self):
+        if self.chunks.tell():
+            self.last = self.chunks.getvalue()
+        self.chunks = io.StringIO()
+        self.key = None
+
+    def append(self, text, key):
+        if key is not None and self.key is not None and key != self.key:
+            self.seal()
         self.chunks.write(text)
-        self.raw += len(text)
-        if not self.has_fence:
-            # Catch an opening marker split anywhere, even across many frames. Without it the only
-            # text the contract can hold is an unfinished backtick prefix on the last line.
-            marker = "```" + np.NEXT_FENCE_INFO
-            window = self.tail + text
-            self.has_fence = marker in window
-            self.tail = window[1 - len(marker):]
-            last = text.rpartition("\n")[2].strip() if "`" in text else ""
-            if not self.has_fence and not holding and not (last and marker.startswith(last)):
-                self.sent += len(text)
-                return text
-        raw = self.chunks.getvalue()
-        shown = next_prompt_shown(raw, raw[:self.sent], np)
-        self.sent += len(shown)
-        return shown
+        self.key = key
 
 
 # ---------------------------------------------------------------- the bot opens threads itself (`split`)
@@ -20925,7 +21004,6 @@ class FolderChat:
         self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
-        self.next = NextStream()  # rule 96: the reply segment streaming now
         self.reply_requests: dict[str, tuple[bytes, dict | None]] = {}
         self.pending_model: DeferredModel | None = None
         self.speed_offer = None  # last speed menu for this runtime and gateway
@@ -20940,7 +21018,9 @@ class FolderChat:
         self.reset_read: _ReplayGap | None = None
         self.approval_uncertain = False
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
+        self.reply_segments = ReplySegments()
         self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
+        self.suggestion_turn = SuggestionTurn()
 
     def remap_session(self, snap: dict) -> None:
         runtime = str(snap.get("session_id") or self.runtime_id)
@@ -21234,7 +21314,6 @@ class Conn:
         self.steered = False  # a `chat.steer` Hermes queued into the main chat's running turn (`_leftover_steer`)
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by the main chat
         self.bg_watch: asyncio.Task | None = None  # rule 100: polls process.list only while bg_waiting > 0
-        self.next = NextStream()  # rule 96: the reply segment streaming now
         self.pending_model: DeferredModel | None = None
         self.speed_offer = None  # last speed menu for this runtime and gateway
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
@@ -21249,6 +21328,7 @@ class Conn:
         self.approval_uncertain = False
         self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
         self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
+        self.suggestion_turn = SuggestionTurn()
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -21666,6 +21746,11 @@ class Bridge:
         self.server = None
         self.port = 0
         self._env_lock = asyncio.Lock()
+        self.suggestion_profile_app = False  # only --app bridges (desktop and its authenticated SSH peers)
+        self._suggestion_profile_locks: dict[Path, asyncio.Lock] = {}
+        self._suggestion_profile_observed: dict[str, tuple | None] = {}
+        self._suggestion_profile_epochs: dict[str, int] = {}
+        self._suggestion_profile_pending: dict[str, PeerLink | None] = {}
         self._tasks: set[asyncio.Task] = set()
         self._routine_state: dict[str, dict] = {}
         self._bot_chat_jobs: dict[str, list[tuple[str, str, bool]]] = {}  # profile -> (bot-chat target, job, is watch)
@@ -21678,6 +21763,8 @@ class Bridge:
         self._node_subs: dict[tuple[object, str], dict] = {}
         self._agents_catalog_cache: tuple[float, dict] | None = None
         self.ops = {
+            "suggestion.profile.get": self.op_suggestion_profile,
+            "suggestion.profile.set": self.op_suggestion_profile,
             "updates.component": self.op_component_update,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
             "chat.approval_mode": self.op_approval_mode,
@@ -22110,9 +22197,11 @@ class Bridge:
                 await self._close_voice_streams()
                 await self._fail_closed_device_asks("omher desktop UI disconnected")
 
-    async def _send(self, ws, obj: dict | str) -> None:
+    async def _send(self, ws, obj: dict | str, *, guard=None) -> None:
         with contextlib.suppress(Exception):
             async with self._send_locks.get(ws) or contextlib.nullcontext():
+                if guard is not None and not guard():
+                    return
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
     def _secure_frames(self, event: str, bot: str, fields: dict) -> list[tuple[object, dict]]:
@@ -22196,7 +22285,7 @@ class Bridge:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
             if self.read_only and frame["op"] not in GUARDED_READ_OPS:
                 raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
-            if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
+            if frame["op"] not in SUGGESTION_PROFILE_OPS and isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
             if frame["op"] == "thread.handover":
                 out = await self.op_thread_handover(frame, ws)
@@ -22204,6 +22293,8 @@ class Bridge:
                 out = await self.op_approval_mode(frame, ws)
             elif frame["op"] == "chat.persistent":
                 out = await self.op_chat_persistent(frame, ws)
+            elif frame["op"] == "chat.send":
+                out = await fn(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
             elif (frame["op"].startswith(("secure.", "logins.", "managers.", "keys.")) or frame["op"] in APP_KEY_OPS) and fn != self._peer_op:
@@ -22308,6 +22399,125 @@ class Bridge:
         if found:
             return found[0]
         raise BridgeError("unknown_bot", f"no bot named {name}")
+
+    async def _suggestion_profile_invalidate(self, bot: str, *, pending: bool, link: PeerLink | None = None) -> None:
+        epoch = self._suggestion_profile_epochs.get(bot, 0) + 1
+        self._suggestion_profile_epochs[bot] = epoch
+        if pending:
+            self._suggestion_profile_pending[bot] = link
+        else:
+            self._suggestion_profile_pending.pop(bot, None)
+        frame = {"event": "suggestion.profile.changed", "bot": bot, "pending": pending}
+        # Once pending is cleared, retiring the peer reader must not cancel a slow page's
+        # only release. The bridge owns those sends; a newer epoch still supersedes them.
+        sends = [self._send(ws, frame, guard=lambda: self._suggestion_profile_epochs[bot] == epoch)
+                 for ws in self.clients if not self._is_phone_ws(ws)]
+        if pending:
+            await asyncio.gather(*sends)
+        else:
+            await asyncio.gather(*(asyncio.shield(self._spawn(send)) for send in sends))
+
+    async def _suggestion_profile_call(self, home: Path, payload: dict | None) -> dict:
+        # If the caller disappears during a write, finish the child before releasing the profile lock.
+        task = asyncio.create_task(asyncio.to_thread(_suggestion_profile_backend, home, payload))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
+
+    @staticmethod
+    def _suggestion_profile_result(result: dict) -> dict:
+        error = result.get("error")
+        if isinstance(error, str) and error in SUGGESTION_PROFILE_ERRORS:
+            raise BridgeError(error, SUGGESTION_PROFILE_ERRORS[error])
+        if ("configured" not in result or not (result["configured"] is None or type(result["configured"]) is bool)
+                or type(result.get("effective")) is not bool or type(result.get("writable")) is not bool
+                or not isinstance(result.get("revision"), str) or not re.fullmatch(r"[0-9a-f]{64}", result["revision"])):
+            raise BridgeError("suggestion_unknown", SUGGESTION_PROFILE_ERRORS["suggestion_unknown"])
+        return {k: result[k] for k in ("configured", "effective", "writable", "revision")}
+
+    async def op_suggestion_profile(self, p: dict) -> dict:
+        if not (self.local_desktop or self.suggestion_profile_app):
+            raise BridgeError("forbidden", "Suggestion profile settings require the desktop app.")
+        bot, op = p.get("bot"), p["op"]
+        fields = {"id", "op", "bot"}
+        payload = None
+        if op == "suggestion.profile.set":
+            fields |= {"enabled", "expected", "confirmed"}
+            expected = p.get("expected")
+            if (p.get("confirmed") is not True or type(p.get("enabled")) is not bool
+                    or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+                raise BridgeError("bad_request", "A confirmed boolean and the previous profile revision are required.")
+            payload = {"enabled": p["enabled"], "expected": expected}
+        if p.keys() != fields or not isinstance(bot, str) or not bot:
+            raise BridgeError("bad_request", "Expected a registered bot and only suggestion profile fields.")
+        if ":" in bot:
+            peer, _, name = bot.partition(":")
+            link = self.peers.get(peer) if self.local_desktop else None
+            if link is None or not PEER_BOT.fullmatch(name) or name not in link.names:
+                raise BridgeError("unknown_bot", f"no bot named {bot}")
+            params = {"bot": name} if payload is None else {"bot": name, **payload, "confirmed": True}
+            uncertain = "suggestion_unverified" if payload is not None else "suggestion_unknown"
+            try:
+                result = await link.call(op, params, max(self.peer_call_timeout, 20))
+            except BridgeError as exc:
+                if exc.code in SUGGESTION_PROFILE_ERRORS:
+                    code = exc.code
+                elif exc.code in {"unknown_op", "forbidden", "real_home_guarded"}:
+                    code = "suggestion_unsupported"
+                else:
+                    code = uncertain
+                raise BridgeError(code, SUGGESTION_PROFILE_ERRORS[code]) from exc
+            if (self.peers.get(peer) is not link or not isinstance(result, dict)
+                    or result.get("profile") != name or result.get("host") != "local"):
+                raise BridgeError(uncertain, SUGGESTION_PROFILE_ERRORS[uncertain])
+            try:
+                state = self._suggestion_profile_result(result)
+                if payload is not None and (state["configured"] is not payload["enabled"]
+                                            or state["effective"] is not payload["enabled"]):
+                    raise BridgeError(uncertain, SUGGESTION_PROFILE_ERRORS[uncertain])
+            except BridgeError as exc:
+                raise BridgeError(uncertain, SUGGESTION_PROFILE_ERRORS[uncertain]) from exc
+            return {**state, "host": peer, "profile": name, "runtime_verified": False}
+
+        path = Path(self._bot(bot)["path"])
+        root = self.home.resolve()
+        home = root if bot == "default" else root / "profiles" / bot
+        if path.resolve() != home or not home.is_dir() or (home / "config.yaml").resolve() != home / "config.yaml":
+            raise BridgeError("suggestion_unknown", SUGGESTION_PROFILE_ERRORS["suggestion_unknown"])
+        async with self._suggestion_profile_locks.setdefault(home, asyncio.Lock()):
+            if payload is not None:
+                try:
+                    await self._suggestion_profile_invalidate(bot, pending=True)
+                    write = await self._suggestion_profile_call(home, payload)
+                    if write.get("saved") is not True:
+                        code = write.get("error")
+                        if not isinstance(code, str) or code not in SUGGESTION_PROFILE_ERRORS:
+                            code = "suggestion_unverified"
+                        raise BridgeError(code, SUGGESTION_PROFILE_ERRORS[code])
+                    try:
+                        state = self._suggestion_profile_result(await self._suggestion_profile_call(home, None))
+                        if state["configured"] is not payload["enabled"] or state["effective"] is not payload["enabled"]:
+                            raise BridgeError("suggestion_unknown", SUGGESTION_PROFILE_ERRORS["suggestion_unknown"])
+                    except BridgeError as exc:
+                        raise BridgeError("suggestion_unverified", SUGGESTION_PROFILE_ERRORS["suggestion_unverified"]) from exc
+                finally:
+                    self._suggestion_profile_observed.pop(bot, None)
+                    await self._suggestion_profile_invalidate(bot, pending=False)
+            else:
+                try:
+                    state = self._suggestion_profile_result(await self._suggestion_profile_call(home, None))
+                except BridgeError:
+                    if self._suggestion_profile_observed.get(bot) is not None:
+                        self._suggestion_profile_observed[bot] = None
+                        await self._suggestion_profile_invalidate(bot, pending=False)
+                    raise
+            observed = (state["configured"], state["effective"], state["writable"])
+            if bot in self._suggestion_profile_observed and observed != self._suggestion_profile_observed[bot]:
+                await self._suggestion_profile_invalidate(bot, pending=False)
+            self._suggestion_profile_observed[bot] = observed
+        return {**state, "host": "local", "profile": bot, "runtime_verified": False}
 
     async def _conn(self, name, endpoint=None) -> Conn:
         """The bot's connection, attached when it is not. ``endpoint``: dial only that discovered owner (rule 39)."""
@@ -22485,6 +22695,7 @@ class Bridge:
         conn.gap_cut = False
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
+        conn.suggestion_turn = SuggestionTurn()
         conn.split_turn, conn.split_asked, conn.split_sends, conn.split_steers = [], None, [], []
         conn.split_mine, conn.split_allowed, conn.split_aid, conn.split_unasked = False, True, None, set()
         conn.hint_sig, conn.hint_saw_split = None, False
@@ -22818,52 +23029,39 @@ class Bridge:
             fields["session"] = chat.id
         await self.emit(event, conn.name, **fields)
 
-    async def _next_segment_end(self, conn: Conn, chat: FolderChat | None, final: bool = True) -> None:
-        """Rule 96: the segment streamed so far ended (Hermes' boundary, an interim note, a tool call, the turn's end).
-        What of it was held back goes to the page as that segment's, and the next segment streams from nothing. Its
-        suggestion is kept for the turn's end when it may be the final reply (`final`); a tool call's commentary is not,
-        and it drops what an earlier boundary kept as well."""
-        t = chat or conn
-        np = _NEXT_PROMPT[0] if _NEXT_PROMPT else None
-        if np is None or not t.next.raw:
-            t.next.reset(t.next.block, t.next.said) if final else t.next.reset()
+    def _suggestion_owner(self, ws) -> bool:
+        return ((self.local_desktop or self.suggestion_profile_app) and not self.read_only
+                and ws in self.clients and not self._is_phone_ws(ws))
+
+    def _suggestion_profile_ready(self, bot) -> bool:
+        # With no profile read yet, an official event is the only evidence of generation.
+        observed = self._suggestion_profile_observed.get(bot, (None, True, None))
+        return bot not in self._suggestion_profile_pending and observed is not None and observed[1] is True
+
+    async def _deliver_official_suggestion(self, conn, chat, params, payload):
+        target = chat or conn
+        turn = target.suggestion_turn
+        text = _official_suggestion_text(payload.get("text"))
+        if not text or target.in_turn or not conn.connected:
             return
-        raw = t.next.chunks.getvalue()
-        rest = next_prompt_shown(raw, raw[:t.next.sent], np, final=True)
-        if rest:
-            await self._chat_emit(conn, chat, "delta", text=rest, **({"segment_id": t.next.seg} if t.next.seg else {}))
-        said, block = np.split_next_prompt(raw)
-        t.next.reset(block, said) if final else t.next.reset()
+        receipt = turn.take(params, payload)
+        if receipt is None:
+            return
+        ws, gateway, sid, epoch = receipt
 
-    async def _next_prompt(self):
-        """OMH's `next_prompt` contract (rule 96), looked up off the event loop the first time."""
-        return _NEXT_PROMPT[0] if _NEXT_PROMPT else await asyncio.to_thread(next_prompt_contract)
+        def current():
+            active_sid = chat.runtime_id if chat is not None else conn.main_id
+            return (target.suggestion_turn is turn and not target.in_turn and gateway is conn.client
+                    and sid == active_sid and sid == params.get("session_id")
+                    and (chat is None or conn.folders.get(chat.id) is chat)
+                    and self._suggestion_owner(ws) and self._suggestion_profile_ready(conn.name)
+                    and epoch == self._suggestion_profile_epochs.get(conn.name, 0))
 
-    def _next_suggestion(self, conn: Conn, chat: FolderChat | None, block: str, np) -> dict | None:
-        """The next prompt a chat's turn that ended complete offers its composer (rule 96), as `{text, source}`, or
-        None. Off unless the mode saved in the OMH home the bot's plugin uses says otherwise (`omh theme suggest`; a
-        terminal's `OMH_SUGGEST` is the OMH TUI's alone), as the plugin reads it. `hermes`: the reply's own block, else,
-        as `state` always, one from OMH's state with no model: the newest dag run of this chat's session, paused or
-        still open (`state_suggestion`), read under rule 14's limits."""
-        profile = Path(conn.bot["path"])
-        mode = np.saved_mode(omh_home_for(profile))
-        if not mode:
-            return None
-        if mode == np.MODE_HERMES and block and not OMHER_COMMAND_LEAD.match(block):
-            return {"text": block, "source": "hermes"}
-        session = chat.stored_id if chat is not None else (conn.main_stored or conn.main_id)
-        runs = self.runs._dag(conn.name, profile, {session}) if session else []
-        newest = max(runs, key=lambda r: r[2]["updated"], default=None)
-        if newest is None:
-            return None
-        path, rec, run = newest
-        # a `running` run nothing moved for QUIET_RUN is stale, as the Plans tab reads it: not one to go on with
-        now = time.time()
-        run = mark_stale(run, path, self.runs.delegations.list(profile, now=now), now)
-        over = run["state"] in ("done", "cancelled")
-        text = np.state_suggestion(dag_paused=not over and rec.get("paused_at") is not None,
-                                   dag_open=run["state"] == "running" and not run.get("stale"))
-        return {"text": text, "source": "state"} if text else None
+        frame = {"event": "prompt.suggestion", "bot": conn.name, "text": text, "turn_id": turn.anchor[1],
+                 **_admission_key(turn.anchor[0])}
+        if chat is not None:
+            frame["session"] = chat.id
+        await self._send(ws, frame, guard=current)
 
     async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None, *,
                           admission_id=None, goal_pending: bool | None = None) -> None:
@@ -22872,7 +23070,8 @@ class Bridge:
         t.bg_waiting = 0
         if not t.in_turn:
             t.in_turn = True
-            t.next.reset()  # rule 96: a new turn's reply streams from nothing
+            if chat is not None:
+                chat.reply_segments = ReplySegments()
             client = conn.client
             await self._chat_emit(conn, chat, "turn.start", **_admission_key(admission_id),
                                   **({"goal_pending": goal_pending} if goal_pending is not None else {}))
@@ -22940,15 +23139,15 @@ class Bridge:
                 conn.bg_watch = None
 
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None,
-                        quiet: bool = False, suggestion: dict | None = None, answer_id: int | None = None) -> None:
-        """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
+                        quiet: bool = False, answer_id: int | None = None) -> None:
         t = chat or conn
         if t.replay_gap is not None and t.replay_gap.snapshot is not None:
             # The turn boundary clears the identities needed to expire missing pre-gap cards.
             await self._expire_stale_asks(conn, chat, t.replay_gap)
         t.waking = False
         t.gap_cut = False
-        t.next.reset()
+        if chat is not None:
+            chat.reply_segments = ReplySegments()
         t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
@@ -22982,8 +23181,6 @@ class Bridge:
             fields["error"] = error
         if quiet:
             fields["quiet"] = True
-        if suggestion:
-            fields["suggestion"] = suggestion
         if bg_waiting > 0:
             fields["bg_waiting"] = bg_waiting
         await self._chat_emit(conn, chat, "turn.end", **fields)
@@ -23043,7 +23240,11 @@ class Bridge:
                 except Exception:
                     conn.persistent.hold("Persistent Mode could not read this turn")
                     log.warning("Persistent Mode paused after a gateway event", exc_info=True)
+        if typ == "prompt.suggestion":
+            await self._deliver_official_suggestion(conn, chat, params, p)
+            return
         if typ == "session.replay_gap":
+            t.suggestion_turn = SuggestionTurn()
             await self._handle_replay_gap(conn, chat)
             return
         if typ == "session.updated" and p.get("operation") == "model":
@@ -23071,6 +23272,7 @@ class Bridge:
                 (t.resume_admission and aid == t.resume_admission)
                 or (isinstance(aid, str) and aid in t.woken)
             )
+            t.suggestion_turn.start(params, p, duplicate=isinstance(aid, str) and aid in t.woken)
             if not duplicate_start:
                 t.gap_cut = False
             if t.resume_admission and aid and aid != t.resume_admission:
@@ -23116,7 +23318,8 @@ class Bridge:
             await self._begin_turn(conn, chat)
             if chat is None:
                 self._split_flush(conn)  # the answer before a tool call is an answer of the turn too
-            await self._next_segment_end(conn, chat, final=False)  # rule 96: commentary, not the final reply
+            if chat is not None:
+                chat.reply_segments = ReplySegments()
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             context = p.get("context") if isinstance(p.get("context"), str) else ""
@@ -23220,10 +23423,11 @@ class Bridge:
             if text is None and not interim:
                 if chat is None:
                     self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
-                await self._next_segment_end(conn, chat)  # rule 96: and its held-back rest goes out
+                if chat is not None:
+                    chat.reply_segments.seal()
                 return
-            if interim:
-                await self._next_segment_end(conn, chat)  # rule 96: the note seals the segment streamed so far
+            if interim and chat is not None:
+                chat.reply_segments.seal()
             if not isinstance(text, str) or not (text.strip() if interim else text):
                 return
             # Newer Hermes identifies the stream segment a commentary event seals. Older versions
@@ -23233,24 +23437,16 @@ class Bridge:
                           and type(segment) is int and segment >= 0 else None)
             await self._begin_turn(conn, chat)
             if interim:
-                np = await self._next_prompt()  # rule 96: a note Hermes may settle as the final reply shows no block
-                text = np.split_next_prompt(text)[0] if np is not None else text
                 await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,
                           already_streamed=p.get("already_streamed") is True)
             else:
                 if chat is None:
                     self._split_take(conn, p, text)
-                np = await self._next_prompt()
-                if np is not None:  # rule 96: the page never sees an `omh-next` block, nor its first backticks
-                    key = (turn_id, segment) if segment_id else None
-                    if t.next.raw and key is not None and t.next.key is not None and key != t.next.key:
-                        await self._next_segment_end(conn, chat)  # another segment: the last one ended
-                    t.next.key, t.next.seg = key, segment_id
-                    text = t.next.append(text, np)
-                    if not text:
-                        return
+                else:
+                    chat.reply_segments.append(text, (turn_id, segment) if segment_id else None)
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            suggestion_turn = t.suggestion_turn
             # An outstanding gap owns the resync, even if the reset answers during completion.
             was_gap_cut = t.gap_cut and t.replay_gap is None
             t.gap_cut = False
@@ -23261,24 +23457,12 @@ class Bridge:
             # was the delivery): the final answer is then the one streamed since the last boundary
             raw = p.get("text")
             text = raw if isinstance(raw, str) else ""
-            # rule 96: the `omh-next` block that ends the reply is no reply text. Its suggestion is read from the final
-            # text, else from the last segment that streamed (the OMH plugin strips the block from the text Hermes
-            # keeps); that segment gets what was held back of it (a block that did not end it is reply text)
-            np = await self._next_prompt()
-            block = ""
-            if np is not None:
-                text, block = np.split_next_prompt(text)
-                await self._next_segment_end(conn, chat)
-                # the kept block is the final reply's only when the final reply is that segment (no text, or its text)
-                if not isinstance(raw, str) or text.strip() == t.next.said.strip():
-                    block = block or t.next.block
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
             if chat is None:
                 self._split_rows_of(conn, turn)
                 said = raw if isinstance(raw, str) else conn.split_said.getvalue()
-                said = np.split_next_prompt(said)[0] if np is not None else said
                 conn.split_said = io.StringIO()
                 if status not in ("interrupted", "error") and "omher-thread" in said:
                     creates, route, shown = split_blocks(said)
@@ -23299,7 +23483,8 @@ class Bridge:
             if chat is not None and not quiet:
                 # the threads note quotes the turn that just ended, never an earlier one: its text, for a null text the
                 # segment that streamed last (a tool call and the turn's end drop what was kept of it), else nothing
-                chat.last = ((text if isinstance(raw, str) else t.next.said).strip().splitlines() or [""])[-1]
+                chat.reply_segments.seal()
+                chat.last = ((text if isinstance(raw, str) else chat.reply_segments.last).strip().splitlines() or [""])[-1]
             # An explicit null can mean the reply was already delivered. An empty string can
             # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
             if (text.strip() and not quiet) or (settles_progress and "text" in p and raw is None):
@@ -23316,23 +23501,19 @@ class Bridge:
             elif status == "error":
                 await self._end_turn(conn, "error", str(p.get("error") or p.get("failure_reason") or "turn failed"), chat=chat)
             else:
-                suggestion = None
-                try:  # a suggestion is extra: its read never costs the page the turn's end
-                    if np is not None and not quiet and not p.get("partial") and not p.get("paused"):
-                        suggestion = await asyncio.to_thread(self._next_suggestion, conn, chat, block, np)
-                except (OSError, ValueError, TypeError, KeyError, RecursionError):
-                    log.exception("next-prompt suggestion read failed")
-                finally:
-                    await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion,
-                                         answer_id=turn.get("final_assistant_row_id"))
+                await self._end_turn(conn, "done", chat=chat, quiet=quiet,
+                                     answer_id=turn.get("final_assistant_row_id"))
+            suggestion_turn.complete(params, p, eligible=(status == "complete" and not quiet and not was_gap_cut
+                                                          and not p.get("partial") and not p.get("paused")
+                                                          and not p.get("failure_reason")))
             if was_gap_cut:
                 await out("chat.resync")
         elif typ == "error":
+            t.suggestion_turn = SuggestionTurn()
             if t.in_turn:
                 t.gap_cut = False
                 t.prompt_replay.clear()
                 t.resume_admission = None
-                await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
                 if chat is not None:
                     chat.last = ""  # it ended with no answer
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
@@ -23481,7 +23662,8 @@ class Bridge:
             if chat is not None:
                 chat.revision_known = True
         t.cli_turns = _cli_viewer(snap)
-        t.next.reset()
+        if chat is not None:
+            chat.reply_segments = ReplySegments()
         t.waking = False
 
         watch_names = conn.watch_names if chat is None else frozenset()
@@ -24574,7 +24756,7 @@ class Bridge:
             if action == "background":
                 mode.owner = None
 
-    async def _message_reply(self, conn, main, p, chat):
+    async def _message_reply(self, conn, main, p, chat, ws):
         ref = p["message_reply"]
         stored = _reply_stored(conn, chat)
         target = chat or conn
@@ -24641,7 +24823,7 @@ class Bridge:
             conn.persistent.hold("New user input")
         pending[request] = (fingerprint, None)
         try:
-            res = await self._submit_input(conn, main, text, request, True, attachments=attachments)
+            res = await self._submit_input(conn, main, text, request, True, attachments=attachments, ws=ws, chat=chat)
         except Exception:
             # Retry uses the same input id (Hermes admission deduplication).
             pending.pop(request, None)
@@ -24653,7 +24835,7 @@ class Bridge:
             pending.pop(next(iter(pending)))
         return result
 
-    async def op_chat_send(self, p) -> dict:
+    async def op_chat_send(self, p, ws=None) -> dict:
         text = p.get("text")
         if not isinstance(text, str) or not text.strip():
             raise BridgeError("bad_request", "missing text")
@@ -24679,7 +24861,7 @@ class Bridge:
                     "reply_to", "session_id", "voice_turn", "surface", "voice_context", "interrupted")):
                 raise BridgeError("bad_request", "Choose just one answer in this conversation")
             await self._probe_clarify_batch(conn)
-            return await self._message_reply(conn, main, p, chat)
+            return await self._message_reply(conn, main, p, chat, ws)
         if chat is None and conn.persistent:
             conn.persistent.hold("New user input")
         her_prime = False
@@ -24787,7 +24969,7 @@ class Bridge:
             # the turn's start can beat its reply
             send = {"asked": asked, "input": input_id, "allow_split": auto_thread} if chat is None else None
             res = await self._submit_input(conn, main, text, input_id, queued, attachments=attachments,
-                                           voice_opts=voice_opts, send=send)
+                                           voice_opts=voice_opts, send=send, ws=ws, chat=chat)
             res = res if isinstance(res, dict) else {}
             if her_prime and chat is not None:
                 chat.her_primed = True
@@ -25002,7 +25184,9 @@ class Bridge:
         t.carded.clear()
         t.waking = False
         t.steered = False
-        t.next.reset()
+        t.suggestion_turn = SuggestionTurn()
+        if chat is not None:
+            chat.reply_segments = ReplySegments()
         if was_in_turn and chat is None:
             await self.emit("bot.status", conn.name, status="online", running=False)
         await self._chat_emit(
@@ -25574,18 +25758,31 @@ class Bridge:
             **({"attachment_id": aid} if aid else {}),
         }
 
-    async def _submit_input(self, conn, main, text, input_id, queued=False, *, attachments=None, voice_opts=None, send=None):
+    async def _submit_input(self, conn, main, text, input_id, queued=False, *, attachments=None, voice_opts=None,
+                            send=None, ws=None, chat=None):
         """Only a human main-chat send owns a potential split. Retire its reservation on refusal."""
+        # A turn may start before the receipt. Capture its page and profile epoch before awaiting Hermes;
+        # cached message replies never submit again and cannot claim the original page's admission.
+        target = chat or conn
+        turn = target.suggestion_turn
+        owner = (ws, conn.client, main, self._suggestion_profile_epochs.get(conn.name, 0))
+        can_suggest = ws is not None and self._suggestion_owner(ws) and self._suggestion_profile_ready(conn.name)
         if send is not None:
             conn.split_sends.append(send)
             while len(conn.split_sends) > 32:
                 conn.split_sends.pop(0)
         try:
-            return await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
+            res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
         except Exception:
             if send is not None:
                 conn.split_sends = [s for s in conn.split_sends if s is not send]
             raise
+        aid = res.get("admission_id") if isinstance(res, dict) else None
+        if can_suggest and target.suggestion_turn is turn and _admission_key(aid) and aid not in turn.receipts:
+            turn.receipts[aid] = owner
+            if len(turn.receipts) > 32:
+                turn.receipts.pop(next(iter(turn.receipts)))
+        return res
 
     async def _submit(self, conn: Conn, main_id: str, text: str, input_id: str, queued: bool = False,
                       attachments: list[dict[str, str]] | None = None, voice: dict | None = None):
@@ -32560,6 +32757,7 @@ class Bridge:
         old, self.peers[peer] = self.peers.get(peer), link
         if old is not None:
             await old.close()
+            await self._retire_peer_suggestions(old)
             # the same computer again: its platforms keep their interval across the reconnect (rule 45)
             link.platforms, link.platforms_at = old.platforms, old.platforms_at
             await self._peer_turns_end(old, f"lost the link to {old.label}")
@@ -32581,6 +32779,7 @@ class Bridge:
         if link is None:
             return Reply({})
         await link.close()
+        await self._retire_peer_suggestions(link)
         await self._peer_turns_end(link, f"{link.label} was disconnected")
         # `removed`: a page tells a computer that is gone from one this bridge does not know yet (after a restart)
         return Reply({}, lambda: self.emit("bots.update", "", removed=peer))
@@ -32596,7 +32795,7 @@ class Bridge:
                  "running": r["name"] in link.running if link.connected else False, "host": tag}
                 for r in link.rows]
 
-    async def _peer_op(self, p) -> dict:
+    async def _peer_op(self, p, ws=None) -> dict:
         """A bot-scoped op for `<peer>:<name>`: forwarded with the bare name, or refused when it needs this computer.
         ``session`` crosses only for a thread of that bot the peer's bridge answered (``PeerLink.threads``); any other
         id (a folder chat there, a made-up id) is refused as a folder chat."""
@@ -32631,6 +32830,7 @@ class Bridge:
         params["bot"] = name
         if op == "automations.add" and params.get("deliver") == f"bot-chat:{key}":
             params["deliver"] = f"bot-chat:{name}"
+        suggestion_epoch = self._suggestion_profile_epochs.get(key, 0)
         if op == "chat.open":
             out = (await self._coalesce_chat_open(
                 key, params.get("existing_only") is True,
@@ -32659,6 +32859,15 @@ class Bridge:
         if op == "her.open" and isinstance(out, dict) and isinstance(out.get("session"), str):
             link.her[name] = out["session"]
         if op == "chat.send":
+            aid = out.get("admission_key") if isinstance(out, dict) else None
+            receipt = (name, session, aid)
+            if (self._suggestion_owner(ws) and self.peers.get(peer) is link and link.connected
+                    and self._suggestion_profile_ready(key) and suggestion_epoch == self._suggestion_profile_epochs.get(key, 0)
+                    and isinstance(aid, str) and re.fullmatch(r"[0-9a-f]{24}", aid)
+                    and receipt not in link.suggestion_receipts):
+                link.suggestion_receipts[receipt] = (ws, suggestion_epoch)
+                if len(link.suggestion_receipts) > 128:
+                    link.suggestion_receipts.pop(next(iter(link.suggestion_receipts)))
             if session is None:
                 link.running.add(name)
             else:
@@ -32719,12 +32928,60 @@ class Bridge:
             await self.emit("platforms.update", "")
         return link.platforms
 
+    async def _peer_suggestion_event(self, link, bot, session, event, frame) -> bool:
+        """The peer has checked the Hermes screen turn; this hop still needs the submitting page."""
+        candidate = event == "prompt.suggestion"
+        if self.peers.get(link.peer) is not link or not link.connected or bot not in link.names:
+            return candidate
+        key = (bot, session)
+        active = link.suggestion_turns.get(key)
+        aid = frame.get("admission_key")
+        valid_aid = isinstance(aid, str) and re.fullmatch(r"[0-9a-f]{24}", aid)
+        if event == "turn.start":
+            if active is not None:
+                link.suggestion_receipts.pop((*key, active[0]), None)
+            link.suggestion_turns.pop(key, None)
+            if valid_aid:
+                link.suggestion_turns[key] = (aid, False)
+        elif event == "turn.end":
+            if active is not None and frame.get("outcome") == "done" and not frame.get("quiet"):
+                link.suggestion_turns[key] = (active[0], True)
+            else:
+                link.suggestion_turns.pop(key, None)
+        elif event in ("chat.reset", "chat.resync"):
+            link.suggestion_turns.pop(key, None)
+            for receipt in tuple(link.suggestion_receipts):
+                if receipt[:2] == key:
+                    link.suggestion_receipts.pop(receipt, None)
+        elif candidate:
+            text = _official_suggestion_text(frame.get("text"))
+            turn_id = frame.get("turn_id")
+            if (not valid_aid or active != (aid, True) or not text
+                    or not isinstance(turn_id, str) or not 0 < len(turn_id) <= 512):
+                return True
+            receipt = link.suggestion_receipts.pop((*key, aid), None)
+            if receipt is not None:
+                ws, epoch = receipt
+                name = f"{link.peer}:{bot}"
+                out = {"event": event, "bot": name, "text": text, "turn_id": turn_id, "admission_key": aid}
+                if session is not None:
+                    out["session"] = session
+                await self._send(ws, out, guard=lambda: (
+                    self.peers.get(link.peer) is link and link.connected and link.suggestion_turns.get(key) is active
+                    and self._suggestion_owner(ws) and self._suggestion_profile_ready(name)
+                    and epoch == self._suggestion_profile_epochs.get(name, 0)))
+        return candidate
+
     async def _peer_event(self, link: PeerLink, f: dict) -> None:
         """A peer's event, passed on under the namespaced bot name. Events of no bot (the other computer's own
         accounts) are dropped, and so are events of a session that is not one of that bot's threads (a folder chat
         there: omher opens none)."""
         bot, event = f.get("bot"), f.get("event")
         if not isinstance(event, str) or not isinstance(bot, str) or not PEER_BOT.fullmatch(bot):
+            return
+        if event == "suggestion.profile.changed":
+            if self.peers.get(link.peer) is link and link.connected and bot in link.names and type(f.get("pending")) is bool:
+                await self._suggestion_profile_invalidate(f"{link.peer}:{bot}", pending=f["pending"], link=link)
             return
         if event == "platforms.update":  # this computer says it itself when its own ask lands (rule 45)
             return
@@ -32738,6 +32995,7 @@ class Bridge:
         elif event == "thread.removed" and isinstance(f.get("thread"), str):
             known.discard(f["thread"])
             link.thread_running.discard((bot, f["thread"]))
+            await self._peer_suggestion_event(link, bot, f["thread"], "chat.reset", f)
         session = f.get("session")
         if session is not None:
             if not isinstance(session, str) or (session not in known and session != link.her.get(bot)):
@@ -32752,7 +33010,11 @@ class Bridge:
             link.running.discard(bot)
         elif event == "bot.status" and f.get("running") is False:
             link.running.discard(bot)
-        fields = {k: v for k, v in f.items() if k not in ("event", "bot")}
+        if event in ("turn.start", "turn.end", "chat.reset", "chat.resync", "prompt.suggestion"):
+            if await self._peer_suggestion_event(link, bot, session, event, f):
+                return
+        # Never relay a candidate on a legacy peer's terminal frame; the terminal frame itself still matters.
+        fields = {k: v for k, v in f.items() if k not in ("event", "bot", "suggestion")}
         if event == "tool.shot":  # rule 53: a capture read on that computer, checked again here under the same cap
             fields = peer_shot(fields)
             if fields is None:
@@ -32815,9 +33077,18 @@ class Bridge:
         for r in link.rows:
             await self.emit("bot.status", f"{link.peer}:{r['name']}", status="offline", running=False)
 
+    async def _retire_peer_suggestions(self, link: PeerLink) -> None:
+        link.suggestion_receipts.clear()
+        link.suggestion_turns.clear()
+        # A replacement may already be saving under the same bot name, even between two sends.
+        for bot in tuple(self._suggestion_profile_pending):
+            if self._suggestion_profile_pending.get(bot) is link:
+                await self._suggestion_profile_invalidate(bot, pending=False)
+
     async def _peer_lost(self, link: PeerLink) -> None:
         if self.peers.get(link.peer) is not link:
             return
+        await self._retire_peer_suggestions(link)
         await self._peer_turns_end(link, f"lost the link to {link.label}")
         await self.emit("bots.update", "")
         await self.emit("platforms.update", "")  # its bots read as cannot tell (offline) at once (rule 45)
@@ -33105,6 +33376,7 @@ async def amain(args) -> int:
     bridge = Bridge(token=args.token, hermes_home=home, eager=args.eager, brief_setup=not read_only,
                     read_only=read_only)
     bridge.local_desktop = args.app and getattr(args, "local_desktop", False)
+    bridge.suggestion_profile_app = args.app
     bridge.announce_media = True
     port = await bridge.start("127.0.0.1", args.port)
     stop = asyncio.Event()

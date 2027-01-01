@@ -1958,8 +1958,8 @@ class DocPins(unittest.TestCase):
         # cache in ~/.omher/acp-registry served offline; nothing from it is run, adding goes through rule 11's card).
         # 95: rule 95 (omher reads Hermes' multi-profile cron proof only through OMH's own read-only `omh hermes
         # cron-proof` via rule 43's OMH_READS["cron_proof"], zero page args, never PEER_FORWARD).
-        # 96: rule 96 (the opt-in next-prompt suggestion: OMH's own `next_prompt` contract hides and strips the
-        # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
+        # 96: Rule 96 (Hermes' official post-terminal event follows its admitted turn to the owning page only;
+        # no legacy candidate or reply rewriting; editing never submits).
         # 97: rule 97 (only the app changes the person's own Hermes: the app and its peer links start the bridge with
         # `--app` and the token on stdin; any other bridge on the real home serves GUARDED_READ_OPS only).
         # 98: rule 98 (omher's record of the rooms it made, ~/.omher/rooms/created.json: rooms.list marks origin
@@ -3168,7 +3168,9 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         # Popen, pinned in AppsThroughTheBotsOwnHermes, as is rule 43's run_omh_read in MessagingPlatformsThroughOmh;
         # _windows_kill_tree: rule 49's fixed taskkill, pinned in StopRunEndsTheTreeOnWindows)
         # _git_ship and _ship_gh: rule 93's ship row, pinned in DiffShipRowIsRule93
-        self.assertEqual(sorted(name for name, _ in calls), ["_git", "_git_ship", "_hermes_run", "_run_usage_cli", "_ship_gh", "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
+        self.assertEqual(sorted(name for name, _ in calls),
+                         ["_git", "_git_ship", "_hermes_run", "_run_usage_cli", "_ship_gh", "_suggestion_profile_backend",
+                          "_windows_kill_tree", "gh_pr_view", "run_hermes_restart"])
         fn = fns["gh_pr_view"]
         body = ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # the code, without its docstring
         assert_contains(self, body, "timeout=timeout", "PR_REPO.match(repo)", "'GH_PROMPT_DISABLED': '1'")
@@ -3245,6 +3247,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
                           "[gh, *argv]",  # rule 93's _ship_gh: `auth status` or `pr create` only
+                          "[sys.executable, '-B', '-P', '-X', 'utf8', '-c', _SUGGESTION_PROFILE_SCRIPT]",  # rule 96
                           "argv", "argv", "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
@@ -10075,27 +10078,7 @@ class AcpRegistryIsRule94(_BridgeTest):
 
 
 class NextPromptIsRule96(unittest.TestCase):
-    """Rule 96: the opt-in next-prompt suggestion. The bridge reads OMH's own `next_prompt` contract (never a copy,
-    never the instruction), hides the block while a reply streams, strips it from the final text and offers its text on
-    `turn.end` by the saved mode only; the composer only fills its own box with it, and a fill sends nothing."""
-
-    RULE_96 = (
-        "96. omher shows oh-my-hermes' opt-in next-prompt suggestion (`omh theme suggest`, off by default) and never"
-        " sends it.",
-        "The bridge reads OMH's own stdlib-only contract for it (`omh.plugin_bundle.omh.next_prompt`, found as rule 85"
-        " finds `omh`), never a copy; with no OMH that has it, or one that fails to load or lacks a part of it, replies"
-        " pass as they are (looked up once per bridge run).",
-        "while it streams the bridge hands the page none of the `omh-next` block that may still end it, closed or still"
-        " open, nor a last line that may yet open one;",
-        "neither the bridge nor the composer offers one that omher's composer would run as a command when sent,"
-        " `./thread` or a `$skill` lead.",
-        "While the ghost shows, Tab fills instead of moving the focus, as in the OMH TUI",
-        "The bridge reads only the saved mode, never a terminal's `OMH_SUGGEST`.",
-        "Tab, or ArrowRight at the end, fills the box with it, never while an input method composes; Esc, any typing, a"
-        " new turn and leaving the chat drop it.",
-        "Filling sends nothing and asks the bridge for nothing: the person's Enter sends it through rule 3's one"
-        " `prompt.submit` call site, as any typed message.",
-    )
+    """Pin the read-only official event route and the separation from turn completion."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -10104,70 +10087,64 @@ class NextPromptIsRule96(unittest.TestCase):
         cls.keys = (UI_SRC / "chat" / "parts" / "nextPrompt.ts").read_text(encoding="utf-8")
 
     def test_the_doc_states_rule_96(self) -> None:
-        _assert_documented(self, self.RULE_96)
+        rule = _flat(DOC.read_text(encoding="utf-8").split("\n96. ", 1)[1].split("\n97.", 1)[0])
+        for phrase in ("Hermes' official `prompt.suggestion` event", "same replay epoch", "owner socket only",
+                       "legacy `turn.end`", "without suggestion parsing", "`api_content` are not rewritten",
+                       "`display.prompt_suggestions`", "Opening Settings does not write", "never by sending it"):
+            self.assertIn(phrase, rule)
 
-    def test_the_bridge_reads_omhs_contract_and_never_the_instruction(self) -> None:
-        imports = [n for n in _bridge_nodes(self.tree) if isinstance(n, ast.ImportFrom)
-                   and any(a.name == "next_prompt" for a in n.names)]
-        self.assertEqual([(n.module, [a.name for a in n.names]) for n in imports],
-                         [("omh.plugin_bundle.omh", ["next_prompt"])])
-        self.assertIsNone(re.search(r"\.INSTRUCTION\b|\bwants_instruction\b|\bsuggest_mode\b|[\"']OMH_SUGGEST[\"']", self.src))
-        self.assertIn("np.saved_mode(omh_home_for(profile))", ast.unparse(self.fns["_next_suggestion"]))
-
-    def test_nothing_of_the_suggestion_sends_or_runs(self) -> None:
-        for name in ("next_prompt_contract", "next_prompt_shown", "_next_prompt", "_next_suggestion"):
-            body = ast.unparse(self.fns[name])
-            for banned in ("prompt.submit", "_call(", ".call(", "subprocess", "Popen", "write_", "open("):
-                self.assertNotIn(banned, body, f"{name}: {banned}")
+    def test_bridge_uses_no_legacy_parser_instruction_or_fallback(self) -> None:
+        for token in ("split_next_prompt", "next_prompt_contract", "state_suggestion", "wants_instruction",
+                      "OMH_SUGGEST", "omh-next"):
+            self.assertNotIn(token, self.src)
         self.assertEqual(self.src.count("prompt.submit"), 1)
 
-    def test_the_turn_end_offers_it_only_after_a_complete_turn(self) -> None:
-        complete = ast.unparse(self.fns["_main_event"]).split("elif typ == 'message.complete':", 1)[1]
-        complete = complete.split("elif typ == 'error':", 1)[0]
-        self.assertIn("text, block = np.split_next_prompt(text)", complete)
-        self.assertIn("await self._next_segment_end(conn, chat)", complete)
-        self.assertIn("block = block or t.next.block", complete)
-        # the turn ends whatever the suggestion read does
-        self.assertIn("finally:\n", complete)
-        done = complete.split("else:\n", complete.count("else:\n"))[-1]
-        self.assertIn("if np is not None and (not quiet) and (not p.get('partial')) and (not p.get('paused')):", done)
-        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion, "
-                      "answer_id=turn.get('final_assistant_row_id'))", done)
-        for ended in ("await self._end_turn(conn, 'interrupted', chat=chat)",):
-            self.assertIn(ended, complete)
-        self.assertIn('fields["suggestion"] = suggestion', self.src)
+    def test_profile_child_is_fixed_and_does_not_receive_cli_key_arguments(self) -> None:
+        calls = [c for c in ast.walk(self.fns["_suggestion_profile_backend"]) if isinstance(c, ast.Call)
+                 and ast.unparse(c.func) == "subprocess.run"]
+        [child] = calls
+        kwargs = {kw.arg: ast.unparse(kw.value) for kw in child.keywords}
+        self.assertEqual(kwargs["input"], "json.dumps(payload)")
+        self.assertEqual(kwargs["stderr"], "subprocess.DEVNULL")
+        self.assertEqual(kwargs["timeout"], "8")
+        script = next(ast.literal_eval(n.value) for n in self.tree.body if isinstance(n, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == "_SUGGESTION_PROFILE_SCRIPT" for t in n.targets))
+        self.assertIn("key = 'display.prompt_suggestions'", script)
+        self.assertIn("store.patch_keys(set_keys={key: desired}", script)
 
-    def test_every_segment_boundary_flushes_the_hold(self) -> None:
-        main = ast.unparse(self.fns["_main_event"])
-        for after in ("elif typ == 'tool.start':", "if text is None and (not interim):", "elif typ == 'error':"):
-            branch = main.split(after, 1)[1][:600]
-            self.assertIn("await self._next_segment_end(conn, chat", branch, after)
-        self.assertRegex(main, r"if interim:\n\s+await self\._next_segment_end\(conn, chat\)\n")
-        self.assertIn("if t.next.raw and key is not None and (t.next.key is not None) and (key != t.next.key):", main)
+    def test_the_candidate_has_a_separate_owner_only_route(self) -> None:
+        terminal = ast.unparse(self.fns["_end_turn"])
+        self.assertIn("'turn.end'", terminal)
+        self.assertNotIn("suggestion", terminal)
+        for name in ("_deliver_official_suggestion", "_peer_suggestion_event"):
+            body = ast.unparse(self.fns[name])
+            self.assertIn("self._send(ws,", body)
+            self.assertIn("self._suggestion_owner(ws)", body)
+            for banned in ("self.emit(", "prompt.submit", "_call(", ".call(", "subprocess", "Popen", "write_", "open("):
+                self.assertNotIn(banned, body, f"{name}: {banned}")
 
-    def test_omhers_command_leads_and_stale_runs_are_no_suggestion(self) -> None:
-        lead = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
-                    and getattr(n.targets[0], "id", "") == "OMHER_COMMAND_LEAD")
-        assert isinstance(lead, ast.Call)
-        self.assertEqual(ast.literal_eval(lead.args[0]), r"\$|\./thread(?=\s|$)")
-        suggestion = ast.unparse(self.fns["_next_suggestion"])
-        self.assertIn("not OMHER_COMMAND_LEAD.match(block)", suggestion)
-        self.assertIn("mark_stale(run, path,", suggestion)
-        self.assertIn("and (not run.get('stale'))", suggestion)
+    def test_command_leads_are_refused_and_checked_in_composer(self) -> None:
+        candidate = ast.unparse(self.fns["_official_suggestion_text"])
+        self.assertIn(r"[/!$]|\\./thread", candidate)
         ghost = self.composer.split("const ghost = ", 1)[1].split(";", 1)[0]
-        self.assertIn("!commandLike(suggestion, names)", ghost)
-        self.assertIn("threadCommand(text)", self.keys)
-        self.assertIn("startsWith(SIGIL)", self.keys)
-        # a `$skill` token anywhere: toWire would lift it to a leading `/skill` on send
-        self.assertIn("findTokens(text, names).length > 0", self.keys)
+        self.assertIn("!commandLike(suggestion, skills ? names : null)", ghost)
+        command_check = self.keys.split("export function commandLike(", 1)[1].split("\n}", 1)[0]
+        self.assertEqual(command_check.splitlines()[1:], [
+            r'  if (threadCommand(text) || /^[\/!$]/.test(text.trimStart())) return true;',
+            r'  const possible = names ?? [...text.matchAll(/\$([\p{L}\p{N}_-]+)/gu)].map((m) => m[1]);',
+            '  return text.includes(SIGIL) && findTokens(text, possible).length > 0;',
+        ])
 
     def test_a_fill_only_fills_the_box(self) -> None:
         fill = self.composer.split("const fillSuggestion = () => {", 1)[1].split("\n  };", 1)[0]
-        self.assertEqual([line.strip() for line in fill.strip().splitlines()],
-                         ["prefilledText.current = ghost;", "placeCaret.current = ghost.length;", "edit(ghost);",
-                          "dropSuggestion(bot.name);"])
+        statements = [line.strip() for line in fill.splitlines() if line.strip() and not line.lstrip().startswith("//")]
+        self.assertEqual(statements, [
+            'if (ref.current?.value !== "" || getDraft(bot.name) || !store.takeSuggestion(bot.name, ghost)) return;',
+            "prefilledText.current = ghost;", "placeCaret.current = ghost.length;", 'edit(ghost, false, "suggestion");',
+        ])
         self.assertIn("outText !== prefilledText.current", self.composer)
         branch = self.composer.split("const key = suggestionKey(", 1)[1].split("return;\n                }", 1)[0]
+        self.assertIn('e.currentTarget.value ? "" : ghost', branch)
         assert_contains(self, branch, 'if (key === "fill") fillSuggestion();', "else dropSuggestion(bot.name);")
         for banned in ("send(", "onSend", "request(", "submit"):
             self.assertNotIn(banned, branch, banned)
@@ -10177,12 +10154,18 @@ class NextPromptIsRule96(unittest.TestCase):
         for banned in ("send", "request", "bridge", "submit"):
             self.assertNotIn(banned, code, banned)
 
-    def test_the_store_drop_dispatches_only_its_own_action(self) -> None:
+    def test_the_store_drop_and_take_dispatch_only_their_own_action(self) -> None:
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         drop = store.split("    dropSuggestion(key) {", 1)[1].split("\n    },", 1)[0]
         self.assertEqual(drop.strip(), 'dispatch({ type: "suggestion.drop", bot: key });')
+        take = store.split("    takeSuggestion(key, expected) {", 1)[1].split("\n    },", 1)[0]
+        self.assertEqual([line.strip() for line in take.strip().splitlines()], [
+            'if (!expected || openChatKey(state) !== key || state.chats[key]?.suggestion !== expected) return false;',
+            'dispatch({ type: "suggestion.drop", bot: key });',
+            'return true;',
+        ])
         protocol = (UI_SRC / "lib" / "protocol.ts").read_text(encoding="utf-8")
-        self.assertIn('suggestion?: { text: string; source: "hermes" | "state" };', protocol)
+        self.assertIn('event: "prompt.suggestion"; text: string; turn_id: string; admission_key: string', protocol)
 
 
 class RealHomeGuardIsRule97(unittest.TestCase):

@@ -1812,9 +1812,10 @@ class NoNetworkClientInSource(unittest.TestCase):
         names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
         self.assertIn("saved_mode", names)
         self.assertNotIn("suggest_mode", names)
-        # omher's bridge (phase 2) reads the same contract, never the instruction, and still submits from one place.
+        # Desktop consumes the official event, not the TUI contract, and still submits from one place.
         bridge = (REPO_ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
-        self.assertIn("from omh.plugin_bundle.omh import next_prompt", bridge)
+        self.assertNotIn("from omh.plugin_bundle.omh import next_prompt", bridge)
+        self.assertIn('if typ == "prompt.suggestion":', bridge)
         self.assertNotIn(".INSTRUCTION", bridge)
         self.assertEqual(bridge.count("prompt.submit"), 1)
 

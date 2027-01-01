@@ -22,6 +22,8 @@ import { SHORTCUTS } from "./shortcuts";
 export type SearchCtx = {
   mac: boolean;
   remote: boolean;
+  phone?: boolean;
+  wsl?: boolean;
   shells: boolean;
   themes: boolean;
   bots: readonly { name: string; display_name: string }[];
@@ -29,12 +31,13 @@ export type SearchCtx = {
 
 /** A row shown only on macOS, only in remote-only mode, only off it, only once this computer's shells are known, or
  *  only where terminal themes can be files. */
-export type When = "mac" | "remote" | "local" | "shells" | "themes";
+export type When = "mac" | "remote" | "local" | "desktop" | "shells" | "themes";
 
 const HOLDS: Record<When, (c: SearchCtx) => boolean> = {
   mac: (c) => c.mac,
   remote: (c) => c.remote,
   local: (c) => !c.remote,
+  desktop: (c) => !c.remote && !c.phone && !c.wsl,
   shells: (c) => c.shells,
   themes: (c) => c.themes,
 };
@@ -47,6 +50,7 @@ const KEYBOARD = "keyboard";
 export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "memory" | "terminal" | "agents" | "connections" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
   accounts: [{ title: "acc.gh.title", alias: "acc.gh.titleAlias" }],
   bot: [
+    { title: "sug.title", alias: "sug.alias", when: "desktop" },
     { title: "bp.threadMode", alias: "bp.threadModeAlias" },
     { title: "bp.persona", alias: "bp.personaAlias" },
     { title: "bp.memory", alias: "bp.memoryAlias" },
