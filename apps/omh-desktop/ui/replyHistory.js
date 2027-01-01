@@ -25,18 +25,41 @@ export function reasoningEnabled(s, storage) {
   try { return (storage ?? globalThis.localStorage).getItem(preference(s)) === "on" } catch { return false }
 }
 
-export function toggleReasoning(s, storage) {
-  if (s.showReasoning) {
-    const rows = read(s, storage)
+export function toggleReasoning(s, storage, notify) {
+  if (!s.showReasoning) {
+    try {
+      (storage ?? globalThis.localStorage).setItem(preference(s), "on")
+      s.showReasoning = true
+    } catch {
+      notify?.("Could not enable reasoning. Local storage is unavailable.")
+    }
+    return
+  }
+  // Withdraw consent immediately, even if accessing localStorage itself throws.
+  s.showReasoning = false
+  for (const chat of allChats(s)) {
+    delete chat.reasoningText
+    for (const row of chat.messages) delete row.reasoningText
+  }
+  let failed = false
+  try {
+    storage ??= globalThis.localStorage
+    storage.setItem(preference(s), "off")
+  } catch {
+    try { storage.removeItem(preference(s)) } catch { failed = true }
+  }
+  try {
+    let rows
+    try { rows = read(s, storage) } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      rows = []
+    }
     for (const row of rows) delete row.reasoning
     write(s, rows, storage)
-    for (const chat of allChats(s)) {
-      delete chat.reasoningText
-      for (const row of chat.messages) delete row.reasoningText
-    }
+  } catch {
+    try { storage.removeItem(key(s)) } catch { failed = true }
   }
-  storage.setItem(preference(s), s.showReasoning ? "off" : "on")
-  s.showReasoning = !s.showReasoning
+  if (failed) notify?.("Reasoning is off for this session. Desktop could not confirm the saved preference or clear all stored reasoning.")
 }
 
 export function saveReply(s, c, row, storage) {

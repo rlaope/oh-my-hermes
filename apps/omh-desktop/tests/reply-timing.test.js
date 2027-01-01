@@ -70,6 +70,10 @@ test("estimates and opted-in display text survive exact history reopens without 
   assert.match(transcript(next), /display summary/)
   toggleReasoning(s, store)
   assert.doesNotMatch(transcript(c) + [...db.values()].join(""), /display summary/)
+  const measured = resumed()
+  restoreReplies(s, measured, store)
+  assert.deepEqual(measured.messages[1].telemetry, row.telemetry)
+  assert.equal(measured.messages[1].reasoningText, undefined)
   forgetReplies(s, "session", store)
   const after = resumed()
   restoreReplies(s, after, store)
@@ -93,4 +97,36 @@ test("no replay clocks, secret retention, synthetic history, or unaddressed save
   saveReply(s, c, {...row, row_id:2, reasoningText:"Bearer 1234567890abcdef"}, store)
   assert.doesNotMatch([...db.values()].join(""), /Bearer/)
   assert.equal(saveReply(s, c, {...row, row_id:1}, {getItem:() => {throw Error("disabled")}}), false)
+})
+
+test("turning reasoning off clears malformed history and open text before reading the cache", () => {
+  const {db, store, c, s} = fixture()
+  toggleReasoning(s, store)
+  c.reasoningText = "live"
+  c.messages.push({reasoningText:"completed"})
+  db.set("omh.desktop.replies.v1.one", '[{"reasoning":"old"')
+  toggleReasoning(s, store, assert.fail)
+  assert.equal(s.showReasoning, false)
+  assert.equal(reasoningEnabled(s, store), false)
+  assert.equal(c.reasoningText, undefined)
+  assert.equal(c.messages[0].reasoningText, undefined)
+  assert.equal(db.get("omh.desktop.replies.v1.one"), "[]")
+})
+
+test("blocked storage cannot prevent withdrawing consent or silently re-enable reasoning", () => {
+  const {c, s} = fixture()
+  const notices = []
+  const blocked = () => { throw Error("blocked") }
+  const store = {getItem:blocked, setItem:blocked, removeItem:blocked}
+  s.showReasoning = true
+  c.reasoningText = "live"
+  c.messages.push({reasoningText:"completed"})
+  toggleReasoning(s, store, message => notices.push(message))
+  assert.equal(s.showReasoning, false)
+  assert.equal(c.reasoningText, undefined)
+  assert.equal(c.messages[0].reasoningText, undefined)
+  assert.match(notices[0], /off for this session/)
+  toggleReasoning(s, store, message => notices.push(message))
+  assert.equal(s.showReasoning, false)
+  assert.match(notices[1], /Could not enable/)
 })
