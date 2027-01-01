@@ -24,6 +24,8 @@ from .schema import CLAIM_BOUNDARY
 from .cpp import CPP_SUFFIXES, is_cpp_test
 from .csharp import CSHARP_SUFFIX, is_csharp_test
 from .dart import DART_SUFFIX, is_dart_test
+from .golang import GO_SUFFIX, is_go_test
+from .rust import RUST_SUFFIX, is_rust_test
 from .typescript import SUFFIXES, is_typescript_test
 
 
@@ -43,9 +45,9 @@ TEST_MODULE_PREFIX = "test"
 TEST_DIRECTORY_NAMES = frozenset({"tests", "test"})
 TEST_MODULE_RULE = (
     "a scanned Python file under a directory named tests or test whose basename matches "
-    "unittest's default discovery pattern test*.py, or TypeScript/JavaScript .test/.spec files or files under "
-    "__tests__, Go _test.go, Dart _test.dart, C# *Test.cs and *Tests.cs, C/C++ test_*, *_test and *Test or Rust "
-    "tests/ files; run a selected path by file, since the rule "
+    "unittest's default discovery pattern test*.py, a Python *_test.py, TypeScript/JavaScript .test/.spec files, "
+    "files under __tests__ and JavaScript under test/, Go _test.go, Dart _test.dart, C# *Test.cs and *Tests.cs, "
+    "C/C++ test_*, *_test and *Test, or Rust files under tests/ and tests.rs; run a selected path by file, since the rule "
     "does not check whether the suite's discovery enters its directory"
 )
 
@@ -60,16 +62,17 @@ TEST_SELECTION_BLIND_SPOTS: tuple[str, ...] = (
     "a subprocess is not an import edge",
     "generated artifacts gated by byte comparison: a file whose gate diffs it against its producer "
     "(a docs --check target) is reached by regeneration, not by an import",
-    "extra import roots: a module importable only through a PYTHONPATH entry other than the repository "
-    "root, such as a helper under tests/ imported by its bare name under PYTHONPATH=tests, resolves "
-    "to no edge",
+    "extra import roots: a Python module importable only through a PYTHONPATH entry that is neither a "
+    "project directory nor the directory of the importing file, such as a helper under tests/ imported by its "
+    "bare name from a subdirectory under PYTHONPATH=tests, resolves to no edge",
     "package roots that extend __path__: a package __init__.py is credited with the importers of the "
     "scanned files under its own directory, not with importers of other directories it appends to "
     "__path__ (a src-layout root)",
     "spawned commands: a test that drives a console script or a `python -m` module never imports the "
     "code it exercises",
-    "TypeScript only follows static relative import and re-export paths. Dynamic import(), require(), "
-    "aliases, and unsupported files such as JSON and Markdown have no importer to trace",
+    "TypeScript only follows static import and re-export paths: relative ones, tsconfig aliases and packages "
+    "of the repository. Dynamic import(), require() in TypeScript, bundler aliases, and unsupported files "
+    "such as JSON and Markdown have no importer to trace",
 )
 
 CHANGED_PATH_STATUSES = ("scanned", "not_python", "directory", "missing", "not_scanned")
@@ -296,10 +299,9 @@ def _reverse_closure(reverse: dict[str, set[str]], start: str, seeds: set[str]) 
 def _is_test_module(rel_path: str) -> bool:
     if not rel_path.endswith(".py"):
         return (is_typescript_test(rel_path) or is_dart_test(rel_path) or is_csharp_test(rel_path)
-                or is_cpp_test(rel_path) or rel_path.endswith("_test.go")
-                or (rel_path.endswith(".rs") and "tests" in rel_path.split("/")))
+                or is_cpp_test(rel_path) or is_go_test(rel_path) or is_rust_test(rel_path))
     directory, _, name = rel_path.rpartition("/")
-    return name.startswith(TEST_MODULE_PREFIX) and any(part in TEST_DIRECTORY_NAMES for part in directory.split("/"))
+    return name.endswith("_test.py") or name.startswith(TEST_MODULE_PREFIX) and any(part in TEST_DIRECTORY_NAMES for part in directory.split("/"))
 
 
 def _resolve_changed_path(repo_root: Path, raw: str) -> dict[str, Any]:
@@ -366,7 +368,7 @@ def _classify(
         return "scanned", canonical, f"spelled differently from the scanned path {canonical}"
     if target.is_dir():
         return "directory", resolved, ""
-    if not resolved.endswith((".py", ".rs", ".go", DART_SUFFIX, CSHARP_SUFFIX, *CPP_SUFFIXES, *SUFFIXES)):
+    if not resolved.endswith((".py", RUST_SUFFIX, GO_SUFFIX, DART_SUFFIX, CSHARP_SUFFIX, *CPP_SUFFIXES, *SUFFIXES)):
         return "not_python", resolved, ""
     if not target.exists():
         return "missing", resolved, ""

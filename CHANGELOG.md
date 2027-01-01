@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh codegraph` finds far more of the links between your files.** In
+  TypeScript and JavaScript it now follows `tsconfig` aliases such as `@/lib`,
+  packages of the same repository, and `require()` inside functions. In Python
+  it finds projects in a subfolder such as `backend/` and several packages in
+  one repository. In Rust it follows grouped imports, `pub use` and the crates
+  of a workspace. Dart classes, Rust types and TypeScript classes now list their
+  methods.
+- **Go links now lead to the file that is used, not to its whole package.** A
+  test also reaches the code beside it, so `omh codegraph tests` finds the
+  tests of a changed Go file.
+- **Hints before an edit also work for JavaScript, Go and Rust files**, and name
+  the line for Python, Go and Rust too.
+- **One odd file no longer stops a code graph build.** A crafted Rust file could
+  hang it, and some half-typed C++ or very deep Python could end it with an error.
 - **`omh codegraph` now reads C and C++.** Unreal, CMake and plain C projects
   get their types, functions and methods, their `#include` links, and the link
   from a header to the sources that implement it, so `omh codegraph tests`

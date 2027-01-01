@@ -755,7 +755,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Restoring those two bodies reproduces cc1cc7d3...d2ba.
         # DirectSDK setup changes only the model-setup body. Restoring it reproduces 3b6d2697...eb41.
         # Only codegraph-refresh and codebase-uml add C# and C/C++. Restoring them reproduces bbd237c5...873c.
-        self.assertEqual(_digest(legacy_hashes), '1406b6c039a1b5fde0f05eed3e4b8b9d1f3780f4bbcae37855d71b9827808726')
+        # Only codegraph-refresh and codebase-uml name tsconfig aliases and in-repository packages.
+        # Restoring those two bodies reproduces 1406b6c0...8726.
+        self.assertEqual(_digest(legacy_hashes), '79d65129da4cb2f91dc05f3cfbf5aa97ac752c53d0c442eaeae019fb5d3b73b9')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

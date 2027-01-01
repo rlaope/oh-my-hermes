@@ -97,8 +97,8 @@ class DartGraphTests(unittest.TestCase):
             "final base = 3;\n"
             "main() {}\n"
         ), [
-            ("Shape", "class", 1), ("Both", "class", 2), ("Moves", "mixin", 3), ("Alias", "class", 4),
-            ("Size", "enum", 5), ("Text", "extension", 6), ("Id", "extension_type", 8), ("Json", "typedef", 9),
+            ("Shape", "class", 1), ("hidden", "method", 1), ("Both", "class", 2), ("Moves", "mixin", 3), ("Alias", "class", 4),
+            ("Size", "enum", 5), ("hidden", "method", 5), ("Text", "extension", 6), ("hidden", "method", 6), ("Id", "extension_type", 8), ("Json", "typedef", 9),
             ("Compare", "typedef", 10), ("load", "function", 12), ("pair", "function", 13), ("maker", "function", 14),
             ("callback", "var", 15), ("limits", "const", 16), ("seen", "final", 17), ("total", "getter", 18),
             ("total", "setter", 19), ("native", "function", 20), ("base", "final", 21), ("main", "function", 22),

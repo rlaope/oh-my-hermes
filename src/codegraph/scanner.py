@@ -27,11 +27,15 @@ from .cache import (
 )
 from .sources import BinarySource, MAX_SOURCE_BYTES, IgnoreRules, ignore_rules, read_source, read_source_bytes, sensitive
 from .cpp import CPP_SUFFIXES, CppLinks, is_cpp_source, scan_cpp_file
-from .csharp import CSHARP_SUFFIX, CSharpLinks, csharp_projects, is_csharp_source, published_imports, scan_csharp_file
+from .csharp import CSHARP_SUFFIX, CSharpLinks, PRIVATE_CSHARP, csharp_projects, is_csharp_source, scan_csharp_file
 from .dart import DART_SUFFIX, dart_packages, is_dart_source, resolve_dart, scan_dart_file
 from .impact import refresh_impact_index
-from .native import go_packages, resolve_go, resolve_rust, scan_native_file
-from .typescript import JS_SUFFIXES, TS_SUFFIXES, is_typescript_source, resolve_typescript_import, scan_typescript_file
+from .python import PYTHON_MANIFESTS, PythonLinks, python_roots
+from .golang import GO_SUFFIX, GoLinks, PRIVATE_GO, go_packages, scan_go
+from .rust import PRIVATE_RUST, RUST_MANIFEST, RUST_SUFFIX, RustLinks, rust_crates, scan_rust
+from .typescript import (
+    JS_SUFFIXES, TS_SUFFIXES, WEB_MANIFESTS, WebLinks, is_typescript_source, scan_typescript_file, web_projects,
+)
 from .selection import _is_test_module
 from .schema import CLAIM_BOUNDARY, CODEGRAPH_SCHEMA_VERSION, resolve_repo_root, utc_now
 
@@ -68,6 +72,10 @@ EXCLUDED_DIR_NAMES = {
     ".dart_tool",
 }
 EXCLUDED_RELATIVE_DIRS = {(".omh", "codegraph")}
+# Project files that say where a module name leads. The walk notes them for the linkers.
+MANIFEST_NAMES = {*WEB_MANIFESTS, *PYTHON_MANIFESTS, RUST_MANIFEST}
+# What only the linker of a language needs. It is cached with the imports, not published.
+_PRIVATE_IMPORTS = {"csharp": PRIVATE_CSHARP, "go": PRIVATE_GO, "rust": PRIVATE_RUST}
 # Every language the scanner reads, in the order the text output lists them.
 LANGUAGE_LABELS = {
     "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript", "rust": "Rust", "go": "Go",
@@ -127,11 +135,13 @@ def _build(
 
 def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Path | None,
           overview: bool, warnings: list[str]) -> dict[str, Any]:
-    paths = _source_files(repo_root, warnings)
+    manifests: set[str] = set()
+    paths = _source_files(repo_root, warnings, manifests)
     scripts, package_dirs = _read_pyproject_scripts(repo_root, warnings)
     parsed: dict[str, tuple] = {}
     if overview and cache_dir is not None and not warnings:
-        result = try_overview(cache_dir, repo_root, paths, scripts, package_dirs, _extractors(), parsed)
+        result = try_overview(cache_dir, repo_root, paths, scripts, package_dirs,
+                              _projects(repo_root, set(paths), manifests), _extractors(), parsed)
         if result is not None:
             return result
     # Normalize the manifest once, not once per Python file. Preserve package
@@ -208,9 +218,10 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
                     )
             except BinarySource:
                 continue
-            except RecursionError as exc:
-                # A deep source can exhaust a parser or a visitor; keep indexing its neighbors.
-                imports, file_symbols, error_message = [], [], f"RecursionError: {exc}"
+            except (RecursionError, MemoryError, ValueError, LookupError) as exc:
+                # A deep source can exhaust a parser, and a half-typed one can surprise a
+                # lexical reader. Either costs this file, not its neighbors.
+                imports, file_symbols, error_message = [], [], f"{type(exc).__name__}: {exc}"
         if error_message:
             parse_error_count += 1
             record["parse_error"] = error_message
@@ -219,7 +230,8 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
             continue
 
         parsed_file_count += 1
-        record["imports"] = published_imports(imports) if language == "csharp" else imports
+        private = _PRIVATE_IMPORTS.get(language)
+        record["imports"] = [item for item in imports if item["kind"] not in private] if private else imports
         record["defines"] = entry["defines"] if entry is not None else [sym["qualified_name"] for sym in file_symbols]
         files.append(record)
         symbols.extend(sorted(file_symbols, key=lambda sym: (sym["line"], sym["qualified_name"])))
@@ -239,13 +251,13 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
 
     # Link only after all parsers have excluded binary inputs. A hit can now
     # acquire or lose a target without re-parsing the importer.
-    web_paths = {path for path in fresh_entries if path.endswith(JS_SUFFIXES + TS_SUFFIXES)}
-    native_paths = fresh_entries.keys() - python_modules.keys() - web_paths
-    packages = go_packages(repo_root, native_paths)
-    pubspecs = dart_packages(repo_root, native_paths)
-    projects = csharp_projects(repo_root, native_paths)
-    csharp = CSharpLinks(fresh_entries, projects)
-    cpp = CppLinks(fresh_entries)
+    dart_paths = {path for path in fresh_entries if path.endswith(DART_SUFFIX)}
+    projects = _projects(repo_root, set(fresh_entries), manifests)
+    web = WebLinks(fresh_entries, projects["web"])
+    linkers = {"csharp": CSharpLinks(fresh_entries, projects["csharp"]), "cpp": CppLinks(fresh_entries),
+               "typescript": web, "javascript": web,
+               "go": GoLinks(fresh_entries, projects["go"]), "rust": RustLinks(fresh_entries, projects["rust"]),
+               "python": PythonLinks(fresh_entries, module_to_paths, projects["python"])}
     ts_sites: dict[tuple[str, str], dict[str, Any]] = {}
     edges: list[dict[str, str]] = []
     # Both private projections need only internal imports. Keep references
@@ -258,35 +270,17 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
         for item in record["imports"]:
             module = str(item["module"])
             imports_to.add(_import_edge_target(item))
-            if language in {"csharp", "cpp"}:
+            if language in linkers:
                 continue  # linked below, for the whole file at once
-            if language == "python":
-                internal.update(module_to_paths.get(module, ()))
-                name = item.get("name")
-                if name and name != "*":
-                    candidate = f"{module}.{name}" if module else str(name)
-                    internal.update(module_to_paths.get(candidate, ()))
-            elif language == "go":
-                internal.update(resolve_go(rel_path, module, packages))
-            elif language == "rust":
-                if target := resolve_rust(rel_path, module, item["kind"], native_paths):
-                    internal.add(target)
-            elif language == "dart":
-                if target := resolve_dart(rel_path, module, pubspecs, native_paths):
+            if language == "dart":
+                if target := resolve_dart(rel_path, module, projects["dart"], dart_paths):
                     internal.add(target)
                     ts_sites.setdefault((rel_path, target), item)
-            elif target := resolve_typescript_import(rel_path, module, web_paths):
-                internal.add(target)
-                ts_sites.setdefault((rel_path, target), item)
 
-        links: dict[str, dict[str, Any]] = {}
-        if language == "cpp":
-            links = cpp.targets(rel_path)
-        elif language == "csharp" and rel_path in fresh_entries:
-            links = csharp.targets(rel_path, fresh_entries[rel_path]["imports"])
-        for target, item in links.items():
-            internal.add(target)
-            ts_sites[rel_path, target] = item
+        if language in linkers and rel_path in fresh_entries:
+            for target, item in linkers[language].targets(rel_path).items():
+                internal.add(target)
+                ts_sites[rel_path, target] = item
 
         # Emit in (source, kind, target) order. Repeated imports or aliases
         # collapse to one edge, not one import record.
@@ -376,10 +370,28 @@ def _scan(repo_root: Path, generated_at: str | None, force: bool, cache_dir: Pat
     if overview:
         result = summarize_codegraph(graph)
         if cache_dir is not None and not warnings and fresh_entries and len(paths) == len(fresh_entries):
-            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, packages, pubspecs,
-                              projects)
+            remember_overview(cache_dir, result, fresh_entries, scripts, package_dirs, projects)
         return result
     return graph
+
+
+def _projects(repo_root: Path, paths: set[str], manifests: set[str]) -> dict[str, Any]:
+    """What the project files say about links. It equals its own JSON round trip."""
+    return {
+        "go": go_packages(repo_root, {path for path in paths if path.endswith(GO_SUFFIX)}),
+        "dart": dart_packages(repo_root, {path for path in paths if path.endswith(DART_SUFFIX)}),
+        "csharp": csharp_projects(repo_root, {path for path in paths if path.endswith(CSHARP_SUFFIX)}),
+        "python": python_roots({path for path in manifests if path.endswith(PYTHON_MANIFESTS)}),
+        "rust": rust_crates(repo_root, {path for path in manifests if path.endswith(RUST_MANIFEST)}),
+        "web": web_projects(repo_root, {path for path in manifests if path.endswith(WEB_MANIFESTS)}),
+    }
+
+
+def scan_native_file(
+    path: Path, *, rel_path: str, primary_module: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    scan = scan_rust if rel_path.endswith(RUST_SUFFIX) else scan_go
+    return scan(path, rel_path=rel_path, primary_module=primary_module)
 
 
 def _extractors():
@@ -415,8 +427,13 @@ def _scan_python_file(
     return visitor.imports, visitor.symbols, ""
 
 
-def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_result | OSError]:
+def _source_files(
+    repo_root: Path, warnings: list[str], manifests: set[str] | None = None,
+) -> dict[str, os.stat_result | OSError]:
     """Carry repository components through the walk and reuse each entry's stat.
+
+    The paths of the project files it passes go to `manifests`. An ignore rule
+    does not hide them: a package may ignore a manifest that Git tracks.
 
     No source is reopened for discovery. Graph records, warnings and cache keys
     are sorted at publication, so directory enumeration order is immaterial.
@@ -449,6 +466,8 @@ def _source_files(repo_root: Path, warnings: list[str]) -> dict[str, os.stat_res
                 except OSError as exc:
                     warnings.append(f"walk_error: {entry.path}: {exc}")
                     continue
+                if manifests is not None and name in MANIFEST_NAMES:
+                    manifests.add("/".join((*parts, name)))
                 if "." not in name or name.rpartition(".")[2] not in extractors:
                     continue
                 if name.endswith(TS_SUFFIXES + JS_SUFFIXES) and not is_typescript_source(name, parts):
