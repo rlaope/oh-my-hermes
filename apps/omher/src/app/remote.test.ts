@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { noteServerMode, parsePort, remoteOnly, serverLabel, serverMode } from "./remote";
+import { noteServerMode, parsePort, remoteOnly, serverLabel, serverMode, wslDistro, wslMode } from "./remote";
 import { handBots } from "../handover/HandoverCard";
 import { gateMode, sameStatus, type GateMode } from "./BridgeGate";
+import { isWslWindowsMount } from "../codegraph/CodeGraphTab";
 import type { Bot } from "../lib/protocol";
 
 afterEach(() => noteServerMode({ mode: "local" }));
@@ -61,5 +62,29 @@ describe("the gate in remote-only mode", () => {
     expect(sameStatus(a, { ...a, host: "demo@other" })).toBe(false);
     expect(sameStatus({ state: "ready", mode: "local" }, { state: "ready", mode: "remote", host: "h" })).toBe(false);
     expect(sameStatus(null, a)).toBe(false);
+    const w = { state: "ready" as const, mode: "wsl" as const, distro: "Ubuntu" };
+    expect(sameStatus(w, { ...w })).toBe(true);
+    expect(sameStatus(w, { ...w, distro: "Debian" })).toBe(false);
+  });
+});
+
+describe("WSL2 backend mode (rule 136)", () => {
+  it("tracks wsl mode separately from remote-only mode", () => {
+    noteServerMode({ mode: "wsl", distro: "Ubuntu-24.04" });
+    expect(wslMode()).toBe(true);
+    expect(wslDistro()).toBe("Ubuntu-24.04");
+    expect(remoteOnly()).toBe(false);
+    expect(serverMode()).toEqual({ mode: "wsl", distro: "Ubuntu-24.04" });
+    noteServerMode({ mode: "local" });
+    expect(wslMode()).toBe(false);
+    expect(wslDistro()).toBeUndefined();
+  });
+
+  it("flags WSL /mnt/<drive> paths for Code Graph performance hint", () => {
+    expect(isWslWindowsMount("/mnt/c/Users/dev/repo")).toBe(true);
+    expect(isWslWindowsMount("/mnt/D/work")).toBe(true);
+    expect(isWslWindowsMount("/home/dev/repo")).toBe(false);
+    expect(isWslWindowsMount("/mnt/data/repo")).toBe(false);
+    expect(isWslWindowsMount(undefined)).toBe(false);
   });
 });

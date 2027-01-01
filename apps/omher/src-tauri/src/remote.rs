@@ -478,6 +478,13 @@ pub fn use_remote(home: &Path, remote: &Arc<Remote>, bridge: &Bridge, peers: &Pe
         }
         return Err(e);
     }
+    if let Err(e) = crate::wsl::clear_mode(home) {
+        if let Some(up) = adopt {
+            up.stop();
+        }
+        return Err(e);
+    }
+    bridge.set_wsl(None);
     remote.start(mode, adopt.map(|up| Box::new(up) as Box<dyn Link>));
     bridge.stop();
     peers.stop_all();

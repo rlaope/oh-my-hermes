@@ -197,6 +197,10 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
   general: {
     "peer.noMachines": "an empty-list line, not a setting",
     "ud.auditTitle": "shown only once remote local actions exist in this session",
+    "wsl.section": "shown only on Windows when WSL2 distributions are installed or active",
+    "wsl.activeBadge": "a status line shown only when WSL2 backend mode is active",
+    "wsl.distro": "shown only on Windows when WSL2 distributions are installed",
+    "wsl.useWindows": "shown only when WSL2 backend mode is active",
   },
 };
 

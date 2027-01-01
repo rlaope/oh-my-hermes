@@ -21401,7 +21401,7 @@ def _distinct_room_members(members: Any) -> list[str]:
 
 
 class SwarmTransport:
-    """Rule 136. Only existing recorded threads, on profiles selected in this desktop.
+    """Rule 137. Only existing recorded threads, on profiles selected in this desktop.
 
     A peer never receives swarm.control or a local path. It sees exactly the same scoped
     thread operations it would see if the user opened a thread on that peer in the sidebar.
