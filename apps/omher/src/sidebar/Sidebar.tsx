@@ -8,7 +8,8 @@ import { slots } from "../features";
 import { CalendarIcon, CloseIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
 import { botWork, workWake } from "../state/avatarScene";
 import { useWakeAt } from "../elsewhere/useNow";
-import { activityLabel, assignmentDetail, useSwarmActivity } from "../swarm/activity";
+import { assignmentDetail, useSwarmActivity } from "../swarm/activity";
+import { SidebarSearch } from "./SidebarSearch";
 import { Avatar } from "../ui";
 import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
@@ -180,7 +181,6 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         ? saTab
         : "classic";
   const assignments = useSwarmActivity(localDesktop);
-  const first = assignments[0];
   const extra = assignments.filter((a, i) =>
     lead || (mode !== "classic" && mode !== "bots") || !listed.some(b => b.name === a.bot) ||
     assignments.findIndex(item => item.bot === a.bot) !== i);
@@ -295,7 +295,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         </div>
       </div>
       {lead && <LeadHome lead={lead} />}
-      <div className="search">
+      <SidebarSearch localDesktop={localDesktop} items={assignments} current={s.ui.view === "swarm"} open={s.openSwarm}>
         <SearchIcon />
         <input
           ref={search}
@@ -315,7 +315,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
             <CloseIcon />
           </IconButton>
         )}
-      </div>
+      </SidebarSearch>
       {SESSIONS_ENTRY && !focusTerminals && !lead && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
           {modeTab("sidebar-mode-all", "space.tabAll", mode === "classic", () => switchMode("classic"))}
@@ -340,24 +340,6 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       )}
       <TasksBar />
       <GhDashBar />
-      {localDesktop && (
-        <button
-          type="button"
-          className="side-swarm"
-          onClick={() => first ? s.openSwarm(first.run, first.phase === "blocked" ? first.id : undefined) : s.openSwarm()}
-          aria-current={s.ui.view === "swarm" ? "page" : undefined}
-          data-testid="nav-swarm"
-        >
-          <svg width="18" height="15" viewBox="0 0 20 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M8.5 5.5 5 11.8m6.5-6.3 3.5 6.3m-8.5 2h7"/>
-            <circle cx="10" cy="3.8" r="2.4"/><circle cx="4" cy="13.8" r="2.4"/><circle cx="16" cy="13.8" r="2.4"/>
-          </svg>
-          {t("swarm.title")}
-          {first && <span className="side-swarm-state" data-phase={first.phase} role="status">
-            {activityLabel(first)}{assignments.length > 1 && first.phase !== "blocked" ? " · " + assignments.length : ""}
-          </span>}
-        </button>
-      )}
       {extra.length > 0 && !needle && <div className="side-swarm-extra">
         {extra.map(a => {
           const bot = s.bots.find(b => b.name === a.bot);

@@ -3363,21 +3363,39 @@ body.row-dragging .bot-w .bot-new {
   overflow-wrap: anywhere;
 }
 
+/* Share the search row's fixed height. The bot and terminal split must not
+   move when the Swarm entry appears, the board opens or its status changes. */
+.search:has(.side-swarm) { padding-inline-end: 2px; }
+.search:has(.side-swarm:focus) { box-shadow: none; }
 .side-swarm {
-  margin-bottom: 8px;
-  display: flex;
-  flex: none;
-  gap: 10px;
+  display: inline-flex;
   align-items: center;
-  padding: 6px var(--side-x);
-  color: var(--muted);
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  gap: 5px;
+  padding-inline: 6px;
+  background: var(--side);
+  color: var(--body);
   font-size: 12px;
   border-radius: var(--r);
+  white-space: nowrap;
+  cursor: pointer;
 }
 .side-swarm:hover { color: var(--ink); background: var(--hover); }
 .side-swarm[aria-current] { color: var(--ink); background: var(--active-row); }
-.side-swarm { min-width: 0; white-space: nowrap; }
-.side-swarm > svg { flex: none; }
+.side-swarm:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.side-swarm > svg { width: 15px; }
+.side-swarm[data-phase] > svg { color: var(--accent); }
+.side-swarm[data-phase=blocked] > svg { color: var(--warn-text); }
+.side-swarm > .side-swarm-count { color: var(--accent); font-size: 11px; font-variant-numeric: tabular-nums; }
+.side-swarm[data-phase=blocked] > .side-swarm-count { color: var(--warn-text); }
+@container side (max-width: 214px) {
+  .side-swarm { gap: 4px; padding-inline: 4px; }
+  .search:has(input:focus, .search-clear) .side-swarm-label { display: none; }
+}
+.window.narrow .side-swarm { height: 44px; min-width: 44px; }
 .side-swarm-state {
   display: block;
   overflow: hidden;
@@ -3386,7 +3404,18 @@ body.row-dragging .bot-w .bot-new {
   font-size: 12px;
   color: var(--accent);
 }
-.side-swarm > .side-swarm-state { margin-inline-start: auto; font-size: 11px; }
+.side-swarm > .side-swarm-state { font-size: 11px; max-width: 92px; }
+@container side (max-width: 327px) {
+  .side-swarm > .side-swarm-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+@container side (min-width: 328px) {
+  .side-swarm-count { display: none; }
+}
 .side-swarm-state[data-phase=blocked] { color: var(--warn-text); }
 .bot-swarm {
   position: absolute;
@@ -3397,7 +3426,7 @@ body.row-dragging .bot-w .bot-new {
   border-radius: 3px;
 }
 .bot-swarm:hover { text-decoration: underline; }
-.side-swarm-extra { overflow-y: auto; max-height: min(24vh, 176px); margin-bottom: 6px; }
+.side-swarm-extra { overflow-y: auto; max-height: clamp(44px, calc(100vh - 640px), 132px); margin-bottom: 6px; }
 .side-swarm-extra button {
   display: flex;
   width: 100%;
