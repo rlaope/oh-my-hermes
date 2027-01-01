@@ -37,9 +37,9 @@ _BARE_PR = re.compile(r"(?<![\w.-])#(\d{1,9})(?!\d)")
 _CLAUSES = re.compile(
     r"(?i)(?<=[.;!?])\s+|\n+|,?\s+(?=(?:but|while|although|whereas)\b)"
 )
-_NEXT_PR = re.compile(
-    r"(?i)(?:,\s*|\s+and\s+)(?=(?:https://github\.com/|[\w.-]+/[\w.-]+#|(?:PR )?#\d))"
-)
+_PR_MENTION = re.compile("|".join((_PR_URL.pattern, _PR_SHORT.pattern, _BARE_PR.pattern)))
+_SHARED_SUBJECT = re.compile(r"(?i)\s*(?:,\s*(?:and\s+)?|(?:and|&)\s+)(?:PR\s+)?")
+_CONDITIONAL = re.compile(r"(?i)\b(?:if|once|when|unless|until|before)\b")
 _NOT_MERGED = re.compile(
     r"(?i)\b(?:not|never|isn'?t|wasn'?t|hasn'?t|once|before (?:it is |it'?s )?)\s*(?:(?:yet|been) )*"
     r"merged(?: upstream| to main| into main)?\b"
@@ -210,13 +210,19 @@ def _named_refs(clause: str, known: dict[str, str]) -> list[str]:
 def _pr_clauses(text: str):
     """Keep shared subjects together, but split 'A failed and B merged'."""
     for sentence in _CLAUSES.split(text):
-        start = scan = 0
-        for boundary in _NEXT_PR.finditer(sentence):
-            part = sentence[scan:boundary.start()]
-            scan = boundary.end()
-            if any(cue.search(part) for cue in (_PR_ACTION, _PR_DONE, _MERGED, _UNRELEASED, _RELEASED_DONE)):
-                yield sentence[start:boundary.start()]
-                start = boundary.end()
+        start = 0
+        previous = None
+        for ref in _PR_MENTION.finditer(sentence):
+            if previous is not None:
+                gap = sentence[previous:ref.start()]
+                if not _SHARED_SUBJECT.fullmatch(gap):
+                    # A dependency or contrast has its own predicate. Keep
+                    # conditional markers with the reference they qualify.
+                    condition = _CONDITIONAL.search(gap)
+                    boundary = previous + condition.start() if condition else ref.start()
+                    yield sentence[start:boundary]
+                    start = boundary
+            previous = ref.end()
         yield sentence[start:]
 
 
@@ -238,10 +244,13 @@ def _pr_evidence(text: str, context: str = "", meta: dict[str, Any] | None = Non
             elif clause.lower().startswith("but "):
                 refs = previous
         previous = refs
-        positive = _unnegated(clause)
-        pending = bool(_UNRELEASED.search(clause))
+        # Instructions about what to do once a PR merges are not closure evidence.
+        condition = _CONDITIONAL.search(clause)
+        observed = clause[:condition.start()] if condition else clause
+        positive = _unnegated(observed)
+        pending = bool(_UNRELEASED.search(observed))
         merged = bool(_MERGED.search(positive))
-        released = bool(_RELEASED_DONE.search(clause)) and not pending
+        released = bool(_RELEASED_DONE.search(observed)) and not pending
         settled = merged or released or bool(_PR_DONE.search(positive))
         action = bool(_PR_ACTION.search(clause))
         pending = pending and not _NOT_MERGED.search(clause)
@@ -799,16 +808,23 @@ def _open_prs(
     done_cards = _recent_done_cards(conn, now)
 
     settled_prs: set[str] = set()
+    recent_prs: set[str] = set()
     for card in done_cards:
         if stewardship.is_diagnosis_key(card["idempotency_key"]):
             continue
         text, meta = _done_card_text(card)
         settled_prs.update(slug for slug, item in _pr_evidence(text, meta=meta).items() if item.settled)
+        # Give the owner one day after the most recent close, even when an
+        # older card or idle conversation reports the same PR independently.
+        if now - float(card["completed_at"]) < DAY:
+            contract = str(card["completion_contract"] or "") if "completion_contract" in card.keys() else ""
+            recent_prs.update(slug for slug, _ in _pr_refs(f"{text}\n{contract}\n{meta.get('published_pr') or ''}"))
 
     def _emit_pr(slug: str, url: str, label: str, facts: str, sig: str) -> None:
         if (
             slug in seen_prs
             or slug in settled_prs
+            or slug in recent_prs
             or slug in board.active_prs
             or f"{stewardship.PREFIX}wip:pr:{slug}:" in board.active_wip_prefixes
         ):
@@ -830,8 +846,7 @@ def _open_prs(
             tid = str(card["id"])
             if stewardship.is_diagnosis_key(card["idempotency_key"]) or tid in board.active_parent_ids:
                 continue
-            # Just closed: its owner was woken with it and has not had a day to act.
-            if _card_paused(conn, tid) or now - float(card["completed_at"]) < DAY:
+            if _card_paused(conn, tid):
                 continue
             text, meta = _done_card_text(card)
             tail = _tail(text)
