@@ -1414,28 +1414,26 @@ def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
         answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
 
 
-# Opens by asking for a text or picture. A preposition before the document word ("a button to generate a report",
-# "a component for the diagram") means something else is asked for, so the project note stays.
+# Only a request that opens by asking for a text or picture ABOUT something. "an image upload", "an error message
+# for the form" or "um componente de diagrama" name code, so anything not listed here keeps the project note.
 _ASKS_FOR_A_DOCUMENT = re.compile(
     r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
     r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\s+(?:me\s+)?"
     r"(?:(?!(?:for|to|of|with|in|on|para|pra|de|do|da|com|no|na)\b)[\w-]+\s+){0,3}?"
+    r"(?:(?:e-?mail|reply|resposta)(?=\s+(?:to|for|para|pra)\b)|"
     r"(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note|diagrama|resumo|"
-    r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)\b", re.IGNORECASE)
-# The document word names code ("a diagram component"), or the text goes into the repository.
-_IS_PROJECT_WORK = re.compile(
-    r"\b(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note)\s+"
-    r"(?:component|module|function|endpoint|page|button|handler|service|class|feature|generator|template|sender)\b"
-    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b",
-    re.IGNORECASE)
-_CLAUSE = re.compile(r"[.;,!?\n]|\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b", re.IGNORECASE)
+    r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)(?=\s*(?:$|[.!?,;:\n]|(?:of|about|explaining|describing|"
+    r"showing|summari[sz]ing|that (?:explains|shows|describes)|sobre|explicando|mostrando|descrevendo|resumindo|"
+    r"disso|disto|desse|dessa|do|da|dos|das)\b)))", re.IGNORECASE)
+# A second thing is asked for, or the text goes into the codebase.
+_MORE_THAN_A_DOCUMENT = re.compile(
+    r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;,!?\n]\s*\S"
+    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b", re.IGNORECASE)
 
 
 def _only_a_document(words: str) -> bool:
-    """A document is asked for, and no later clause asks for a change. What it is about does not count."""
-    if not _ASKS_FOR_A_DOCUMENT.search(words) or _IS_PROJECT_WORK.search(words):
-        return False
-    return not any(_ASKS_TO_CHANGE.search(clause) for clause in _CLAUSE.split(words)[1:])
+    """A document is asked for and nothing else. When in doubt the project note stays."""
+    return bool(_ASKS_FOR_A_DOCUMENT.search(words)) and not _MORE_THAN_A_DOCUMENT.search(words)
 
 
 def _routine(words: str) -> bool:

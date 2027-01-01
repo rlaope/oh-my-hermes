@@ -216,7 +216,15 @@ class SecondReviewTests(Case):
                       "Create a diagram and rename the login form"):
             with self.subTest(words=words):
                 self.assertFalse(main_session._routine(words))
-        for words in ("Create a diagram of the app", "Make a diagram explaining this work"):
+        for words in ("Create an image upload", "Create a report table in the database",
+                      "Create an error message for the login form", "Cria uma mensagem de erro no login",
+                      "Create a diagram and wire it into the settings page",
+                      "Create a diagram of the app and wire it into the settings page",
+                      "Draw a diagram of the app. Wire it in."):
+            with self.subTest(words=words):
+                self.assertFalse(main_session._routine(words))
+        for words in ("Create a diagram of the app", "Make a diagram explaining this work", "draft a reply to Ana",
+                      "cria um resumo da reunião", "write me an e-mail about the delay"):
             with self.subTest(words=words):
                 self.assertTrue(main_session._routine(words))
 
