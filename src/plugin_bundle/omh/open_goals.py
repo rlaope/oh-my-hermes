@@ -388,6 +388,12 @@ def look(home: Path) -> str:
                             lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
                     except stewardship.ERRORS as err:
                         lines.append(f"- {task}: failed: OMH could not read this card ({str(err)[:200]})")
+                held = [row[0] for row in conn.execute("SELECT id FROM tasks WHERE status = 'blocked' ORDER BY created_at, rowid")]
+            omh_home = runtime_paths.plugin_homes(None, home)[0]
+            for task in held:  # this look is a new process, so it judges with the plugin installed now
+                line = main_session._safe(lambda: kanban_lifecycle.close_verified_card(
+                    omh_home=omh_home, hermes_home=home, board=board, task_id=task), failed="failed: OMH could not close this verified card")
+                lines += [f"- {task}: {line}"] if line else []
         except stewardship.ERRORS as err:
             lines.append(f"- board {board}: failed: OMH could not read it ({str(err)[:200]})")
     lines += main_session._safe(native_question_watch.reconcile, home, now, failed=["- native question watch: unavailable"]) or []

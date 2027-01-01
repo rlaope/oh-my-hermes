@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest import mock
+
 from test_card_contract import CARD, TASK, CardBoard, _remove
 
 from omh.plugin_bundle.omh import kanban_lifecycle
@@ -45,17 +47,27 @@ class PlainFolderTests(CardBoard):
         (self.repo / "sub").mkdir()
         self.assertFalse(kanban_lifecycle._no_git(self.repo / "sub"))
 
+    def test_damaged_bare_repository_is_not_a_plain_folder(self) -> None:
+        self.folder()
+        (self.repo / "HEAD").write_text("unreadable", encoding="utf-8")
+        (self.repo / "objects").mkdir()
+        (self.repo / "refs").mkdir()
+        self.assertFalse(kanban_lifecycle._no_git(self.repo))
 
-def test_dir_workspace_without_git_verifies_and_completes() -> None:
-    """The one command in the card's `Done when` names this function."""
-    board = PlainFolderTests("folder")
-    board.setUp()
-    try:
-        board.folder()
-        board.claim(PLAIN)
-        assert board.verify()
-        assert board.closing() == ""
-        board.close()
-        assert board.status() == "done"
-    finally:
-        board.doCleanups()
+    def test_a_timeout_cannot_preserve_a_stale_plain_folder_receipt(self) -> None:
+        self.folder()
+        self.claim(PLAIN)
+        self.assertTrue(self.verify())
+        with mock.patch.object(kanban_lifecycle, "verify_kanban_task", side_effect=TimeoutError):
+            self.assertIn("check_not_run", self.closing())
+
+    def test_dir_workspace_without_git_verifies_and_completes(self) -> None:
+        self.folder()
+        self.claim(PLAIN)
+        self.assertTrue(self.verify())
+        line = self.worker_turn()["context"]
+        self.assertIn("do not run `git init`", line)
+        self.assertNotIn("Work, commit", line)
+        self.assertEqual(self.closing(), "")
+        self.close()
+        self.assertEqual(self.status(), "done")

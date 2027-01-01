@@ -277,16 +277,25 @@ Evidence: the test run
 Known facts: hello.py holds the function
 ```
 
-A card that lacks one of them, or whose "done when" has no command in code
-marks that OMH can run, does not start; the board shows what is missing. The
-card closes once `omh coding verify-task` has passed on the workspace's current
-commit, so the workspace is a git repository. The one exception is a
-`workspace_kind: dir` card whose folder no repository holds: its check runs on
-the folder as it is, and runs again at the close (a check that needs more than 20
-seconds rests on the worker's `verify-task`). `kanban_complete` is refused
-until then. Hermes offers no veto for a close from a terminal, so OMH moves
-such a card back to blocked right after it, with the reason. Persistent goals
-and Outcomes keep their own rules.
+A card stays on the board without starting if a field is missing or "done when"
+lacks a command in code marks that OMH can run. The board shows what is missing.
+A Git workspace needs a passing `omh coding verify-task` on the current commit.
+For a `workspace_kind: dir` card outside any repository, OMH checks the folder
+as it is and checks it again at close. A timeout keeps the plain folder card open.
+Read-only goal checks retain their existing timeout rules.
+OMH refuses `kanban_complete` until verification passes. Hermes offers no veto
+for a close from a terminal, so OMH immediately moves an unverified card back
+to blocked with the reason. Persistent goals and Outcomes keep their own rules.
+
+A process keeps the plugin it loaded, so a worker started before an update may
+refuse a close that the installed plugin accepts, and leave the card blocked.
+With `main_session: free`, the goal loop checks the latest `transient` or
+`capability` block for an explicit `kanban_complete` refusal. It requires the
+blocked worker's passing receipt, the current completion gate and the original
+dispatch's DAG verification. A review request, an exhausted retry budget, a
+`Stays open:` line or a changed hold leaves the card open. Hermes records the
+close in its own audit run. Child cards still verify the original worker's
+commit against the receipt.
 
 The chat that files cards can be a plain Hermes without OMH. Set OMH up in the
 worker's profile alone, here one named `builder`; later runs of `omh update`
