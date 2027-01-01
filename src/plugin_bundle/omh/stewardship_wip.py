@@ -33,10 +33,12 @@ _LINEAGE = 32
 _LOCAL_SOURCES = ("local", "tui", "desktop", "cli", "gui")
 _PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d{1,9})(?!\d)")
 _PR_SHORT = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d{1,9})(?!\d)")
-_BARE_PR = re.compile(r"#(\d{1,9})(?!\d)")
+_BARE_PR = re.compile(r"(?<![\w.-])#(\d{1,9})(?!\d)")
 _CLAUSES = re.compile(
     r"(?i)(?<=[.;!?])\s+|\n+|,?\s+(?=(?:but|while|although|whereas)\b)"
-    r"|(?:,\s*|\s+and\s+)(?=(?:https://github\.com/|[\w.-]+/[\w.-]+#|(?:PR )?#\d))"
+)
+_NEXT_PR = re.compile(
+    r"(?i)(?:,\s*|\s+and\s+)(?=(?:https://github\.com/|[\w.-]+/[\w.-]+#|(?:PR )?#\d))"
 )
 _NOT_MERGED = re.compile(
     r"(?i)\b(?:not|never|isn'?t|wasn'?t|hasn'?t|once|before (?:it is |it'?s )?)\s*(?:(?:yet|been) )*"
@@ -195,43 +197,61 @@ class _PrEvidence:
         return self.merged and self.pending and not self.released
 
 
+def _named_refs(clause: str, known: dict[str, str]) -> list[str]:
+    """A bare number identifies a PR only if one repository in context matches it."""
+    found = dict(_pr_refs(clause))
+    for number in _BARE_PR.findall(clause):
+        matches = [key for key in known if key.rsplit("#", 1)[1] == number]
+        if len(matches) == 1:
+            found[matches[0]] = known[matches[0]]
+    return list(found)
+
+
+def _pr_clauses(text: str):
+    """Keep shared subjects together, but split 'A failed and B merged'."""
+    for sentence in _CLAUSES.split(text):
+        start = scan = 0
+        for boundary in _NEXT_PR.finditer(sentence):
+            part = sentence[scan:boundary.start()]
+            scan = boundary.end()
+            if any(cue.search(part) for cue in (_PR_ACTION, _PR_DONE, _MERGED, _UNRELEASED, _RELEASED_DONE)):
+                yield sentence[start:boundary.start()]
+                start = boundary.end()
+        yield sentence[start:]
+
+
 def _pr_evidence(text: str, context: str = "", meta: dict[str, Any] | None = None) -> dict[str, _PrEvidence]:
-    """Attribute each cue to a single PR. An empty key is release work with no named PR."""
+    """Attribute each cue to its own PRs. An empty key is release work with no named PR."""
     meta = meta or {}
     published = _pr_refs(str(meta.get("published_pr") or ""))
     known = dict([*_pr_refs(context), *_pr_refs(text), *published])
     evidence: dict[str, _PrEvidence] = {}
     sole = next(iter(known)) if len(known) == 1 else ""
-    previous = ""
-    for clause in _CLAUSES.split(text):
+    previous: list[str] = []
+    for clause in _pr_clauses(text):
         if _OFFER.search(clause):
             continue
-        refs = _pr_refs(clause)
-        if len(refs) == 1:
-            slug = refs[0][0]
-        elif refs:
-            previous = ""
-            continue  # multiple subjects with no clause boundary
-        elif numbers := _BARE_PR.findall(clause):
-            matches = [key for key in known if key.rsplit("#", 1)[1] in numbers]
-            if len(matches) != 1:
-                previous = ""
-                continue
-            slug = matches[0]
-        elif not known or sole:
-            slug = sole
-        elif previous and clause.lower().startswith("but "):
-            slug = previous
-        else:
-            continue
-        previous = slug
-        item = evidence.setdefault(slug, _PrEvidence(known.get(slug, "")))
+        refs = _named_refs(clause, known)
+        if not refs and not _BARE_PR.search(clause):
+            if not known or sole:
+                refs = [sole]
+            elif clause.lower().startswith("but "):
+                refs = previous
+        previous = refs
         positive = _unnegated(clause)
-        item.merged |= bool(_MERGED.search(positive))
-        item.pending |= bool(_UNRELEASED.search(clause) and not _NOT_MERGED.search(clause))
-        item.released |= bool(_RELEASED_DONE.search(clause))
-        item.settled |= bool(_PR_DONE.search(positive) or item.merged or item.released)
-        item.action |= bool(_PR_ACTION.search(clause))
+        pending = bool(_UNRELEASED.search(clause))
+        merged = bool(_MERGED.search(positive))
+        released = bool(_RELEASED_DONE.search(clause)) and not pending
+        settled = merged or released or bool(_PR_DONE.search(positive))
+        action = bool(_PR_ACTION.search(clause))
+        pending = pending and not _NOT_MERGED.search(clause)
+        for slug in refs:
+            item = evidence.setdefault(slug, _PrEvidence(known.get(slug, "")))
+            item.merged |= merged
+            item.pending |= pending
+            item.released |= released
+            item.settled |= settled
+            item.action |= action
 
     # A card-wide flag cannot settle every reference in a multi-PR report.
     if meta and (len(published) == 1 or len(known) <= 1):
@@ -810,7 +830,8 @@ def _open_prs(
             tid = str(card["id"])
             if stewardship.is_diagnosis_key(card["idempotency_key"]) or tid in board.active_parent_ids:
                 continue
-            if _card_paused(conn, tid):
+            # Just closed: its owner was woken with it and has not had a day to act.
+            if _card_paused(conn, tid) or now - float(card["completed_at"]) < DAY:
                 continue
             text, meta = _done_card_text(card)
             tail = _tail(text)

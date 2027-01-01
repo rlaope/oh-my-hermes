@@ -358,6 +358,28 @@ class LocalEvidenceTests(unittest.TestCase):
     def done(self, summary, **metadata):
         task = self.board.create_task(self.conn, title="Status", body="")
         self.board.complete_task(self.conn, task, summary=summary, metadata=metadata)
+        self.conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (self.now - stewardship_wip.DAY, task))
+
+    def test_every_actionable_pr_is_read_and_state_stays_with_its_own(self):
+        both = stewardship_wip._pr_evidence("acme/app#42 still has failing CI. acme/app#43 needs rebase.")
+        self.assertEqual([slug for slug, item in both.items() if item.action], ["acme/app#42", "acme/app#43"])
+        text = "acme/app#42 released in v1. acme/app#43 merged to main, not yet released."
+        self.assertEqual([key for key, item in stewardship_wip._pr_evidence(text).items() if item.needs_release()], ["acme/app#43"])
+        text = "acme/app#42 merged to main, not yet released. acme/app#43 still open with failing CI."
+        self.assertEqual([key for key, item in stewardship_wip._pr_evidence(text).items() if item.needs_release()], ["acme/app#42"])
+        text = "acme/app#42 merged to main. acme/app#43 still has failing CI."
+        self.assertEqual({key for key, item in stewardship_wip._pr_evidence(text).items() if item.settled}, {"acme/app#42"})
+
+    def test_shared_subjects_and_same_number_in_different_repositories(self):
+        self.done("acme/app#42 and acme/lib#42 have failing CI. acme/app#42 merged to main.")
+        self.assertEqual(self.keys(), ["wip:pr:acme/lib#42"])
+
+    def test_wait_for_a_full_day_after_close_before_following_up(self):
+        self.done("acme/app#42 has failing CI.")
+        self.now -= 1
+        self.assertEqual(self.keys(), [])
+        self.now += 1
+        self.assertEqual(self.keys(), ["wip:pr:acme/app#42"])
 
     def test_distinct_actions_survive_coverage_and_release_in_one_session(self):
         self.chat("long", "acme/app#42 has failing CI and acme/app#43 needs rebase. "
@@ -757,6 +779,42 @@ if kb is not None and base is not None:
                     )
             self.look(3600)
             self.assertEqual(len(self.filed(f"omh-steward:wip:card:{stuck}:")), 1)
+
+        def test_a_just_closed_card_waits_a_day_before_its_pr_is_chased(self) -> None:
+            with kbc.connect_closing() as conn:
+                card = kb.create_task(conn, title="Fix", body="Goal: x", assignee="default", initial_status="running")
+                kb.complete_task(conn, card, summary="https://github.com/acme/app/pull/7 opened, CI failed.")
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE tasks SET completed_at = ? WHERE id = ?", (self.clock.now - 60, card))
+            self.look()
+            self.assertEqual(self.filed("omh-steward:wip:pr:acme/app#7:"), [])
+            self.look(stewardship_wip.DAY)
+            self.assertEqual(len(self.filed("omh-steward:wip:pr:acme/app#7:")), 1)
+
+        def test_long_tool_turn_and_compacted_todo_deferral(self) -> None:
+            self.session("long-turn", "desktop", title="Long turn", idle=2 * stewardship_wip.DAY)
+            self.add_msg("long-turn", "user", "Rebuild the index")
+            for n in range(30):
+                self.add_msg("long-turn", "tool", f"step {n}")
+            self.add_msg("long-turn", "assistant", "Next step: run the index check.")
+            self.look()
+            self.assertEqual(len(self.filed("omh-steward:wip:session:long-turn:")), 1)
+            omh_home = Path(os.environ["OMH_HOME"])
+            record = todo_store.todo_path(omh_home, "parent-plan")
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(
+                json.dumps({
+                    "schema_version": todo_store.TODO_SCHEMA_VERSION,
+                    "session_ref": "parent-plan",
+                    "deferred_reason": "next sprint",
+                    "items": [{"text": "x", "state": "pending"}],
+                }),
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                todo_store, "todo_session_lineage", lambda ref, hermes_home=None: [ref, "parent-plan"]
+            ):
+                self.assertEqual(stewardship_wip._omh_open_todo(omh_home, self.home, "child-plan"), ("", True))
 
         def test_quiet_hours_and_per_pass_card_limit_apply_to_wip(self) -> None:
             for idx in range(5):
