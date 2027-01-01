@@ -4117,7 +4117,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
-                if typed and not self.agent_arrived:  # else the keys were meant for the agent just left
+                if typed:
+                    if self.agent_arrived:
+                        # Discard the old keys, not the start of a paste whose tail may arrive after paint.
+                        self.agent_input_changed = True
                     self._take_input(typed)
                 self._render_when_due()  # the first frame does not wait for a first read
                 while self.exit_code is None:

@@ -11,6 +11,7 @@ from omh.tui import agent_switch, antigravity
 from omh.tui.antigravity_session import Session
 from omh.tui.antigravity_view import View, choose_bridge, interact
 from omh.tui.keys import DOWN, ENTER, ESCAPE, PASTE_LATE_SECONDS, PASTE_SETTLE_SECONDS, Key, KeyDecoder, Paste
+from omh.tui.launch import SESSION_FILE_ENV
 from test_tui_antigravity import recording, rendered
 from test_tui_antigravity_input import Editor
 from test_tui_modes import make_app
@@ -375,6 +376,48 @@ class WorkTests(Editor, unittest.TestCase):
                     # Hermes expands a task-bearing /agents only on submission.
                     self.assertEqual(client.named('slash.exec'), [{'command': 'ulw-work run tests', 'session_id': app.sid}])
                     self.assertFalse(client.named('prompt.submit'))
+
+    def test_paste_started_during_the_launch_query_cannot_submit_a_workflow(self):
+        link = self.view.link
+        link.hermes, link.workflow = 'owner', '/agents run tests'
+        marker = self.root / 'session'
+        for split in (False, True):
+            with self.subTest(split=split):
+                link.stage(marker)
+                now = [1.0]
+                app, client = make_app(clock=lambda: now[0], environ={
+                    'OMH_HOME': str(link.paths.omh_home), 'HERMES_HOME': str(link.paths.hermes_home),
+                    SESSION_FILE_ENV: str(marker),
+                })
+                app.stored_id, app.session_cwd = link.hermes, str(self.root)
+                app.agent_arrived = app._receive_agent_handoff()
+                self.assertTrue(app.agent_arrived)
+                self.assertEqual(app.composer.text, link.workflow)
+                app.terminal.typed_during_query = b'\x1b[200~' if split else b'\x1b[200~\r\x1b[201~'
+
+                def reads():
+                    # The first paint sees no queued bytes. The paste stalls before its tail arrives.
+                    now[0] += PASTE_SETTLE_SECONDS + 0.01
+                    yield b''
+                    if split:
+                        yield b'\r'
+                        yield b'\x1b[201~'
+                    self.assertFalse(client.named('slash.exec') or client.named('prompt.submit'))
+                    self.assertEqual(app.composer.text, link.workflow)
+                    yield b'\x1b[13u'  # a fresh Enter after the marker
+                    raise EOFError
+
+                keys = reads()
+
+                def read(timeout, wake=None):
+                    return next(keys) if timeout else b''
+
+                with patch.object(app.terminal, 'read', read):
+                    _, typed, row = app.terminal.query_background()
+                    app.clear_launch_screen(row)
+                    self.assertEqual(app.run(typed), 0)
+                self.assertEqual(client.named('slash.exec'), [{'command': 'ulw-work run tests', 'session_id': app.sid}])
+                self.assertFalse(client.named('prompt.submit'))
 
     def test_workflow_draft_roundtrips_once_and_cannot_replace_a_hermes_draft(self):
         link = self.view.link
