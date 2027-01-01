@@ -172,7 +172,7 @@ class FileEditReceipt:
 class DeliveryReceipt:
     """An exact git push or gh pr create outcome observed in this turn."""
 
-    kind: str  # "push" | "pr"
+    kind: str  # "push" | "pr" | "merge"
     repo: str
     ref: str
     sha: str
@@ -452,9 +452,24 @@ def clear_session(session_id: object) -> None:
         _NEXT_TURN_NOTES.pop(sid, None)
 
 
+_RETRIED: dict[tuple[str, str], None] = {}
+
+
+def claim_retry(session_id: str, turn_id: str) -> bool:
+    """True once per turn, shared by both retry seams, so no turn is forced twice."""
+    with _LOCK:
+        if (session_id, turn_id) in _RETRIED:
+            return False
+        _RETRIED[(session_id, turn_id)] = None
+        while len(_RETRIED) > 512:
+            del _RETRIED[next(iter(_RETRIED))]
+        return True
+
+
 def reset_for_tests() -> None:
     """Clear all in-memory turn truth, telemetry events, and next-turn notes."""
     with _LOCK:
+        _RETRIED.clear()
         _LEDGER.clear()
         _EVENTS.clear()
         _NEXT_TURN_NOTES.clear()
@@ -715,6 +730,13 @@ def _record_terminal_unlocked(
             )
         return
 
+    merge = _non_cd_segments(command)
+    if merge and len(merge) == 1 and not _RUNS_NOTHING.intersection(merge[0]) and (
+            (_basename(merge[0][0]) == "gh" and merge[0][1:3] == ["pr", "merge"])
+            or (_basename(merge[0][0]) == "git" and merge[0][1:2] == ["merge"] and "--abort" not in merge[0])):
+        _append_bounded(state.deliveries, DeliveryReceipt(kind="merge", repo="", ref="", sha="", pr_url="", exit_code=0))
+        return
+
     # 3. Exact `git push` delivery receipt
     push_info = _classify_git_push(command, output)
     if push_info is not None:
@@ -812,6 +834,7 @@ def _extract_target(args: Mapping[str, object], fallback: str) -> str:
 
 
 def _split_and_segments(command: str) -> list[list[str]] | None:
+    command = re.sub(r"\s+\d?>&\d(?=\s|$)", "", command)  # `2>&1` moves a stream; the exit code stays the runner's
     if not command or _SHELL_DISALLOWED_RE.search(command):
         return None
     parts = command.split("&&")
@@ -888,6 +911,13 @@ def _segment_test_or_check(tokens: list[str]) -> tuple[str, tuple[str, ...]] | N
         return None
     head = _basename(core[0])
     rest = core[1:]
+
+    # A project's own verify/test script, run by path or through its interpreter.
+    through = bool(rest) and (head in {"bash", "sh", "zsh"} or head in _PYTHON_BINARIES or head.startswith("python3."))
+    script = rest[0] if through else core[0]
+    if (through or "/" in script) and re.fullmatch(
+            r"(?:verify|test|check|run[-_]?tests?)(?:[-_][\w-]+)?\.(?:sh|py)", _basename(script)):
+        return _basename(script), (script,)
 
     if head in _DIRECT_TEST_RUNNERS or head in _DIRECT_CHECK_RUNNERS:
         targets = tuple(tok for tok in rest if not tok.startswith("-"))[:8]

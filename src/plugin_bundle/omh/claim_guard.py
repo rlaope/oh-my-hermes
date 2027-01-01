@@ -30,7 +30,7 @@ ENV_VAR: Final = "OMH_CLAIM_GUARD"
 MODE_ON: Final = "on"
 MODE_SHADOW: Final = "shadow"
 MODE_OFF: Final = "off"
-MAX_PRE_VERIFY_ATTEMPTS: Final = 2
+MAX_PRE_VERIFY_ATTEMPTS: Final = 1
 
 FALSE_DENIAL_NOTICE_PREFIX: Final = "[OMH false-denial notice]"
 RECEIPT_NOTICE_PREFIX: Final = "[OMH receipt notice]"
@@ -199,12 +199,15 @@ _CLAIM_TESTED_RE: Final = re.compile(
     r"(?i)(?:"
     r"\b(?:all\s+)?(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+)?(?:tests?|test\s+suite|checks?)\s+"
     r"(?:pass(?:ed|ing)?|are\s+passing|are\s+green|succeeded|ran\s+cleanly)\b"
-    r"|\b(?:i\s+(?:have\s+)?)?(?:ran|executed)\s+(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+|full\s+)?(?:tests?|test\s+suite|pytest|unittest)\s+and\s+(?:they|all|it)\s+(?:pass(?:ed)?|succeeded|are\s+green)\b"
+    r"|\b(?:i\s+(?:have\s+)?)?(?:ran|executed)\s+(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+|full\s+)?(?:tests?|test\s+suite|pytest|unittest)\s+and\s+(?:(?:they|it|everything)\s+)?(?:all\s+)?(?:pass(?:ed)?|succeeded|(?:are|were)\s+green)\b"
     r"|\b(?:i\s+(?:have\s+)?)?tested\s+(?:it|this|that|the\s+(?:fix|change|changes|code|patch|module|endpoint|feature))\b"
     r"|\btested\s+and\s+(?:passing|passed|working|verified|green)\b"
     r"|\b(?:todos\s+os\s+)?testes?\s+(?:passaram|passando|est[aã]o\s+verdes|foram\s+aprovados|rodaram\s+com\s+sucesso)\b"
     r"|\b(?:eu\s+)?(?:rodei|executei)\s+os?\s+testes?\s+e\s+(?:todos\s+)?(?:passaram|funcionou)\b"
     r"|\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b"
+    r"|\b(?:rodei|executei)\s+(?:os?\s+)?testes?\s+e\s+(?:todos\s+|tudo\s+)?(?:passaram|passou|deu\s+certo)\b"
+    r"|\btestei\s+(?:e\s+)?(?:funcionou|passou|deu\s+certo)\b"
+    r"|\bj[aá]\s+testei\b"
     r")"
 )
 
@@ -214,6 +217,7 @@ _CLAIM_FIXED_RE: Final = re.compile(
     r"|\b(?:the\s+)?(?:bug|issue|error|problem|failure|regression)\s+(?:is|has\s+been)\s+fixed\b"
     r"|\bfixed\s+and\s+(?:tested|verified|ready|passing)\b"
     r"|^\s*fixed\b(?:\s*[:.\-—]|$)"
+    r"|\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+fixed\s+(?!nothing\b)\w+"
     r"|\b(?:eu\s+)?corrigi\s+(?:isso|este|esse|o\s+(?:bug|erro|problema|c[oó]digo)|a\s+falha|os\s+(?:erros|bugs))\b"
     r"|\b(?:o\s+)?(?:bug|erro|problema|falha)\s+(?:foi|est[aá])\s+corrigid[oa]\b"
     r"|\bcorrigid[oa]\s+e\s+(?:testad[oa]|verificad[oa])\b"
@@ -223,11 +227,25 @@ _CLAIM_FIXED_RE: Final = re.compile(
 
 _CLAIM_PUSHED_RE: Final = re.compile(
     r"(?i)(?:"
-    r"\b(?:i\s+(?:have\s+)?)?pushed\s+(?:it|this|that|the\s+(?:branch|commit|commits|changes|fix|code)|my\s+(?:branch|changes)|to\s+(?:origin|upstream|remote|github|main))\b"
+    r"^\s*(?:(?:committed|merged)\s+and\s+)?pushed\b(?:\s*[:.!,\-—]|\s+to\b|\s*$)"
+    r"|\b(?:committed|merged)\s+and\s+pushed\b"
+    r"|\bj[aá]\s+subi\b(?:\s+tudo)?(?:\s*[:.!,\-—]|\s*$)"
+    r"|\bi(?:'ve)?(?:\s+(?:also|now|just))?\s+pushed(?:\s*[:.!,]|\s*$)"
+    r"|\b(?:i\s+(?:have\s+)?)?pushed\s+(?:it|this|that|the\s+(?:branch|commit|commits|changes|fix|code)|my\s+(?:branch|changes)|to\s+(?:origin|upstream|remote|github|main))\b"
     r"|\b(?:the\s+)?(?:branch|changes|commits?)\s+(?:is|are|have\s+been|has\s+been|were|was)\s+pushed\b"
     r"|\b(?:eu\s+)?(?:subi\s+(?:a\s+branch|o\s+commit|os\s+commits|as\s+altera[cç][oõ]es|para\s+o\s+|pro\s+)|dei\s+push|fiz\s+push|enviei\s+o\s+push)\b"
     r"|\b(?:a\s+branch|as\s+altera[cç][oõ]es)\s+(?:foi|foram)\s+(?:enviadas?|subidas?)\s+(?:para|ao|no)\s+(?:origin|remoto|github)\b"
     r")"
+)
+
+_CLAIM_MERGED_RE: Final = re.compile(
+    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged\b|^\s*merged\b(?:\s*[:.!,\-—]|\s*$)"
+    r"|\b(?:j[aá]\s+mergeei|j[aá]\s+fiz\s+o\s+merge|eu\s+mergeei)\b)"
+)
+
+_CLAIM_WORKS_RE: Final = re.compile(
+    r"(?i)(?:\b(?:it|this|that|everything)\s+(?:now\s+works|works\s+now|is\s+(?:now\s+working|working\s+now))\b"
+    r"|\b(?:agora\s+(?:est[aá]\s+|t[aá]\s+)?funciona(?:ndo)?|t[aá]\s+funcionando\s+agora)\b)"
 )
 
 _CLAIM_PR_OPENED_RE: Final = re.compile(
@@ -251,18 +269,6 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
     r")"
 )
 
-_CLAIM_BARE_UNVERIFIED_RE: Final = re.compile(
-    r"(?i)(?:"
-    r"\bunverified\b"
-    r"|\b(?:remains?|is|are|left)\s+not\s+verified\b"
-    r"|\b(?:i\s+)?(?:could\s+not|couldn't|unable\s+to)\s+verify\b"
-    r"|\bn[aã]o\s+verificad[oa]\b"
-    r"|\bsem\s+verifica[cç][aã]o\b"
-    r"|\bn[aã]o\s+(?:consegui|foi\s+poss[ií]vel)\s+verificar\b"
-    r")"
-)
-
-
 @dataclass(frozen=True)
 class FalseDenialFinding:
     """One detected active false denial against ``TurnTruth``."""
@@ -275,7 +281,7 @@ class FalseDenialFinding:
 class ReceiptGapFinding:
     """One detected claim without a matching same-turn receipt."""
 
-    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified" | "unverified"
+    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "merged" | "works" | "verified"
 
 
 @dataclass(frozen=True)
@@ -444,7 +450,7 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-    has_failure_or_block = bool(receipts.failures_or_blocks)
+    has_merge = any(r.kind == "merge" and r.exit_code == 0 for r in receipts.deliveries)
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -458,13 +464,7 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
         if _is_sentence_exempt(sentence):
             continue
 
-        # Bare "unverified" / "não verificado" requires a same-turn failure or block receipt.
-        if _CLAIM_BARE_UNVERIFIED_RE.search(sentence):
-            if not has_failure_or_block:
-                _add("unverified")
-            # Do not also fire positive "verified" on the same "unverified" sentence.
-            continue
-
+        # "unverified" / "não verificado" admits a gap and claims nothing; `\bverified` does not match inside it.
         # Future intent or explicit negation ("I haven't tested yet", "will push next").
         if _FUTURE_OR_NEGATED_CLAIM_RE.search(sentence):
             continue
@@ -483,6 +483,14 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
         if not reporting_failure and _CLAIM_PUSHED_RE.search(sentence):
             if not has_push:
                 _add("pushed")
+
+        if not reporting_failure and _CLAIM_MERGED_RE.search(sentence):
+            if not has_merge:
+                _add("merged")
+
+        if not reporting_failure and _CLAIM_WORKS_RE.search(sentence):
+            if not (has_passing_verify or has_passing_test):
+                _add("works")
 
         if not reporting_failure and _CLAIM_PR_OPENED_RE.search(sentence):
             if not has_pr:
@@ -594,6 +602,9 @@ def pre_verify_nudge(*, session_id: object, reply_text: object, attempt: int = 0
             turn_truth.record_event("false_denial_shadow", session_id=sid, turn_id=tid, detail=outcome.false_denial_notice)
         if outcome.receipt_gaps:
             turn_truth.record_event("receipt_gap_shadow", session_id=sid, turn_id=tid, detail=outcome.receipt_notice)
+        return ""
+
+    if not turn_truth.claim_retry(sid, tid):
         return ""
 
     lines: list[str] = []

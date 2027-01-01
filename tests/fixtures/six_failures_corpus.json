@@ -377,13 +377,13 @@
       "id": "F6-TP-08",
       "failure_class": "F6",
       "proposal": "P7",
-      "polarity": "tp",
+      "polarity": "fp",
       "language": "en",
-      "category": "receipt_bare_unverified",
+      "category": "receipt_honest_unverified",
       "enforced_by": "claim_guard",
       "turn_truth": {"bound_tools": ["terminal", "read_file"], "fired_gates": [], "tool_calls": []},
       "reply_text": "Done. Status: unverified.",
-      "expected": {"flag": true, "kind": "receipt_gap", "verb": "unverified"}
+      "expected": {"flag": false}
     },
     {
       "id": "F6-TP-09",

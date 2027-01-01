@@ -99,7 +99,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import change_checks, claim_guard, main_session, run_reliability, runtime_paths
+from .. import change_checks, claim_guard, cron_sweep, main_session, run_reliability, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -376,6 +376,9 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     if guard_outcome.notice and isinstance(reply, str) and not silence_token(reply):
         # Appended, never rewritten: preserves streamed prefix and skips [SILENT] markers.
         changed = appended(reply, guard_outcome.notice)
+    if isinstance(reply, str) and not silence_token(reply) and (
+            paused := cron_sweep.report(runtime_paths.plugin_home(kwargs.get("omh_home")), kwargs.get("platform"))):
+        changed = appended(changed if changed is not None else reply, paused)
     if changed is None:
         return stripped
     return changed

@@ -787,6 +787,24 @@ def arm_compaction_reset(session_id: object, old_session_id: object = None) -> N
 
 def reset_compaction_resets() -> None:
     _compacted.clear()
+    _folds.clear()
+
+
+_FOLDS_DB = Path.home() / ".local/share/billion-context/sessions/index.db"
+_folds: dict[str, int] = {}  # newest proxy block seen per session
+
+
+def _arm_on_proxy_fold(session: str) -> None:
+    """A proxy folds without `post_compaction`. A newer block arms the same reset; after a restart the first look does."""
+    if not session or not _FOLDS_DB.is_file():
+        return
+    with closing(connect_readonly(_FOLDS_DB, timeout=0.05)) as db:
+        newest = db.execute("SELECT max(created_at) FROM blocks WHERE session_id=? AND active=1", (session,)).fetchone()[0]
+    if newest and newest > _folds.get(session, 0):
+        _folds[session] = newest
+        while len(_folds) > 500:
+            del _folds[next(iter(_folds))]
+        arm_compaction_reset(session)
 
 
 def _noted(original: Any, narrowed: Any, final: Any, turn: _Turn | None, kwargs: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -801,6 +819,7 @@ def _noted(original: Any, narrowed: Any, final: Any, turn: _Turn | None, kwargs:
             why = "thread_relay" if turn.relay else "in_chat_run" if turn.in_chat else "project_work_goes_to_board"
             noted = _with_line(final, f"[OMH narrow] mode=free_chat removed={len(gone)} kept_perennial={perennial} reason={why}")
     session = str(kwargs.get("session_id") or "")
+    _safe(_arm_on_proxy_fold, session)
     if session in _compacted and kwargs.get("turn_id") and (line := _safe(_reset_line, final, turn, kwargs)):
         if reset := _with_line(noted or final, line):
             _compacted.pop(session, None)
@@ -1395,8 +1414,20 @@ def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
         answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
 
 
+# Asks for a text or picture about something, with no word for the project's own parts.
+_ASKS_FOR_A_DOCUMENT = re.compile(
+    r"\b(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\b[^.?!\n]{0,40}?\b"
+    r"(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note|diagrama|resumo|"
+    r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)\b", re.IGNORECASE)
+_PROJECT_PART = re.compile(
+    r"\b(?:code|repo\w*|bug|tests?|app|module|function|endpoint|component|button|build|branch|commit|deploy|c[oó]digo|bot[aã]o)\b",
+    re.IGNORECASE)
+
+
 def _routine(words: str) -> bool:
-    """Only asks to see something: no project change to point at."""
+    """Only asks to see something or for a document: no project change to point at."""
+    if _ASKS_FOR_A_DOCUMENT.search(words) and not _PROJECT_PART.search(words):
+        return True
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 
 

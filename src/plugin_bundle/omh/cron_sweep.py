@@ -1,0 +1,82 @@
+"""Pause endless jobs nobody allowlisted, however they were made (CLI and API skip the tool gate).
+
+Runs from `pre_llm_call`; no job or watcher of its own. A pause is Hermes' own, so resume undoes it, and a job
+swept once is never paused again: the person's resume wins. With no valid allowlist it does nothing.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from . import cron_policy_gate, open_goals
+from .memory_state_files import state_file_lock, write_text_atomic
+
+STATE_FILE = "cron-swept.json"
+REASON = "OMH: endless recurring job, not in cron-allowlist.json"
+_UNATTENDED = frozenset({"cron", "kanban", "subagent", "webhook", "api_server", "a2a", "acp"})
+
+
+def _endless(job: dict[str, Any]) -> bool:
+    schedule, repeat = job.get("schedule"), job.get("repeat")
+    return (job.get("enabled") is True and job.get("state") != "paused"
+            and isinstance(schedule, dict) and schedule.get("kind") in ("cron", "interval")
+            and (repeat.get("times") if isinstance(repeat, dict) else repeat) is None)
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def sweep(omh_home: Path, cron_jobs: Any) -> list[str]:
+    """Pause what is new and return its ids."""
+    entries, present, error = cron_policy_gate.load_allowlist(omh_home)
+    if not present or error:
+        return []
+    path = Path(omh_home) / STATE_FILE
+    paused: list[str] = []
+    with state_file_lock(path):
+        swept = _read(path)
+        for job in cron_jobs.load_jobs():
+            job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
+            if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(omh_home), job)
+                    or cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)):
+                continue
+            if cron_jobs.pause_job(job_id, reason=REASON):
+                swept[job_id] = {"name": name, "told": False}
+                paused.append(job_id)
+        if paused:
+            write_text_atomic(path, json.dumps(swept, indent=1))
+    return paused
+
+
+def on_turn(omh_home: str | Path) -> None:
+    try:
+        from cron import jobs as cron_jobs  # only inside Hermes
+
+        sweep(Path(omh_home), cron_jobs)
+    except Exception:  # noqa: BLE001 - a sweep fault must not cost the person their turn
+        return
+
+
+def report(omh_home: str | Path, platform: object) -> str:
+    """The line an attended reply carries once for pauses not yet told, else ""."""
+    if str(platform or "") in _UNATTENDED:
+        return ""
+    path = Path(omh_home) / STATE_FILE
+    if not path.is_file():
+        return ""
+    try:
+        with state_file_lock(path):
+            swept = _read(path)
+            news = [job_id for job_id, row in swept.items() if not row.get("told")]
+            if not news:
+                return ""
+            listed = "; ".join(f"{swept[job_id]['name']} ({job_id})" for job_id in news)
+            for job_id in news:
+                swept[job_id]["told"] = True
+            write_text_atomic(path, json.dumps(swept, indent=1))
+    except Exception:  # noqa: BLE001 - same
+        return ""
+    return f"[OMH cron] Paused, endless and not allowlisted: {listed}. Undo: `hermes cron resume <id>`."

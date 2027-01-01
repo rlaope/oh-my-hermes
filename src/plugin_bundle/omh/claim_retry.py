@@ -1,0 +1,75 @@
+"""One forced retry for a final reply that fails the claim guard, on turns with or without edits.
+
+Stock Hermes offers no "ask again" for a text-only turn. Its own seams do: `llm_execution` adds one call of an
+already-bound read tool to the failing reply, and `tool_execution` answers that call with the correction without
+running the tool. The loop then asks the model again. Chat Completions only; elsewhere the appended notice stays.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import re
+from types import SimpleNamespace
+from typing import Any
+
+from . import claim_guard, main_session, turn_truth
+
+_CARRIERS = ("skills_list", "omh_status", "todo_list")
+_pending: dict[str, str] = {}  # tool_call_id -> correction
+
+
+def _field(part: Any, name: str) -> Any:
+    return part.get(name) if isinstance(part, dict) else getattr(part, name, None)
+
+
+def _put(part: Any, name: str, value: Any) -> None:
+    if isinstance(part, dict):
+        part[name] = value
+    else:
+        setattr(part, name, value)
+
+
+def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> None:
+    choices = _field(response, "choices")
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(request, dict):
+        return
+    choice = choices[0]
+    message = _field(choice, "message")
+    content = _field(message, "content")
+    if (not isinstance(content, str) or _field(message, "tool_calls") or _field(message, "function_call")
+            or _field(choice, "finish_reason") not in (None, "stop")):
+        return
+    bound = main_session._names(request)
+    carrier = next((name for wanted in _CARRIERS for name in bound if name.removeprefix("mcp__") == wanted), None)
+    truth = turn_truth.get(session_id, turn_id)
+    if carrier is None or truth is None:
+        return
+    outcome = claim_guard.evaluate_reply(content, truth, relayed=main_session.relays_result(turn_id))
+    if not outcome.notice or outcome.mode != claim_guard.MODE_ON or not turn_truth.claim_retry(session_id, turn_id):
+        return
+    call_id = re.sub(r"[^A-Za-z0-9_-]", "_", f"omh_claim_{turn_id}")[-60:]
+    _pending[call_id] = (
+        f"{outcome.notice}\nThis is not a tool result. Your reply was not accepted as final. Run the missing check or "
+        "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry.")
+    while len(_pending) > 64:
+        del _pending[next(iter(_pending))]
+    _put(message, "tool_calls", [SimpleNamespace(
+        id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments="{}"))])
+    _put(choice, "finish_reason", "tool_calls")
+    turn_truth.record_event("claim_retry", session_id=session_id, turn_id=turn_id, detail=outcome.notice)
+
+
+def llm_execution_middleware(*, request: Any = None, next_call: Callable[..., Any], **kwargs: Any) -> Any:
+    response = next_call()
+    session_id, turn_id = str(kwargs.get("session_id") or ""), str(kwargs.get("turn_id") or "")
+    if session_id and turn_id and kwargs.get("api_mode") == "chat_completions":
+        try:
+            _force_retry(response, request, session_id, turn_id)
+        except Exception as exc:  # noqa: BLE001 - a guard fault must not lose the provider's reply
+            turn_truth.record_event("claim_retry_error", session_id=session_id, turn_id=turn_id, detail=type(exc).__name__)
+    return response
+
+
+def tool_execution_middleware(*, next_call: Callable[..., Any], args: Any = None, **kwargs: Any) -> Any:
+    correction = _pending.pop(str(kwargs.get("tool_call_id") or ""), None)
+    return correction if correction is not None else next_call(args)

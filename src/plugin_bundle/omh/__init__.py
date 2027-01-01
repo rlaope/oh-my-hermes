@@ -560,6 +560,11 @@ def register(ctx: _PluginContext) -> None:
 
     _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
     # Keep local response handling innermost, including on single-slot hosts.
+    from . import claim_retry
+
+    # First registered is outermost: it reads the reply after every repair below it.
+    _register_optional_middleware(ctx, "llm_execution", claim_retry.llm_execution_middleware)
+    _register_optional_middleware(ctx, "tool_execution", claim_retry.tool_execution_middleware)
     _register_optional_middleware(ctx, "llm_execution", execute)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
