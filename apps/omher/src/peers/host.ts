@@ -4,7 +4,7 @@
 import type { BridgeEvent } from "../lib/protocol";
 
 /** Why a link failed, as the shell sorts `ssh`'s own words (peers.rs `FailKind`). */
-export type FailKind = "auth" | "host_key" | "unreachable" | "timeout" | "no_hermes" | "bad_copy" | "bridge" | "port" | "dropped" | "no_ssh";
+export type FailKind = "auth" | "host_key" | "unreachable" | "timeout" | "no_hermes" | "hermes_path" | "no_sh" | "bad_copy" | "bridge" | "port" | "dropped" | "no_ssh";
 
 /** Whether a remote machine runs Hermes (`hermes`, default) or is terminal-only (`ssh`). */
 export type Bootstrap = "posix" | "windows";

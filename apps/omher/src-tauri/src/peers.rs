@@ -530,21 +530,29 @@ exec "$py" "$f" --port {remote_port} --app --token-stdin --exit-on-stdin-eof"#,
 /// it is the home the Windows app uses, `%LOCALAPPDATA%\hermes`: the launcher is the distlib `hermes.exe` in
 /// `hermes-agent/.hermes/bin` or `bin`, whose `#!<python.exe> -I` line names the interpreter, or the batch shim
 /// `hermes.cmd` beside it, whose first command word is that interpreter; the venv Python is
-/// `Scripts/python.exe`. The script holds no backslash and no `!`, so `#.` and `[[:punct:]]` stand in for them.
+/// `Scripts/python.exe`. The script holds no backslash and no `!`, so special bytes are built with `sprintf`.
 pub const DISCOVER_PYTHON: &str = r#"wn=""
 case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) wn=1 ;; esac
 h="${HERMES_HOME:-}"
-if [ -z "$h" ]; then
-  if [ -n "$wn" ] && [ -n "${LOCALAPPDATA:-}" ]; then h="$LOCALAPPDATA/hermes"; else h="$HOME/.hermes"; fi
-fi
-if [ -z "$wn" ]; then
-  case "$h" in */profiles/*) r="${h%/profiles/*}"; [ -f "$r/config.yaml" ] && h="$r" ;; esac
-else
-  case "$h" in *[[:punct:]]profiles[[:punct:]]*) r="${h%[[:punct:]]profiles[[:punct:]]*}"; [ -f "$r/config.yaml" ] && h="$r" ;; esac
-fi
+pin="${OMHER_HERMES_PYTHON:-}"
 py=""
-if [ -n "${OMHER_HERMES_PYTHON:-}" ] && [ -x "$OMHER_HERMES_PYTHON" ]; then py="$OMHER_HERMES_PYTHON"; fi
+blocked=""
+usable() {
+  if [ -f "$1" ] && [ -x "$1" ]; then return 0; fi
+  if [ -d "$1" ]; then blocked=1; fi
+  return 1
+}
+if [ -n "$wn" ]; then
+  trim() { printf %s "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+  h=$(trim "$h")
+  pin=$(trim "$pin")
+fi
+if [ -n "$pin" ]; then
+  if usable "$pin"; then py="$pin"; else blocked=1; fi
+fi
 if [ -z "$wn" ]; then
+  h="${h:-$HOME/.hermes}"
+  case "$h" in */profiles/*) r="${h%/profiles/*}"; [ -f "$r/config.yaml" ] && h="$r" ;; esac
   l="$h/hermes-agent/.hermes/bin/hermes"
   if [ -z "$py" ] && [ -f "$l" ]; then
     w=$(sed -n "s/^exec //p" "$l" | head -n 1)
@@ -552,32 +560,98 @@ if [ -z "$wn" ]; then
       "'"*) w="${w#?}"; w="${w%%"'"*}" ;;
       *) w="${w%% *}" ;;
     esac
-    case "$w" in /*) [ -x "$w" ] && py="$w" ;; esac
+    case "$w" in /*) usable "$w" && py="$w" ;; esac
   fi
-  x="bin/python"
+  for v in venv .venv; do
+    if [ -z "$py" ] && usable "$h/hermes-agent/$v/bin/python"; then py="$h/hermes-agent/$v/bin/python"; fi
+  done
 else
-  # each bin as the local bridge reads it (`bridge::discover_python_in`): the agent's bin before the user bin, and in
-  # each the distlib `hermes.exe` (its shebang names the interpreter) before the batch shim `hermes.cmd`, whose first
-  # command word, quoted for a path with spaces or bare, is the interpreter (a leading UTF-8 BOM and each CR dropped)
+  # Read a bounded launcher as data. Numeric bytes keep the SSH command shell-neutral.
+  interpreter() {
+    [ "$(wc -c < "$1")" -le 4194304 ] || return
+    if [ "$2" = exe ]; then
+      # Split CR, LF and CRLF records even on awk implementations with a one-byte RS.
+      tr "$(awk 'BEGIN {printf "%c",13}')" "
+" < "$1" | LC_ALL=C awk '
+        BEGIN { marker=sprintf("%c%c",35,33); zip=sprintf("PK%c%c",3,4) }
+        {
+          if (path && index($0,zip)==1 && tolower(path) ~ /[.]exe$/) { print path; exit }
+          if (length($0)==0) next
+          path=""; i=index($0,marker)
+          if (i && / -I$/) {
+            path=substr($0,i+2,length($0)-i-4)
+            if (path ~ /^".*"$/) path=substr(path,2,length(path)-2)
+            if (path ~ /[[:cntrl:]"]/) path=""
+          }
+        }'
+    else
+      # Check the longer BOM first: UTF-32LE starts with the UTF-16LE signature.
+      case $(od -An -N4 -tx1 "$1" | tr -d " ") in
+        fffe0000|0000feff) iconv -f UTF-32 -t UTF-8 "$1" ;;
+        fffe*|feff*) iconv -f UTF-16 -t UTF-8 "$1" ;;
+        *) cat "$1" ;;
+      esac | LC_ALL=C awk '
+        NR == 1 {
+          if (substr($0,1,3)==sprintf("%c%c%c",239,187,191)) $0=substr($0,4)
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+          if (tolower($0)=="@echo off") next
+          exit
+        }
+        /[^[:space:]]/ {
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+          q=substr($0,1,1)
+          if (q==sprintf("%c",39) || q==sprintf("%c",34)) {
+            end=index(substr($0,2),q)+1
+            if (end>2 && substr($0,end+1) ~ /^([[:space:]]|$)/) print substr($0,2,end-2)
+          } else print $1
+          exit
+        }'
+    fi
+  }
+  try_launcher() {
+    if [ -d "$l" ]; then blocked=1; return 1; fi
+    [ -f "$l" ] || return 1
+    blocked=1
+    w=$(interpreter "$l" "$1")
+    case "$w" in [A-Za-z]:*|/*) if usable "$w"; then py="$w"; return 0; fi ;; esac
+    return 1
+  }
+win_bins() {
   for b in "$h/hermes-agent/.hermes/bin" "$h/bin"; do
     l="$b/hermes.exe"
-    if [ -z "$py" ] && [ -f "$l" ]; then
-      w=$(grep -a -o -E '#."?([A-Za-z]:|/)[^[:cntrl:]]+ -I' "$l" | head -n 1)
-      w="${w#??}"; w="${w% -I}"
-      case "$w" in '"'*) w="${w#?}"; w="${w%?}" ;; esac
-      case "$w" in [A-Za-z]:*|/*) [ -x "$w" ] && py="$w" ;; esac
-    fi
+    try_launcher exe && return
     l="$b/hermes.cmd"
-    if [ -z "$py" ] && [ -f "$l" ]; then
-      w=$(awk '{ if (NR == 1) sub(/^[^ -~]+/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if ($0 == "" || tolower($0) == "@echo off") next; if (match($0, /^"[^"]+"/)) print substr($0, 2, RLENGTH - 2); else { split($0, a, " "); print a[1] }; exit }' "$l")
-      case "$w" in [A-Za-z]:*|/*) [ -x "$w" ] && py="$w" ;; esac
-    fi
+    try_launcher cmd && return
   done
-  x="Scripts/python.exe"
+}
+  win_home() {
+    [ -n "$1" ] || return
+    h=$1
+    win_bins
+    x="Scripts/python.exe"
+    for v in venv .venv; do
+      if [ -z "$py" ] && usable "$h/hermes-agent/$v/$x"; then py="$h/hermes-agent/$v/$x"; fi
+    done
+  }
+  base=$(trim "${LOCALAPPDATA:-}")
+  legacy=""
+  if [ -z "$base" ] && [ -n "${USERPROFILE:-}" ]; then
+    base="$USERPROFILE/AppData/Local"
+    legacy="${HOME:+$HOME/.hermes}"
+  fi
+  default="${base:+$base/hermes}"
+  default="${default:-$HOME/.hermes}"
+  h="${h:-$default}"
+  root=$(printf %s "$h" | awk '{ gsub(sprintf("%c%c",92,92),"/"); sub("/+$", ""); if (tolower($0) ~ "/profiles/[^/]+$") {sub("/[^/]+/[^/]+$", ""); print} }')
+  explicit=$h
+  if [ -z "$py" ] && [ -n "$root" ]; then win_home "$root"; fi
+  if [ -z "$py" ]; then win_home "$explicit"; fi
+  if [ -z "$py" ]; then [ "$explicit" = "$default" ] || win_home "$default"; fi
+  # Git Bash previously searched HOME when LOCALAPPDATA was unavailable.
+  if [ -z "$py" ] && [ -n "$legacy" ]; then win_home "$legacy"; fi
+  h=$explicit
 fi
-for v in venv .venv; do
-  if [ -z "$py" ] && [ -x "$h/hermes-agent/$v/$x" ]; then py="$h/hermes-agent/$v/$x"; fi
-done
+if [ -z "$py" ] && [ -n "$blocked" ]; then echo OMHER_PEER_PATH; exit 3; fi
 if [ -z "$py" ]; then echo "OMHER_PEER_NO_HERMES $h"; exit 3; fi
 echo "OMHER_PEER_PYTHON $py"
 echo "OMHER_PEER_PYVER $("$py" -c "import sys;print(sys.version.split()[0])" 2>/dev/null)""#;
@@ -670,6 +744,8 @@ pub enum FailKind {
     Unreachable,
     Timeout,
     NoHermes,
+    HermesPath,
+    NoSh,
     /// The bridge script did not arrive whole.
     BadCopy,
     /// The remote bridge exited before it was ready.
@@ -685,7 +761,7 @@ pub enum FailKind {
 impl FailKind {
     /// Kinds a retry cannot fix: the link waits for the person (Check again / Retry).
     pub fn permanent(self) -> bool {
-        matches!(self, FailKind::Auth | FailKind::HostKey | FailKind::NoHermes | FailKind::BadCopy | FailKind::NoSsh)
+        matches!(self, FailKind::Auth | FailKind::HostKey | FailKind::NoHermes | FailKind::HermesPath | FailKind::NoSh | FailKind::BadCopy | FailKind::NoSsh)
     }
 }
 
@@ -693,7 +769,9 @@ impl FailKind {
 /// bootstrap failures, then login failures, then actionable retry causes.
 fn diagnostic(line: &str) -> (u8, FailKind) {
     let low = line.to_ascii_lowercase();
-    if line.starts_with("OMHER_PEER_NO_HERMES") {
+    if line == "OMHER_PEER_PATH" {
+        (8, FailKind::HermesPath)
+    } else if line.starts_with("OMHER_PEER_NO_HERMES") {
         (8, FailKind::NoHermes)
     } else if line.starts_with("OMHER_PEER_BAD_COPY") {
         (7, FailKind::BadCopy)
@@ -703,6 +781,10 @@ fn diagnostic(line: &str) -> (u8, FailKind) {
         (6, FailKind::Auth)
     } else if low.contains("host key verification failed") || low.contains("no ecdsa host key") || low.contains("host key for") {
         (5, FailKind::HostKey)
+    } else if low.starts_with("'sh' is not recognized as an internal or external command")
+        || low.starts_with("'sh'은(는) 내부 또는 외부 명령")
+    {
+        (4, FailKind::NoSh)
     } else if low.contains("address already in use") || low.contains("could not request local forwarding")
         // asyncio localizes the socket message on Windows. Retry a busy or
         // reserved loopback port, but not an unrelated access denial.
@@ -733,6 +815,9 @@ pub fn classify(lines: &[String], ready: bool) -> FailKind {
 
 /// Prefer the strongest visible cause. For ties, show the newest line.
 pub fn last_line(lines: &[String]) -> String {
+    if matches!(classify(lines, false), FailKind::NoSh | FailKind::HermesPath) {
+        return String::new(); // the translated cause replaces the raw shell line
+    }
     lines
         .iter()
         .map(|l| l.trim())
@@ -833,6 +918,10 @@ fn output_lines(input: impl Read) -> impl Iterator<Item = String> {
                     reader.skip_until(b'\n').ok()?;
                 }
                 Some("[oversized ssh output omitted]".into())
+            }
+            // Korean cmd.exe: recognize the CP949 missing-sh prefix before lossy UTF-8 decoding.
+            _ if bytes.starts_with(b"'sh'\xc0\xba(\xb4\xc2) \xb3\xbb\xba\xce \xb6\xc7\xb4\xc2 \xbf\xdc\xba\xce \xb8\xed\xb7\xc9") => {
+                Some("'sh'은(는) 내부 또는 외부 명령".into())
             }
             _ => Some(String::from_utf8_lossy(&bytes).trim_end_matches(['\r', '\n']).to_string()),
         }
@@ -1753,6 +1842,9 @@ mod tests {
         let command = args.last().unwrap();
         assert!(command.starts_with(WINDOWS_COMMAND));
         assert!(command.len() < 7500);
+        let crlf = body.replace("\r\n", "\n").replace('\n', "\r\n");
+        let windows = ssh_args("box", Some(2222), 1, 59999, &crlf, Bootstrap::Windows);
+        assert!(windows.last().unwrap().len() < 7500);
         assert!(shown_command(&args).ends_with("-EncodedCommand <remote script>"));
         assert!(!body.contains("BOOT_HASH") && !body.contains("BRIDGE_HASH"));
         assert!(body.contains(" 6 59999"));
@@ -1799,6 +1891,26 @@ mod tests {
         let lines = ["PermissionError: [Errno 13] Permission denied: 'config.yaml'".into()];
         assert_eq!(classify(&lines, false), FailKind::Bridge);
         assert_eq!(classify(&lines, true), FailKind::Dropped);
+    }
+
+    #[test]
+    fn cmd_missing_sh_hides_the_lossy_tail_but_not_login_errors() {
+        let raw = b"'sh'\xc0\xba(\xb4\xc2) \xb3\xbb\xba\xce \xb6\xc7\xb4\xc2 \xbf\xdc\xba\xce \xb8\xed\xb7\xc9\r\n\xb9\xe8\xc4\xa1\r\n";
+        let mut lines: Vec<_> = output_lines(&raw[..]).collect();
+        assert_eq!(serde_json::to_string(&classify(&lines, false)).unwrap(), r#""no_sh""#);
+        assert_eq!(last_line(&lines), "");
+        lines.push("Permission denied (publickey).".into());
+        assert_eq!(classify(&lines, false), FailKind::Auth);
+        assert_eq!(classify(&["'sh' is a shell".into()], false), FailKind::Bridge);
+    }
+
+    #[test]
+    fn inaccessible_install_is_not_absent_or_a_bad_copy() {
+        let lines = vec!["OMHER_PEER_PATH".to_string(), "noise".to_string()];
+        let kind = classify(&lines, false);
+        assert_eq!(serde_json::to_string(&kind).unwrap(), r#""hermes_path""#);
+        assert!(kind.permanent());
+        assert_eq!(classify(&["OMHER_PEER_PATH_extra".into()], false), FailKind::Bridge);
     }
 
     #[test]
@@ -1969,12 +2081,12 @@ mod tests {
             let out = c.output().unwrap();
             String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or("").to_string()
         };
-        // a distlib launcher: a PE stub, then `#!<python> -I`, then the zip (only the shebang line matters here)
+        // a distlib launcher: a PE stub, then `#!<python> -I`, then the zip local-file header
         let launcher = |p: &Path, python: &str| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             let mut b = b"MZ\x90\x00\x03\x00PE\x00\x00stub\x00".to_vec();
             b.extend_from_slice(format!("#!{python} -I\r\n").as_bytes());
-            b.extend_from_slice(b"PK\x05\x06\x00\x00\x00");
+            b.extend_from_slice(b"PK\x03\x04\x00\x00\x00");
             std::fs::write(p, b).unwrap();
         };
         let user = root.join("kkjop");
