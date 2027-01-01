@@ -154,6 +154,10 @@ impl Installation {
             "OMH_VENV_DIR",
             "OMH_BIN_DIR",
             "XDG_DATA_HOME",
+            // The updater, guarded restart and adapter must see the same
+            // installation-scoped Hermes host obligation.
+            "XDG_STATE_HOME",
+            "HERMES_GATEWAY_LOCK_DIR",
         ] {
             if let Some(dir) = env_path(key)? {
                 settings.push((key, dir));

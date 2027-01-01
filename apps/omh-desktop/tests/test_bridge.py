@@ -155,6 +155,15 @@ tasks.close()
             marker.unlink()
             self.assertEqual(env.describe()["gateway_restart_pending"], "")
 
+        env.env.pop("HERMES_GATEWAY_LOCK_DIR")
+        env.env["XDG_STATE_HOME"] = str(self.root / "state")
+        xdg = self.root / "state" / "hermes" / "gateway-locks"
+        xdg.mkdir(parents=True)
+        (xdg / "host-update-restart.json").write_text("legacy")
+        self.assertTrue(env.describe()["gateway_restart_pending"])
+        env.env["HERMES_GATEWAY_LOCK_DIR"] = str(locks)
+        self.assertEqual(env.describe()["gateway_restart_pending"], "")
+
     def test_profile_discovery_and_path_validation(self):
         root = self.root / ".hermes"
         named = root / "profiles/work"
