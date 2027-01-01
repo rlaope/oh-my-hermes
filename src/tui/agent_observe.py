@@ -113,8 +113,8 @@ def _scope(link: Link, stack: ExitStack) -> _Scope:
         if not row or str(row[0]).strip().lower() in _NOISE or (row[1] and Path(row[1]) != link.cwd):
             raise ValueError('Not this visible session')
         project = row[2] if isinstance(row[2], str) else ''
-        # Only SQL NULL permits folder inference. An empty id explicitly opts out.
-        if 'project_id' in cols and row[2] is None:
+        # An empty id opts out. Even a stored id needs the current profile's catalog.
+        if 'project_id' in cols and (row[2] is None or project.strip()):
             infer_project_from = row[1], row[3]
         if select := live_session._lineage_select(db):
             live_session._walk_back(db, select, sid, earlier)
@@ -267,9 +267,7 @@ def _persistent(scope: _Scope, query: str) -> list[str]:
 def _kanban_project(scope: _Scope, host: Path) -> str:
     from .session_projects import Projects, _common_root, project_of
 
-    if scope.infer_project_from is None:
-        return scope.project if scope.project.strip() else ''
-    if not _regular(host / 'projects.db'):
+    if scope.infer_project_from is None or not _regular(host / 'projects.db'):
         return ''
     # Empty environment skips profile discovery. Read only the guarded host
     # catalog and use the session already checked in our state.db snapshot.
@@ -279,7 +277,9 @@ def _kanban_project(scope: _Scope, host: Path) -> str:
     if not visible:
         return ''
     cwd, root = scope.infer_project_from
-    match = project_of(visible, None, cwd, _common_root(cwd) or root)
+    if not scope.project:
+        root = _common_root(cwd) or root
+    match = project_of(visible, scope.project or None, cwd, root)
     return match.id if match and match.id.strip() else ''
 
 

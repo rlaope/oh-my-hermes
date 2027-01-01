@@ -33,7 +33,7 @@ from .provider_detection import (
     local_route_provider_ids,
     route_only_provider_ids,
 )
-from .sqlite_readonly import connect_readonly
+from .sqlite_readonly import connect_history
 
 import json
 import os
@@ -3352,7 +3352,7 @@ def _query_state_db(
         result["read_status"] = "absent"
         return result
     try:
-        connection = connect_readonly(state_db, timeout=0.25)
+        connection = connect_history(state_db, timeout=0.25)
     except sqlite3.Error:
         result["read_status"] = "unreadable"
         return result

@@ -132,6 +132,15 @@ class SwitchTests(unittest.TestCase):
         self.assertNotIn('Keep that edit', context)
         live = switch.for_hermes(self.paths, self.cwd, 'regular-2', Transcript())
         self.assertEqual(live.agy, 'google-1')
+        from omh.tui.antigravity import visit
+
+        live.reopen_current('google-1', fast=True)
+        live.sync = True
+        with patch('omh.tui.antigravity._visit', side_effect=[True, True]):
+            self.assertTrue(visit(None, live))
+        self.assertEqual((live.hermes, live.agy), ('regular-2', 'google-1'))
+        self.assertFalse(live.detached or live.sync)
+        self.assertEqual(live.pairs(), {'regular-1': 'google-1'})
         live.swap()
         live.bind('regular-2', 'google-2')
         self.assertEqual(switch.resolve(self.paths, self.cwd, 'regular-1').agy, 'google-2')

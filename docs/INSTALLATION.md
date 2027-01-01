@@ -675,9 +675,11 @@ the usual CLI login; `accounts` and `context` are commands.
   chat. Start in the same folder for an Antigravity chat with no Hermes chat.
 - Write `hermes:<id>` or `agy:<id>` if OMH says an ID is ambiguous.
 - For a fresh interactive launch, `/defaults agent antigravity` in either
-  terminal makes plain `omh` offer Antigravity on `main`. Use `/defaults
-  agent hermes` to restore Hermes. Arguments, noninteractive launches and
-  Hermes recovery take precedence. This never chooses a named login or
+  terminal makes plain `omh` offer Antigravity on `main`. A fresh
+  `omh --antigravity` uses the same runtime home as plain `omh`. Other
+  profiles keep their own choices. Use `/defaults agent hermes` to restore
+  Hermes. Arguments, noninteractive launches and Hermes recovery take
+  precedence. This never chooses a named login or
   accepts the access offer. `/defaults save` remembers confirmed choices
   for this runtime and account, not permissions. Use `/defaults apply model`
   or `/defaults apply effort` separately; `/defaults clear` clears that

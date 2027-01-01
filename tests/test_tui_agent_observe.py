@@ -200,6 +200,7 @@ class ObserveTests(unittest.TestCase):
 
     def test_kanban_reads_real_current_board_filters_project_and_honours_fencing(self):
         self.sessions()
+        self.projects()
         path = self.board()
         with patch.dict(os.environ, HERMES_KANBAN_HOME=str(self.root / 'not-selected'), HERMES_KANBAN_BOARD='else'):
             text = self.observe('kanban', 't-1234')
@@ -253,6 +254,27 @@ class ObserveTests(unittest.TestCase):
         self.assertIn('project project-x', text)
         for title in ('Other project', 'Wrong chat', 'Wrong project', 'Wrong profile'):
             self.assertNotIn(title, text)
+
+    def test_kanban_revalidates_stored_project_before_showing_unbound_tickets(self):
+        self.sessions()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute("UPDATE sessions SET project_id='red-only' WHERE id='chat'")
+        with closing(sqlite3.connect(self.board())) as db, db:
+            db.execute("INSERT INTO tasks(id,title,status,project_id,session_id,body) "
+                       "VALUES ('t-1239','Other profile','blocked','red-only','','Red note')")
+        with self.subTest(catalog='missing'):
+            self.assertNotIn('Red note', self.observe('kanban', 't-1239'))
+        self.projects()
+        with self.subTest(catalog='reassigned'):
+            self.assertNotIn('Red note', self.observe('kanban', 't-1239'))
+            self.assertIn('Waiting for release', self.observe('kanban', 't-1234'))
+        with closing(sqlite3.connect(self.home.parents[1] / 'projects.db')) as db, db:
+            db.execute("INSERT INTO project_agents VALUES ('red-only', 'blue')")
+        self.assertIn('Red note', self.observe('kanban', 't-1239'))
+        with closing(sqlite3.connect(self.home.parents[1] / 'projects.db')) as db, db:
+            db.execute("UPDATE projects SET archived=1 WHERE id='red-only'")
+        self.assertNotIn('Other profile', self.observe('kanban'))
+        self.assertIn('project project-x', self.observe('kanban'))
 
     def test_kanban_no_project_requires_a_bound_session_before_page_limit(self):
         self.sessions()

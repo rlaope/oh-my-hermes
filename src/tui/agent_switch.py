@@ -167,8 +167,22 @@ class Link:
 
     def reopen_current(self, sid: str, *, fast: bool) -> None:
         self.next_session, self.fast_resume = sid, fast
-        if self.hermes and not (self.shell or self.detached or self.agy or self.replaces or self.unlinked):
+        if self.hermes and not (self.shell or self.detached or self.agy or self.unlinked):
             self.pending_pair = sid
+
+    def keeps_owner(self, target: Link) -> bool:
+        """Only an unchanged inline pair or its still-unused replacement may keep the live editor."""
+        if not self.hermes or not target.agy or self.detached:
+            return False
+        pairs = self.pairs()
+        current = pairs.get(self.hermes)
+        if self.pending_pair:
+            # An owner may have no saved messages yet. Check the index even when partner() found none.
+            if target.agy != self.pending_pair or target.hermes or target.agy in pairs.values():
+                return False
+            return current == self.replaces or bool(self.replaces and self.partner(self.replaces) == self.hermes)
+        # resolve() can verify a link saved under the Hermes ID from before compression.
+        return target.agy == self.agy and (current == self.agy or target.hermes == self.hermes)
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):

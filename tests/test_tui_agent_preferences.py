@@ -143,6 +143,29 @@ class PreferenceTests(PreferenceHome):
 
 @unittest.skipUnless(os.name == "posix", "The TUI's own runtime requires POSIX.")
 class OwnRuntimeLaunchTests(PreferenceHome):
+    def test_explicit_fresh_antigravity_and_bare_launch_share_the_selected_home(self) -> None:
+        shared = OmhPaths(self.paths.omh_home, self.paths.hermes_home, omh_home_named=False)
+        own = OmhPaths(shared.omh_home, shared.hermes_home / "profiles" / "omh-tui", omh_home_named=False)
+        with (patch.object(bare_launch, "_launch_hermes_tui", return_value=7) as hermes,
+              patch("omh.tui.own_runtime.build_tui_home") as build,
+              patch("omh.tui.antigravity.run", return_value=17) as agy):
+            self.assertEqual(main(["--antigravity"]), 17)
+            opened, resume = agy.call_args.args
+            self.assertIsNone(resume)
+            runtime = AgentRuntime("antigravity", opened, self.project)
+            self.assertIn("Bare omh will open antigravity.", runtime.defaults("agent antigravity", {}, self.fail)[0])
+            self.assertEqual(main([]), 17)
+            self.assertEqual(opened, own)
+            self.assertEqual(agy.call_args.args, (own, None))
+            self.assertEqual(load_preferences(self.paths, "hermes"), {})
+            self.assertEqual(main(["--antigravity", "--resume", "hermes:chat"]), 17)
+            self.assertEqual(agy.call_args.args[0], shared)
+            self.assertEqual(agy.call_args.kwargs["other"], own.hermes_home)
+            hermes.assert_not_called()
+            build.assert_not_called()
+            runtime.defaults("agent hermes", {}, self.fail)
+            self.assertEqual(main([]), 7)
+
     def test_bare_launch_round_trips_the_homes_handed_to_the_tui(self) -> None:
         with (patch("shutil.which", return_value="/fake/hermes"),
               patch.object(bare_launch, "_omh_tui_blocker", return_value=""),

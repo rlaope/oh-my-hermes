@@ -8,6 +8,7 @@ from unittest.mock import patch
 import unittest
 
 from omh.tui import antigravity
+from omh.tui.agent_switch import Link
 from omh.tui.antigravity_session import Session
 from omh.tui.antigravity_view import View, choose_bridge
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, Key, Paste
@@ -329,6 +330,49 @@ class RuntimeTests(Editor, unittest.TestCase):
         self.assertEqual(offers, [None, sid])
         self.assertEqual(link.pairs(), {'owner': sid})
         self.assertEqual(self.prompts(), ['first message'])
+
+    def test_reopen_replacement_moves_only_the_confirmed_pair_on_first_use(self):
+        link = self.view.link
+        link.bind('owner', 'previous')
+        link.swap()
+        sid = self.chat.session_id
+        folder = self.root / 'second'
+        folder.mkdir()
+        attempts = []
+
+        def run(terminal, selected):
+            attempts.append(selected.agy)
+            self.assertEqual(selected.pairs(), {'owner': 'previous'})
+            self.assertEqual(selected.hermes, 'owner')
+            self.assertFalse(selected.detached or selected.sync or selected.hooks)
+            self.view = View(self.chat, selected.paths, self.view.theme, link=selected)
+            if len(attempts) == 1:
+                selected.sync = True
+                self.enter('/reconnect')
+            elif len(attempts) == 2:
+                self.enter('/roots add ' + str(folder))
+            else:
+                self.assertEqual(selected.extra_dirs, (str(folder.resolve()),))
+                self.enter('first message')
+            return True
+
+        with patch.object(antigravity, '_visit', run):
+            antigravity.visit(None, link)
+        self.assertEqual(attempts, [None, sid, sid])
+        self.assertEqual(link.pairs(), {'owner': sid})
+        self.assertEqual(self.prompts(), ['first message'])
+
+    def test_reopen_never_takes_another_pairs_newly_claimed_session(self):
+        link = self.view.link
+        link.hermes = 'owner'
+        sid = self.chat.session_id
+        link.reopen_current(sid, fast=True)
+        Link(link.paths, link.cwd).bind('other', sid)
+        with patch.object(antigravity, '_visit', side_effect=[True, True]):
+            self.assertTrue(antigravity.visit(None, link))
+        self.assertTrue(link.detached)
+        self.assertIsNone(link.hermes)
+        self.assertEqual(link.pairs(), {'other': sid})
 
     def test_same_pair_reconnect_keeps_pair_and_roots_but_renews_no_grant(self):
         link = self.view.link

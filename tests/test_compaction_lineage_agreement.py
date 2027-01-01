@@ -28,11 +28,14 @@ from contextlib import closing
 from pathlib import Path
 
 from _hermes_session_rows import compacted, row, within_seconds, write_sessions
+from omh.plugin_bundle.omh import delegation_graph, hermes_delegation
 from omh.plugin_bundle.omh.kanban_board_reader import conversation_session_ids
 from omh.plugin_bundle.omh.live_session import (
     COMPACTION_LINEAGE_ROW_LIMIT,
     compaction_ancestors,
     compaction_continuations,
+    live_tui_session_rows,
+    session_row,
 )
 
 
@@ -78,6 +81,59 @@ class LineageAgreementTest(unittest.TestCase):
         self.assertEqual(set(self.hermes.iterdir()), {path})
         self.assertEqual((self.ancestors("A2"), self.tips("A")), (["A"], {"A2"}))
         self.assertEqual(set(self.hermes.iterdir()), {path})
+
+    def test_session_readers_see_live_wal_then_leave_closed_history_alone(self) -> None:
+        path = write_sessions(self.hermes, compacted("A", at=1050.0))
+        home = str(self.hermes)
+        with closing(sqlite3.connect(path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            writer.execute("SELECT id FROM sessions").fetchall()
+            write_sessions(self.hermes, row("A2", parent="A", started_at=1050.0))
+            self.assertGreater((self.hermes / "state.db-wal").stat().st_size, 0)
+            self.assertEqual([r['id'] for r in live_tui_session_rows(home)], ['A2'])
+            self.assertEqual(session_row(home, 'A2')['source'], 'tui')
+        for reader in ('one', 'list'):
+            with self.subTest(reader=reader):
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute('SELECT id FROM sessions').fetchall()
+                self.assertEqual(set(self.hermes.iterdir()), {path})
+                if reader == 'one':
+                    self.assertEqual(session_row(home, 'A2')['source'], 'tui')
+                else:
+                    self.assertEqual([r['id'] for r in live_tui_session_rows(home)], ['A2'])
+                self.assertEqual(set(self.hermes.iterdir()), {path})
+
+    def test_delegation_readers_follow_live_wal_without_waking_closed_history(self) -> None:
+        path = write_sessions(self.hermes, compacted("A", at=1050.0))
+
+        def read(reader):
+            if reader == "workers":
+                result = hermes_delegation._query_state_db(path, now=1100, session_ref="A2", owned_only=True)
+                self.assertEqual(result["owners"], {"A", "A2"})
+            elif reader == "graph":
+                self.assertEqual(delegation_graph.graph_segments(self.hermes, "A2"), ["A2", "A"])
+            else:
+                db, root, segments, error = delegation_graph._history_segments(self.hermes, "A2")
+                self.assertIsNotNone(db, error)
+                with closing(db):
+                    self.assertEqual((root, segments, error), ("A", ["A2", "A"], ""))
+
+        readers = ("workers", "graph", "history")
+        with closing(sqlite3.connect(path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            writer.execute("SELECT id FROM sessions").fetchall()
+            write_sessions(self.hermes, row("A2", parent="A", started_at=1050.0))
+            self.assertGreater((self.hermes / "state.db-wal").stat().st_size, 0)
+            for reader in readers:
+                with self.subTest(live=reader):
+                    read(reader)
+        for reader in readers:
+            with self.subTest(idle=reader):
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute("SELECT id FROM sessions").fetchall()
+                self.assertEqual(set(self.hermes.iterdir()), {path})
+                read(reader)
+                self.assertEqual(set(self.hermes.iterdir()), {path})
 
     def test_a_rotated_delegate_child_is_its_own_conversation_across_the_rotation(self) -> None:
         # #2177: the identity returned the current segment only, because the

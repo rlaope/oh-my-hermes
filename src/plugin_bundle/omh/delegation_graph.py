@@ -73,7 +73,6 @@ import sqlite3
 import stat
 import time
 from typing import Any, Final
-from urllib.parse import quote
 
 from .dag_core import layer_of
 from .dag_run import (
@@ -108,6 +107,7 @@ from .delegation_ledger import (
     with_unjoined_stop,
 )
 from .live_session import conversation_root, conversation_segments
+from .sqlite_readonly import connect_history
 from .subagent_graph import _roster_progress_fields as roster_progress_fields
 from .workflow_commands import DELEGATED_CONTEXT_PREFIX, delegated_task_text
 
@@ -216,7 +216,7 @@ def _connect(hermes_home: Path) -> sqlite3.Connection | None:
     if not state_db.is_file():
         return None
     try:
-        return sqlite3.connect(f"file:{quote(str(state_db))}?mode=ro", uri=True, timeout=0.25)
+        return connect_history(state_db, timeout=0.25)
     except sqlite3.Error:
         return None
 
@@ -1409,7 +1409,7 @@ def _history_segments(hermes_home: Path, session_id: str) -> tuple[sqlite3.Conne
         return None, "", [], "unreadable:not_regular_file"
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=0.25)
+        connection = connect_history(db, timeout=0.25)
         root = conversation_root(connection, session_id)
         others = sorted(conversation_segments(connection, session_id) - {session_id})
         return connection, root, [session_id, *others], ""

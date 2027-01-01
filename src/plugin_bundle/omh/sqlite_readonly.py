@@ -38,3 +38,13 @@ def connect_readonly(path: str | Path, *, timeout: float, immutable: bool = Fals
     if immutable:
         return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro&immutable=1", uri=True, timeout=timeout)
     return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro", uri=True, timeout=timeout)
+
+
+def connect_history(path: Path, *, timeout: float) -> sqlite3.Connection:
+    """Read Hermes history without creating sidecars beside an idle WAL database.
+
+    A live WAL may hold the newest session or rotation. Keep SQLite locking
+    and journal handling whenever the store has any companion files.
+    """
+    idle = not any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
+    return connect_readonly(path, timeout=timeout, immutable=idle)

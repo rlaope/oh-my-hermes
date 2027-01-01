@@ -245,13 +245,18 @@ def _run_antigravity(args: argparse.Namespace, paths: OmhPaths | None = None) ->
         print("omh: use one --agy-account NAME: 1–32 lowercase letters, digits or hyphens, starting with a letter. "
               "The names accounts and context are reserved.", file=sys.stderr)
         return 2
+    explicit = paths is None
     paths = paths or _antigravity_paths(args)  # Never reselect a different home after consulting its default.
     if paths is None or any(getattr(args, dest, None) is not None for dest in ("tui_new", "tui_worktree", "tui_continue")) or (
         args.tui_resume is not None and not valid_resume(args.tui_resume)
     ):
         print("omh: --antigravity takes --agy-account NAME, --resume ID (agy or Hermes) and -p NAME.", file=sys.stderr)
         return 2
-    result = run(paths, args.tui_resume, account=selected[0], other=_own_claim_home(args, paths),
+    # Save preferences in the same home a bare launch reads. Resumes still search both stores.
+    own, use_own = _own_runtime_choice(args, paths)
+    if explicit and args.tui_resume is None and use_own:
+        paths = replace(paths, hermes_home=own)
+    result = run(paths, args.tui_resume, account=selected[0], other=own,
                  shell=("omh", *_home_argv(args), "--antigravity"))
     if not isinstance(result, Link):
         return result

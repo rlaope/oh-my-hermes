@@ -1147,7 +1147,7 @@ class View:
             chat.feedback(error, NOTICE_WARN)
         elif submit and chat.pending:
             # Only explicit requests. Enter on an ordinary busy draft stays a no-op.
-            parts = self.composer.expanded().split(maxsplit=1)
+            parts = self.composer.expanded().strip().split(maxsplit=1)
             retire = parts in (['/sync', 'pause'], ['/sync', 'off'])
             if retire or (chat.pending == PROMPT and parts[:1] in (["/queue"], ["/steer"])):
                 action = self.composer.handle(key)

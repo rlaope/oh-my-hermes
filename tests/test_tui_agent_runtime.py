@@ -243,6 +243,29 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
         self.assertIn('Persistent', reader()[0])
         self.assertEqual(set(home.iterdir()), before)
 
+    def test_first_foreground_live_command_leaves_idle_history_unchanged(self):
+        from contextlib import closing
+        import sqlite3
+
+        link = self.pair()
+        home = link.paths.hermes_home
+        home.mkdir(exist_ok=True)
+        path = home / 'state.db'
+        with closing(sqlite3.connect(path)) as db, db:
+            self.assertEqual(db.execute('pragma journal_mode=WAL').fetchone()[0], 'wal')
+            db.execute('create table sessions (id text, source text, cwd text)')
+            db.execute('insert into sessions values (?,?,?)', ('owner', 'cli', str(self.root)))
+        before = path.read_bytes()
+        self.assertEqual(set(home.iterdir()), {path})
+        self.assertIsNone(self.view.sync.board)
+        with patch.object(self.view.browser, 'live') as live:
+            self.enter('/dag live runs')
+            live.assert_called_once()
+            self.assertIn('DAG · saved session runs', '\n'.join(live.call_args.args[1]()))
+        self.assertFalse(self.prompts())
+        self.assertEqual(set(home.iterdir()), {path})
+        self.assertEqual(path.read_bytes(), before)
+
     def test_paused_pair_is_not_advertised_as_active_on_either_side(self):
         link = self.pair()
         self.view.sync.open()
@@ -259,7 +282,7 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
         self.assertFalse(client.named('prompt.submit') or self.prompts())
 
     def test_sync_pause_and_off_retire_a_busy_turn_before_completion(self):
-        for command in ('pause', 'off'):
+        for command in ('pause', 'off', 'pause ', 'off '):
             with self.subTest(command=command):
                 self.sent.clear()
                 link = self.pair()
@@ -275,7 +298,7 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
                 self.enter('/queue later')
                 self.enter('/sync ' + command)
                 self.assertFalse(sync.request or sync.board)
-                self.assertEqual(link.sync, command == 'pause')
+                self.assertEqual(link.sync, command.strip() == 'pause')
                 with patch.object(sync, '_save') as save:
                     self.reply(stopReason='end_turn')
                     save.assert_not_called()
