@@ -10,8 +10,9 @@ paste outweighs the question.
 `strip_host_framing` removes only framing anchored to Hermes' exact host
 strings, cuts appended notices, and extracts the caller's instruction from
 skill scaffolds. `sanitize_memory_query` keeps a bounded turn as it is and
-reduces a long own segment to the last question, else the last plain sentence,
-else the tail cut at a word boundary. It then appends the explicitly selected
+reduces a long own segment to the last question, else the last plain sentence
+behind as much of the text before it as fits, else the tail cut at a word
+boundary. It then appends the explicitly selected
 reply quote and, for a short new turn with a known speaker, only that speaker's
 backfill lines, newest first. Own text always comes first within the cap.
 The reduction mechanism (a passthrough length, last-question
@@ -258,14 +259,17 @@ def _segments(text: str) -> tuple[int, list[tuple[int, str]]]:
             for piece in _SENTENCE_BREAK.split(line):
                 # A quote that opens before or closes after the sentence end is not part of it.
                 segment = _unquoted(piece.strip().strip(_QUOTE_CHARS).strip())
-                if _min_chars(segment) <= len(segment) <= QUERY_MAX_CHARS:
+                if _min_chars(segment) <= len(segment):
                     found.append((paragraph_index, segment))
     return len(paragraphs) - 1, found
 
 
 def _question(last_paragraph: int, segments: list[tuple[int, str]]) -> str:
     """The last question of the final paragraph, else the first one of the first paragraph, else the last one."""
-    questions = [(index, segment) for index, segment in segments if segment[-1] in "?\uff1f"]
+    questions = [
+        (index, segment) for index, segment in segments
+        if segment[-1] in "?\uff1f" and len(segment) <= QUERY_MAX_CHARS
+    ]
     if not questions:
         return ""
     if questions[-1][0] == last_paragraph:
@@ -274,6 +278,41 @@ def _question(last_paragraph: int, segments: list[tuple[int, str]]) -> str:
     if questions[0][0] == 0:
         return questions[0][1]
     return questions[-1][1]
+
+
+def _unframed(sentence: str) -> str:
+    """One sentence with its framing removed until none is left.
+
+    A host marker quoted mid-line can start a sentence. Leading the query, it
+    would read as real framing on the next pass and empty the whole query.
+    """
+    while (stripped := strip_host_framing(sentence)) != sentence:
+        sentence = stripped
+    return sentence
+
+
+def _cut(text: str, limit: int) -> str:
+    """At most `limit` characters from the start, ending at a word boundary when the text has one."""
+    if len(text) <= limit:
+        return text
+    cut = text[:max(0, limit)]
+    if cut and not text[limit].isspace() and not cut[-1].isspace():
+        cut = cut.rsplit(" ", 1)[0] if " " in cut else cut
+    return cut.rstrip()
+
+
+def _statement(sentences: list[str]) -> str:
+    """The last sentence, behind as much of the text before it as fits.
+
+    A long turn is often one person's request with no paste in it, and its
+    last sentence ("answer in one line") then names nothing to recall. A
+    pasted document is not told apart from typed prose here, so its opening
+    can take the room the last sentence leaves.
+    """
+    *before, last = sentences
+    if len(last) > QUERY_MAX_CHARS:
+        return _cut(" ".join(sentences), QUERY_MAX_CHARS)
+    return f"{_cut(' '.join(before), QUERY_MAX_CHARS - len(last) - 1)} {last}".strip()
 
 
 def _tail(text: str) -> str:
@@ -295,8 +334,9 @@ def _one_pass(raw: str) -> tuple[str, str]:
     question = _question(last_paragraph, segments)
     if question:
         return question, "question_extraction"
-    if segments:
-        return segments[-1][1], "tail_sentence"
+    sentences = [own for _, segment in segments if (own := _unframed(segment))]
+    if any(len(sentence) <= QUERY_MAX_CHARS for sentence in sentences):
+        return _statement(sentences), "tail_sentence"
     return _tail(framed), "tail_truncation"
 
 
@@ -323,12 +363,7 @@ def sanitize_memory_query(raw: str) -> SanitizedQuery:
     context = ""
     additions = ([("reply", quote)] if quote else []) + [("same_author", line) for line in history]
     for kind, words in additions:
-        combined = f"{clean} {words}".strip()
-        if len(combined) > QUERY_MAX_CHARS:
-            cut = combined[:QUERY_MAX_CHARS]
-            if not combined[QUERY_MAX_CHARS].isspace() and not cut[-1].isspace():
-                cut = cut.rsplit(" ", 1)[0] if " " in cut else cut
-            combined = cut.rstrip()
+        combined = _cut(f"{clean} {words}".strip(), QUERY_MAX_CHARS)
         if combined != clean:
             clean = combined
             context = context or kind

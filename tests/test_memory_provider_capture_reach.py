@@ -36,6 +36,19 @@ class CaptureReachHomes(unittest.TestCase):
 
 
 class SanitizedProviderQueryTests(CaptureReachHomes):
+    def test_a_long_request_recalls_the_record_its_first_sentence_names(self) -> None:
+        deploy = self.seed("Deploy the production release from a signed staging tag.")
+        other = self.seed("Telemetry reports live in the diagnostics folder.")
+        request = "Deploy the production release today."
+        closing = "Do not ask me back, and end with one line that says done or not done."
+        filler = " I am away from my desk this afternoon and will read the result tonight." * 3
+        live = provider(self.root, session_id="session-long")
+        message = f"{request}{filler}\n\n{closing}"
+        self.assertGreater(len(message), 250)
+        ids = rendered_ids(hermes_turn(live, 1, message))
+        self.assertEqual(ids, [deploy["record_id"]])
+        self.assertNotIn(other["record_id"], ids)
+
     def test_log_pastes_rank_deploy_records_first_in_both_question_positions(self) -> None:
         deploy = self.seed("Deploy the production release from a signed staging tag.")
         noisy = [self.seed(summary)["record_id"] for summary in (
