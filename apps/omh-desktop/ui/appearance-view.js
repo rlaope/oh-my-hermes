@@ -1,4 +1,4 @@
-import { backgrounds, themes, icons, maxTransparency } from "./appearance.js"
+import { backgrounds, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE, themes, icons, maxTransparency } from "./appearance.js"
 import { btn, esc, icon, wing } from "./art.js"
 
 function toggle(key, label, enabled) {
@@ -34,10 +34,27 @@ export function wallLayer(home = false) {
   return `<div aria-hidden="true" class="wall-layer ${home ? "wall-home" : "wall-thread"}"><i></i></div>`
 }
 
-function adjust(a,key,name,max,unit) {
+function adjust(a,key,name,max,unit,min = 0) {
   return `<label class="look-adjust"><span>${name}</span>
-    <input type="range" data-adjust="${key}" id="look-${key}" aria-label="${name}" min="0" max="${max}" step="1" value="${a[key]}">
+    <input type="range" data-adjust="${key}" id="look-${key}" aria-label="${name}" min="${min}" max="${max}" step="1" value="${a[key]}">
     <output for="look-${key}">${a[key]}${unit}</output></label>`
+}
+
+function fontSettings(a) {
+  const presets = FONT_SIZE_PRESETS.map(size =>
+    btn(
+      "look-fontSize:" + size,
+      size === DEFAULT_FONT_SIZE ? size + "px (Default)" : size + "px",
+      "soft fontPreset" + (a.fontSize === size ? " sel" : ""),
+      "Set text size to " + size + "px",
+      false,
+      a.fontSize === size,
+    )
+  ).join("")
+  return `<section class="look-section look-font"><div class="look-title"><h3>Text size</h3>
+    <small class="dim">Cmd/Ctrl + / - / 0</small></div>
+    ${adjust(a, "fontSize", "Chat & editor font size", MAX_FONT_SIZE, "px", MIN_FONT_SIZE)}
+    <div class="font-presets row" role="group" aria-label="Text size presets">${presets}</div></section>`
 }
 
 function windowSettings(a) {
@@ -106,7 +123,7 @@ export function appearancePage(s) {
   return `<div class="appearancePane scroll"><div class="look-body">
     <header class="look-head"><h2>Appearance</h2>
     ${btn("look-reset",icon("refresh") + "Restore defaults","look-reset","Restore appearance defaults",a.loading)}</header>
-    ${schemeGrid(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
+    ${schemeGrid(a)}${fontSettings(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
     ${s.setupAvailable ? dockGrid(a) : ""}
     </div></div>`
 }

@@ -1,4 +1,4 @@
-import { btn, esc, icon } from "./art.js"
+import { btn, esc, icon, mini } from "./art.js"
 import { toolRow, toolSummary } from "./activity.js"
 import { fileToolName } from "./fileActivity.js"
 
@@ -35,20 +35,87 @@ function* operations(c) {
   }
 }
 
-export function reviewRow(c) {
-  const files = new Set()
-  let edits = 0, unknown = false
-  for (const { changed, paths } of operations(c)) {
+function fileLangBadge(path) {
+  const ext = String(path || "").split(".").at(-1)?.toLowerCase() || ""
+  if (["js", "mjs", "cjs", "jsx"].includes(ext)) return ["JS", "js"]
+  if (["ts", "tsx"].includes(ext)) return ["TS", "ts"]
+  if (["py", "pyi"].includes(ext)) return ["PY", "py"]
+  if (ext === "rs") return ["RS", "rs"]
+  if (ext === "go") return ["GO", "go"]
+  if (["css", "scss", "less", "json", "jsonc"].includes(ext)) return ["{ }", "brace"]
+  if (["md", "mdx"].includes(ext)) return ["MD", "md"]
+  if (["html", "htm", "xml", "svg"].includes(ext)) return ["<>", "html"]
+  if (["sh", "zsh", "bash"].includes(ext)) return ["$", "sh"]
+  if (["yml", "yaml", "toml"].includes(ext)) return ["≡", "cfg"]
+  return ["·", "plain"]
+}
+
+function splitPathParts(path) {
+  const clean = String(path || "").replace(/\\/g, "/")
+  const idx = clean.lastIndexOf("/")
+  return idx >= 0 ? { name: clean.slice(idx + 1), dir: clean.slice(0, idx) } : { name: clean, dir: "" }
+}
+
+export function diffLineStats(c) {
+  const byFile = new Map()
+  let edits = 0, added = 0, removed = 0, unknown = false
+  if (!c?.messages?.length) return { files: 0, fileNames: [], perFile: [], edits: 0, added: 0, removed: 0, unknown: false }
+  for (const { changed, paths, diff } of operations(c)) {
     if (!changed) continue
     edits++
     if (!paths.length) unknown = true
-    paths.forEach(path => files.add(path))
+    let stepAdd = 0, stepRem = 0
+    if (diff) {
+      for (const line of diff.split(/\r?\n/)) {
+        if (line.startsWith("+") && !line.startsWith("+++")) stepAdd++
+        else if (line.startsWith("-") && !line.startsWith("---")) stepRem++
+      }
+    }
+    added += stepAdd
+    removed += stepRem
+    for (const path of paths) {
+      const prev = byFile.get(path) || { path, added: 0, removed: 0 }
+      if (paths.length === 1) {
+        prev.added += stepAdd
+        prev.removed += stepRem
+      }
+      byFile.set(path, prev)
+    }
   }
+  const perFile = [...byFile.values()].map(entry => {
+    const { name, dir } = splitPathParts(entry.path)
+    const [badge, badgeCls] = fileLangBadge(entry.path)
+    return { ...entry, name, dir, badge, badgeCls }
+  })
+  return { files: byFile.size, fileNames: [...byFile.keys()], perFile, edits, added, removed, unknown }
+}
+
+export function reviewRow(c) {
+  const { files, fileNames, perFile, edits, added, removed, unknown } = diffLineStats(c)
   if (!edits) return ""
-  const target = unknown ? "" : files.size === 1 ? [...files][0] : files.size + " files"
-  return '<div class="row reviewrow">' + icon("review") + '<span class="space clip">' +
-    (target ? esc(target) + " · " : "") + edits + (edits === 1 ? " edit" : " edits") +
-    "</span>" + btn("review", "Review", "soft") + "</div>"
+  const target = unknown ? "" : files === 1 ? fileNames[0] : files + " files"
+  const delta = added || removed
+    ? ' <span class="diffCounts"><span class="diffPlus">+' + added + '</span> <span class="diffMinus">-' + removed + "</span></span>"
+    : ""
+  const list = perFile.length
+    ? '<div class="reviewFileList">' +
+      perFile.map(f =>
+        '<button type="button" class="reviewFileRow row" data-action="wbOpenCite" data-path="' + esc(f.path) + '" title="' + esc(f.path) + '">' +
+        '<span class="fileLangBadge ' + f.badgeCls + '">' + esc(f.badge) + "</span>" +
+        '<span class="reviewFileName">' + esc(f.name) + "</span>" +
+        (f.dir ? '<span class="reviewFileDir clip space">' + esc(f.dir) + "</span>" : '<span class="space"></span>') +
+        (f.added || f.removed
+          ? '<span class="diffCounts"><span class="diffPlus">+' + f.added + '</span> <span class="diffMinus">-' + f.removed + "</span></span>"
+          : "") +
+        "</button>"
+      ).join("") +
+      "</div>"
+    : ""
+  return '<details class="reviewrow reviewCard" data-row="review-summary"><summary class="row reviewCardHead">' +
+    icon("review") + '<span class="space clip reviewCardTitle">' +
+    (target ? esc(target) + " · " : "") + edits + (edits === 1 ? " edit" : " edits") + delta +
+    (perFile.length ? mini("down") : "") +
+    "</span>" + btn("review", icon("review") + "Review", "soft") + "</summary>" + list + "</details>"
 }
 
 function recordedDiff(diff) {

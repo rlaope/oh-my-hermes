@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+import json
 import re
 import unicodedata
 
@@ -147,6 +148,32 @@ def wrap_prefixed(spans: Sequence[Span], first: Line, rest: Line, width: int) ->
             for index, (row, kind) in enumerate(rows)]
 
 
+_PUA_ENTITY_RE = re.compile(r"\ue200entity\ue202(\[[^\ue201\n]{2,400}\])\ue201")
+_PUA_BLOCK_RE = re.compile(r"[ \t]*\ue200[^\ue201\n]*\ue201")
+_PUA_TAIL_RE = re.compile(r"[ \t]*\ue200[^\ue201\n]*$")
+_PUA_CHARS_RE = re.compile(r"[\ue200-\ue20f]+")
+
+
+def strip_model_annotations(text: str) -> str:
+    """Strip OpenAI/search private-use citation blocks while preserving entity display labels."""
+    if not text or not _PUA_CHARS_RE.search(text):
+        return text
+
+    def _entity_label(match: re.Match[str]) -> str:
+        try:
+            parsed = json.loads(match.group(1))
+            if isinstance(parsed, list) and len(parsed) >= 2 and isinstance(parsed[1], str):
+                return parsed[1]
+        except ValueError:
+            pass
+        return ""
+
+    out = _PUA_ENTITY_RE.sub(_entity_label, text)
+    out = _PUA_BLOCK_RE.sub("", out)
+    out = _PUA_TAIL_RE.sub("", out)
+    return _PUA_CHARS_RE.sub("", out)
+
+
 def render_line(source: str, state: MarkdownState, width: int, theme: Theme) -> tuple[list[Line], MarkdownState]:
     """The rows for one complete source line, and the state the next line starts from."""
     text = clean_text(source)
@@ -155,6 +182,7 @@ def render_line(source: str, state: MarkdownState, width: int, theme: Theme) -> 
         if _closes_fence(text, state.fence):
             return [], replace(state, fence="", fence_lang="", fence_indent=0, code_carry="")
         return _code_rows(text, state, width, theme)
+    text = strip_model_annotations(text)
     opened = _fence_open(text)
     if opened is not None:
         fence, lang = opened
@@ -241,7 +269,11 @@ def render_growing(
     as it is, and that holds no tab, is cut; any other line is rendered whole.
     """
     width = max(1, width)
-    if "\t" in source or memo.dirty and source.startswith(memo.dirty):
+    if (
+        "\t" in source
+        or (memo.dirty and source.startswith(memo.dirty))
+        or (not source.isprintable() and _PUA_CHARS_RE.search(source))
+    ):
         return render_line(source, state, width, theme)
     if memo.cut and memo.drawn[:2] == (state, width) and memo.drawn[2] is theme and source.startswith(memo.line):
         start, lead = memo.cut, memo.rest
@@ -449,7 +481,7 @@ def _quote_rows(body: str, width: int, theme: Theme) -> list[Line]:
 
 def split_table_row(line: str) -> list[str]:
     """`| a | b |`-style source line into its cells (edges and padding stripped)."""
-    body = line.strip()
+    body = strip_model_annotations(line).strip()
     if body.startswith("|"):
         body = body[1:]
     # Scan escapes in pairs so the final pipe follows the same rule as an interior one.

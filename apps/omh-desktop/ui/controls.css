@@ -82,16 +82,21 @@
   max-width: 57%;
   height: 28px;
   gap: 6px;
-  padding: 3px 9px;
-  font-size: 12.5px;
+  padding: 3px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+  border-radius: 8px;
 }
-.tools .model .modelmark { width: 14px; height: 14px; }
+.tools .model .modelmark { width: 15px; height: 15px; }
+.tools .model .mini { color: var(--dim); margin-left: 1px; }
 .inlineEffort {
   white-space: nowrap;
-  color: color-mix(in srgb, var(--violet) 55%, var(--body));
-  font-size: 11.5px;
-  border-left: 1px solid color-mix(in srgb, var(--ink) 17%, var(--line));
-  padding-left: 6px;
+  color: var(--dim);
+  font-size: 0.96em;
+  font-weight: 400;
+  border-left: 0;
+  padding-left: 0;
   line-height: 1.1;
 }
 /* Keep WebKit's scrolling lists and their backing surface in the same

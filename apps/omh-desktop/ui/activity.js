@@ -226,9 +226,11 @@ export function toolRow(row, index, cwd) {
   const meta = [action.noun || services[action.group] || toolTitle(name), action.path, action.range,
     exit, action.noun && duration].filter(Boolean).join(" · ")
   const targetClass = command && !action.group ? " cmd" : action.noun ? " fileTarget" : ""
+  const displayGlyph = glyph === "github" && phase === "done" && action.label === "Requested PR merge" ? "prMerged" : glyph
+  const glyphClass = displayGlyph === "prMerged" ? "prGlyph merged" : ""
   const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +
     (waiting ? icon("clock") + waiting :
-      (live && !action.group && !action.noun ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
+      (live && !action.group && !action.noun ? spin : icon(displayGlyph, glyphClass)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
       (subject ? '<span class="clip target' + targetClass + '">' + esc(clean(subject)) + "</span>" : "") +
       (action.range ? '<small class="fileRange">' + esc(action.range) + "</small>" : "")) +
     (status ? '<span class="toolFlag">' + esc(status) + "</span>" : "") +

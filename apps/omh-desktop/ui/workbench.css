@@ -632,3 +632,119 @@ aside.workbenchAside {
 .wbSnapRow { gap: 4px; padding: 2px 4px; border-radius: 5px; }
 .wbSnapRow:hover { background: var(--hover); }
 .wbSnapSel { text-align: left; font-size: 11px; padding: 2px 4px; color: var(--ink); }
+
+/* Overview PR section, diff counts, and expandable changed-files review card */
+.diffCounts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 12px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.diffPlus { color: var(--green); }
+.diffMinus { color: var(--red); }
+.ovDelta { margin-left: 6px; }
+.ovRow { padding: 7px 10px; border-radius: 8px; gap: 9px; font-size: 13px; color: var(--body); }
+.ovRow:hover { color: var(--ink); background: var(--raise); }
+.ovSection {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ovSecHead {
+  padding: 0 10px 6px;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.ovSecBtn { padding: 5px 10px; gap: 7px; font-size: 12.5px; color: var(--dim); }
+.ovSecLabel { font-weight: 550; }
+.ovPrRow {
+  gap: 4px;
+  border-radius: 8px;
+  padding-right: 4px;
+}
+.ovPrRow:hover, .ovPrRow:focus-within { background: var(--raise); }
+.ovPrMain {
+  gap: 7px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--body);
+  text-align: left;
+  border-radius: 8px;
+}
+.ovPrMain:hover { color: var(--ink); background: none; }
+.ovPrMain svg { width: 15px; height: 15px; flex: none; }
+.ovPrNum { font-weight: 600; color: var(--ink); flex: none; font-variant-numeric: tabular-nums; }
+.ovPrTitle { color: var(--dim); }
+.ovPrRow:hover .ovPrTitle { color: var(--ink); }
+.ovPrExt { opacity: 0; width: 24px; height: 24px; padding: 4px; color: var(--dim); flex: none; }
+.ovPrRow:hover .ovPrExt, .ovPrRow:focus-within .ovPrExt { opacity: 1; }
+.ovPrExt:hover { color: var(--ink); }
+.ovSeeAll {
+  padding: 4px 10px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--dim);
+  width: auto;
+}
+.ovSeeAll:hover { color: var(--ink); background: none; text-decoration: underline; }
+.ovFoot { opacity: 0.9; }
+.prModalList { display: flex; flex-direction: column; gap: 4px; }
+
+/* Expandable changed-files card inside chat */
+details.reviewCard {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tile) 65%, transparent);
+  backdrop-filter: blur(8px);
+  padding: 0;
+  overflow: hidden;
+}
+details.reviewCard > summary.reviewCardHead {
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 11px 9px 14px;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--dim);
+}
+details.reviewCard > summary.reviewCardHead::-webkit-details-marker { display: none; }
+.reviewCardTitle { display: inline-flex; align-items: center; gap: 6px; }
+.reviewCardTitle .mini svg { width: 13px; height: 13px; transition: transform 140ms ease; }
+details.reviewCard[open] .reviewCardTitle .mini svg { transform: rotate(180deg); }
+.reviewFileList {
+  border-top: 1px solid var(--line);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reviewFileRow {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  gap: 8px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--body);
+}
+.reviewFileRow:hover { background: var(--raise); color: var(--ink); }
+.reviewFileName { font-weight: 550; color: var(--ink); flex: none; }
+.reviewFileDir { color: var(--faint); font-size: 12px; }
+.fileLangBadge {
+  width: 24px;
+  flex: none;
+  text-align: center;
+  font: 700 10.5px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color: var(--dim);
+}
+.fileLangBadge.js { color: #f5c542; }
+.fileLangBadge.ts { color: #60a5fa; }
+.fileLangBadge.py { color: #76deb2; }
+.fileLangBadge.rs { color: #f97316; }
+.fileLangBadge.brace { color: #76d6ec; }
+.fileLangBadge.md { color: var(--violet); }
+.fileLangBadge.html { color: #fb923c; }

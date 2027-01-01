@@ -16,7 +16,9 @@ import { mentionMenu } from "./mentions.js"
 import { queueStrip } from "./queue.js"
 import { tabStrip } from "./tabStrip.js"
 import { chatSearchBar } from "./searchBar.js"
-import { workbenchPanel } from "./workbenchPanel.js"
+import { workbenchPanel, collectArtifacts } from "./workbenchPanel.js"
+import { diffLineStats } from "./fileReview.js"
+import { collectPullRequests, prIconName } from "./pullRequests.js"
 export { title }
 import { textOf } from "./state.js"
 import { interview } from "./interview.js"
@@ -156,10 +158,40 @@ function topbar(s) {
 
 export function overview(s) {
   const c = s.c
+  const diff = diffLineStats(c)
+  const prs = collectPullRequests(c)
+  const artifacts = collectArtifacts(c)
+  const bgJobs = [...(c.tasks.background || []), ...c.jobs]
+  const diffBadge = diff.added || diff.removed
+    ? '<span class="diffCounts ovDelta"><span class="diffPlus">+' + diff.added + '</span> <span class="diffMinus">-' + diff.removed + "</span></span>"
+    : ""
+  const primaryRows = [
+    btn("review", icon("review") + '<span>Review</span>' + diffBadge, "wide ovRow"),
+    btn("files", icon("file") + "Files", "wide ovRow"),
+    btn("terminal", icon("term") + "Terminal", "wide ovRow"),
+    btn("browser", icon("globe") + "Browser", "wide ovRow"),
+    btn("plugins", icon("plug") + '<span class="space">Plugins</span>' + mini("right"), "wide ovRow"),
+  ].join("")
+
+  const prSection = prs.length
+    ? '<div class="group ovSection"><div class="ovSecHead row"><span>Pull Requests</span><small class="tag">' + prs.length + "</small></div>" +
+      prs.slice(0, 4).map(pr =>
+        '<div class="ovPrRow row" data-pr-key="' + esc(pr.key) + '">' +
+        '<button type="button" class="ovPrMain row space clip" data-action="prOpen:' + encodeURIComponent(pr.url) + '" data-pr-key="' + esc(pr.key) + '" title="' + esc(pr.key + (pr.title ? " · " + pr.title : "")) + '">' +
+        icon(prIconName(pr.state), "prGlyph " + pr.state) +
+        '<span class="ovPrNum">#' + pr.number + "</span>" +
+        '<span class="clip ovPrTitle">' + esc(pr.title || pr.repo) + "</span></button>" +
+        '<button type="button" class="icon ovPrExt" data-action="prOpen:' + encodeURIComponent(pr.url) + '" aria-label="Open ' + esc(pr.key) + '">' +
+        icon("external") + "</button></div>"
+      ).join("") +
+      (prs.length > 4 ? btn("prListAll", "See all", "ovSeeAll") : "") +
+      "</div>"
+    : ""
+
   const section = (key, label, items) =>
     items.length
-      ? '<div class="group">' +
-        btn(key, label + '<small class="tag">' + items.length + "</small>" + mini("right"), "wide") +
+      ? '<div class="group ovSection">' +
+        btn(key, '<span class="ovSecLabel">' + label + '</span><small class="tag">' + items.length + "</small>" + mini("right"), "wide ovSecBtn") +
         items
           .slice(0, 4)
           .map((t, i) =>
@@ -175,18 +207,28 @@ export function overview(s) {
           .join("") +
         "</div>"
       : ""
-  const inner =
-    commands
-      .filter(([key]) => ["review", "files", "terminal", "commandHistory", "browser", "agentWork", "plugins"].includes(key))
-      .map(([key, i, n]) => btn(key, icon(i) + n, "wide"))
-      .join("") +
-    section("agents", "Subagents", c.agents) +
-    section("jobs", "Background tasks", [...(c.tasks.background || []), ...c.jobs]) +
-    (c.id && !c.readOnly
-      ? '<div class="group">' +
-        btn("activityRefresh", icon("refresh") + "Refresh activity", "wide") +
-        "</div>"
-      : "")
+
+  const artSection = artifacts.length
+    ? '<div class="group ovSection"><div class="ovSecHead row"><span>Artifacts</span><small class="tag">' + artifacts.length + "</small></div>" +
+      artifacts.slice(0, 4).map(a =>
+        btn(
+          "wbJumpArt:" + esc(a.id),
+          icon(a.kind === "diff" ? "review" : "file") + '<span class="clip">' + esc(a.title) + "</span>",
+          "wide sideitem",
+        )
+      ).join("") +
+      (artifacts.length > 4 ? btn("wbTab:artifacts", "See all", "ovSeeAll") : "") +
+      "</div>"
+    : ""
+
+  const extraSection =
+    '<div class="group ovSection ovFoot">' +
+    btn("commandHistory", icon("clock") + "Command history", "wide sideitem") +
+    btn("agentWork", icon("agents") + "Agent work", "wide sideitem") +
+    (c.id && !c.readOnly ? btn("activityRefresh", icon("refresh") + "Refresh activity", "wide sideitem") : "") +
+    "</div>"
+
+  const inner = primaryRows + prSection + section("agents", "Subagents", c.agents) + section("jobs", "Background tasks", bgJobs) + artSection + extraSection
   return workbenchPanel(s, inner)
 }
 
