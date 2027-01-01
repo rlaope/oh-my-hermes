@@ -64,8 +64,12 @@ class WorkTests(unittest.TestCase):
         if subprocess.run([sys.executable, '-I', '-P', '-c', 'import omh.cli'], cwd=self.root,
                           capture_output=True, timeout=15).returncode:
             self.skipTest('needs an installed OMH')
+        from omh.tui.agent_switch import Link
+
+        link = Link(self.paths, self.root)
+        link.bind('hermes-1', 'chat')
         visit = agent_work.Visit(self.paths, self.root, 'antigravity')
-        visit.open(self.board('antigravity').key, 'chat')
+        board = visit.open(link.scope, 'hermes-1', 'chat')
         spec = bridge.build_mcp_manifest(self.paths, command=sys.executable)['server']
         command = [sys.executable, '-I', '-P', '-m', 'omh.cli', *spec['args'], '--agent-visit', visit.name]
 
@@ -86,7 +90,7 @@ class WorkTests(unittest.TestCase):
         self.assertFalse(added['isError'])
         self.assertTrue(stale['isError'])
         self.assertTrue(foreign['isError'])
-        self.assertEqual(self.board().call('omh_task_list', {})['tasks'][0]['title'], 'Ready')
+        self.assertEqual(board.call('omh_task_list', {})['tasks'][0]['title'], 'Ready')
         peer = agent_work.connect(self.paths, visit.name)
         visit.close()
         with self.assertRaises(ValueError):

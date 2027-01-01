@@ -191,25 +191,40 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(call('omh_memory_read', record_id=saved['record_id'])['isError'])
         self.assertTrue(call('omh_memory_recall', include_archived=True)['isError'])
         self.assertTrue(call('omh_memory_read', include_history=True)['isError'])
+        self.assertTrue(call('omh_memory_read')['isError'])
+        self.assertTrue(call('omh_memory_read', block_label='preferences')['isError'])
         self.assertNotIn(note, json.dumps(call('omh_memory_recall', query='Cobalt')))
         result = call('omh_memory_capture', summary='Fuchsia builds use staged rollouts.', record_type='decision')
         self.assertFalse(result['isError'])
         recall = call('omh_memory_recall', query='Fuchsia')
         self.assertIn('Fuchsia builds', json.dumps(recall))
 
-    def test_old_visit_loses_access_on_pair_replacement(self):
+    def test_replacing_a_pair_revokes_both_sides_but_not_another_workspace(self):
+        from omh.tui.agent_sync import Sync
+
         view = self.visit(self.link)
         self.send(view)
         old = view.sync.board
         agy = self.link.agy
         self.assertTrue(agy and old, 'no paired visit to replace')
-        self.link.bind('original', agy)  # record the pair the visit was opened under
+        peer = Sync(self.link, 'hermes')
+        peer.open()
+        self.addCleanup(peer.close)
+        other = self.root / 'other'
+        other.mkdir()
+        link = agent_switch.Link(self.paths, other, sync=True)
+        link.bind('other', agy)
+        unrelated = Sync(link, 'antigravity')
+        unrelated.open()
+        self.addCleanup(unrelated.close)
         replacement = agent_switch.for_hermes(self.paths, self.cwd, 'original', self.transcript)
-        replacement.replaces = agy  # the person's choice gives this Hermes chat a different agy chat
-        replacement.agy = None  # a fresh agy chat, not the paired one
+        replacement.swap()
         replacement.bind('original', 'another-agent-chat')
         with self.assertRaises(ValueError):
             old.call('omh_handoff_read', {})
+        with self.assertRaises(ValueError):
+            peer.board.call('omh_handoff_read', {})
+        self.assertIn('revision', unrelated.board.call('omh_handoff_read', {}))
 
     def test_same_pair_delta_after_resume_and_fresh_choice_of_tools_only(self):
         view = self.visit(self.link)

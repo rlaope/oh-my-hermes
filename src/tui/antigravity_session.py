@@ -11,19 +11,21 @@ import json
 import os
 import re
 import sys
+import time
 from typing import Any
 
 from ..mcp.bridge import build_mcp_manifest
 from ..paths import OmhPaths
 from ..version import __version__
 from .gateway import Event
+from .gateway_contract import REASONING_LEVELS
 from .markdown import clean_text
 from .transcript import NOTICE_WARN, Transcript
 
 Frame = dict[str, Any]
 PROMPT = "session/prompt"
 CONFIGURE = "session/set_config_option"
-MAX_PERMISSION = 64 * 1024  # decline instead of truncating a large edit on the approval screen
+MAX_PERMISSION = 1024 * 1024  # complete escaped structured call, including repeated edit fields
 
 
 class AgentError(RuntimeError):
@@ -54,6 +56,18 @@ def _records(value: object) -> list[Frame]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def nearest_effort(want: str, choices: dict[str, str]) -> str:
+    """Match only known levels, preserving the agent's original option ID. Prefer lower on ties."""
+    want = want.lower()
+    if want not in REASONING_LEVELS:
+        return ""
+    rank = REASONING_LEVELS.index(want)
+    offered = {value.lower(): value for value in choices}
+    candidates = [(abs(index - rank), index, offered[level]) for index, level in enumerate(REASONING_LEVELS)
+                  if level in offered and (level != "none" or want == "none")]
+    return min(candidates)[2] if candidates else ""
+
+
 def _bridge(paths: OmhPaths) -> Frame:
     # Use this exact installation, not an `omh` the workspace might put on PATH.
     spec = build_mcp_manifest(paths, command=sys.executable)["server"]
@@ -69,42 +83,45 @@ class Permission:
     deny: str
 
     @classmethod
-    def read(cls, request_id: int | str, params: Frame) -> Permission | None:
+    def read(cls, request_id: int | str, params: Frame) -> Permission:
         call = params.get("toolCall")
-        if not isinstance(call, dict) or not _text(call.get("toolCallId")) or not _text(call.get("title")).strip():
-            return None
+        if not isinstance(call, dict) or not _text(call.get("toolCallId")):
+            raise ValueError("missing tool identity")
+        # ACP ToolCallUpdate can omit title. A named call with its actual arguments is still reviewable.
+        if not any(_text(call.get(key)).strip() for key in ("title", "name")):
+            raise ValueError("missing action name")
         # An explicit {} is the complete invocation for a no-argument MCP tool.
         if not (isinstance(call.get("rawInput"), dict) or isinstance(call.get("args"), dict)
                 or any(call.get(key) for key in ("rawInput", "args", "content"))):
-            return None
+            raise ValueError("missing tool input; request a complete action")
         options = _records(params.get("options"))
         ids = [_text(row.get("optionId")) for row in options]
-        if not all(ids) or len(ids) != len(set(ids)):
-            return None
+        if not all(ids) or len(ids) != len(set(ids)) or options != params.get("options"):
+            raise ValueError("invalid permission options")
         once = {}
         for row in options:
             kind = row.get("kind")
             if kind in ("allow_once", "reject_once"):
                 if kind in once:
-                    return None
+                    raise ValueError("ambiguous one-time options")
                 once[kind] = row["optionId"]
         if not once:
-            return None
-        # Show the actual input, including edits, not just the agent's summary. Escapes (including
-        # newlines, bidi and terminal controls) must be visible. Never offer persistent grants.
-        # Bound the indented representation too: indentation can dwarf the original wire size.
-        parts = []
-        size = 0
-        try:
-            for part in json.JSONEncoder(ensure_ascii=True, indent=2).iterencode(call):
+            raise ValueError("agy offered no one-time decision; no permanent rule was saved")
+        # A write can contain the same document in args, rawInput and a diff. Bound the complete
+        # escaped representation, not a truncated preview. Keep the smaller cap for opaque input.
+        limit = 64 * 1024 if any(isinstance(call.get(k), str) for k in ("args", "rawInput")) else MAX_PERMISSION
+        for indent in (2, None):
+            parts = []
+            size = 0
+            encoder = json.JSONEncoder(ensure_ascii=True, indent=indent, separators=(",", ": " if indent else ":"))
+            for part in encoder.iterencode(call):
                 size += len(part)
-                if size > MAX_PERMISSION:
-                    return None
+                if size > limit:
+                    break
                 parts.append(part)
-        except RecursionError:
-            return None
-        detail = "".join(parts)
-        return cls(request_id, detail, once.get("allow_once", ""), once.get("reject_once", ""))
+            else:
+                return cls(request_id, "".join(parts), once.get("allow_once", ""), once.get("reject_once", ""))
+        raise ValueError("too large to review in full; ask for smaller edits")
 
 
 class Session:
@@ -129,6 +146,9 @@ class Session:
         self.commands: list[str] = []
         self.choices: dict[str, dict[str, str]] = {}
         self.selected: dict[str, str] = {}
+        self.inherit_effort = ""
+        self.config_deadline = 0.0
+        self.config_label = ""
         self._tools: dict[str, str] = {}
         self.on_complete: Callable[[Transcript], None] | None = None
 
@@ -144,6 +164,7 @@ class Session:
     def submit(self, text: str, *, outgoing: str | None = None) -> None:
         if self.pending or not self.session_id or not text.strip():
             return
+        self.inherit_effort = ""  # no unsolicited change from a late settings update mid-chat
         self.transcript.add_user(text)
         self._event("message.start")
         self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": outgoing or text}])
@@ -151,7 +172,17 @@ class Session:
     def configure(self, key: str, value: str) -> bool:
         if self.pending or not self.session_id or value not in self.choices.get(key, {}):
             return False
+        self.inherit_effort = ""
+        self.config_label = "effort" if key == "thought_level" else "model"
+        self.config_deadline = time.monotonic() + 10
         self._request(CONFIGURE, sessionId=self.session_id, configId=key, value=value)
+        return True
+
+    def expire_config(self) -> bool:
+        if self.pending != CONFIGURE or time.monotonic() < self.config_deadline:
+            return False
+        self.pending = ""  # receive ignores late replies by request ID
+        self.transcript.add_notice(f"No confirmation from agy for {self.config_label}. Check /status.", NOTICE_WARN)
         return True
 
     def cancel(self) -> None:
@@ -190,14 +221,20 @@ class Session:
                 if here and self.pending == PROMPT and not self.stopping:
                     if any(ask and ask.request_id == request_id for ask in (self.permission, *self._waiting)):
                         return  # never answer the same live request twice
-                    ask = Permission.read(request_id, params)
-                    if ask and len(self._waiting) < 8:
+                    try:
+                        if len(self._waiting) >= 8:
+                            raise ValueError("too many requests; ask for one action at a time")
+                        ask = Permission.read(request_id, params)
+                    except RecursionError:
+                        self.transcript.add_notice("Permission cancelled: input too deeply nested.", NOTICE_WARN)
+                    except ValueError as reason:
+                        self.transcript.add_notice(f"Permission cancelled: {reason}.", NOTICE_WARN)
+                    else:
                         if self.permission:
                             self._waiting.append(ask)
                         else:
                             self.permission = ask
                         return
-                    self.transcript.add_notice("Declined a permission request that could not be shown safely.", NOTICE_WARN)
                 self._reply(request_id)
             else:
                 self.send({"jsonrpc": "2.0", "id": request_id,
@@ -227,7 +264,7 @@ class Session:
             if method == PROMPT:
                 self.transcript.fail_turn(message)
             elif method == CONFIGURE:
-                self.transcript.add_notice(message, NOTICE_WARN)
+                self.transcript.add_notice(f"Antigravity refused the {self.config_label} change{reason}.", NOTICE_WARN)
             else:
                 raise AgentError(message)
             return
@@ -282,6 +319,13 @@ class Session:
             current = self.selected.get("model", "")
             self.model = self.choices.get("model", {}).get(current, clean_text(current)) or self.model
         self.transcript.model = self.model
+        # A load can stream settings before the session ID is confirmed. Wait for both.
+        levels = self.choices.get("thought_level")
+        if self.inherit_effort and self.session_id and levels and not self.pending:
+            want, self.inherit_effort = self.inherit_effort, ""
+            target = nearest_effort(want, levels)
+            if target and target != self.selected.get("thought_level"):
+                self.configure("thought_level", target)
 
     def _event(self, kind: str, **payload: Any) -> None:
         self.transcript.apply(Event(kind, self.session_id, payload))

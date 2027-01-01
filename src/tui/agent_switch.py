@@ -138,6 +138,7 @@ class Link:
 
     account: str = MAIN
     sync: bool = False  # fresh confirmation, never read from the saved links
+    effort: str = ''  # live Hermes setting, never saved with the pair
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):
@@ -169,7 +170,14 @@ class Link:
         return self.paths.omh_home / 'tui' / f'agent-links-{self.scope}.json'
 
     def pairs(self) -> dict[str, str]:
-        path = self.index
+        return self.read_pairs(self.paths, self.scope)
+
+    @staticmethod
+    def read_pairs(paths: OmhPaths, scope: str) -> dict[str, str]:
+        # The named-account MCP child may have a different HOME. Use the parent's bound scope.
+        if not re.fullmatch('[0-9a-f]{64}', scope):
+            raise AgentError('Invalid link scope.')
+        path = paths.omh_home / 'tui' / f'agent-links-{scope}.json'
         if path.parent.is_symlink():
             raise AgentError('Refusing a linked agent index directory.')
         if not os.path.lexists(path):
@@ -205,9 +213,6 @@ class Link:
             raise AgentError('Missing or invalid native session ID.')
         if self.hermes not in (None, hermes) or self.agy not in (None, agy):
             raise AgentError('The agent session changed during the switch.')
-        before = set()
-        with suppress(AgentError):
-            before = set(self.pairs().values())
         try:
             directory = self.index.parent
             if directory.is_symlink():
@@ -228,17 +233,6 @@ class Link:
         except OSError as error:
             raise AgentError('Could not save the agent link.') from error
         self.hermes, self.agy, self.replaces = hermes, agy, None
-        with suppress(AgentError, OSError, ValueError, RecursionError):  # an unpaired agy chat keeps no sync visit; its board fails closed
-            stale = before - set(self.pairs().values())
-            if stale:
-                from ..mcp.agent_work import directory
-                for path in directory(self.paths).glob('?' * 48):
-                    try:
-                        row = json.loads(_read_regular(path, _MAX_BYTES) or b'')
-                    except (OSError, ValueError, RecursionError):
-                        continue
-                    if isinstance(row, dict) and row.get('actor') == 'antigravity' and row.get('chat') in stale:
-                        path.unlink(missing_ok=True)
 
     def pair(self, hermes: str, agy: str) -> str:
         """`bind`, or why not and how to find the agy chat again: it goes on without its link."""

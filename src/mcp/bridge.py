@@ -708,20 +708,20 @@ def _handle_tool_call(paths: OmhPaths, request_id: Any, params: dict[str, Any], 
                 if name == 'omh_memory_recall' and (args.get('scope') not in (None, 'project')
                                                      or args.get('include_archived')):
                     raise ValueError('Sync memory stays within approved project scope')
-                if name == 'omh_memory_read' and args.get('include_history'):
-                    raise ValueError('Record history is not available during sync')
+                if name == 'omh_memory_read' and (args.get('include_history') or args.get('block_label')
+                                                  or not str(args.get('record_id') or '').strip()):
+                    raise ValueError('Sync reads only approved project records by ID, without history')
                 raw_arguments = {**args, 'repo_root': root}
-                if name == 'omh_memory_recall':
+                if name in ('omh_memory_recall', 'omh_memory_capture'):
                     raw_arguments['scope'] = 'project'  # a sync recall never widens past the project lens
         structured = _call_tool(paths, name, raw_arguments)
-        if visit and name == 'omh_memory_read' and isinstance(structured, dict):
+        if visit and name == 'omh_memory_read':
             payload = structured.get('payload') or {}
-            if payload.get('mode') == 'record':
-                record = payload.get('record') or {}
-                scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
-                # Fail closed: a sync visit only ever serves approved project records.
-                if not payload.get('found') or scope.get('kind') != 'project':
-                    raise ValueError('Record is outside the synced project memory')
+            record = payload.get('record') or {}
+            scope = record.get('scope') if isinstance(record.get('scope'), dict) else {}
+            if (payload.get('mode') != 'record' or not payload.get('found') or not payload.get('eligible')
+                    or scope.get('kind') != 'project'):
+                raise ValueError('Record is outside the synced project memory')
     except ValueError as exc:
         return _tool_response(request_id, _error_tool_result(name, str(exc)), is_error=True)
     _record_tool_call(paths, name)

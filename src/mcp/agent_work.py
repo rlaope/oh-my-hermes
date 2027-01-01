@@ -255,6 +255,21 @@ def _profile(paths: OmhPaths) -> str:
     return hashlib.sha256(os.fsencode(paths.hermes_home.resolve())).hexdigest()
 
 
+def pair_key(paths: OmhPaths, scope: str, hermes: str, agy: str) -> str:
+    from ..plugin_bundle.omh.todo_store import todo_session_lineage
+    from ..tui.agent_switch import AgentError, Link
+
+    try:
+        lineage = todo_session_lineage(hermes, hermes_home=paths.hermes_home)
+        pairs = Link.read_pairs(paths, scope)
+    except (OSError, AgentError, RecursionError):
+        raise ValueError('Cannot verify sync pair') from None
+    current = next((other for sid, other in reversed(pairs.items()) if sid in lineage), None)
+    if not lineage or not agy or current != agy:
+        raise ValueError('Pair changed')
+    return hashlib.sha256(json.dumps([scope, lineage[-1], agy]).encode()).hexdigest()
+
+
 @dataclass
 class Visit:
     """A short-lived capability. The pair and actor never come from model input."""
@@ -264,17 +279,22 @@ class Visit:
     actor: str
     name: str = field(default_factory=lambda: secrets.token_hex(24), init=False)
 
-    def open(self, key: str, chat: str) -> Board:
+    def open(self, scope: str, hermes: str, agy: str) -> Board:
         from ..tui.live_sessions import _write_private, boot_identity
 
+        key = pair_key(self.paths, scope, hermes, agy)
         Board(self.paths, key, self.actor)
         path = directory(self.paths, create=True) / self.name
         if os.path.lexists(path):
             raise ValueError('Visit already open')
         row = dict(key=key, actor=self.actor, cwd=str(self.cwd.resolve(strict=True)), profile=_profile(self.paths),
-                   chat=chat, pid=os.getpid(), boot=boot_identity())
+                   scope=scope, hermes=hermes, agy=agy, pid=os.getpid(), boot=boot_identity())
         _write_private(path, json.dumps(row).encode())
-        return connect(self.paths, self.name)
+        try:
+            return connect(self.paths, self.name)
+        except ValueError:
+            self.close()
+            raise
 
     def close(self) -> None:
         (directory(self.paths) / self.name).unlink(missing_ok=True)
@@ -293,8 +313,11 @@ def connect(paths: OmhPaths, name: str) -> Board:
             raise ValueError('Sync visit not active') from None
         if (live.get('profile') != _profile(paths) or live.get('boot') != boot_identity()
                 or type(live.get('pid')) is not int or live['pid'] <= 0 or not pid_alive(live['pid'])
-                or not all(isinstance(live.get(k), str) and live[k] for k in ('chat', 'key', 'actor', 'cwd'))):
+                or not all(isinstance(live.get(k), str) and live[k]
+                           for k in ('scope', 'hermes', 'agy', 'key', 'actor', 'cwd'))):
             raise ValueError('Invalid visit owner')
+        if pair_key(paths, live['scope'], live['hermes'], live['agy']) != live['key']:
+            raise ValueError('Sync pair changed')
         return live
 
     original = current()
@@ -303,7 +326,8 @@ def connect(paths: OmhPaths, name: str) -> Board:
         if current() != original:
             raise ValueError('Sync visit changed')
 
-    return Board(paths, original['key'], original['actor'], guard, Path(original['cwd']), original['chat'])
+    chat = original['agy'] if original['actor'] == 'antigravity' else original['hermes']
+    return Board(paths, original['key'], original['actor'], guard, Path(original['cwd']), chat)
 
 
 def for_command(paths: OmhPaths, session: str) -> Board:

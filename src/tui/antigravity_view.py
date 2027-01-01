@@ -14,11 +14,12 @@ from ..paths import OmhPaths
 from ..skin_pack import effective_theme
 from .agent_switch import Link, from_transcript, offer
 from .antigravity_accounts import MAIN, root
-from .antigravity_session import AgentError, PROMPT, Session
+from .antigravity_session import AgentError, CONFIGURE, PROMPT, Session, nearest_effort
 from .composer import COMPLETE, Composer, ComposerAction, EXIT, INTERRUPT, SUBMIT
 from .frame import Frame, build_frame
 from .fuzzy import search_key, subsequence_tail
-from .keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, UP, Key, KeyDecoder, Paste, list_nav_step
+from .keys import (BACKSPACE, CHAR, DOWN, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, UP,
+                   Key, KeyDecoder, Paste, list_nav_step)
 from .markdown import clean_text
 from .screen import LiveRegion
 from .style import Line, Span, Style
@@ -38,6 +39,9 @@ COMMANDS = {
     "/omh ": "Add a task to find a workflow locally",
     "/dag ": "Add a goal to preview dependencies locally",
     "/usage": "Show context use, not account quota",
+    "/status": "Show this visit's model, effort, tools and sync",
+    "/permissions": "How to review a tool request",
+    "/keys": "Show keyboard shortcuts",
     "/session": "Show the resume command",
     "/help": "List commands and keys",
     "/exit": "Leave this chat",
@@ -243,6 +247,7 @@ class View:
     def __init__(self, chat: Session, paths: OmhPaths, theme: Theme, *, link: Link | None = None) -> None:
         self.chat, self.paths, self.theme = chat, paths, theme
         self.link = link or Link(paths, Path.cwd())
+        chat.inherit_effort = self.link.effort
         self.sync = None
         if self.link.sync and self.link.hermes and chat.servers:
             from .agent_sync import Sync
@@ -257,6 +262,7 @@ class View:
         self.staged = False
         self.ask = None
         self.ask_size = None
+        self.review_rows: list[str] = []
         self.opened_at = 0.0
         self.typed = False
         self.allow = self.allow_visible = False
@@ -276,8 +282,11 @@ class View:
         if not options:
             chat.transcript.add_notice("This session offers no such setting.", NOTICE_WARN)
         elif arg:
-            if not chat.configure(key, arg):
+            value = nearest_effort(arg, options) if key == "thought_level" and arg not in options else arg
+            if not value or not chat.configure(key, value):
                 chat.transcript.add_notice(f"Unknown value. Use {name} to choose from agy's list.", NOTICE_WARN)
+            elif value != arg:
+                chat.transcript.add_notice(f"Closest available effort: {clean_text(value)}. Waiting for agy.")
         else:
             selected = chat.selected.get(key)
             self.menu = Menu("Model" if key == "model" else "Thinking level", key,
@@ -322,6 +331,19 @@ class View:
             listing = "\n".join(label for label, _ in _commands(chat))
             transcript.add_notice(f"Tab   Find a command and put it in the editor\n{listing}\n"
                                   "Esc   Stop a turn or close a menu      Ctrl+D   Leave")
+        elif name == "/status":
+            effort = clean_text(chat.selected.get("thought_level", "")) or "not reported"
+            tools = "offered" if chat.servers else "off"
+            transcript.add_notice(f"Antigravity · {chat.model or 'model not reported'} · effort {effort}\n"
+                                  f"{chat.usage or 'Context use not reported'} · OMH tools {tools} · "
+                                  f"sync {'on' if self.sync else 'off'} · /permissions for tool requests")
+        elif name == "/keys":
+            transcript.add_notice("Tab commands · Ctrl+G model · Ctrl+T effort · ↑↓ draft history\n"
+                                  "Esc stop or go back · Ctrl+C cancel turn · /hermes return · Ctrl+D leave")
+        elif name == "/permissions":
+            transcript.add_notice("agy controls permissions. For each request, review with PgUp/PgDn or Home/End. "
+                                  "At the end press → for Allow once, then Enter. Esc denies. "
+                                  "Chat text never grants access. If agy denies without asking, check its native policy.")
         elif name == "/session":
             link, paired = self.link, self.link.agy == chat.session_id
             linked = f"  ·  Linked to Hermes {link.hermes}" if link.hermes and paired else ""
@@ -403,7 +425,7 @@ class View:
                 chat.cancel()
         elif chat.permission:
             # A typed reply followed by Enter is neither approval nor rejection.
-            if (isinstance(key, Key) and key.name == CHAR) or (isinstance(key, Paste) and self.allow):
+            if isinstance(key, Paste) or key.name == CHAR:
                 self.allow = self.allow_visible = False
                 self.typed = True
                 return
@@ -413,9 +435,11 @@ class View:
                 return
             if key == Key(ESCAPE):
                 chat.answer(False)
-            elif key in (Key(UP), Key(DOWN), Key(PAGE_UP), Key(PAGE_DOWN)):
-                step = 1 if key.name in (UP, DOWN) else self.page
-                self.offset = min(self.last, max(0, self.offset + (step if key.name in (DOWN, PAGE_DOWN) else -step)))
+            elif key in (Key(UP), Key(DOWN), Key(PAGE_UP), Key(PAGE_DOWN), Key(HOME), Key(END)) or (
+                    key == Key(RIGHT) and self.offset < self.last):
+                step = {UP: -1, DOWN: 1, PAGE_UP: -self.page, HOME: -self.last, END: self.last}.get(key.name, self.page)
+                self.offset = min(self.last, max(0, self.offset + step))
+                self.typed = True  # a trailing Enter after navigation is not a decision
                 self.allow = self.reviewable = self.allow_visible = False
             elif key in (Key(LEFT), Key(RIGHT)):
                 self.typed = False
@@ -467,9 +491,13 @@ class View:
             self.ask, self.allow, self.offset = ask, False, 0
             self.ask_size = cols, rows
             self.opened_at = time.monotonic()
+            # Permission.detail is escaped ASCII. Only style the visible slice, even on a large edit.
+            width = max(1, cols)
+            self.review_rows = [line[i:i + width] for line in ask.detail.splitlines()
+                                for i in range(0, len(line), width)]
         visible = max(1, rows - 4)
         self.page = max(1, visible - 1)
-        body = _rows(ask.detail, self.theme.text, cols)
+        body = self.review_rows
         self.last = max(0, len(body) - visible)
         self.offset = min(self.offset, self.last)
         self.reviewable = bool(ask.allow) and cols >= 32 and rows >= 6 and self.offset == self.last
@@ -478,12 +506,17 @@ class View:
         self.allow_visible = self.allow
         choice = "  Deny     › Allow once" if self.allow else "› Deny       Allow once"
         if not self.reviewable:
-            choice = "› Deny   ·   ↓ review more" if self.offset < self.last else "› Deny"
+            choice = "PgDn / → more · End last · Esc deny" if self.offset < self.last else "› Deny"
         if self.typed:
-            choice = "Not sent · ← deny / → allow once" if self.reviewable else "Not sent · ↓ review / Esc deny"
+            choice = "Not sent · ← deny / → Allow once" if self.reviewable else "Not sent · PgDn / End · Esc deny"
+        if not ask.allow:
+            choice = "Only denial offered · Esc deny"
+        elif cols < 32 or rows < 6:
+            choice = "Enlarge to approve"
         header = (Span(f"Antigravity · Permission   {self.offset + 1}–{min(len(body), self.offset + visible)} / {len(body)}",
                        self.theme.warn),)
-        return [truncate_line(header, cols), *body[self.offset:self.offset + visible],
+        page = [(Span(text, self.theme.text),) for text in body[self.offset:self.offset + visible]]
+        return [truncate_line(header, cols), *page,
                 truncate_line((Span(choice, self.theme.user),), cols)]
 
     def frame(self, cols: int, rows: int) -> Frame:
@@ -493,13 +526,15 @@ class View:
         caret = None
         if chat.permission:
             slot = self._permission(cols, rows)
-            info = [Span(" ↑↓ scroll · ←→ choose · Enter confirm · Esc deny", theme.warn)]
+            info = [Span(" ↑↓ PgUp/PgDn Home/End · ←→ choose · Enter confirm · Esc deny", theme.warn)]
         elif self.menu:
             slot = self.menu.lines(cols, rows, theme)
             caret = self.menu.caret
             action = "insert" if self.menu.key in ("command", "draft") else "select"
             if not self.menu.too_small:
                 info.append(Span(f"↑↓ move · Enter {action} · Esc back", theme.muted))
+        elif chat.pending == CONFIGURE:
+            info.append(Span(f"Setting {chat.config_label}…", theme.running))
         elif chat.pending:
             state = "Stopping…" if chat.stopping else "Working · Esc stop" if chat.pending == PROMPT else "Connecting…"
             info.append(Span(state, theme.running))
@@ -557,6 +592,8 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                     chat.transcript.add_notice('Sync active · changes join your next message. No message sent.')
                 elif opening and chat.session_id and link.context:
                     chat.transcript.add_notice(offer("Hermes"))
+                dirty = True
+            if chat.expire_config():
                 dirty = True
             if not chat.session_id and time.monotonic() > heard + 45:  # silent, not busy replaying a long history
                 if named:

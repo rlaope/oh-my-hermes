@@ -11200,6 +11200,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.region.clear(self.size[1])
         try:
             link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
+            link.effort = self.effort_shown
             self._close_agent_sync()
             if visit(self.terminal, link):
                 self._agent_left("Back in Hermes", link)
