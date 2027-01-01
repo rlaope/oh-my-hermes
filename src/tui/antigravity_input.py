@@ -17,9 +17,9 @@ from .keys import Paste
 
 IMAGE_LIMIT = MEDIA_LIMIT
 INLINE_LIMIT = 30 * 1024 * 1024
-_MAX_ATTACHMENTS = 8
-# Keep the original budget for escaped text/resources, including room for sync and the envelope.
-_CONTENT_LIMIT = 8 * 1024 * 1024 - 256 * 1024
+MAX_ATTACHMENTS = 8
+# Room for both inline media and the escaped Sync context and envelope.
+ENVELOPE_RESERVE = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ def check_attachments(items: Iterable[Image | Attachment]) -> None:
     """Check staged snapshots in message order, before allocating any base64 blocks."""
     inline = resources = 0
     for count, item in enumerate(items, 1):
-        if count > _MAX_ATTACHMENTS:
+        if count > MAX_ATTACHMENTS:
             raise ValueError('At most eight attachments per message.')
         if (not isinstance(item, (Image, Attachment)) or not isinstance(item.mime, str)
                 or not isinstance(item.data, bytes) or not item.data):
@@ -56,7 +56,7 @@ def check_attachments(items: Iterable[Image | Attachment]) -> None:
 def _staged(editor: Composer) -> tuple[Image | Attachment, ...]:
     # Editing can repeat a token. Count the occurrences Composer will actually submit.
     items = (editor.images[ch][1] for ch in editor.text if ch in editor.images)
-    return tuple(islice(items, _MAX_ATTACHMENTS + 1))
+    return tuple(islice(items, MAX_ATTACHMENTS + 1))
 
 
 def _clipboard() -> bytes | str:
@@ -134,7 +134,9 @@ def submission_error(editor: Composer, *, image: bool = True, audio: bool = True
         # Only embedded resources need an escaping check. Inline media has a
         # separate decoded-byte budget and is encoded just once, at submission.
         if item.kind == 'resource':
+            from .antigravity import MAX_FRAME
+
             size += len(json.dumps(item.block(), separators=(',', ':')))
-            if size > _CONTENT_LIMIT:
+            if size > MAX_FRAME - ENVELOPE_RESERVE:
                 return 'Attachments too large after encoding. Draft kept.'
     return ''

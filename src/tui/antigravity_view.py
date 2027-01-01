@@ -830,7 +830,7 @@ class View:
             hint = ("/usage quota · run `agy usage` for main" if account == MAIN else
                     f"Account: {account}. No separate named-account quota query.")
             context = chat.usage or "No context usage reported yet."
-            self._local('Usage', f"{chat.stats.report()}\n{context}\n{hint}")
+            self._local('Usage', "\n".join((chat.stats.report(), *chat.stats.turn_rows(), context, hint)))
             if not arg:
                 chat.native_usage()
         elif arg != "quota":
@@ -1460,7 +1460,8 @@ class View:
             lines = ([*excerpt, "Full request (above: preview only)"] if excerpt else []) + ask.detail.splitlines()
             self.review_rows = [line[i:i + width] for line in lines
                                 for i in range(0, len(line), width)]
-        visible = max(1, rows - 4)
+        indicator = [truncate_line((Span("Reported " + ask.review, self.theme.warn),), cols)] if ask.review else []
+        visible = max(1, rows - 4 - len(indicator))
         self.page = max(1, visible - 1)
         body = self.review_rows
         self.last = max(0, len(body) - visible)
@@ -1481,7 +1482,7 @@ class View:
         header = (Span(f"Antigravity · Permission   {self.offset + 1}–{min(len(body), self.offset + visible)} / {len(body)}",
                        self.theme.warn),)
         page = [(Span(text, self.theme.text),) for text in body[self.offset:self.offset + visible]]
-        return [truncate_line(header, cols), *page,
+        return [truncate_line(header, cols), *indicator, *page,
                 truncate_line((Span(choice, self.theme.user),), cols)]
 
     def frame(self, cols: int, rows: int) -> Frame:

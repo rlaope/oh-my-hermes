@@ -34,6 +34,7 @@ USAGE = "/usage"  # local pending state, not an ACP method or a conversation tur
 _USAGE_LIMIT = 16 * 1024
 _POINT_LIMIT = 256
 _ACTIVITY_LIMIT = 128
+_EVICTED_LIMIT = 4096
 CONFIGURE = "session/set_config_option"
 LIST = "session/list"
 LOAD = "session/load"
@@ -263,6 +264,7 @@ class Session:
         self.config_label = ""
         self._tools: dict[str, ToolDetail] = {}
         self._activity: dict[str, ToolActivity] = {}
+        self._evicted: set[str] = set()
         self.copy_reply: AssistantBlock | None = None
         self.on_complete: Callable[[Transcript], None] | None = None
         self.on_settled: Callable[[str, bool], None] | None = None
@@ -390,6 +392,7 @@ class Session:
         self.pending = ""
         self.permission = None
         self._waiting.clear()
+        self._evicted.clear()
         if self.session_id and self.supports_close:
             # Closed bindings ignore all replies. Retire the turn without
             # leaving a request that the recovery UI could mistake for work.
@@ -403,31 +406,31 @@ class Session:
 
     def _check_attachments(self, images: tuple[Frame, ...], resources: tuple[Frame, ...]) -> None:
         if images and not self.supports_images:
-            raise AgentError("This agent does not advertise image prompts.")
+            raise NotQueued("This agent does not advertise image prompts.")
         if any(not _media(_object(image), "image") for image in images):
-            raise AgentError("Invalid image prompt.")
+            raise NotQueued("Invalid image prompt.")
         for block in resources:
             kind = _object(block).get("type")
             if kind == "audio":
                 if not self.supports_audio:
-                    raise AgentError("This agent does not advertise audio prompts.")
+                    raise NotQueued("This agent does not advertise audio prompts.")
                 if _media(block, "audio"):
                     continue
             elif kind == "resource":
                 if not self.supports_embedded:
-                    raise AgentError("This agent does not advertise embedded context.")
+                    raise NotQueued("This agent does not advertise embedded context.")
                 resource = _object(block.get("resource"))
                 if (_text(resource.get("uri")) and ("text" in resource) != ("blob" in resource)
                         and isinstance(resource.get("text", resource.get("blob")), str)):
                     continue
-            raise AgentError("Invalid or unsupported ACP attachment.")
+            raise NotQueued("Invalid or unsupported ACP attachment.")
 
     def submit(self, text: str, *, outgoing: str | None = None, images: tuple[Frame, ...] = (),
                resources: tuple[Frame, ...] = ()) -> None:
         if self._closed or self.pending or not self.session_id or not text.strip():
             return
         if any(re.match(r"\s*/usage(?:\s|$)", line) for line in (text, outgoing or "")):
-            raise AgentError("Use the explicit native /usage control. Nothing sent.")
+            raise NotQueued("Use the explicit native /usage control. Nothing sent.")
         self._check_attachments(images, resources)
         prompt = [{"type": "text", "text": outgoing or text}, *images, *resources]
         frame = self._frame(PROMPT, sessionId=self.session_id, prompt=prompt)
@@ -470,9 +473,14 @@ class Session:
                 or len(turn.steering) >= 16 or not text.strip() or len(text) > 64000
                 or text.lstrip().startswith(("/", "!"))):
             return False
+        frame = self._frame(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": text}])
+        try:
+            self.send(frame)
+        except NotQueued:
+            return False  # No reply will come for this guidance.
+        self.sequence = frame["id"]
         turn.steered = True
-        turn.steering[self.sequence + 1] = self.transcript.add_steer(text)
-        self._request(PROMPT, sessionId=self.session_id, prompt=[{"type": "text", "text": text}])
+        turn.steering[self.sequence] = self.transcript.add_steer(text)
         return True
 
     def configure(self, key: str, value: str, *, reviewed: bool = False) -> bool:
@@ -561,6 +569,7 @@ class Session:
                 tool_id = call["toolCallId"]
                 activity = self._activity.get(tool_id)
                 if (call.get("sessionId", self.session_id) != self.session_id
+                        or (not activity and tool_id not in self._tools and self._was_evicted(tool_id))
                         or (activity and (activity.turn != self.stats.turns or activity.finished))):
                     raise ValueError("tool does not belong to this active turn")
             except RecursionError:
@@ -815,6 +824,11 @@ class Session:
                             self._finish_reply()
                         self.transcript.add_user(text, recorded=True)
 
+    def _was_evicted(self, tool_id: str) -> bool:
+        # Keep identity separate from display history. Once the ID budget is full,
+        # require an explicit start rather than treating an old update as a new call.
+        return tool_id in self._evicted or len(self._evicted) >= _EVICTED_LIMIT
+
     def _tool(self, update: Frame) -> None:
         tool_id = _text(update.get("toolCallId"))
         if not _opaque_id(tool_id):
@@ -833,16 +847,20 @@ class Session:
         if tool is None:
             name = display_text(update.get("name"), 96) or display_text(update.get("kind"), 96) or "tool"
             if self._turn:
-                if not start and activity and activity.finished:
+                evicted = self._was_evicted(tool_id)
+                if not start and (evicted or (activity and activity.finished)):
                     return
                 if not start and name == "tool" and not update.get("title"):
                     return  # an unbound status-only update cannot identify a new call
                 self._activity.pop(tool_id, None)
                 activity = ToolActivity(self.stats.turns, name, display_text(update.get("title"), 160),
-                                        follow=start and activity is None)
+                                        follow=start and activity is None and not evicted)
                 self._activity[tool_id] = activity
                 if len(self._activity) > _ACTIVITY_LIMIT:
-                    del self._activity[next(iter(self._activity))]
+                    oldest = next(iter(self._activity))
+                    del self._activity[oldest]
+                    if len(self._evicted) < _EVICTED_LIMIT:
+                        self._evicted.add(oldest)
             tool = self._tools[tool_id] = ToolDetail(name, review=review)
             tool.update(update)
             context = display_text(update.get("title"), 384) or tool.locations

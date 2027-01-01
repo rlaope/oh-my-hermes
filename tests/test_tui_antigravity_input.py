@@ -295,6 +295,49 @@ class AttachmentTests(Editor, unittest.TestCase):
             with self.assertRaises(ValueError):
                 inputs.check_attachments([invalid])
 
+    def test_mixed_inline_and_escaped_resource_share_one_envelope_reserve(self):
+        from omh.tui.antigravity import Wire
+        from omh.tui.agent_switch import MAX_CONTEXT
+
+        self.chat.supports_embedded = True
+        editor = self.view.composer
+        self.view.key(Paste('inspect '))
+        note = Attachment('a.txt', 'text/plain', 'file:///work/a.txt', 'é'.encode() * 1_354_380)
+        editor.insert_image('[File 1]', note)
+        editor.insert_image('[Image 1]', inputs.Image('image/png', self.png.ljust(self.mib, b'\0')))
+        self.assertEqual(inputs.submission_error(editor), '')
+        self.view.key(Key(ENTER))
+        self.assertEqual(len(self.prompts()), 1)
+        wire = Wire()
+        wire.send(self.sent[-1])
+        self.assertEqual(wire.outgoing.qsize(), 1)
+        self.assertEqual(self.sent[-1]['params']['prompt'][-1], note.block())
+        self.assertFalse(editor.images or editor.text)
+        # A full Sync prefix can cost 12 JSON bytes per character.
+        frame = self.sent[-1]
+        blocks = frame['params']['prompt']
+        prefix = dict(blocks[0], text='🌏' * MAX_CONTEXT + blocks[0]['text'])
+        mixed = dict(frame, params=dict(frame['params'], prompt=[prefix, *blocks[1:]]))
+        expanded = Wire()
+        expanded.send(mixed)
+        self.assertLess(len(expanded.outgoing.get_nowait()), 48 * self.mib)
+
+    def test_local_envelope_refusal_restores_attachments_and_needs_fresh_submit(self):
+        editor = self.view.composer
+        self.view.key(Paste('inspect '))
+        editor.insert_image('[Image 1]', inputs.Image('image/png', self.png))
+        draft = editor.shown()
+        self.assertEqual(inputs.submission_error(editor), '')
+        with patch('omh.tui.antigravity.MAX_FRAME', 64):
+            self.view.key(Key(ENTER))
+        self.assertFalse(self.prompts() or self.chat.pending or self.chat.stats.turns or self.view.done)
+        self.assertTrue(self.view.paused)
+        self.assertEqual(editor.shown(), draft)
+        self.assertEqual(len(editor.images), 1)
+        self.view.key(Key(ENTER))
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual(base64.b64decode(self.sent[-1]['params']['prompt'][1]['data']), self.png)
+
     def test_escaped_text_and_embedded_resource_budgets_stay_small(self):
         editor = self.view.composer
         editor.text = 'é' * (self.mib // 6 + 1)

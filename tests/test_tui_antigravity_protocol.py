@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from omh.tui.agent_switch import from_transcript
 from omh.tui.transcript import ToolGroup
@@ -120,6 +121,55 @@ class Capabilities(NativeSession):
 
 
 class Activity(NativeSession):
+    def _evict_then_start_another_turn(self):
+        self.open()
+        self.chat.submit("one")
+        self.update("tool_call", toolCallId="tool", name="worker", status="in_progress")
+        for i in range(128):
+            self.update("tool_call", toolCallId=f"other-{i}", name="read", status="completed")
+        self.assertEqual(len(self.chat.activity_rows()), 128)
+        self.assertNotIn("worker", str(self.chat.activity_rows()))
+        self.reply(3, stopReason="end_turn")
+        self.chat.submit("two")
+
+    def test_evicted_call_cannot_split_a_new_reply_even_with_a_name_or_title(self):
+        self._evict_then_start_another_turn()
+        self.text("first ")
+        prior = self.chat.activity_rows()
+        self.update("tool_call_update", toolCallId="tool", name="late", status="in_progress")
+        self.update("tool_call_update", toolCallId="tool", title="late", status="completed")
+        self.assertEqual(self.chat.activity_rows(), prior)
+        self.text("second")
+        self.reply(4, stopReason="end_turn")
+        self.assertEqual(self.chat.copy_reply.text, "first second")
+        self.assertNotIn("late", repr(self.chat.transcript.blocks))
+
+    def test_evicted_call_cannot_open_review_but_a_fresh_start_can(self):
+        self._evict_then_start_another_turn()
+        self.permission("stale")
+        self.assertIsNone(self.chat.permission)
+        self.assertEqual(self.sent[-1]["result"]["outcome"], {"outcome": "cancelled"})
+        self.update("tool_call", toolCallId="tool", name="edit", status="pending")
+        self.permission("fresh")
+        self.assertEqual(self.chat.permission.request_id, "fresh")
+        self.chat.answer(False)
+        self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "no")
+        self.reply(4, stopReason="end_turn")
+        prior = self.chat.activity_rows()
+        self.update("tool_call_update", toolCallId="tool", status="completed")
+        self.assertEqual(self.chat.activity_rows(), prior)
+
+    def test_saturated_ownership_requires_an_explicit_start_for_unbound_events(self):
+        with patch('omh.tui.antigravity_session._EVICTED_LIMIT', 1):
+            self._evict_then_start_another_turn()
+            prior = self.chat.activity_rows()
+            self.update('tool_call_update', toolCallId='unbound', name='read', status='in_progress')
+            self.assertEqual(self.chat.activity_rows(), prior)
+            self.update('tool_call', toolCallId='unbound', name='read', status='pending')
+            self.assertIn('Turn 2', self.chat.activity_rows()[-1])
+            self.update('tool_call_update', toolCallId='unbound', status='completed')
+            self.assertIn('completed', self.chat.activity_rows()[-1])
+
     def test_late_updates_only_follow_an_open_live_tool_without_reopening_dialogue(self):
         self.callbacks()
         self.open()

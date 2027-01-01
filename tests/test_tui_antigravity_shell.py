@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from omh.tui import antigravity, proofread
 from omh.tui.antigravity_view import View
-from omh.tui.keys import (BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP,
+from omh.tui.keys import (BUTTON_LEFT, CHAR, DOWN, END, ENTER, ESCAPE, LEFT, TAB, UP,
                           WHEEL_DOWN, Key, Mouse, Paste)
 from omh.tui.width import line_width
 from test_tui_antigravity import recording, rendered
@@ -31,6 +31,62 @@ class TerminalTests(Editor, unittest.TestCase):
 
     def screen(self):
         return '\n'.join(''.join(span.text for span in line) for line in self.frame().lines)
+
+    def test_usage_displays_separate_turns_including_cache_zeroes_and_running_turn(self):
+        for text, count in (('first', 13), ('second', 0)):
+            self.enter(text)
+            self.reply(stopReason='end_turn', usage={'cachedReadTokens': count})
+        for command in ('/usage local', '/usage'):
+            self.enter(command)
+            lines = self.chat.transcript.blocks[-1].text.splitlines()
+            self.assertIn('Turn 1 · completed · 13 cache read', lines)
+            self.assertIn('Turn 2 · completed · 0 cache read', lines)
+        self.enter('third')
+        self.enter('/usage local')
+        self.assertIn('Turn 3 · running', self.screen())
+        self.view.browser.close()
+        self.assertEqual(self.prompts(), ['first', 'second', 'third'])
+
+    def test_standalone_escalation_is_visible_without_changing_the_permission_choice(self):
+        self.enter('edit')
+        call = {'toolCallId': 'edit', 'name': 'write_file', 'args': {'path': 'notes'},
+                '_meta': {'antigravity': {'autoReview': {'status': 'escalated', 'reason': 'PRIVATE'}}}}
+        self.chat.receive({'jsonrpc': '2.0', 'method': 'session/request_permission', 'id': 'ask', 'params': {
+            'sessionId': self.chat.session_id, 'toolCall': call,
+            'options': [{'kind': 'allow_once', 'optionId': 'once'}]}})
+        screen = self.screen()
+        self.assertIn('auto-review: escalated', screen)
+        self.assertNotIn('PRIVATE', screen)
+        self.assertIn('notes', screen)
+        self.assertFalse(self.view.allow)
+        self.frame(32, 6)
+        self.assertFalse(self.view.reviewable)
+        self.view.key(Key(END))
+        last = self.frame(32, 6)
+        self.assertIn('auto-review: escalated', ''.join(s.text for line in last.lines for s in line))
+        self.assertTrue(self.view.reviewable)
+        self.assertFalse(self.view.allow)
+        self.assertEqual(len(self.sent), 3)
+        self.view.key(Key(ESCAPE))
+        self.assertEqual(self.sent[-1]['result']['outcome'], {'outcome': 'cancelled'})
+        self.assertNotIn('auto-review', self.screen())
+
+    def test_refused_steer_keeps_the_draft_and_the_original_turn_can_finish(self):
+        self.chat.supports_steer = True
+        self.enter('first')
+        original = self.chat.sequence
+        wire = antigravity.Wire()
+        self.chat.send = wire.send
+        for _ in range(wire.outgoing.maxsize):
+            wire.outgoing.put_nowait(b'pending')
+        self.view.key(Paste('advice'))
+        self.view.key(Key(ENTER, ctrl=True))
+        self.assertEqual(self.view.composer.text, 'advice')
+        self.assertEqual(self.chat.sequence, original)
+        self.reply(stopReason='end_turn')
+        self.assertFalse(self.chat.pending)
+        self.assertEqual(self.prompts(), ['first'])
+        self.assertNotIn('advice', repr(self.chat.transcript.blocks))
 
     def test_busy_readers_do_not_send_stop_or_end_the_stream(self):
         self.enter('work')

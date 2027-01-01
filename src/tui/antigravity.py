@@ -64,7 +64,7 @@ def decode(line: bytes) -> Frame:
 
 def _inline_bytes(frame: Frame) -> int:
     """Count only base64 belonging to inline media, never arbitrary text, URIs or tool results."""
-    from .antigravity_input import INLINE_LIMIT
+    from .antigravity_input import INLINE_LIMIT, MAX_ATTACHMENTS
     from .antigravity_media import MEDIA_LIMIT
 
     params = frame.get('params')
@@ -73,8 +73,8 @@ def _inline_bytes(frame: Frame) -> int:
     blocks = params.get('prompt')
     if not isinstance(blocks, list) or not blocks:
         return 0
-    if len(blocks) > 9:  # one text block, up to eight attachments
-        raise AgentError('Too many attachments. Nothing sent.')
+    if len(blocks) > 1 + MAX_ATTACHMENTS:  # one text block, followed by attachments
+        raise NotQueued('Too many attachments. Nothing sent.')
     total = encoded = 0
     for item in blocks[1:]:
         if not isinstance(item, dict) or item.get('type') not in ('image', 'audio'):
@@ -83,11 +83,11 @@ def _inline_bytes(frame: Frame) -> int:
         if (not isinstance(data, str) or not data or len(data) % 4 or len(data) > 4 * ((MEDIA_LIMIT + 2) // 3)
                 or not isinstance(mime, str) or not mime.startswith(item['type'] + '/')
                 or not re.fullmatch(r'[a-zA-Z0-9+/]+={0,2}', data)):
-            raise AgentError('Invalid or oversized inline media. Nothing sent.')
+            raise NotQueued('Invalid or oversized inline media. Nothing sent.')
         size = len(data) // 4 * 3 - data.endswith('=') - data.endswith('==')
         total += size
         if size > MEDIA_LIMIT or total > INLINE_LIMIT:
-            raise AgentError('Inline media exceeds the per-item or combined limit. Nothing sent.')
+            raise NotQueued('Inline media exceeds the per-item or combined limit. Nothing sent.')
         encoded += len(data)
     return encoded
 
@@ -95,9 +95,12 @@ def _inline_bytes(frame: Frame) -> int:
 def check_outbound(frame: Frame) -> None:
     """Validate before admitting a turn and at the pipe. Avoid a second large serialization.
 
-    The ordinary envelope is unchanged. For large media prompts leave a quarter MiB
-    of headroom, keeping the complete JSON line (including padding) below 48 MiB.
+    The editor reserves 256 KiB. Leave half for escaped Sync context and JSON
+    framing. Count the first 128 KiB of media against the ordinary frame so
+    small prompts keep the same limit and even padded lines stay below 48 MiB.
     """
+    from .antigravity_input import ENVELOPE_RESERVE
+
     inline = _inline_bytes(frame)
     if inline:
         params = frame['params']
@@ -107,9 +110,9 @@ def check_outbound(frame: Frame) -> None:
     try:
         size = len(json.dumps(frame, separators=(',', ':'), allow_nan=False)) + inline + 1
     except (TypeError, ValueError, RecursionError):
-        raise AgentError('Invalid ACP prompt. Nothing sent.') from None
-    if size > MAX_FRAME + max(0, inline - 256 * 1024):
-        raise AgentError('Message too large for this terminal. It was not sent.')
+        raise NotQueued('Invalid ACP prompt. Nothing sent.') from None
+    if size > MAX_FRAME + max(0, inline - ENVELOPE_RESERVE // 2):
+        raise NotQueued('Message too large for this terminal. It was not sent.')
 
 
 class Wire:

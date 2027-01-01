@@ -754,7 +754,8 @@ the usual CLI login; `accounts` and `context` are commands.
   `/theme`, `/hud`, `/timestamps` and `/wallpaper` change this visit's
   display. A scene needs a supported look and color terminal. `/hooks bell`
   rings on approval requests and turn endings; `/hooks off` silences it.
-- `/usage local` shows this visit's turns, reported tokens and context use.
+- `/usage local` shows this visit's totals and context use, plus reported
+  tokens for the last 16 finished turns and the status of any running turn.
   `/usage` or `/cost` also requests the native cumulative report only if
   a compatible agy advertises that command. `/reasoning` aliases `/effort`.
   `/usage quota` separately runs `agy usage --json` for `main` only. Named

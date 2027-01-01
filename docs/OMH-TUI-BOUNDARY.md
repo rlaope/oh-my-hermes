@@ -78,6 +78,8 @@ their own capability. Text and binary resources carry the selected file URI.
 The grant for additional folders does not mean tools are sandboxed there.
 
 `/usage local` counts prompts from this visit separately from context use.
+It lists the last 16 finished turns and any running turn. A reported zero
+is distinct from a missing counter. Steering does not start another turn.
 `/usage` also requests the advertised native command on Google agy 1.5.31+
 on the same connection. Its output is not an assistant turn or a synced
 message. Missing counters are not estimated. Only explicit `/usage quota`
@@ -104,6 +106,10 @@ replays a prompt. Only inline image and audio data increase the outbound
 prompt allowance. The ordinary message and inbound frame limits still apply.
 
 Only a `session/request_permission` for the active turn can open an approval.
+Removing a call from the activity list does not give late events a new owner.
+After 4,096 distinct evictions, unbound events require a fresh `tool_call`.
+Reported auto-review labels stay visible during review, even when the
+permission request arrived without an activity row. They never grant access.
 `antigravity_view.py` shows the escaped tool call, defaults to denial and
 requires a visible, explicit **Allow once** selection after scrolling to the
 end. Command and edit excerpts supplement, never replace, the full input.
