@@ -1,7 +1,7 @@
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "./protocol";
-import { modeIsKnown, modeKnown, remoteOnly } from "../app/remote";
+import { modeIsKnown, modeKnown, remoteOnly, wslMode } from "../app/remote";
 import { t } from "../i18n";
-import { mayRefuse, remoteRefusal } from "./remoteOps";
+import { mayRefuse, remoteRefusal, wslRefusal } from "./remoteOps";
 
 export type BridgeStatus = "connecting" | "open" | "closed";
 export const PHONE_SCOPE_FRAME_KEY = "__omher_phone_scope__";
@@ -219,6 +219,10 @@ export class BridgeClient {
     if (remoteOnly()) {
       const why = remoteRefusal(op, params as Record<string, unknown> | undefined);
       if (why) return Promise.reject<OpResult<K>>({ code: "remote_only", message: t(why), sent: false });
+    }
+    if (wslMode()) {
+      const why = wslRefusal(op, params as Record<string, unknown> | undefined);
+      if (why) return Promise.reject<OpResult<K>>({ code: "wsl_path_refused", message: t(why), sent: false });
     }
     const held = this.held;
     if (held)

@@ -78,6 +78,7 @@ mod voice;
 mod web_preview;
 mod window_state;
 mod worktrees;
+mod wsl;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1666,12 +1667,14 @@ async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>, 
 /// the server link up now (no restart), keeping the Check's link when `check` names one for the same host.
 #[tauri::command]
 async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, bootstrap: Option<peers::Bootstrap>) -> Result<remote::RemoteStatus, String> {
-    let (bridge, peers, link) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote));
+    let (bridge, peers, link, sessions) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote), Arc::clone(&shell.sessions));
     spawn_blocking_and_wait!(move || {
         let mut mode = remote::RemoteMode::new(&label, &host, port)?;
         mode.bootstrap = bootstrap.unwrap_or_default();
         let home = user_home()?;
-        remote::use_remote(&home, &link, &bridge, &peers, mode, check.as_deref())
+        let status = remote::use_remote(&home, &link, &bridge, &peers, mode, check.as_deref())?;
+        sessions.set_wsl_distro(None);
+        Ok(status)
     })?
 }
 
@@ -1687,6 +1690,89 @@ async fn remote_leave(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, S
 #[tauri::command]
 async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, String> {
     Ok(shell.remote.status())
+}
+
+/// List installed WSL distributions on Windows (read-only; empty on macOS/Linux, rule 136).
+#[tauri::command]
+async fn wsl_list() -> Result<Vec<wsl::WslDistro>, String> {
+    spawn_blocking_and_wait!(wsl::list_distros)?
+}
+
+/// Read-only probe of `$HOME` and Hermes' Python inside one WSL2 distribution (rule 136).
+#[tauri::command]
+async fn wsl_probe(distro: String) -> Result<wsl::WslProbe, String> {
+    spawn_blocking_and_wait!(move || wsl::probe_distro(&distro))?
+}
+
+/// Opt in to running omher's local bridge inside a selected WSL2 distribution (`~/.omher/wsl.json`, rule 136).
+/// Probes Hermes in the distro first, clears any SSH remote mode, persists `wsl.json`, and restarts the bridge now.
+#[tauri::command]
+async fn wsl_use(shell: State<'_, Shell>, distro: String) -> Result<wsl::WslStatus, String> {
+    let (bridge, remote, peers, sessions, resource_dir) = (
+        Arc::clone(&shell.bridge),
+        Arc::clone(&shell.remote),
+        Arc::clone(&shell.peers),
+        Arc::clone(&shell.sessions),
+        shell.resource_dir.clone(),
+    );
+    spawn_blocking_and_wait!(move || {
+        let mode = wsl::WslMode::new(&distro)?;
+        let distros = wsl::list_distros()?;
+        match distros.iter().find(|d| d.name == mode.distro) {
+            Some(d) if d.version == 2 => {}
+            Some(d) => {
+                return Err(format!(
+                    "WSL {} is not supported ({}): upgrade with `wsl --set-version {} 2`",
+                    d.version, mode.distro, mode.distro
+                ));
+            }
+            None => return Err(format!("WSL2 distribution not found: {}", mode.distro)),
+        }
+        let probe = wsl::probe_distro(&mode.distro)?;
+        if !probe.ok {
+            return Err(format!(
+                "Hermes not found in WSL2 ({}): install Hermes Agent inside {} first",
+                mode.distro, mode.distro
+            ));
+        }
+        let home = user_home()?;
+        wsl::write_mode(&home, &mode)?;
+        remote::clear_mode(&home)?;
+        if remote.active() {
+            remote.stop();
+            peers.start_all();
+        }
+        bridge.set_wsl(Some(mode.distro.clone()));
+        sessions.set_wsl_distro(Some(mode.distro.clone()));
+        bridge.start(resource_dir);
+        Ok(wsl::WslStatus::wsl(mode.distro))
+    })?
+}
+
+/// Leave WSL2 backend mode: deletes `~/.omher/wsl.json` and restarts the native local bridge (rule 136).
+#[tauri::command]
+async fn wsl_leave(shell: State<'_, Shell>) -> Result<wsl::WslStatus, String> {
+    let (bridge, sessions, resource_dir) = (
+        Arc::clone(&shell.bridge),
+        Arc::clone(&shell.sessions),
+        shell.resource_dir.clone(),
+    );
+    spawn_blocking_and_wait!(move || {
+        wsl::clear_mode(&user_home()?)?;
+        bridge.set_wsl(None);
+        sessions.set_wsl_distro(None);
+        bridge.start(resource_dir);
+        Ok(wsl::WslStatus::local())
+    })?
+}
+
+/// `{mode: "local"}` or `{mode: "wsl", distro}` (rule 136).
+#[tauri::command]
+async fn wsl_status(shell: State<'_, Shell>) -> Result<wsl::WslStatus, String> {
+    Ok(match shell.bridge.wsl_distro() {
+        Some(d) => wsl::WslStatus::wsl(d),
+        None => wsl::WslStatus::local(),
+    })
 }
 
 /// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
@@ -1785,6 +1871,11 @@ pub fn run() {
             remote_use,
             remote_leave,
             remote_status,
+            wsl_list,
+            wsl_probe,
+            wsl_use,
+            wsl_leave,
+            wsl_status,
             autostart_get,
             autostart_set,
             open_external,
@@ -1975,6 +2066,7 @@ pub fn run() {
                 peers.set_script(script);
             }
             let remote = remote::Remote::new(remote::ssh_connector(Arc::clone(&peers)));
+            let sessions = Sessions::new();
             match remote::read_mode(&home) {
                 // remote-only mode (rule 47): no local bridge, no Python, no peer links; one link to the server
                 Some(mode) => {
@@ -1982,6 +2074,12 @@ pub fn run() {
                     remote.start(mode, None);
                 }
                 None => {
+                    if cfg!(windows) {
+                        if let Some(wsl_mode) = wsl::read_mode(&home) {
+                            bridge.set_wsl(Some(wsl_mode.distro.clone()));
+                            sessions.set_wsl_distro(Some(wsl_mode.distro));
+                        }
+                    }
                     bridge.start(resource_dir.clone());
                     remote_web::feed_links(app.handle(), &peers);
                     peers.start_all();
@@ -2049,7 +2147,7 @@ pub fn run() {
                 resource_dir,
                 installing: Arc::new(AtomicBool::new(false)),
                 logins: accounts::Logins::new(),
-                sessions: Sessions::new(),
+                sessions,
                 chats: ChatSessions::new(),
             });
             // Windows: the end-session query and its cancel, which Tauri does not report (session_end.rs)

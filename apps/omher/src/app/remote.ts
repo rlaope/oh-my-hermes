@@ -1,14 +1,14 @@
-// Remote-only mode (BOUNDARY rule 47): the shell keeps one `ssh` link to a Hermes on a server and the page talks only
-// to that server's bridge. The page learns the mode from `bridge_status` (`mode: "remote"`, `host`, `label`), which the
-// gate polls; this module keeps the last answer so any gate that would hand THIS computer's folders or files to a bot
-// can ask `remoteOnly()` (a bot there cannot read a folder here, the same reason a peer bot is never offered one).
+// Backend mode tracking for the page: local (default), local Windows UI <-> WSL2 backend (BOUNDARY rule 136),
+// or remote-only SSH server mode (BOUNDARY rule 47). The page learns the mode from `bridge_status`, which the gate
+// polls; gates that handle local paths or server restrictions read `remoteOnly()` and `wslMode()`.
 import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 
 export interface ServerMode {
-  mode: "local" | "remote";
+  mode: "local" | "wsl" | "remote";
   host?: string;
   port?: number;
   label?: string;
+  distro?: string;
 }
 
 let current: ServerMode = { mode: "local" };
@@ -26,10 +26,25 @@ export const modeKnown = (): Promise<void> => known;
 export const modeIsKnown = (): boolean => isKnown;
 
 /** The gate's latest `bridge_status`: the mode it names (a status without one is local, as before rule 47). */
-export function noteServerMode(s: { mode?: string; host?: string; port?: number; label?: string } | null | undefined): void {
-  const next: ServerMode = s?.mode === "remote" ? { mode: "remote", host: s.host, port: s.port, label: s.label } : { mode: "local" };
+export function noteServerMode(
+  s: { mode?: string; host?: string; port?: number; label?: string; distro?: string } | null | undefined,
+): void {
+  const next: ServerMode =
+    s?.mode === "remote"
+      ? { mode: "remote", host: s.host, port: s.port, label: s.label }
+      : s?.mode === "wsl"
+        ? { mode: "wsl", distro: s.distro }
+        : { mode: "local" };
   markKnown();
-  if (next.mode === current.mode && next.host === current.host && next.port === current.port && next.label === current.label) return;
+  if (
+    next.mode === current.mode &&
+    next.host === current.host &&
+    next.port === current.port &&
+    next.label === current.label &&
+    next.distro === current.distro
+  ) {
+    return;
+  }
   current = next;
   for (const f of subs) f();
 }
@@ -43,8 +58,14 @@ export const serverMode = (): ServerMode => current;
 export const phonePage = (): boolean =>
   typeof window !== "undefined" && "__OMHER_RELAY__" in window;
 
-/** True while omher is connected to a server instead of a Hermes on this computer. */
+/** True while omher is connected to a remote SSH server instead of a local (Windows/macOS/Linux/WSL2) Hermes. */
 export const remoteOnly = (): boolean => current.mode === "remote";
+
+/** True while native Windows omher is talking to its local bridge inside a WSL2 distribution (rule 136). */
+export const wslMode = (): boolean => current.mode === "wsl";
+
+/** Active WSL2 distribution name when `wslMode()` is true. */
+export const wslDistro = (): string | undefined => (current.mode === "wsl" ? current.distro : undefined);
 
 export function useServerMode(): ServerMode {
   return useListenerSnapshot(subs, () => current);
