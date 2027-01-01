@@ -22,6 +22,8 @@ expansion guard on a cycle; drop the identity's row bound.
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -37,6 +39,7 @@ from omh.plugin_bundle.omh.live_session import (
     live_tui_session_rows,
     session_row,
 )
+from omh.plugin_bundle.omh.sqlite_readonly import connect_history
 
 
 class LineageAgreementTest(unittest.TestCase):
@@ -69,6 +72,50 @@ class LineageAgreementTest(unittest.TestCase):
         write_sessions(self.hermes, compacted("A", at=1050.0), row("A2", parent="A", started_at=1050.0))
         self.assert_one_conversation({"A", "A2"})
         self.assertEqual((self.ancestors("A2"), self.tips("A")), (["A"], {"A2"}))
+
+    def test_session_reader_respects_a_rollback_lock_before_a_journal_exists(self) -> None:
+        path = write_sessions(self.hermes, row("A"))
+        home = str(self.hermes)
+
+        def outside_reader() -> str:
+            # A raw open/close would drop the writer's POSIX locks, even if
+            # SQLite still tracked them inside this process.
+            return subprocess.check_output(
+                [sys.executable, "-I", "-c", """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], uri=True, timeout=0)
+try:
+    print(db.execute('SELECT id FROM sessions').fetchone()[0])
+except sqlite3.OperationalError as exc:
+    print(exc.sqlite_errorname)
+finally:
+    db.close()
+""", path.as_uri() + "?mode=ro"],
+                text=True, timeout=10,
+            ).strip()
+
+        with closing(sqlite3.connect(path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            writer.execute("BEGIN EXCLUSIVE")
+            self.assertEqual(set(self.hermes.iterdir()), {path})
+            self.assertEqual(outside_reader(), "SQLITE_BUSY")
+            self.assertIsNone(session_row(home, "A"))
+            self.assertEqual(outside_reader(), "SQLITE_BUSY")
+            writer.rollback()
+            self.assertEqual(outside_reader(), "A")
+            self.assertEqual(session_row(home, "A")["source"], "tui")
+
+    def test_opening_history_does_not_hold_a_read_lock_between_queries(self) -> None:
+        path = write_sessions(self.hermes, row("A"))
+        with closing(sqlite3.connect(path, timeout=0)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=DELETE").fetchone()[0], "delete")
+            with closing(connect_history(path, timeout=0)) as reader:
+                writer.execute("BEGIN EXCLUSIVE")
+                writer.execute("UPDATE sessions SET id='B'")
+                writer.commit()
+                self.assertEqual(reader.execute("SELECT id FROM sessions").fetchall(), [("B",)])
+                writer.execute("BEGIN EXCLUSIVE")
+                writer.rollback()
 
     def test_walkers_see_live_wal_rows_without_creating_sidecars_on_idle_reads(self) -> None:
         path = write_sessions(self.hermes, compacted("A", at=1050.0))
