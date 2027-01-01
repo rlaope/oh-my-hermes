@@ -257,6 +257,10 @@ class PromptSlot:
     # The field's words before the composer's caret, as `draft` shows them: where the caret stands on the field's row.
     draft_before: str = ""
     draft_marks: tuple[tuple[int, int], ...] = ()
+    # Vim VISUAL's selection in `draft`, for the field's row, which draws no composer to show it.
+    draft_selection: tuple[int, int] | None = None
+    # The field is modal and in INSERT, so its next Esc only leaves INSERT and the key rows must not say it cancels.
+    field_insert: bool = False
     # What the model wrote only into its reasoning before asking a clarify with no reply text (`silent_lead`),
     # drawn dim above the first question as its context; "" when the reply said it, or nothing could be read.
     silent_lead: str = ""
@@ -313,15 +317,22 @@ class PromptSlot:
             return APPROVAL_KEYS
         if self.method == "clarify":
             if not self._current_choices():
-                return CLARIFY_TEXT_KEYS
+                return self._field_keys(CLARIFY_TEXT_KEYS)
             if self.typing:
-                return CLARIFY_FIELD_KEYS
+                return self._field_keys(CLARIFY_FIELD_KEYS)
             if not self._other_row():
                 return CLARIFY_CLOSED_KEYS
             if self._multi():
                 return tuple(form.format(send=self._submit_label().lower()) for form in CLARIFY_MULTI_KEYS)
             return CLARIFY_CHOICE_KEYS
         return VALUE_KEYS
+
+    def _field_keys(self, forms: tuple[str, ...]) -> tuple[str, ...]:
+        """`forms`, with what Esc does in a modal field's INSERT."""
+        if not self.field_insert:
+            return forms
+        return tuple(form.replace("esc cancels", "esc normal").replace("Esc to cancel", "Esc for NORMAL")
+                     for form in forms)
 
     def keys_while(self, turn_runs: bool) -> tuple[str, ...]:
         """`keys`, for whether a turn runs: an approval's deny stops only a turn that runs (`APPROVAL_IDLE_KEYS`)."""
@@ -1054,6 +1065,8 @@ class PromptSlot:
             kind = "field" if self.typing else "choice" if not self._multi() else "multi" if (
                 self.selected != self._submit_row()) else "send" if self.ticked or self.draft_sent.strip() else "skip"
             forms = tuple(form.format(send=self._submit_label()) for form in CLARIFY_FOOTERS[kind])
+            if kind == "field":
+                forms = self._field_keys(forms)
             said = [f"{form} · {waited}" for form in forms] + list(forms) if waited else list(forms)
             indent = " " * len(SLOT_BAR)
             fits = [form for form in said if cell_width(indent + form) <= width]
@@ -1074,16 +1087,20 @@ class PromptSlot:
 
         def styled(text: str, offset: int = 0) -> tuple[Span, ...]:
             # Ranges refer to the labelled one-line draft, not to screen cells.
+            def inside(span: tuple[int, int]) -> tuple[int, int]:
+                return max(span[0] - offset, 0), min(span[1] - offset, len(text))
+
+            marks = [inside(mark) for mark in self.draft_marks] if not self.masked else []
+            selected = inside(self.draft_selection) if self.draft_selection else (0, 0)
+            cuts = sorted({0, len(text), *(at for span in (*marks, selected) for at in span if 0 <= at <= len(text))})
             spans: list[Span] = []
-            at = 0
-            for left, right in self.draft_marks if not self.masked else ():
-                left, right = max(left - offset, 0), min(right - offset, len(text))
-                if right <= left:
-                    continue
-                spans.extend((Span(text[at:left], theme.text),
-                              Span(text[left:right], replace(theme.text, underline=True))))
-                at = right
-            spans.append(Span(text[at:], theme.text))
+            for left, right in zip(cuts, cuts[1:]):
+                style = theme.text
+                if any(start <= left and right <= end for start, end in marks):
+                    style = replace(style, underline=True)
+                if selected[0] <= left and right <= selected[1]:
+                    style = replace(style, reverse=True)
+                spans.append(Span(text[left:right], style))
             return tuple(spans)
         if cell_width(words) <= room:
             return (*mark, *styled(words)), start + cell_width(before)

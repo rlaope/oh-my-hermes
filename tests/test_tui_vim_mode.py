@@ -7,7 +7,9 @@ app gives Esc to the composer while it is in INSERT, so that press never
 arms the clear or the rewind and never interrupts a turn; from NORMAL, Esc
 does what it does without vim mode. Questions, pickers, the agent list and
 the composers that stand in for the draft (a question's answer, a masked
-secret, a tell row) keep their own keys.
+secret, a tell row) keep their own keys. A clarify question's text field is the
+one that is modal too: Esc leaves its INSERT, and in NORMAL Esc, Up and Down are
+the question's again.
 
 Every NORMAL command the docs list has a test here, with a count where it
 takes one, over plain text, several lines, a paste chip, an image token and
@@ -703,13 +705,15 @@ class ConfigTests(unittest.TestCase):
         app._take_settings({"config": {"display": {}}})
         self.assertEqual(app.composer.vim_label, "")
 
-    def test_it_reaches_the_draft_set_aside_for_a_question_not_the_questions_composer(self) -> None:
-        app, _client, now = timed_app()
-        draft = app.composer
-        app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
-        self.assertIsNot(app.composer, draft)
-        app._take_settings({"config": {"display": {"vim_mode": True}}})
-        self.assertEqual((draft.vim, app.composer.vim), (True, False))
+    def test_it_reaches_the_draft_set_aside_and_a_questions_open_field(self) -> None:
+        # A question can arrive before the settings do (a reattach); a secret's composer stays plain.
+        for method, params, modal in (("clarify", CLARIFY, True), ("sudo", {}, False)):
+            app, _client, _now = timed_app()
+            draft = app.composer
+            app._on_server_request(ServerRequest("srq-1", method, params))
+            self.assertIsNot(app.composer, draft)
+            app._take_settings({"config": {"display": {"vim_mode": True}}})
+            self.assertEqual((draft.vim, app.composer.vim), (True, modal))
 
 
 def vim_app(**options: object) -> tuple[App, object, Clock]:
@@ -846,17 +850,101 @@ class AppOwnersTests(unittest.TestCase):
         self.assertEqual(client.answers[0][0], "srq-1")
         self.assertEqual(app.composer.text, "draft")
 
-    def test_a_question_typed_into_is_not_modal_and_esc_declines_it(self) -> None:
+    def field_app(self, params: dict = CLARIFY) -> tuple[App, object, Clock]:
+        app, client, clock = vim_app()
+        app._on_server_request(ServerRequest("srq-1", "clarify", params))
+        clock.now += 1.0
+        return app, client, clock
+
+    def test_a_questions_field_takes_esc_once_to_leave_insert_and_twice_to_cancel(self) -> None:
+        app, client, _ = self.field_app()
+        type_text(app, "hjkl")
+        self.assertIn(VIM_INSERT, info(app))
+        app._slot_lines(80, 20)
+        self.assertIn("esc normal", app.slot.keys_while(True)[0])
+        app._on_input(ESC)
+        self.assertEqual((app.composer.text, client.answers), ("hjkl", []))
+        self.assertIsNotNone(app.slot)
+        self.assertIn(VIM_NORMAL, info(app))
+        with mock.patch.object(app.terminal, "set_cursor_shape") as shaped:
+            app._sync_cursor_shape()
+        shaped.assert_called_with(CURSOR_SHAPE_BLOCK)
+        app._slot_lines(80, 20)
+        self.assertIn("esc cancels", app.slot.keys_while(True)[0])
+        app._on_input(ESC)
+        self.assertEqual([request for request, _ in client.answers], ["srq-1"])
+        self.assertTrue(app.composer.vim)  # the draft comes back, modal
+
+    def test_enter_sends_the_fields_text_from_normal(self) -> None:
+        app, client, _ = self.field_app()
+        type_and_escape(app, "abc", then="0x")
+        app._on_input(Key(ENTER))
+        self.assertEqual(len(client.answers), 1)
+        self.assertIn("'bc'", str(client.answers[0]))
+
+    def test_a_pending_model_change_does_not_hold_the_fields_answer(self) -> None:
+        app, client, _ = self.field_app()
+        type_and_escape(app, "abc")
+        with mock.patch.object(app, "_pending_setting_block", return_value="model change pending"):
+            app._on_input(Key(ENTER))
+        self.assertEqual(len(client.answers), 1)
+
+    def test_g_and_r_followers_in_a_field_are_the_commands(self) -> None:
+        app, client, _ = self.field_app()
+        type_and_escape(app, "one two", then="0rX")
+        self.assertEqual(app.composer.text, "Xne two")
+        type_text(app, "$gg")
+        self.assertEqual(app.composer.caret, 0)
+        for prefix in ("g", "r", "d"):
+            for event in (ESC, Key(DOWN), Key(CHAR, "t", ctrl=True), Key(CHAR, "c", ctrl=True)):
+                with self.subTest(prefix=prefix, event=event):
+                    type_text(app, prefix)
+                    app._on_input(event)
+                    if prefix != "d":  # an operator keeps waiting through a chord, as on the draft
+                        self.assertFalse(app.composer.pending)
+                    self.assertEqual((app.composer.text, client.answers), ("Xne two", []))
+                    self.assertIsNotNone(app.slot)
+                    app.composer._drop_pending()
+
+    def test_a_visual_selection_shows_on_the_fields_row(self) -> None:
+        app, client, _ = self.field_app({"questions": [{"qid": "q0", "question": "Why?", "choices": ["a", "b"]}]})
+        type_and_escape(app, "abc", then="0vl")
+
+        def reversed_text() -> str:
+            return "".join(span.text for line in app._slot_lines(80, 20) for span in line if span.style.reverse)
+
+        self.assertEqual(reversed_text(), "ab")
+        app._on_input(ESC)  # leaves VISUAL, not the question
+        self.assertEqual((reversed_text(), client.answers), ("", []))
+
+    def test_leaving_the_field_for_the_list_reopens_it_in_insert(self) -> None:
+        app, client, _ = self.field_app({"questions": [{"qid": "q0", "question": "Why?", "choices": ["a", "b"]}]})
+        type_and_escape(app, "abc")
+        app._on_input(Key(UP))
+        self.assertTrue(app.slot.picking)
+        self.assertNotIn(VIM_NORMAL, info(app))
+        type_text(app, "z")
+        self.assertEqual(app.composer.vim_label, VIM_INSERT)
+        self.assertIn("z", app.composer.text)
+        self.assertEqual(client.answers, [])
+
+    def test_the_next_question_starts_in_insert_with_nothing_to_undo(self) -> None:
+        two = {"questions": [{"qid": "q0", "question": "Why?"}, {"qid": "q1", "question": "How?"}]}
+        app, client, clock = self.field_app(two)
+        type_and_escape(app, "first")
+        app._on_input(Key(ENTER))
+        clock.now += 1.0
+        self.assertEqual((app.composer.text, app.composer.vim_label), ("", VIM_INSERT))
+        type_and_escape(app, "", then="u")
+        self.assertEqual(app.composer.text, "")
+
+    def test_without_vim_mode_one_esc_still_cancels_the_field(self) -> None:
         app, client, now = timed_app()
-        app._take_settings({"config": {"display": {"vim_mode": True}}})
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         now[0] += 1.0
         type_text(app, "hjkl")
-        self.assertEqual(app.composer.text, "hjkl")
-        self.assertNotIn(VIM_INSERT, info(app))
         app._on_input(ESC)
-        self.assertEqual(client.answers[0][0], "srq-1")
-        self.assertTrue(app.composer.vim)  # the draft comes back, modal
+        self.assertEqual(len(client.answers), 1)
 
     def test_a_masked_secret_is_not_modal(self) -> None:
         app, client, now = timed_app()

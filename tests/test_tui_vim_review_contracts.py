@@ -9,6 +9,7 @@ from test_tui_vim_character_visual import VIEWPORTS, selected_text, vim_app
 from test_tui_vim_mode import CHIP_TEXT, CLARIFY, ESC, FAMILY, Composer, keys
 from test_tui_modes import SID, type_text
 from _vim_input import type_and_escape
+from omh.tui.composer import VIM_INSERT
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key, Paste
 from omh.tui.session_picker import SessionPicker, SessionRow
@@ -168,7 +169,9 @@ class TestPendingGDispatch(TestCase):
             app._on_server_request(ServerRequest("g-question", "clarify", CLARIFY))
             clock.now += 1
             type_text(app, "z")
-            self.assertFalse(app.composer.vim)
+            # The field is modal, in INSERT, with nothing of the draft's half-typed command.
+            self.assertEqual(app.composer.vim_label, VIM_INSERT)
+            self.assertFalse(app.composer.pending)
             self.assertEqual(app.composer.text, "z")
             self.assertEqual(client.calls, [])
 

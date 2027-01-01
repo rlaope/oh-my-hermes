@@ -3789,6 +3789,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         draft = self._draft()
         if draft.vim != vim_mode(result):
             draft.set_vim(not draft.vim)
+        # A question asked before the setting arrived: its open field follows.
+        if self.slot is not None and self.slot.method == "clarify" and self.composer.vim != draft.vim:
+            self.composer.set_vim(draft.vim)
 
     def _on_settings_refused(self, error: dict[str, Any]) -> bool:
         """A refused `config.get`, drift included (`contract.OPTIONAL_METHODS`): a notice says what goes without it."""
@@ -6287,7 +6290,39 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.composer._drop_pending()
         if opened.wants_text:
             # An answer to Hermes is typed into a composer of its own, which records no history.
-            self.slot_draft, self.composer = self.composer, Composer(masked=opened.masked, records_history=False)
+            self.slot_draft, self.composer = self.composer, self._answer_composer(opened)
+
+    def _answer_composer(self, slot: PromptSlot) -> Composer:
+        """A composer for `slot`'s typed answer. A clarify question's is modal as the draft set aside is; secrets and
+        codes stay plain."""
+        composer = Composer(masked=slot.masked, records_history=False)
+        if slot.method == "clarify" and self._draft().vim:
+            composer.set_vim(True)
+        return composer
+
+    def _modal_field(self) -> bool:
+        """Whether a clarify question's text field is open and modal (`display.vim_mode`)."""
+        return (
+            self.slot is not None and self.slot.method == "clarify" and not self.slot.picking and self.composer.vim
+        )
+
+    def _field_grammar(self, event: Key | Paste) -> bool:
+        """Whether a modal clarify field's Vim grammar takes `event` ahead of the question (`_slot_owns`): the Esc that
+        leaves INSERT, and every key after a half-typed command or in VISUAL. A paste drops a half-typed command and
+        goes the usual way, as on the draft. In plain NORMAL, Esc, Up and Down are the question's again."""
+        if not self._modal_field():
+            return False
+        composer = self.composer
+        if not composer.normal:
+            return isinstance(event, Key) and event.name == ESCAPE
+        if not (composer.pending or composer.visual):
+            return False
+        if isinstance(event, Paste) or (
+            event.name == CHAR and event.ctrl and not event.alt and event.char == "v" and not composer.visual
+        ):
+            composer._drop_pending()  # the clipboard keeps its own meaning
+            return False
+        return True
 
     def _request_owner(self, params: Mapping[str, Any]) -> str:
         """The session a server request came from: its `session_id`, main's when it names none."""
@@ -6540,6 +6575,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             else:
                 self.proofread_intent = True
                 self._start_proofread()
+            return
+        if self._field_grammar(event):
+            self._on_composer(self._edit(self.composer, event), event)
             return
         if self.slot is not None and _slot_owns(self.slot, event, self.composer.text):
             question = self.slot.question_index
@@ -7448,11 +7486,14 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         the field sends it, pastes whole (`Composer.expanded`)."""
         slot.draft, slot.draft_sent = self.composer.shown(), self.composer.expanded()
         slot.draft_before = self.composer._labelled(self.composer.text[: self.composer.caret])
-        slot.draft_marks = tuple(
-            (len(self.composer._labelled(self.composer.text[:start]).replace("\r\n", " ")),
-             len(self.composer._labelled(self.composer.text[:end]).replace("\r\n", " ")))
-            for start, end in self._proofread_marks()
-        )
+
+        def shown_at(at: int) -> int:
+            return len(self.composer._labelled(self.composer.text[:at]).replace("\r\n", " "))
+
+        slot.draft_marks = tuple((shown_at(start), shown_at(end)) for start, end in self._proofread_marks())
+        span = self.composer.visual_span
+        slot.draft_selection = (shown_at(span[0]), shown_at(span[1])) if span else None
+        slot.field_insert = self.composer.vim and not self.composer.normal
 
     def _next_question(self, question: int) -> None:
         """After a key or a submit the open slot took, from its question number `question`: if it moved on.
@@ -7461,9 +7502,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         last one is not its answer), and the question arms as a fresh slot
         does, so a key or an Enter meant for the last one cannot answer it.
         """
-        if self.slot is not None and self.slot.question_index != question:
-            self._set_composer("")
+        if self.slot is None:
+            return
+        if self.slot.question_index != question:
+            if self.composer.vim:
+                self.composer = self._answer_composer(self.slot)  # a new field: INSERT, no undo into the last answer
+            else:
+                self._set_composer("")
             self.slot_opened_at = self.clock()
+        elif self.slot.picking and self.composer.normal:
+            self.composer.set_vim(True)  # back on the list: the field reopens in INSERT
 
     def _slot_arming(self, event: Key | Paste) -> bool:
         """Whether `event` came too early for the open slot (`SLOT_ARM_SECONDS`): it then answers nothing, whatever it is,
@@ -15309,7 +15357,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self._colon_active():
             self.terminal.set_cursor_shape(CURSOR_SHAPE_BEAM)
             return
-        label = self.composer.vim_label if self._composer_open() or (self.picker is not None and self.picker.waiting) else ""
+        label = (self.composer.vim_label if self._composer_open() or self._modal_field()
+                 or (self.picker is not None and self.picker.waiting) else "")
         shape = None
         if label in (VIM_NORMAL, f"{VIM_NORMAL} · SPC", VIM_VISUAL, "VISUAL LINE"):
             shape = CURSOR_SHAPE_BLOCK
@@ -15759,7 +15808,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _vim_editing_label(self) -> str:
         """Editing mode and bounded pending Vim grammar when the composer owns keys."""
-        owns = (self._composer_open() and self.kanban_focus is None) or (
+        owns = (self._composer_open() and self.kanban_focus is None) or (self._modal_field() and self.pager is None) or (
             self.picker is not None and self.picker.waiting
             and self.slot is None and self.search is None and self.rewind_picker is None
             and self.model_picker is None and self.list_selected is None and self.tree_selected is None
