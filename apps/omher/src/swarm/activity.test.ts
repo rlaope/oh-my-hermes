@@ -29,7 +29,11 @@ function activeRun(id: string, updated = 1): SwarmRun {
 }
 
 let stop: (() => void) | undefined;
-function clock(hidden = false) {
+function clock(hidden = false, restore = true) {
+  const storage = new Map<string, string>();
+  if (restore) storage.set("omher.swarm.unfinished", "on");
+  vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value) });
   vi.useFakeTimers();
   vi.stubGlobal("window", globalThis);
   const doc = Object.assign(new EventTarget(), {hidden});
@@ -98,4 +102,26 @@ it("does not poll a hidden window or an idle board and stops after cleanup", asy
   hide(false);
   await vi.advanceTimersByTimeAsync(10000);
   expect(control).toHaveBeenCalledTimes(2);
+});
+
+it("leaves ordinary chat alone and only discovers unfinished work on reconnect", async () => {
+  clock(false, false);
+  const control = vi.fn(async () => ({runs: [row]}));
+  const renders = vi.fn();
+  stop = watchSwarmActivity(control, renders);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(control).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  publishActivity(activeRun("a"));
+  expect(renders.mock.lastCall?.[0]).toContainEqual(expect.objectContaining({run: "a", bot: "kami"}));
+  stop();
+  stop = watchSwarmActivity(control, renders);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(control).toHaveBeenCalledExactlyOnceWith({action: "list"});
+  publishActivity({...activeRun("a", 3), status: "done"});
+  stop();
+  stop = watchSwarmActivity(control, renders);
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(control).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
 });

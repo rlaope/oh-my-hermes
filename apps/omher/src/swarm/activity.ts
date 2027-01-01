@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getStore, useBridgeConnection, type Actions } from "../state/store";
 import { t } from "../i18n";
+import { readPreference, saveSwitch } from "../lib/localPrefs";
 import type { SwarmActivityTicket, SwarmRun, SwarmSummary } from "./types";
 
 type Snapshot = Pick<SwarmSummary, "id" | "status" | "paused" | "updated" | "activity">;
@@ -46,7 +47,11 @@ function live(row: Snapshot) {
   return !row.paused && row.status !== "done" && row.status !== "cancelled" && row.status !== "blocked";
 }
 
-// One list per connection. An open board supplies its own updates. Only a live run
+// Only discover work on reconnect when the sidebar has actually seen unfinished work.
+// The flag contains no run identifiers or chat data. Opening Swarm always reads its own list.
+const ACTIVITY_KEY = "omher.swarm.unfinished";
+
+// An open board supplies its own updates. Only a live run
 // missing those updates needs a background read. No idle or hidden-window polling.
 export function useSwarmActivity(enabled: boolean) {
   const connection = useBridgeConnection();
@@ -65,7 +70,8 @@ export function watchSwarmActivity(control: Actions["swarm"], setItems: (items: 
   const inFlight = new Set<string>();
   let stopped = false;
   let listing = false;
-  let listed = false;
+  let unfinished = readPreference(ACTIVITY_KEY, raw => raw === "on", () => false);
+  let listed = !unfinished;
   let timer: number | undefined;
 
   function receive(row: Snapshot) {
@@ -96,7 +102,13 @@ export function watchSwarmActivity(control: Actions["swarm"], setItems: (items: 
 
   function render() {
     if (stopped) return;
-    setItems(assignments([...rows.values()]));
+    const values = [...rows.values()];
+    const pending = values.some(row => live(row) || row.status === "blocked");
+    if (listed && pending !== unfinished) {
+      unfinished = pending;
+      saveSwitch(ACTIVITY_KEY, pending);
+    }
+    setItems(assignments(values));
     schedule();
   }
 
