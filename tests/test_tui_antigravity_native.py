@@ -86,6 +86,35 @@ class NativeSession(unittest.TestCase):
 
 
 class LifecycleTests(NativeSession):
+    def test_fast_listing_without_load_filters_and_paginates_in_the_same_workspace(self):
+        self.open(sessions={"list": {}, "resume": {}}, load=False)
+        pages = []
+        self.chat.on_list = lambda rows, cursor: pages.append((rows, cursor))
+        self.chat.list_sessions()
+        self.assertFalse(self.chat.supports_list or self.chat.pending)
+        self.assertEqual(self.methods(), ["initialize", "session/new"])
+        self.assertTrue(getattr(self.chat, "supports_resume_list", False))
+        self.chat.list_sessions(fast=True)
+        self.assertEqual(self.sent[-1]["params"], {"cwd": str(self.root)})
+        self.reply(3, sessions=[{"sessionId": "foreign", "cwd": str(self.extra)}], nextCursor="next")
+        self.assertEqual(pages, [([], "next")])
+        self.chat.list_sessions(pages[-1][1], fast=True)
+        self.assertEqual(self.sent[-1]["params"], {"cwd": str(self.root), "cursor": "next"})
+        self.reply(4, sessions=[{"sessionId": "pick", "cwd": str(self.root)}])
+        self.assertEqual(pages[-1], ([("pick", "pick")], ""))
+        self.assertEqual(self.methods(), ["initialize", "session/new", "session/list", "session/list"])
+
+    def test_resume_listing_requires_list_and_either_resume_or_legacy_load(self):
+        for sessions, load, allowed in (({"list": {}}, True, True), ({"resume": {}}, True, False),
+                                        ({"list": {}, "resume": True}, False, False)):
+            with self.subTest(sessions=sessions, load=load):
+                self.fresh()
+                self.open(sessions=sessions, load=load)
+                self.assertIs(self.chat.supports_list, allowed)
+                self.assertIs(getattr(self.chat, "supports_resume_list", None), allowed)
+                self.chat.list_sessions(fast=True)
+                self.assertEqual(self.methods().count("session/list"), int(allowed))
+
     def test_fast_resume_is_opt_in_and_does_not_replay_history(self):
         self.fresh("chat")
         self.chat.fast_resume = True
@@ -288,6 +317,26 @@ class SteeringTests(NativeSession):
         self.assertNotIn("PRIVATE", steer.outcome)
         self.assertIn("1 completed", self.chat.stats.report())
 
+    def test_unconfirmed_steer_blocks_queue_settlement_but_keeps_original_stats(self):
+        original = {"id": 3, "result": {"stopReason": "end_turn", "usage": {"totalTokens": 23}}}
+        for refusal in ({"error": {"code": -32602}}, {"result": {"stopReason": "cancelled"}}, {"result": None}):
+            steer = {"id": 4, **refusal}
+            for first, last in ((original, steer), (steer, original)):
+                with self.subTest(refusal=refusal, first=first["id"]):
+                    self.fresh()
+                    self.callbacks()
+                    self.open()
+                    self.chat.submit("original")
+                    self.assertTrue(self.chat.steer("guidance"))
+                    self.chat.receive({"jsonrpc": "2.0", **first})
+                    self.assertFalse(self.settled)
+                    self.chat.receive({"jsonrpc": "2.0", **last})
+                    self.assertEqual(self.settled, [("error", False)])
+                    self.assertFalse(self.synced or self.chat.pending)
+                    self.assertIn("1 turn · 1 completed", self.chat.stats.report())
+                    self.assertIn("23 total", self.chat.stats.report())
+                    self.assertEqual(self.methods().count(PROMPT), 2)
+
     def test_cancel_or_error_across_steering_ends_the_turn_once(self):
         for cancel in (True, False):
             with self.subTest(cancel=cancel):
@@ -311,6 +360,28 @@ class SteeringTests(NativeSession):
 
 
 class QuestionTests(NativeSession):
+    def test_cancel_with_permission_answers_only_the_still_open_form_once(self):
+        for answered in (False, True):
+            with self.subTest(answered=answered):
+                self.fresh()
+                self.chat.on_question = lambda *_: True
+                self.chat.on_question_end = lambda: not answered
+                self.open()
+                self.chat.submit("ask")
+                self.question(0)
+                if answered:
+                    self.chat.send({"jsonrpc": "2.0", "id": 0, "result": {"action": "decline"}})
+                self.permission()
+                self.assertIsNotNone(self.chat.permission)
+                self.chat.cancel()
+                self.chat.cancel()
+                self.reply(3, stopReason="cancelled")
+                self.assertEqual(self.sent[3:], [
+                    {"jsonrpc": "2.0", "id": 0, "result": {"action": "decline" if answered else "cancel"}},
+                    {"jsonrpc": "2.0", "id": "p", "result": {"outcome": {"outcome": "cancelled"}}},
+                    {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "chat"}},
+                ])
+
     def test_forms_are_opt_in_session_scoped_and_distinct_from_permissions(self):
         questions = []
         self.chat.on_question = lambda request_id, params: not questions.append((request_id, params))
@@ -429,6 +500,26 @@ class UsageTests(NativeSession):
         for hidden in ("\x1b", "\x00", "\u202e", "END", "FOREIGN", "PRIVATE", "hidden"):
             self.assertNotIn(hidden, notice.text)
         self.assertEqual(self.methods(), ["initialize", "session/new", PROMPT, PROMPT])
+
+    def test_usage_keeps_bound_configuration_changes_and_rejects_withdrawn_options(self):
+        self.open()
+        old = [{"id": "model", "type": "select", "currentValue": "old", "options": [{"value": "old"}]}]
+        self.update("config_option_update", configOptions=old)
+        self.assertIn("old", self.chat.choices["model"])
+        self.advertise("usage")
+        self.assertTrue(self.chat.native_usage())
+        self.update("config_option_update", configOptions=[
+            {"id": "model", "type": "select", "currentValue": "new", "options": [{"value": "new"}, {"value": "alt"}]},
+            {"id": "mode", "type": "select", "category": "mode", "currentValue": "plan", "options": [{"value": "plan"}]},
+        ])
+        self.update("config_option_update", sid="other", configOptions=old)
+        self.text("history")
+        self.reply(3, stopReason="end_turn")
+        self.assertFalse(self.chat.configure("model", "old"))
+        self.assertEqual(self.chat.selected, {"model": "new", "mode": "plan"})
+        self.assertEqual(self.chat.model, "new")
+        self.assertTrue(self.chat.configure("model", "alt"))
+        self.assertEqual(self.sent[-1]["params"]["value"], "alt")
 
     def test_direct_submission_cannot_bypass_the_native_usage_gate(self):
         self.open()
@@ -627,6 +718,17 @@ class ToolEventTests(NativeSession):
         details = self.details()
         for visible in ("main.py:3", "Updated two files", "old", "new", "created"):
             self.assertIn(visible, details)
+
+    def test_failed_diff_without_locations_shows_the_error_in_expanded_details(self):
+        self.update("tool_call_update", toolCallId="edit", kind="edit", status="failed", content=[
+            self.content("Patch conflict"),
+            {"type": "diff", "path": "main.py", "oldText": "before", "newText": "after"}])
+        row, = self.tools()
+        self.assertEqual(row.status, TOOL_ERROR)
+        details = self.details()
+        self.assertIn("before", details)
+        self.assertIn("after", details)
+        self.assertIn("Patch conflict", details)
 
     def test_tool_previews_are_bounded_escaped_and_do_not_dump_auth_material(self):
         self.update("tool_call_update", toolCallId="output", name="run\x1b[2J\x00", status="completed",

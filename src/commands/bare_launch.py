@@ -211,14 +211,19 @@ def _preferred_antigravity(args: argparse.Namespace) -> OmhPaths | None:
                                            "HERMES_TUI_RESUME", "HERMES_TUI_GATEWAY_URL")):
         return None
     paths = _antigravity_paths(args)
-    if paths is None or load_preferences(paths, "hermes").get("default_agent") != "antigravity":
+    if paths is None:
+        return None
+    # Use the pair a fresh TUI receives, without building its profile or borrowing another home's opt-in.
+    own, use_own = _own_runtime_choice(args, paths)
+    preferred = replace(paths, hermes_home=own) if use_own else paths
+    if load_preferences(preferred, "hermes").get("default_agent") != "antigravity":
         return None
     # Preview only. The normal Hermes launch checks its prerequisites and owns the actual claim under lock.
     if _auto_resume_applies(args, paths):
         from ..tui.live_sessions import resumable
 
         homes = {str(paths.hermes_home)}
-        if (own := _own_claim_home(args, paths)) is not None:
+        if own is not None:
             homes.add(str(own))
         try:
             cwd = os.getcwd()
@@ -226,7 +231,7 @@ def _preferred_antigravity(args: argparse.Namespace) -> OmhPaths | None:
             cwd = ""
         if resumable(paths.omh_home, hermes_homes=homes, cwd=cwd, environ=os.environ) is not None:
             return None
-    return paths
+    return preferred
 
 
 def _run_antigravity(args: argparse.Namespace, paths: OmhPaths | None = None) -> int:
@@ -789,6 +794,14 @@ def _same_home(left: str | Path, right: str | Path) -> bool:
         return False
 
 
+def _own_runtime_choice(args: argparse.Namespace, paths: OmhPaths) -> tuple[Path | None, bool]:
+    """The own home eligible for recovery, and whether a fresh launch selects it. No build or refresh."""
+    from ..skin_pack import RUNTIME_OWN, effective_runtime
+
+    home = _own_claim_home(args, paths)
+    return home, home is not None and effective_runtime(paths.omh_home) == RUNTIME_OWN
+
+
 def _own_runtime_home(args: argparse.Namespace, paths) -> Path | None:
     """The TUI's own Hermes runtime home when this launch opens there, built or refreshed; None for the shared gateway.
 
@@ -806,13 +819,9 @@ def _own_runtime_home(args: argparse.Namespace, paths) -> Path | None:
     is a tree of symbolic links, which Windows lets a process make only with
     Developer Mode on, so the OMH TUI opens on the shared gateway there.
     """
-    if os.name == "nt" or getattr(args, "hermes_home", None) or getattr(args, "tui_profile", None):
+    home, own = _own_runtime_choice(args, paths)
+    if home is None:
         return None
-    from ..skin_pack import RUNTIME_OWN, effective_runtime
-    from ..tui.own_runtime import tui_home_path
-
-    own = effective_runtime(paths.omh_home) == RUNTIME_OWN
-    home = tui_home_path(Path(paths.hermes_home))
     resume = getattr(args, "tui_resume", None)
     claimed = getattr(args, "tui_resume_home", None)
     located: tuple[bool, bool] | None = None  # (in the TUI's own home, in the shared one)

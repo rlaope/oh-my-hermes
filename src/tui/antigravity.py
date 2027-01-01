@@ -191,9 +191,15 @@ def visit(terminal: Terminal, link: Link) -> bool:
         # The live inline Hermes chat may not yet have a row in its history database.
         if link.shell:
             link.hermes = target.hermes
+        elif (link.hermes and link.pending_pair and target.agy == link.pending_pair and not target.hermes
+              and not link.pairs().get(link.hermes)):
+            # Resume this exact conversation without creating a durable pair before its first message.
+            link.agy = target.agy
+            continue
         elif not (link.hermes and target.agy and target.agy == link.agy == link.pairs().get(link.hermes)):
             link.hermes = None
             link.detached = True
+        link.pending_pair = ''
         link.agy = target.agy
         link.replaces = link.unlinked = None
     return False

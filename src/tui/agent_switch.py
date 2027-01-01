@@ -143,6 +143,7 @@ class Link:
     hooks: bool = False  # separate from Sync, never written to a handoff
     effort: str = ''  # live Hermes setting, never saved with the pair
     next_session: str = ''  # local browser selection, requires a fresh visit
+    pending_pair: str = ''  # reopening the same, not-yet-used inline chat, not a browser selection
     detached: bool = False  # don't replace the inline Hermes pairing when browsing
     workflow: str = ''  # user-selected, one-time prefill; never submit on arrival
     # Opening intent lasts only to the next offer. None of this is serialized in the pair or handoff.
@@ -153,6 +154,7 @@ class Link:
     extra_dirs: tuple[str, ...] = ()
     recovery: tuple[Composer, list[str]] | None = field(default=None, repr=False)
     drafts: dict[tuple[str, str, str], Composer] = field(default_factory=dict, repr=False)
+    hermes_draft: bool = False  # the suspended editor cannot accept a workflow
     timestamps: bool = False
     wallpaper: bool = False
     look: str = ''
@@ -161,7 +163,12 @@ class Link:
 
     @property
     def draft_key(self) -> tuple[str, str, str]:
-        return self.scope, self.hermes or '', self.agy or ''
+        return self.scope, self.hermes or '', '' if self.pending_pair else self.agy or ''
+
+    def reopen_current(self, sid: str, *, fast: bool) -> None:
+        self.next_session, self.fast_resume = sid, fast
+        if self.hermes and not (self.shell or self.detached or self.agy or self.replaces or self.unlinked):
+            self.pending_pair = sid
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):

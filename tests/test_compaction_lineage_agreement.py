@@ -21,8 +21,10 @@ expansion guard on a cycle; drop the identity's row bound.
 """
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from _hermes_session_rows import compacted, row, within_seconds, write_sessions
@@ -64,6 +66,18 @@ class LineageAgreementTest(unittest.TestCase):
         write_sessions(self.hermes, compacted("A", at=1050.0), row("A2", parent="A", started_at=1050.0))
         self.assert_one_conversation({"A", "A2"})
         self.assertEqual((self.ancestors("A2"), self.tips("A")), (["A"], {"A2"}))
+
+    def test_walkers_see_live_wal_rows_without_creating_sidecars_on_idle_reads(self) -> None:
+        path = write_sessions(self.hermes, compacted("A", at=1050.0))
+        with closing(sqlite3.connect(path)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            writer.execute("SELECT id FROM sessions").fetchall()
+            write_sessions(self.hermes, row("A2", parent="A", started_at=1050.0))
+            self.assertGreater((self.hermes / "state.db-wal").stat().st_size, 0)
+            self.assertEqual((self.ancestors("A2"), self.tips("A")), (["A"], {"A2"}))
+        self.assertEqual(set(self.hermes.iterdir()), {path})
+        self.assertEqual((self.ancestors("A2"), self.tips("A")), (["A"], {"A2"}))
+        self.assertEqual(set(self.hermes.iterdir()), {path})
 
     def test_a_rotated_delegate_child_is_its_own_conversation_across_the_rotation(self) -> None:
         # #2177: the identity returned the current segment only, because the

@@ -240,6 +240,15 @@ class SlashInvocation:
         return self.command is not None and self.command.name == "persistent"
 
     @property
+    def workspace_view(self) -> bool:
+        """Looking at the paired dashboard is not a new objective or a pause request."""
+        if not self.command or self.command.name != 'workspace':
+            return False
+        from .agent_runtime import LIVE_PAGES
+
+        return not self.arg or self.arg.partition(' ')[0] in (*LIVE_PAGES, 'live', 'hooks', 'skills') or self.arg in ('todos', 'memory')
+
+    @property
     def text(self) -> str:
         """The command as `slash.exec` takes it: no leading slash."""
         return f"{self.name} {self.arg}".rstrip()

@@ -239,6 +239,25 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertEqual(requests[2]['params']['prompt'][1]['resource']['text'], 'snapshot')
             self.assertEqual(requests[3]['params'], {'sessionId': requests[2]['params']['sessionId']})
 
+    def test_file_filter_keeps_batched_edits_but_discards_their_enter(self):
+        with self.launch('1-plain'):
+            (self.log.parent / 'manual.txt').write_text('manual')
+            (self.log.parent / 'main.txt').write_text('main')
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'/file\r')
+            self.see('Workspace files')
+            self.send(b'man\r')
+            self.terminal.pump(0.5, full_window=True)
+            self.assertIn('Filter: man', self.screen())
+            self.assertNotIn('[File 1:', self.screen())
+            self.send(b'\r')
+            self.see('[File 1: manual.txt]')
+            self.assertEqual(len(self.requests()), 2)
+            self.send(b'\x03')
+            self.see('Tab commands')
+            self.send(b'\x04')
+
     def test_resume_without_extra_tools_or_replay(self):
         sid = recording('2-resume')[1]['result']['sessionId']
         with self.launch('2-resume', '--resume', sid):

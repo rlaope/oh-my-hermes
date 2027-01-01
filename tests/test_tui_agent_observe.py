@@ -165,6 +165,23 @@ class ObserveTests(unittest.TestCase):
         self.assertNotIn('Compile', self.observe('dag', 'release'))
         self.assertIn('ready', self.observe('dag', 'current'))
 
+    def test_dag_headline_requires_every_pass_observed_in_runs_and_detail(self):
+        path = self.dag(checked=True)
+        record = json.loads(path.read_text(encoding='utf-8'))
+        unit, paper, _ = record['criteria']
+        attempt = record['nodes'][1]['attempts'][0]
+        receipt = attempt['observed_criteria']
+        for criteria, expected in (([paper], 'reported'), ([unit, paper], 'reported'), ([unit], 'verified')):
+            record['criteria'] = criteria
+            attempt['criteria'] = {item['id']: 'met' for item in criteria}
+            attempt['observed_criteria'] = receipt if unit in criteria else {}
+            save(path, record)
+            saved = dag_run.read_run(path)
+            self.assertEqual(dag_run.goal_verdict(saved, dag_run.derive(saved, [], self.now))[0], 'verified')
+            for query in ('runs', 'release'):
+                with self.subTest(criteria=list(attempt['criteria']), query=query):
+                    self.assertRegex(self.observe('dag', query), rf'release · [^\n]* · done · {expected} · ')
+
     def board(self):
         location = self.home.parents[1] / 'kanban'
         directory = location / 'boards' / 'team'
@@ -194,6 +211,81 @@ class ObserveTests(unittest.TestCase):
         path.unlink()
         self.assertIn('unavailable', self.observe('kanban').lower())
         self.assertFalse(path.exists())
+
+    def projects(self):
+        path = self.home.parents[1] / 'projects.db'
+        with closing(sqlite3.connect(path)) as db, db:
+            self.assertEqual(db.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+            db.executescript('''
+                CREATE TABLE projects(id, name, primary_path, archived);
+                CREATE TABLE project_folders(project_id, path, is_primary, added_at);
+                CREATE TABLE project_agents(project_id, profile);
+                INSERT INTO project_agents VALUES ('red-only','red'), ('elsewhere','blue'), ('project-x','blue');
+            ''')
+            db.executemany('INSERT INTO projects VALUES (?,?,?,0)', [
+                ('red-only', 'Red', str(self.cwd)), ('elsewhere', 'Outer', str(self.root)),
+                ('project-x', 'Inner', None),
+            ])
+            db.execute("INSERT INTO project_folders VALUES ('project-x',?,0,1)", (str(self.cwd),))
+
+    def test_kanban_infers_visible_workspace_project_and_intersects_session_on_search(self):
+        self.sessions()
+        self.projects()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute("UPDATE sessions SET project_id=NULL WHERE id='chat'")
+        with closing(sqlite3.connect(self.board())) as db, db:
+            db.execute("UPDATE tasks SET session_id=NULL WHERE id='t-1235'")
+            db.executemany("INSERT INTO tasks(id,title,status,project_id,session_id,body) VALUES (?,?,'blocked',?,?,?)", [
+                ('t-1236', 'Shared here', 'project-x', '', 'Local note'),
+                ('t-1237', 'Wrong chat', 'project-x', 'other', 'Other note'),
+                ('t-1238', 'Wrong project', 'elsewhere', 'chat', 'Wrong note'),
+                ('t-1239', 'Wrong profile', 'red-only', '', 'Red note'),
+            ])
+        before = {p: p.stat().st_mtime_ns for p in self.root.rglob('*')}
+        with patch('subprocess.Popen', side_effect=AssertionError('must not run Git')):
+            text = self.observe('kanban')
+            search = self.observe('kanban', 'team/t-1235')
+            local = self.observe('kanban', 't-1236')
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.root.rglob('*')})
+        self.assertIn('Check packaging', text)
+        self.assertIn('Local note', local)
+        self.assertNotIn('not for us', search)
+        self.assertIn('project project-x', text)
+        for title in ('Other project', 'Wrong chat', 'Wrong project', 'Wrong profile'):
+            self.assertNotIn(title, text)
+
+    def test_kanban_no_project_requires_a_bound_session_before_page_limit(self):
+        self.sessions()
+        self.projects()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            # Empty is an explicit removal, even inside a matching project folder.
+            db.execute("UPDATE sessions SET project_id='' WHERE id='chat'")
+        path = self.board()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany("INSERT INTO tasks(id,title,status,project_id) VALUES (?,'Unbound','blocked','project-x')",
+                           [(f't-{i:04d}',) for i in range(121)])
+        text = self.observe('kanban')
+        self.assertIn('Check packaging', text)
+        self.assertNotIn('Unbound', text)
+        self.assertNotIn('Partial board', text)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('ALTER TABLE tasks RENAME COLUMN session_id TO old_session_id')
+        self.assertNotIn('Waiting for release', self.observe('kanban', 't-1234'))
+
+    def test_kanban_missing_project_store_or_binding_columns_never_opens_the_board(self):
+        self.sessions()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute("UPDATE sessions SET project_id=NULL WHERE id='chat'")
+        path = self.board()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE tasks SET session_id='' WHERE id='t-1235'")
+        for column in ('project_id', 'session_id'):
+            with self.subTest(column=column):
+                self.assertIn('Check packaging', self.observe('kanban'))
+                self.assertNotIn('not for us', self.observe('kanban', 't-1235'))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute(f'ALTER TABLE tasks RENAME COLUMN {column} TO old_{column}')
+        self.assertIn('unavailable', self.observe('kanban', 't-1234').lower())
 
     def test_saved_persistent_state_is_not_the_reopened_controller_or_a_live_claim(self):
         mode = Persistent(self.omh, self.home, 'chat')
@@ -259,8 +351,8 @@ class ObserveTests(unittest.TestCase):
         path = self.board()
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE tasks SET title=? WHERE id='t-1234'", ('Check\x1b]52;c;hidden\a\n\u202eText',))
-            db.execute("UPDATE tasks SET title=? WHERE id='t-1235'", ('sk-' + 'abcdefABCDEF012345' * 3,))
-            db.executemany('INSERT INTO tasks(id,title,status) VALUES (?,?,?)',
+            db.execute("UPDATE tasks SET title=?, session_id='chat' WHERE id='t-1235'", ('sk-' + 'abcdefABCDEF012345' * 3,))
+            db.executemany("INSERT INTO tasks(id,title,status,session_id) VALUES (?,?,?,'chat')",
                            [(f't-{i}', 'Z' * 600, 'ready') for i in range(2000, 2300)])
         text = self.observe('kanban')
         self.assertIn('Check', text)

@@ -94,6 +94,8 @@ class ToolDetail:
         output = self.output or ("" if success else "Tool failed.")
         summary = self.locations
         if self.diff and output:
-            summary = " · ".join(filter(None, (summary, display_text(output, 320))))
+            # A summary identical to the first output line is suppressed by the transcript.
+            label = summary or ("Result" if success else "Error")
+            summary = f"{label} · {display_text(output, 320)}"
         return {"name": self.name, "summary": summary, "inline_diff": self.diff,
                 "result": {"success": success, "output": output}}

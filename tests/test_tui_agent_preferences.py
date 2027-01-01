@@ -14,8 +14,11 @@ from unittest.mock import patch
 from omh.cli import main
 from omh.commands import bare_launch
 from omh.paths import OmhPaths
+from omh.skin_pack import write_runtime_choice
 from omh.tui import live_sessions
 from omh.tui.agent_preferences import load_preferences, save_preferences
+from omh.tui.agent_runtime import AgentRuntime
+from omh.tui.launch import CLOSED_EXIT
 
 
 class _Tty(io.StringIO):
@@ -138,7 +141,67 @@ class PreferenceTests(PreferenceHome):
         self.assertEqual((target / record.name).read_bytes(), original)
 
 
+@unittest.skipUnless(os.name == "posix", "The TUI's own runtime requires POSIX.")
+class OwnRuntimeLaunchTests(PreferenceHome):
+    def test_bare_launch_round_trips_the_homes_handed_to_the_tui(self) -> None:
+        with (patch("shutil.which", return_value="/fake/hermes"),
+              patch.object(bare_launch, "_omh_tui_blocker", return_value=""),
+              patch("subprocess.Popen") as child, patch("omh.tui.antigravity.run", return_value=17) as agy):
+            child.return_value.wait.return_value = CLOSED_EXIT
+            self.assertEqual(main([]), 0)
+            env = child.call_args.kwargs["env"]
+            opened = OmhPaths(Path(env["OMH_HOME"]), Path(env["HERMES_HOME"]))
+            self.assertEqual(opened, OmhPaths(self.paths.omh_home, self.paths.hermes_home / "profiles" / "omh-tui"))
+            for owner in ("hermes", "antigravity"):
+                with self.subTest(owner=owner):
+                    runtime = AgentRuntime(owner, opened, self.project)
+                    self.assertIn("Bare omh will open antigravity.", runtime.defaults("agent antigravity", {}, self.fail)[0])
+                    self.assertEqual(load_preferences(self.paths, "hermes"), {})
+                    with patch("omh.tui.own_runtime.build_tui_home") as build:
+                        self.assertEqual(main([]), 17)
+                        build.assert_not_called()
+                    paths, resume = agy.call_args.args
+                    self.assertEqual((paths.omh_home, paths.hermes_home), (opened.omh_home, opened.hermes_home))
+                    self.assertIsNone(resume)
+                    self.assertEqual(agy.call_args.kwargs["account"], "main")
+                    runtime.defaults("agent hermes", {}, self.fail)
+                    self.assertEqual(main([]), 0)
+            self.assertEqual(agy.call_count, 2)
+            self.assertEqual(child.call_count, 3)
+
+    def test_runtime_choices_and_explicit_profiles_do_not_borrow_an_opt_in(self) -> None:
+        own = OmhPaths(self.paths.omh_home, self.paths.hermes_home / "profiles" / "omh-tui")
+        own.hermes_home.mkdir(parents=True)
+        save_preferences(self.paths, "antigravity", {"default_agent": "antigravity"})
+        with (patch.object(bare_launch, "_launch_hermes_tui", return_value=7) as hermes,
+              patch("omh.tui.antigravity.run", return_value=17) as agy):
+            self.assertEqual(main([]), 7)  # A shared opt-in is not an own-runtime opt-in.
+            save_preferences(self.paths, "hermes", {"default_agent": "hermes"})
+            save_preferences(own, "antigravity", {"default_agent": "antigravity"})
+            for argv in (["-p", "work"], ["--hermes-home", str(own.hermes_home)], ["--new"], ["--resume"]):
+                with self.subTest(argv=argv):
+                    self.assertEqual(main(argv), 7)
+            for stream in ("sys.stdin", "sys.stdout"):
+                with self.subTest(stream=stream), patch(stream, io.StringIO()):
+                    self.assertEqual(main([]), 7)
+            write_runtime_choice(self.paths.omh_home, "shared")
+            self.assertEqual(main([]), 7)
+            agy.assert_not_called()
+            hermes.reset_mock()
+            self.assertEqual(main(["--antigravity", "-p", "work"]), 17)
+            self.assertEqual(agy.call_args.args[0].hermes_home, self.paths.hermes_home / "profiles" / "work")
+            write_runtime_choice(self.paths.omh_home, "own")
+            self.assertEqual(main([]), 17)
+            self.assertEqual(agy.call_args.args[0].hermes_home, own.hermes_home)
+            hermes.assert_not_called()
+
+
 class DefaultLaunchTests(PreferenceHome):
+    def setUp(self) -> None:
+        super().setUp()
+        # These choices belong to the shared root or its sticky profile.
+        write_runtime_choice(self.paths.omh_home, "shared")
+
     def test_only_the_private_user_record_opts_a_pair_of_homes_in(self) -> None:
         # An identical document in the checkout is not launch authority.
         identity = [os.path.normcase(str(p)) for p in (self.paths.omh_home, self.paths.hermes_home)]
@@ -196,7 +259,15 @@ class DefaultLaunchTests(PreferenceHome):
             self.assertEqual(agy.call_args.args[0].hermes_home, profile)
 
     def test_a_matching_drop_is_recovered_once_before_the_default(self) -> None:
-        save_preferences(self.paths, "hermes", {"default_agent": "antigravity"})
+        self.check_shared_drop(self.paths)
+
+    @unittest.skipUnless(os.name == "posix", "The TUI's own runtime requires POSIX.")
+    def test_a_shared_drop_is_recovered_before_an_own_runtime_default(self) -> None:
+        write_runtime_choice(self.paths.omh_home, "own")
+        self.check_shared_drop(OmhPaths(self.paths.omh_home, self.paths.hermes_home / "profiles" / "omh-tui"))
+
+    def check_shared_drop(self, preferred: OmhPaths) -> None:
+        save_preferences(preferred, "hermes", {"default_agent": "antigravity"})
         with sqlite3.connect(self.paths.hermes_home / "state.db") as db:
             db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, message_count INT)")
             db.execute("INSERT INTO sessions VALUES ('mine', 'Interrupted', 3)")

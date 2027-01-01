@@ -161,10 +161,12 @@ class Permission:
 
 @dataclass
 class _Turn:
-    """The original prompt owns the outcome. Its steering requests can finish in either order."""
+    """The original owns its reply and usage. The queue also needs every steer confirmed."""
     request_id: int
     response: Frame | None = None
+    question_id: int | str | None = None
     steered: bool = False
+    steer_refused: bool = False
     steering: dict[int, SteerBlock] = field(default_factory=dict)
 
     def receive(self, frame: Frame, transcript: Transcript) -> None:
@@ -176,6 +178,7 @@ class _Turn:
             if isinstance(result, dict) and result.get("stopReason", "end_turn") == "end_turn":
                 transcript.steer_answered(block, STEER_TAKEN)
             else:
+                self.steer_refused = True
                 transcript.steer_answered(block, STEER_REFUSED, "Guidance not confirmed; not retried")
 
 
@@ -222,6 +225,7 @@ class Session:
         self.supports_fork_point = False
         self.supports_close = False
         self.supports_list = False
+        self.supports_resume_list = False
         self.on_list: Callable[[list[tuple[str, str]], str], None] | None = None
         self.on_question: Callable[[int | str, Frame], bool] | None = None
         self.on_question_end: Callable[[], bool | None] | None = None
@@ -273,7 +277,9 @@ class Session:
         self.supports_steer = version >= (5, 0)
         self._usage_compatible = version >= (5, 31)
         self.supports_fork_point = self.supports_fork and version >= (5, 28)
-        self.supports_list = isinstance(sessions.get("list"), dict) and caps.get("loadSession") is True
+        can_list = isinstance(sessions.get("list"), dict)
+        self.supports_list = can_list and caps.get("loadSession") is True
+        self.supports_resume_list = self.supports_list or (can_list and self.supports_resume)
 
         params: Frame = {"cwd": self.transcript.cwd, "mcpServers": self.servers}
         if not isinstance(self.extra_dirs, tuple) or len(self.extra_dirs) > 16:
@@ -418,8 +424,9 @@ class Session:
         self._request(CONFIGURE, sessionId=self.session_id, configId=key, value=value)
         return True
 
-    def list_sessions(self, cursor: str = "") -> None:
-        if self._closed or self.pending or not self.session_id or not self.supports_list:
+    def list_sessions(self, cursor: str = "", *, fast: bool = False) -> None:
+        available = self.supports_resume_list if fast is True else self.supports_list
+        if self._closed or self.pending or not self.session_id or not available:
             self.transcript.add_notice("No session browser available. Use /session for the resume command.")
             return
         self.config_deadline = time.monotonic() + 10
@@ -454,11 +461,17 @@ class Session:
         if self.pending not in (PROMPT, USAGE) or self.stopping:
             return
         self.stopping = True
-        if self._turn and self.on_question_end:
-            self.on_question_end()
+        if turn := self._turn:
+            # The view returns False if the form already sent its own reply, including Ctrl+C.
+            unanswered = self.on_question_end() if self.on_question_end else None
+            if turn.question_id is not None and unanswered is not False:
+                self._cancel_question(turn.question_id)
         while self.permission:
             self.answer(None)
         self.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
+
+    def _cancel_question(self, request_id: str | int) -> None:
+        self.send({"jsonrpc": "2.0", "id": request_id, "result": {"action": "cancel"}})
 
     def _reply(self, request_id: str | int, option: str = "") -> None:
         outcome = {"outcome": "selected", "optionId": option} if option else {"outcome": "cancelled"}
@@ -487,10 +500,12 @@ class Session:
                 if here and frame["method"] == "session/update" and isinstance(update, dict):
                     self._update(update)
             elif frame["method"] in ("elicitation/create", "session/request_elicitation"):
-                if (self._forms and self.on_question and here and self._turn and not self.stopping
+                turn = self._turn
+                if (self._forms and self.on_question and here and turn and not self.stopping
                         and not self.permission and self.on_question(request_id, params)):
+                    turn.question_id = request_id
                     return
-                self.send({"jsonrpc": "2.0", "id": request_id, "result": {"action": "cancel"}})
+                self._cancel_question(request_id)
             elif frame["method"] == "session/request_permission":
                 if here and self.pending == PROMPT and not self.stopping:
                     if any(ask and ask.request_id == request_id for ask in (self.permission, *self._waiting)):
@@ -584,7 +599,8 @@ class Session:
             if reason not in ("end_turn", "cancelled"):
                 self.transcript.add_notice(f"Antigravity stopped: {clean_text(_text(reason)) or 'unknown reason'}.", NOTICE_WARN)
             if self.on_settled:
-                self.on_settled(_text(reason), stopped)
+                queue_error = complete and turn and turn.steer_refused
+                self.on_settled("error" if queue_error else _text(reason), stopped)
         else:
             if method != CONFIGURE:
                 expected = self._source if method in (LOAD, RESUME) else None
@@ -664,12 +680,12 @@ class Session:
             names = [_text(row.get("name")) for row in _records(update.get("availableCommands"))]
             self.supports_usage = self._usage_compatible and "usage" in names
             self.commands = [clean_text(name) for name in names]
+        elif kind == "config_option_update":
+            self._settings(update)
         elif self.pending == USAGE:
             content = _object(update.get("content"))
             if kind == "agent_message_chunk" and content.get("type") == "text":
                 self._usage_text += _text(content.get("text"))[:_USAGE_LIMIT + 1 - len(self._usage_text)]
-        elif kind == "config_option_update":
-            self._settings(update)
         elif kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             if type(used) is int and type(size) is int:

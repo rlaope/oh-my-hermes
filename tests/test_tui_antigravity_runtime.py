@@ -45,6 +45,23 @@ class RuntimeTests(Editor, unittest.TestCase):
                 self.chat.receive({'jsonrpc': '2.0', 'id': request, 'result': {'stopReason': 'end_turn'}})
                 self.assertEqual(self.prompts(), ['investigate', 'check the build'] + (['after'] if i else []))
 
+    def test_refused_steer_pauses_the_queue_in_either_reply_order(self):
+        for result in ({'error': {'code': -32000, 'message': 'refused'}}, {'result': None},
+                       {'result': {'stopReason': 'cancelled'}}):
+            for first in (3, 4):
+                with self.subTest(result=result, first=first):
+                    self.modern()
+                    self.enter('inspect')
+                    self.enter('/queue hold')
+                    self.enter('/steer focus')
+                    for request in (first, 7 - first):
+                        reply = result if request == 4 else {'result': {'stopReason': 'end_turn'}}
+                        self.chat.receive({'jsonrpc': '2.0', 'id': request, **reply})
+                        self.assertEqual(self.prompts(), ['inspect', 'focus'])
+                    self.assertTrue(self.view.paused)
+                    self.enter('/queue resume')
+                    self.assertEqual(self.prompts(), ['inspect', 'focus', 'hold'])
+
     def test_explicit_control_enter_steers_but_enter_keeps_an_ordinary_busy_draft(self):
         self.modern()
         self.enter('first')
@@ -100,6 +117,22 @@ class RuntimeTests(Editor, unittest.TestCase):
             self.assertEqual(self.chat.stopping, key != Key(ESCAPE))
             self.assertIn({'jsonrpc': '2.0', 'id': request_id, 'result': {'action': 'cancel'}}, self.sent)
         self.assertEqual(self.sent[-1]['method'], 'session/cancel')
+
+    def test_stop_answers_both_the_pending_form_and_the_overlaid_permission(self):
+        self.enter('inspect')
+        self.chat.receive({'jsonrpc': '2.0', 'id': 'form', 'method': 'elicitation/create', 'params': {
+            'sessionId': self.chat.session_id, 'mode': 'form', 'message': 'Choose', 'requestedSchema': {
+                'type': 'object', 'required': ['answer'], 'properties': {'answer': {'type': 'string'}}}}})
+        self.assertIn('Choose', self.screen())
+        ask = next(f for f in recording('3-allow-once') if f.get('method') == 'session/request_permission')
+        ask['params']['sessionId'] = self.chat.session_id
+        self.chat.receive(ask)
+        self.assertIn('Permission', self.screen())
+        self.view.key(Key(CHAR, 'c', ctrl=True))
+        self.assertEqual(self.sent[-1]['method'], 'session/cancel')
+        self.assertEqual([f['result'] for f in self.sent if f.get('id') == 'form'], [{'action': 'cancel'}])
+        self.assertIsNone(self.chat.permission)
+        self.assertIsNone(self.view.question)
 
     def test_hook_environment_requires_owned_files_and_live_consent(self):
         from omh.tui.agent_sync import Sync
@@ -219,6 +252,33 @@ class RuntimeTests(Editor, unittest.TestCase):
         self.enter('/resume')
         self.assertEqual(self.sent[-1]['method'], 'session/list')
 
+    def test_fast_resume_picker_pages_without_advertising_replay(self):
+        self.sent.clear()
+        self.chat = Session(self.sent.append, self.view.paths, None, False)
+        self.chat.transcript.cwd = str(self.root)
+        self.view = View(self.chat, self.view.paths, self.view.theme, link=self.view.link)
+        init, opened = recording('1-plain')[:2]
+        caps = init['result']['agentCapabilities']
+        caps.update(loadSession=False, sessionCapabilities={'list': {}, 'resume': {}})
+        self.chat.start()
+        self.chat.receive(init)
+        self.chat.receive(opened)
+        self.enter('/sessions')
+        self.assertEqual(len(self.sent), 2)
+        self.enter('/resume')
+        self.assertEqual(self.sent[-1]['method'], 'session/list')
+        self.reply(sessions=[{'sessionId': 'one', 'cwd': str(self.root)}], nextCursor='more')
+        self.screen()
+        self.view.key(Key(DOWN))
+        self.view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]['params']['cursor'], 'more')
+        self.reply(sessions=[{'sessionId': 'two', 'cwd': str(self.root)}])
+        self.screen()
+        self.view.key(Key(ENTER))
+        self.assertTrue(self.view.link.fast_resume)
+        self.assertEqual(self.view.link.next_session, 'two')
+        self.assertFalse(self.prompts())
+
     def test_fork_point_selection_uses_the_exact_displayed_message_id(self):
         self.modern()
         self.chat.fork_points = [('before', 'message-one'), ('after', 'message-two')]
@@ -246,6 +306,29 @@ class RuntimeTests(Editor, unittest.TestCase):
         self.assertEqual(self.prompts(), ['possibly delivered'])
         self.assertEqual(self.view.link.recovery[0].text, 'local draft')
         self.assertEqual(self.view.link.recovery[1], ['unsent'])
+
+    def test_reopening_before_first_message_keeps_the_inline_owner_but_does_not_pair_early(self):
+        link = self.view.link
+        link.hermes = 'owner'
+        sid = self.chat.session_id
+        offers = []
+
+        def run(terminal, selected):
+            offers.append(selected.agy)
+            if len(offers) == 1:
+                self.enter('/reconnect')
+            else:
+                self.assertEqual(selected.hermes, 'owner')
+                self.assertFalse(selected.detached or selected.sync or selected.pairs())
+                self.view = View(self.chat, selected.paths, self.view.theme, link=selected)
+                self.enter('first message')
+            return True
+
+        with patch.object(antigravity, '_visit', run):
+            antigravity.visit(None, link)
+        self.assertEqual(offers, [None, sid])
+        self.assertEqual(link.pairs(), {'owner': sid})
+        self.assertEqual(self.prompts(), ['first message'])
 
     def test_same_pair_reconnect_keeps_pair_and_roots_but_renews_no_grant(self):
         link = self.view.link

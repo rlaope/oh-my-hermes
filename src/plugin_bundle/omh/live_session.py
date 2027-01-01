@@ -470,13 +470,17 @@ def _state_db_path(hermes_home: str) -> Path:
 
 def _lineage_connection(hermes_home: str):
     import sqlite3
-    from urllib.parse import quote
+
+    from .sqlite_readonly import connect_readonly
 
     path = _state_db_path(hermes_home)
     if not path.exists():
         return None
     try:
-        return sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.2)
+        # Revalidating a pair must not create WAL files in an idle profile.
+        # A live WAL can hold the latest rotation, so keep SQLite locking there.
+        idle = not any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
+        return connect_readonly(path, timeout=0.2, immutable=idle)
     except sqlite3.Error:
         return None
 

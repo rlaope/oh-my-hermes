@@ -10,7 +10,7 @@ from omh.tui.agent_preferences import load_preferences
 from omh.tui.agent_switch import Link
 from omh.tui.antigravity_session import Session
 from omh.tui.antigravity_view import View
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, Key, Paste
+from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, UP, Key, Paste
 from omh.tui.transcript import TurnSummaryBlock
 from test_tui_antigravity import recording, rendered
 from test_tui_antigravity_input import Editor
@@ -85,6 +85,61 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
         self.assertFalse(link.drafts, 'the open editor must own the draft, not share it with a future visit')
         self.assertFalse(link.index.exists())
 
+    def test_switch_keeps_the_draft_behind_an_empty_history_entry(self):
+        link = self.view.link
+        link.hermes = 'owner'
+        (self.root / 'note.txt').write_text('attached snapshot')
+        self.enter('/file note.txt')
+        self.view.key(Paste('waiting'))
+        self.view.key(Key(UP))
+        self.view.key(Key(CHAR, 'u', ctrl=True))
+        self.assertFalse(self.view.composer.text)
+        self.assertIsNotNone(self.view.composer.history_index)
+        self.view.key(SWITCH)
+        self.assertTrue(self.view.done)
+        view = View(self.chat, link.paths, self.view.theme, link=link)
+        view.key(Key(DOWN))
+        self.assertIn('waiting', view.composer.text)
+        self.assertEqual(len(view.composer.images), 1)
+        self.assertFalse(self.prompts())
+
+    def test_occupied_hermes_editor_leaves_the_workflow_editable_in_antigravity(self):
+        app, client = self.app()
+        app._on_input(Paste('Hermes draft'))
+        command = '/agents review changes'
+
+        def visit(terminal, link):
+            self.view = View(self.chat, link.paths, self.view.theme, link=link)
+            self.enter(command)
+            if self.view.menu:
+                self.view.key(Key(DOWN))
+                self.screen()
+                self.view.key(Key(ENTER))
+            if self.view.done:
+                app._agent_left('Back in Hermes', link)
+                self.view = View(self.chat, link.paths, self.view.theme, link=link)
+            self.assertEqual(self.view.composer.expanded(), command)
+            return False
+
+        with patch.object(antigravity, 'visit', visit):
+            app._on_input(SWITCH)
+        self.assertEqual(app.composer.text, 'Hermes draft')
+        self.assertFalse(self.prompts() or client.named('prompt.submit'))
+
+    def test_disconnect_leave_never_offers_the_incoming_quote_as_antigravity(self):
+        for key in (Key(ENTER), Key(ESCAPE)):
+            with self.subTest(key=key):
+                app, client = self.app()
+                link = Link(self.view.paths, self.root, 'owner', context='from Hermes only')
+                view = View(self.chat, link.paths, self.view.theme, link=link)
+                view.disconnected()
+                view.frame(100, 32)
+                view.key(key)
+                self.assertTrue(view.done)
+                app._agent_left('Back in Hermes', link)
+                submit_text(app, '/antigravity context')
+                self.assertFalse(app.agent_context or app.composer.text or client.named('prompt.submit'))
+
     def test_hook_progress_is_visible_only_while_the_grant_is_live(self):
         link = self.pair()
         link.hooks = True
@@ -149,6 +204,82 @@ class AgentRuntimeTests(Editor, unittest.TestCase):
             submit_text(app, '/defaults apply model')
             switch.assert_called_once_with('model-a')
         self.assertFalse(client.named('prompt.submit') or client.named('slash.exec'))
+
+    def test_default_effort_does_not_prevent_saving_the_hermes_model(self):
+        app, client = self.app()
+        app.model, app.effort = 'model-a', 'default'
+        submit_text(app, '/defaults save')
+        self.assertEqual(load_preferences(self.view.paths, 'hermes'), {'model': 'model-a'})
+        self.assertFalse(client.named('slash.exec'))
+
+    def test_workspace_inspection_does_not_disarm_a_persistent_objective(self):
+        link = self.pair()
+        app, client = self.app()
+        app._agent_left('Back', link)
+        self.addCleanup(app._close_agent_sync)
+        submit_text(app, '/persistent start')
+        self.assertEqual(app.persistent.state, 'armed')
+        for page in ('persistent', 'live', 'agents'):
+            submit_text(app, '/workspace ' + page)
+            self.assertEqual(app.persistent.state, 'armed', page)
+        submit_text(app, '/help')
+        self.assertEqual(app.persistent.state, 'paused')
+        self.assertFalse(client.named('prompt.submit'))
+
+    def test_live_reader_keeps_an_idle_wal_database_unchanged(self):
+        from contextlib import closing
+        import sqlite3
+
+        link = self.pair()
+        self.view.sync.open()
+        home = link.paths.hermes_home
+        home.mkdir(exist_ok=True)
+        with closing(sqlite3.connect(home / 'state.db')) as db, db:
+            self.assertEqual(db.execute('pragma journal_mode=WAL').fetchone()[0], 'wal')
+            db.execute('create table sessions (id text, source text, cwd text)')
+            db.execute('insert into sessions values (?,?,?)', ('owner', 'cli', str(self.root)))
+        before = set(home.iterdir())
+        reader = self.view.runtime.reader(self.view.sync, 'persistent')
+        self.assertIn('Persistent', reader()[0])
+        self.assertEqual(set(home.iterdir()), before)
+
+    def test_paused_pair_is_not_advertised_as_active_on_either_side(self):
+        link = self.pair()
+        self.view.sync.open()
+        self.view.sync.pause()
+        app, client = self.app()
+        app._agent_left('Back', link)
+        self.addCleanup(app._close_agent_sync)
+        self.enter('/status')
+        with self.subTest(owner='Hermes'):
+            self.assertIn('Sync paused', rendered(app.transcript))
+            self.assertNotIn('Sync active', rendered(app.transcript))
+        with self.subTest(owner='Antigravity'):
+            self.assertIn('sync paused', rendered(self.chat.transcript))
+        self.assertFalse(client.named('prompt.submit') or self.prompts())
+
+    def test_sync_pause_and_off_retire_a_busy_turn_before_completion(self):
+        for command in ('pause', 'off'):
+            with self.subTest(command=command):
+                self.sent.clear()
+                link = self.pair()
+                sync = self.view.sync
+                sync.open()
+                if sync.paused:
+                    sync.resume()
+                self.enter('working')
+                self.assertEqual(sync.request, 'working')
+                first, = self.prompts()
+                self.assertTrue(first.startswith('OMH handoff from hermes'))
+                self.assertTrue(first.endswith('End of quoted context. My request: working'))
+                self.enter('/queue later')
+                self.enter('/sync ' + command)
+                self.assertFalse(sync.request or sync.board)
+                self.assertEqual(link.sync, command == 'pause')
+                with patch.object(sync, '_save') as save:
+                    self.reply(stopReason='end_turn')
+                    save.assert_not_called()
+                self.assertEqual(self.prompts(), [first, 'later'])
 
     def test_sync_pause_preview_off_and_todo_updates_are_local_and_revision_bound(self):
         link = self.pair()

@@ -233,6 +233,7 @@ from .motion import ENTER_TICK_SECONDS, Arrival
 from .modes import (
     COMPACT_MODEL_CELLS,
     BADGE_GAP,
+    EFFORT_DEFAULT,
     HERMES_OWN_CYCLE,
     INFO_GAP,
     INFO_SEPARATOR,
@@ -9148,7 +9149,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     ) -> None:
         """Shared slash-only admission helper for both `_submit` and `:` command-line dispatch."""
         seen = echo or f"/{invocation.text}"
-        if not invocation.persistent:
+        if not invocation.persistent and not invocation.workspace_view:
             self._hold_persistent("Another command was entered")
         self.auto_continues = 0
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)
@@ -11203,7 +11204,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.agent_sync = Sync(link, 'hermes')
             try:
                 self.agent_sync.open()
-                self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
+                if self.agent_sync.paused:
+                    self.transcript.add_notice('Sync paused for this pair. Use /sync resume or /sync off.')
+                else:
+                    self.agent_sync.current()
+                    self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
             except ERRORS:
                 self._close_agent_sync()
                 self.transcript.add_notice(NOTICE, NOTICE_WARN)
@@ -11236,7 +11241,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else:
                     self._effort_command(value)
 
-            lines = runtime.defaults(arg, {'model': self.model, 'thought_level': self.effort_shown}, apply)
+            effort = self.effort_shown
+            lines = runtime.defaults(arg, {'model': self.model, 'thought_level': '' if effort == EFFORT_DEFAULT else effort}, apply)
         elif name == '/sync' and arg == 'off':
             self._close_agent_sync()
             lines = ['Sync off. Stored checkpoints remain private to this pair.']
@@ -11295,6 +11301,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
             link.effort = self.effort_shown
             link.drafts = self.agent_drafts
+            draft = self._draft()
+            link.hermes_draft = bool(draft.text or draft.images or draft.history_index is not None)
             link.timestamps = self._timestamps_shown()
             link.wallpaper = self._wallpaper_shown()
             link.look, link.light, link.motion = self._shown_look(), self._ground_light(), self.motion

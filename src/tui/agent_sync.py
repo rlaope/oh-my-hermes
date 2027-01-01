@@ -316,15 +316,15 @@ class Sync:
             raise ValueError('Pair changed')
         return key
 
-    def _state(self) -> tuple[int, bool]:
+    def _state(self, key: str) -> tuple[int, bool]:
         # The epoch disqualifies an unfinished turn even if the other side has already resumed.
         try:
-            state = read_private(directory(self.visit.paths) / (self._key + '.pause'))
+            state = read_private(directory(self.visit.paths) / (key + '.pause'))
         except FileNotFoundError:
             if self._epoch:
                 raise ValueError('Missing sync state') from None
             return 0, False
-        if (state.get('schema') != 'agent_pause/v1' or state.get('key') != self._key
+        if (state.get('schema') != 'agent_pause/v1' or state.get('key') != key
                 or type(state.get('epoch')) is not int or state['epoch'] < max(1, self._epoch)
                 or type(state.get('paused')) is not bool):
             raise ValueError('Invalid sync state')
@@ -332,10 +332,21 @@ class Sync:
 
     @property
     def paused(self) -> bool:
-        if not self._key:
+        if not self._key and not self.link.agy:
             return False
-        self._binding()
-        return self._state()[1]
+        return self._state(self._binding())[1]
+
+    def status(self) -> str:
+        """Inspect the selected pair without opening a grant or publishing a checkpoint."""
+        try:
+            if self.paused:
+                return 'paused'
+            if not self.board:
+                return 'selected · starts with your next ordinary message'
+            self.current()
+            return 'active'
+        except ERRORS:
+            return 'unavailable'
 
     def current(self) -> Board:
         """Validate without opening, refreshing, or reissuing a visit for a reader."""
@@ -343,7 +354,7 @@ class Sync:
         if (not board or not board.guard or board.key != self._binding() or board.actor != self.visit.actor
                 or board.paths != self.visit.paths or board.cwd != self.visit.cwd.resolve(strict=True)
                 or board.chat != (self.link.hermes if board.actor == 'hermes' else self.link.agy)
-                or self._state() != (self._epoch, False)):
+                or self._state(self._key) != (self._epoch, False)):
             raise ValueError('Sync visit not active')
         board.guard()
         return board
@@ -356,7 +367,7 @@ class Sync:
             if not held:
                 raise ValueError('Sync storage busy')
             self._binding()
-            epoch, paused = self._state()
+            epoch, paused = self._state(self._key)
             if pause == paused:
                 return
             if pause:
@@ -390,7 +401,7 @@ class Sync:
     def open(self) -> None:
         first = not self._key
         self._key = self._binding()
-        if self.board and self._state() == (self._epoch, False):
+        if self.board and self._state(self._key) == (self._epoch, False):
             self.current()
             return
         link = self.link
@@ -400,7 +411,7 @@ class Sync:
             self.discard()
             self.initial = {}
             self.board = None
-            self._epoch, paused = self._state()
+            self._epoch, paused = self._state(self._key)
             if paused:
                 return
             self.board = self.visit.open(link.scope, link.hermes, link.agy)

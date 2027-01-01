@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 _MAX_ROWS = 200
 _MAX_CHARS = 320
+_TICKET_LIMIT = 120
 # delegation_ledger.exit_of: child budget exhaustion, not a gateway transcript tail.
 _LEDGER_EXIT_TRUNCATED = 'truncated'
 _READ_ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, LookupError, ArithmeticError,
@@ -78,6 +79,7 @@ class _Scope:
     profile: str
     sessions: tuple[str, ...]
     project: str
+    infer_project_from: tuple[str | None, str | None] | None
     db: sqlite3.Connection | None
 
 
@@ -99,23 +101,27 @@ def _scope(link: Link, stack: ExitStack) -> _Scope:
         raise ValueError('Not paired here')
     db = None
     project = ''
+    infer_project_from = None
     earlier: list[str] = []
     if _regular(home / 'state.db'):
         # Use the picker's immutable-idle / existing-WAL transaction even for
         # lineage. Plain mode=ro can *create* WAL sidecars on an idle database.
         db, _ = stack.enter_context(_store(home))
         cols = _columns(db, 'sessions')
-        fields = ', '.join('s.' + k if k in cols else 'NULL' for k in ('source', 'cwd', 'project_id'))
+        fields = ', '.join('s.' + k if k in cols else 'NULL' for k in ('source', 'cwd', 'project_id', 'git_repo_root'))
         row = db.execute(f'SELECT {fields} FROM sessions s WHERE s.id = ?' + visible_session(cols), (sid,)).fetchone()
         if not row or str(row[0]).strip().lower() in _NOISE or (row[1] and Path(row[1]) != link.cwd):
             raise ValueError('Not this visible session')
         project = row[2] if isinstance(row[2], str) else ''
+        # Only SQL NULL permits folder inference. An empty id explicitly opts out.
+        if 'project_id' in cols and row[2] is None:
+            infer_project_from = row[1], row[3]
         if select := live_session._lineage_select(db):
             live_session._walk_back(db, select, sid, earlier)
     sessions = (sid, *earlier)
     if next((v for k, v in reversed(pairs.items()) if k in sessions), None) != link.agy:
         raise ValueError('Pair changed')
-    return _Scope(link, home, omh, _profile(home), sessions, project, db)
+    return _Scope(link, home, omh, _profile(home), sessions, project, infer_project_from, db)
 
 
 def _ledgers(scope: _Scope) -> dict[str, dict[str, Any]]:
@@ -207,6 +213,8 @@ def _dag(scope: _Scope, query: str) -> list[str]:
         pruned = graph._is_ledger_pruned(record, workers, ledgers, owner, now)
         state = graph._effective_run_state(record, derived, pruned)
         verdict, reasons = dag.goal_verdict(record, derived)
+        criteria = dag.criteria_view(record, derived)
+        verdict = dag.shown_verdict(verdict, criteria)
         title = f"{run} · {graph.dag_graph_name(record)} · {state} · {verdict} · {_when(record.get('updated_at'))}"
         if pruned:
             title += ' · stale worker telemetry'
@@ -216,7 +224,7 @@ def _dag(scope: _Scope, query: str) -> list[str]:
         detail = []
         if reasons:
             detail.append('Evidence: ' + ', '.join(reasons))
-        for criterion in (dag.criteria_view(record, derived) or {}).get('items', []):
+        for criterion in (criteria or {}).get('items', []):
             detail.append(f"Test {criterion['id']} · {criterion['status']} · {criterion['evidence']} · "
                           + _text(criterion['text']))
         for node in dag.node_rows(record, derived, now):
@@ -256,10 +264,67 @@ def _persistent(scope: _Scope, query: str) -> list[str]:
             f"Started {_when(saved[1])} · limit {status['max_seconds'] // 60} min"]
 
 
+def _kanban_project(scope: _Scope, host: Path) -> str:
+    from .session_projects import Projects, _common_root, project_of
+
+    if scope.infer_project_from is None:
+        return scope.project if scope.project.strip() else ''
+    if not _regular(host / 'projects.db'):
+        return ''
+    # Empty environment skips profile discovery. Read only the guarded host
+    # catalog and use the session already checked in our state.db snapshot.
+    catalog = Projects({})
+    catalog.host = host
+    visible = [p for p in catalog.all() if scope.profile in p.profiles]
+    if not visible:
+        return ''
+    cwd, root = scope.infer_project_from
+    match = project_of(visible, None, cwd, _common_root(cwd) or root)
+    return match.id if match and match.id.strip() else ''
+
+
+def _ticket_rows(db: sqlite3.Connection, columns: set[str], project: str,
+                 sessions: tuple[str, ...], search: str) -> list[sqlite3.Row]:
+    """The native board has no session filter. Bind before search, summaries and LIMIT."""
+    from .kanban_actions import TASK_ID
+    from .kanban_query import _sort_bucket_sql
+
+    if not {'block_kind', 'claim_lock', 'worker_pid', 'model_override', 'provider_override'} <= columns:
+        raise ValueError('Incomplete native Kanban schema')
+    clauses = ["status != 'archived'"]
+    params = []
+    if project:
+        clauses.append('project_id COLLATE BINARY = ?')
+        params.append(project)
+    if 'session_id' in columns:
+        linked = 'session_id COLLATE BINARY IN (SELECT value FROM json_each(?))'
+        # A ticket with no originating session needs a matching project instead.
+        clauses.append(f"({linked} OR coalesce(session_id,'') = '')" if project else linked)
+        params.append(json.dumps(sessions))
+    elif not project:
+        raise ValueError('No ticket binding available')
+
+    db.create_function('omh_valid_ticket', 1, lambda v: isinstance(v, str) and bool(TASK_ID.fullmatch(v)))
+    clauses.append('omh_valid_ticket(id)')
+    if search:
+        db.create_function('omh_search_hit', -1, lambda *values: any(
+            search in search_key(v) for v in values if isinstance(v, str)))
+        fields = ', '.join(k for k in ('id', 'title', 'assignee', 'body', 'project_id', 'tenant') if k in columns)
+        clauses.append(f'omh_search_hit({fields})')
+    order = [_sort_bucket_sql('all')]
+    order.extend(f'coalesce({k},0) DESC' for k in ('priority', 'created_at') if k in columns)
+    run = 'current_run_id' if 'current_run_id' in columns else 'NULL'
+    body = 'substr(body,1,1000)' if 'body' in columns else 'NULL'
+    db.row_factory = sqlite3.Row
+    return db.execute(f'''SELECT id, title, status, assignee, block_kind, claim_lock, worker_pid,
+        {run} AS current_run_id, {body} AS body FROM tasks WHERE {' AND '.join(clauses)}
+        ORDER BY {', '.join(order)}, id LIMIT ?''', (*params, _TICKET_LIMIT + 1)).fetchall()
+
+
 def _kanban(scope: _Scope, query: str) -> list[str]:
     from .bot_board import _columns
-    from .kanban_actions import KanbanClient, TASK_ID, Ticket, TicketRef, WORKER_FENCE_VARS
-    from .kanban_query import BoardQuery, query_board_sqlite
+    from .kanban_actions import KanbanClient, Ticket, TicketRef, WORKER_FENCE_VARS
+    from .kanban_query import load_block_reasons_sqlite, row_summary_text
     from .profile_sessions import _store
 
     # Only the stock shared board root of this Hermes installation. No ambient
@@ -273,26 +338,23 @@ def _kanban(scope: _Scope, query: str) -> list[str]:
         return [f'Kanban · Hermes board {board} unavailable.']
     with _store(path.parent, filename='kanban.db') as (db, _):
         columns = _columns(db, 'tasks')
-        project = scope.project if 'project_id' in columns else ''
-        q = BoardQuery(board, search=query.removeprefix(board + '/'), project_filter=project, limit=120)
-        page = query_board_sqlite(db, q, None, TASK_ID, Ticket, TicketRef)
-        tickets = page.tickets
-        if tickets and 'session_id' in columns:
-            allowed = {r[0] for r in db.execute('''SELECT id FROM tasks WHERE id IN (SELECT value FROM json_each(?))
-                AND (coalesce(session_id,'') = '' OR session_id IN (SELECT value FROM json_each(?)))''',
-                (json.dumps([t.ref.id for t in tickets]), json.dumps(scope.sessions)))}
-            tickets = [t for t in tickets if t.ref.id in allowed]
-    label = f'project {_text(project)}' if project else 'shared board · project not pinned'
+        project = _kanban_project(scope, client.home) if 'project_id' in columns else ''
+        tickets = _ticket_rows(db, columns, project, scope.sessions, query.removeprefix(board + '/').strip())
+        blocked = [r['id'] for r in tickets[:_TICKET_LIMIT] if r['status'] == 'blocked']
+        reasons = load_block_reasons_sqlite(db, blocked) if query else {}
+    label = f'project {_text(project)}' if project else 'paired session only'
     rows = [f'Kanban · Hermes {board} · {label} · read-only']
-    for ticket in tickets:
+    for row in tickets[:_TICKET_LIMIT]:
+        ticket = Ticket(TicketRef(board, row['id']), row['title'], row['status'], row['assignee'] or '',
+                        row['block_kind'], bool(row['claim_lock'] or row['worker_pid'] or row['current_run_id']))
         line = f'{board}/{ticket.ref.id} · {ticket.status} · {_text(ticket.assignee) or "unassigned"}'
         if ticket.needs_you:
             line += ' · needs you'
         line += ' · ' + _text(ticket.title)
-        if query and ticket.summary:
-            line += ' · ' + _text(ticket.summary)
+        if query and (summary := row_summary_text(reasons.get(ticket.ref.id), row['body'])):
+            line += ' · ' + _text(summary)
         rows.append(line)
-    if page.has_more:
+    if len(tickets) > _TICKET_LIMIT:
         rows.append('Partial board · search by ticket ID or title.')
     if not tickets:
         rows.append('No matching tickets in this scope.')
