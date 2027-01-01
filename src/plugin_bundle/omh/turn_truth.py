@@ -981,21 +981,23 @@ _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
 _RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
 
 
-# Exit 0 without a merge: queued for later, or stopped before the commit.
-_MERGE_LATER = re.compile(r"will be (?:automatically )?(?:merged|added)|merge queue|stopped before committing|not updating HEAD", re.IGNORECASE)
+# Exit 0 is not a merge (queued, auto, stopped before the commit, already up to date): the output has to say so.
+# gh prints nothing on a piped merge, so there `gh pr view --json state` answering MERGED is the receipt.
+_MERGE_DONE = {
+    "gh": re.compile(r"[\u2713\u2714] (?:Squashed and merged|Rebased and merged|Merged) pull request|\"state\":\s*\"MERGED\""),
+    "git": re.compile(r"^(?:Merge made by|Fast-forward)", re.MULTILINE),
+}
+_MERGE_UNDONE = re.compile(r"stopped before committing|not updating HEAD")
 
 
 def _is_completed_merge(command: str, output: str) -> bool:
     segments = _non_cd_segments(command)
-    if not segments or len(segments) != 1 or _MERGE_LATER.search(output):
+    if not segments or len(segments) != 1 or _MERGE_UNDONE.search(output):
         return False
     tokens = segments[0]
-    flags = {token.split("=", 1)[0] for token in tokens}
-    if flags & _RUNS_NOTHING:
-        return False
-    if _basename(tokens[0]) == "gh":
-        return tokens[1:3] == ["pr", "merge"] and not flags & {"--auto", "--disable-auto"}
-    return _basename(tokens[0]) == "git" and tokens[1:2] == ["merge"] and not flags & {"--abort", "--quit", "--no-commit", "--squash"}
+    tool = _basename(tokens[0])
+    asks = tokens[1:3] in (["pr", "merge"], ["pr", "view"]) if tool == "gh" else tokens[1:2] == ["merge"]
+    return tool in _MERGE_DONE and asks and bool(_MERGE_DONE[tool].search(output))
 
 
 def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:

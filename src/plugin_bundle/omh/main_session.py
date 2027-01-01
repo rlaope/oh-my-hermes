@@ -1431,8 +1431,8 @@ _MORE_THAN_A_DOCUMENT = re.compile(
     r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b"
     # it names a place in a product, or a thing that has to happen on its own
     r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
-    r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer)s?(?![\w-])"
-    r"|\b(?:when(?:ever)?|every time|automatically|quando|sempre que|automaticamente)\b", re.IGNORECASE)
+    r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer|home\s?page)s?(?![\w-])"
+    r"|\b(?:when(?:ever)?|every time|each time|(?:after|on) (?:each|every)|automatically|quando|sempre que|(?:ap[oó]s|depois de) cada|a cada|automaticamente)\b", re.IGNORECASE)
 # A screen named as what the text is about ("a diagram of the checkout page") is not a place to put it.
 _ITS_SUBJECT = re.compile(
     r"\s*(?:of|about|explaining|describing|summari[sz]ing|sobre|explicando|descrevendo|resumindo|do|da)\s+"

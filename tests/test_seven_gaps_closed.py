@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from _module_patch import patch_modules
 from omh.plugin_bundle.omh import claim_guard, claim_retry, cron_sweep, engagement_nudges, main_session, turn_truth
 
 SID, TID = "session-gaps", "turn-gaps"
@@ -23,9 +24,9 @@ def run_model(text: str, turn_id: str = TID, api_mode: str = "chat_completions",
         request=request, next_call=lambda: response(text), session_id=SID, turn_id=turn_id, api_mode=api_mode)
 
 
-def terminal(command: str, turn_id: str = TID, exit_code: int = 0) -> None:
+def terminal(command: str, turn_id: str = TID, exit_code: int = 0, output: str = "ok") -> None:
     turn_truth.record_tool({"session_id": SID, "turn_id": turn_id, "tool_name": "terminal", "args": {"command": command},
-                            "result": json.dumps({"exit_code": exit_code, "output": "ok"}), "status": "ok"})
+                            "result": json.dumps({"exit_code": exit_code, "output": output}), "status": "ok"})
 
 
 def verbs(text: str, turn_id: str = TID) -> list[str]:
@@ -83,13 +84,25 @@ class PhrasingTests(Case):
         terminal("cat tools/verify_art_pass.sh", "read")
         self.assertEqual(verbs("All tests passed.", "read"), ["tested"])
 
-    def test_a_merge_command_backs_a_merge_claim(self) -> None:
-        terminal("git merge --no-ff topic")
-        self.assertEqual(verbs("I merged it."), [])
-        for at, command in enumerate(("gh pr merge 123 --auto --squash", "git merge --no-commit --no-ff topic", "git merge --squash topic")):
-            with self.subTest(command=command):
-                terminal(command, f"later{at}")
-                self.assertEqual(verbs("I merged it.", f"later{at}"), ["merged"])
+    def test_only_a_finished_merge_backs_a_merge_claim(self) -> None:
+        finished = (
+            ("git merge --no-ff topic", "Merge made by the 'ort' strategy."),
+            ("git merge --no-commit topic", "Updating 1a..2b\nFast-forward"),
+            ("gh pr merge 123 --squash", "\u2713 Squashed and merged pull request owner/repo#123"),
+            ("gh pr view 123 --json state", '{"state":"MERGED"}'),
+        )
+        unfinished = (
+            ("gh pr merge 123 --squash", ""),
+            ("gh pr merge 123 --squash", "Pull request owner/repo#123 will be automatically merged via squash"),
+            ("gh pr view 123 --json state", '{"state":"OPEN"}'),
+            ("git merge topic", "Already up to date."),
+            ("git merge --squash topic", "Squash commit -- not updating HEAD"),
+            ("git merge --no-commit --no-ff topic", "Automatic merge went well; stopped before committing as requested"),
+        )
+        for at, (command, output) in enumerate(finished + unfinished):
+            with self.subTest(command=command, output=output):
+                terminal(command, f"merge{at}", output=output)
+                self.assertEqual(verbs("I merged it.", f"merge{at}"), [] if at < len(finished) else ["merged"])
 
 
 class ReviewFindingTests(Case):
@@ -240,7 +253,9 @@ class SecondReviewTests(Case):
                       "Generate an email to the account owner automatically whenever an invoice becomes overdue",
                       "Could you generate a chart and embed it in the dashboard?",
                       "Generate an email to the account owner when an invoice becomes overdue.",
-                      "Generate a chart showing daily revenue on the home tab."):
+                      "Generate a chart showing daily revenue on the home tab.",
+                      "Generate a chart for the homepage.",
+                      "Generate a receipt email after each purchase."):
             with self.subTest(words=words):
                 self.assertFalse(main_session._routine(words))
         for words in ("Create a diagram of the checkout page.", "cria um resumo da tela de cadastro"):
@@ -248,15 +263,14 @@ class SecondReviewTests(Case):
                 self.assertTrue(main_session._routine(words))
 
     def test_deferred_carrier_turn_stream_clear_hook_isolation_and_bounded_allowlist(self) -> None:
-        import sys
         from types import ModuleType
         from omh.plugin_bundle.omh.hooks import result_transforms, tool_hooks
 
         turn_truth.record_bound(SID, "deferred", ["terminal", "tool_search", "tool_describe", "tool_call"])
         fake_agent = SimpleNamespace(session_id=SID, _current_streamed_assistant_text="All tests passed.")
         fake_mod = ModuleType(turn_truth.HERMES_TURN_AGENT_MODULE)
-        setattr(fake_mod, turn_truth.HERMES_TURN_AGENT_READER, lambda: fake_agent)
-        with mock.patch.dict(sys.modules, {turn_truth.HERMES_TURN_AGENT_MODULE: fake_mod}):
+        fake_mod.__dict__[turn_truth.HERMES_TURN_AGENT_READER] = lambda: fake_agent
+        with patch_modules({turn_truth.HERMES_TURN_AGENT_MODULE: fake_mod}):
             out = run_model("All tests passed.", turn_id="deferred",
                             tools=("terminal", "tool_search", "tool_describe", "tool_call"))
         call = out.choices[0].message.tool_calls[0]
