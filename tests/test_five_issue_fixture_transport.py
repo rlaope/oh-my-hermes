@@ -198,10 +198,7 @@ class FixtureTransportTests(unittest.TestCase):
         self.assertTrue(result['pass'], result['observations'])
         self.assertEqual(len(captured), 1)
         command = captured[0]
-        checkout = str(Path(__file__).resolve().parents[1])
-        argv = shlex.split(command)
-        self.assertEqual(argv[0], interpreter)
-        self.assertNotIn(checkout, argv[1])
+        self.assertEqual(shlex.split(command), [interpreter, 'fail.py'])
         # Headroom for a checkout far deeper than this one, measured rather
         # than assumed: the command may not consume the whole cap.
         self.assertLess(len(command.encode("utf-8")), MAX_UNIT_VERIFICATION_COMMAND_BYTES - 40)

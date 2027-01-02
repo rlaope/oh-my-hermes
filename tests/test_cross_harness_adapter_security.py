@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import chdir, suppress
 from pathlib import Path
 import signal
 import socket
@@ -90,7 +90,9 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
 
             socket_path = root / "artifact-socket"
             with socket.socket(socket.AF_UNIX) as listener:
-                listener.bind(str(socket_path))
+                # Bind relative to the fixture so nested temp roots do not spend sun_path bytes.
+                with chdir(root):
+                    listener.bind(socket_path.name)
                 for path in (Path("/dev/null"), socket_path):
                     with self.subTest(path=path.name):
                         self.assertEqual(_artifact_result(path, request, "0" * 64, observation, 0)[1], "artifact_not_regular_file")
@@ -106,7 +108,8 @@ class AdapterSandboxSecurityTests(_RunnerMixin, unittest.TestCase):
                 self.assertTrue(all(isinstance(error, adapter_io.UnsafeRegularFileError) for error in inventory_errors))
                 inventory_fifo.unlink()
                 with socket.socket(socket.AF_UNIX) as inventory_listener:
-                    inventory_listener.bind(str(inventory_root / "socket"))
+                    with chdir(inventory_root):
+                        inventory_listener.bind("socket")
                     with self.assertRaises(adapter_io.UnsafeRegularFileError):
                         adapter_io.inventory(inventory_root, set())
 

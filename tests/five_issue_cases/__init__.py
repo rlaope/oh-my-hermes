@@ -63,7 +63,9 @@ def unavailable_case(case_id: str, reason: str) -> CaseResult:
     }
 
 
-def seed_repository(root: Path, commands: list[list[str]]) -> tuple[Path, str, Callable[..., str]]:
+def seed_repository(
+    root: Path, commands: list[list[str]], *, files: dict[str, str] | None = None,
+) -> tuple[Path, str, Callable[..., str]]:
     """Record the real Git calls, including later commands in session scenarios."""
     import subprocess
 
@@ -77,6 +79,8 @@ def seed_repository(root: Path, commands: list[list[str]]) -> tuple[Path, str, C
 
     _ = git('init', '-q')
     _ = (repo / 'seed').write_text('seed\n')
-    _ = git('add', 'seed')
+    for name, content in (files or {}).items():
+        _ = (repo / name).write_text(content, encoding='utf-8')
+    _ = git('add', '--', 'seed', *(files or {}))
     _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
     return repo, git('rev-parse', 'HEAD'), git
