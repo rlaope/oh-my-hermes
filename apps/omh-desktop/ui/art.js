@@ -45,6 +45,8 @@ const paths = {
   puzzle: "M3 3h6a3 3 0 1 1 6 0h5v6a3 3 0 1 1 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6Z",
   chat: "M3 4h18v12H9l-6 5zM8 9h8m-8 3h5",
   tick: "M4 12l5 5L20 6",
+  more: "M12 5v.1M12 12v.1M12 19v.1",
+  undo: "M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12h-4",
   done: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 7-7",
   x: "M6 6l12 12M6 18 18 6",
   refresh: "M20 9a8 8 0 1 0-1 8M20 4v6h-6",

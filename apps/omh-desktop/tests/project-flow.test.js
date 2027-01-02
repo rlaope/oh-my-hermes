@@ -462,7 +462,10 @@ test("a new chat can send directly or opt into a folder before its first send", 
   const before = paramsFor("subagent.list").length
   holdActivity = true
   await command("overview")
-  for (let i = 0; i < 6; i++) await click("activityRefresh")
+  for (let i = 0; i < 6; i++) {
+    await click("overviewMenu")
+    await click("activityRefresh")
+  }
   assert.equal(paramsFor("subagent.list").length, before + 1)
   resumeActivity()
   await settle()

@@ -52,7 +52,7 @@ test("preferences persist only selected choices and safely handle damaged or blo
   const db = new Map([["omh.desktop.linkTarget","other"]])
   const store = { getItem:key => db.get(key), setItem:(k,v) => db.set(k,v) }
   const s = preferences(store)
-  assert.deepEqual(s, {linkTarget:"internal",promptHints:true,snow:true,followAgents:false,compactUpdates:true,showTabBar:true,queueFollowups:false})
+  assert.deepEqual(s, {linkTarget:"internal",promptHints:true,snow:true,followAgents:false,compactUpdates:true,showTabBar:true,autoOverview:true,queueFollowups:false})
   setPreference(s, "linkTarget", "system", assert.fail, store)
   setPreference(s, "promptHints", "", assert.fail, store)
   setPreference(s, "followAgents", "", assert.fail, store)

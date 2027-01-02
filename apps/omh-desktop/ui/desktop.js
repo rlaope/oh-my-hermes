@@ -1,6 +1,6 @@
 import { reasoningEnabled, toggleReasoning, saveReply, restoreReplies, forgetReplies } from "./replyHistory.js"
 import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
-import { setupSidebarResize } from "./sidebarResize.js"
+import { setupSidebarResize, savedWidth } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
@@ -52,6 +52,8 @@ import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from 
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
+import { ROOM, syncOverview, toggleOverview } from "./overviewCard.js"
+import { undoBar } from "./undoBar.js"
 import { LEAVE, dockOpen, showTasks, syncDock, toggleTasks } from "./taskDock.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
@@ -187,6 +189,19 @@ function hasActiveSelection() {
   return !!el?.closest?.(".threadCanvas, .dialog")
 }
 
+// At 1000 px and below the card covers the chat, so it only opens by hand.
+let roomy = false, sideWidth = savedWidth(localStorage) || 254
+function overviewRoom() {
+  const width = window.innerWidth || 0
+  // A hidden sidebar returns at the width it had.
+  sideWidth = $("#conversationSidebar")?.offsetWidth || sideWidth
+  return width > 1000 ? width - (s.connected && !s.collapsed ? sideWidth : 0) : 0
+}
+function resized() {
+  syncPreviewHost()
+  if (s.connected && !popoutPanel && overviewRoom() >= ROOM !== roomy) renderSoft()
+}
+
 function renderSoft() {
   if (hasActiveSelection()) {
     paintAfterSelection = true
@@ -234,9 +249,22 @@ function report(e) {
   }
   notify(message, 8500)
 }
-function notify(text, delay = 4200) {
+let activeUndo = null
+function clearNotice() {
   clearTimeout(timer)
+  activeUndo?.stop()
+  activeUndo = null
   $("#toast")?.remove()
+}
+function undoable(text, undo) {
+  clearNotice()
+  const bar = activeUndo = undoBar(text, undo, () => {
+    if (activeUndo === bar) activeUndo = null
+  })
+  document.body.append(bar.el)
+}
+function notify(text, delay = 4200) {
+  clearNotice()
   const el = document.createElement("div")
   el.id = "toast"
   el.className = "notice"
@@ -266,7 +294,7 @@ function close() {
   const returnToUsage = s.modal?.accountPanel
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
-  const focus = { grouping: "grouping", models: "models", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
+  const focus = { grouping: "grouping", models: "models", overview: "overviewMenu", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
   s.menu = ""
   s.pick = null
   s.mentionPick = null
@@ -412,6 +440,7 @@ function render() {
     ".subagentLog",
     ".tabStrip",
     ".wbBody",
+    ".ovBody",
     ".wbCode",
     ".wbArtBody",
     ".wbRuleText",
@@ -427,6 +456,11 @@ function render() {
   const wall = $(".stage > .wall-layer")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   scheduleDock()
+  const room = overviewRoom()
+  const hadCard = !!$(".overviewCard")
+  roomy = room >= ROOM
+  if (!popoutPanel && syncOverview(s, room))
+    action(() => activity(s.c))
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
   // Reconcile #mainView incrementally so text selection, focus, open disclosures,
@@ -441,6 +475,10 @@ function render() {
       for (const motion of $(".graphlayer.leaving")?.getAnimations?.() || [])
         motion.currentTime = Date.now() - (s.c.dock.leave - LEAVE)
   }
+  // Play the entrance here. In CSS it would run again on every sidebar rebuild.
+  if (!hadCard && !reduceTextMotion.matches)
+    $(".overviewCard")?.animate?.([{ opacity: 0, transform: "translateX(10px)" }, { opacity: 1, transform: "none" }],
+      { duration: 200, easing: "cubic-bezier(.2, 0, 0, 1)" })
   if (dockFocus && (s.c.dock?.leave || !dockOpen(s.c))) $("#draft")?.focus({ preventScroll: true })
   syncSidebarResize()
   rowMenu.sync()
@@ -583,7 +621,7 @@ function showPrHoverCard(target) {
   const cardH = Math.min(260, card.offsetHeight || 180)
   const vw = globalThis.innerWidth || 1280
   const vh = globalThis.innerHeight || 800
-  const inAside = !!target.closest?.(".workbenchAside")
+  const inAside = !!target.closest?.(".workbenchAside, .overviewCard")
   const left = inAside
     ? Math.max(12, rect.left - cardW - 12)
     : Math.max(12, Math.min(vw - cardW - 12, rect.left))
@@ -1437,7 +1475,7 @@ function deleteSession(selected) {
 }
 
 const rowMenu = conversationMenu(s, {
-  title, ref, render, notify, action, blocked: sidebarBlocked,
+  title, ref, render, notify, undoable, action, blocked: sidebarBlocked,
   share: (session, copyOnly) => shareConversation(s, session, { modal, render, rpc, notify, copyOnly }),
   fork: forkConversation,
   renameSession,
@@ -2670,7 +2708,7 @@ async function act(element, shiftKey = false) {
   }
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
-  if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
+  if (!["models", "add", "project", "grouping", "model", "overviewMenu"].includes(key)) s.menu = ""
   if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx, element)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
@@ -2779,6 +2817,7 @@ async function act(element, shiftKey = false) {
     case "compactUpdates":
     case "queueFollowups":
     case "showTabBar":
+    case "autoOverview":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
       render()
@@ -3289,8 +3328,12 @@ async function act(element, shiftKey = false) {
       return palette()
     case "commands":
       return palette(true)
+    case "overviewMenu":
+      s.menu = s.menu === "overview" ? "" : "overview"
+      render()
+      return $(s.menu ? ".ovMenu button" : '[data-action="overviewMenu"]')?.focus({ preventScroll: true })
     case "overview":
-      s.drawer = !s.drawer
+      toggleOverview(s)
       if (s.drawer) {
         activity(c)
         if (s.workbenchTab === "files") loadWorkbenchFiles()
@@ -4012,7 +4055,7 @@ document.addEventListener("keydown", (e) => {
       action(() => memoryAction(s, "memoryClose", "", { rpc, render, notify }))
     else if (s.page) action(backToChat)
     else if (s.drawer) {
-      s.drawer = false
+      toggleOverview(s)
       render()
     }
     return
@@ -4046,7 +4089,7 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!s.connected || s.busy) return
-  const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop" }[s.menu]
+  const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop", overview: ".ovMenu" }[s.menu]
   if (s.menu === "models" && !command && !e.altKey && !e.shiftKey && navigateModels(e.target, key)) {
     e.preventDefault()
     return
@@ -4178,7 +4221,7 @@ function focusChanged() {
   render()
 }
 window.addEventListener("focus", focusChanged)
-window.addEventListener("resize", syncPreviewHost)
+window.addEventListener("resize", resized)
 window.addEventListener("message", (event) => {
   const p = s.preview
   const frame = previewFrameEl()

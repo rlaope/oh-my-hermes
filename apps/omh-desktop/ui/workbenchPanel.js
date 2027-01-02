@@ -137,7 +137,9 @@ export function collectArtifacts(c) {
     } else if (row.role === "assistant" && !row.streaming && typeof row.text === "string" && row.text.length >= 120) {
       const heading = row.text.match(/^#{1,3}\s+(.+)$/m)
       if (heading || /\n(?:- |\d+\. |\|.+\|)/.test(row.text)) {
-        const title = heading ? heading[1].trim().slice(0, 80) : "Response plan #" + (index + 1)
+        // Without a heading, its opening words say more than a row number.
+        const opening = row.text.split("\n").map(line => line.replace(/^[\s>*\-\d.|]+|[*_`|]+/g, "").trim()).find(Boolean)
+        const title = (heading ? heading[1].trim() : opening || "Response plan #" + (index + 1)).slice(0, 80)
         const blocks = row.text.split(/\n{2,}/).map(b => b.trim()).filter(Boolean).slice(0, 80)
         items.push({
           id: "plan-" + index,
