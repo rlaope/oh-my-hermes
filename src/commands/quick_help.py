@@ -1,9 +1,13 @@
-"""Short top-level help shared by the lightweight entry point and full parser."""
+"""Short top-level help shared by the lightweight entry point and full parser.
+
+Keep the text ASCII: a redirected stdout uses the locale's code page, and one
+character it cannot encode (CP949 has no em dash) loses the whole help.
+"""
 
 _QUICK_HELP_TEXT = """\
 usage: omh [global options] <command> [args]
 
-OMH (oh-my-hermes) — Hermes-native setup, status, and workflow control plane.
+OMH (oh-my-hermes) - Hermes-native setup, status, and workflow control plane.
 Run `omh` with no command to open the OMH terminal.
 
 Getting started & TUI:
