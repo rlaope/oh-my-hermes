@@ -159,13 +159,15 @@ test("a sidebar share, copy and fork stay bound to the chosen row while navigati
   const before = { window:globalThis.window, document:globalThis.document }
   t.after(() => Object.assign(globalThis, before))
   let dialog
+  const input = {value:""}
   const trigger = { getBoundingClientRect:() => ({right:150, top:350}), setAttribute(){}, focus(){} }
   globalThis.window = Object.assign(new EventTarget(), {innerWidth:820, innerHeight:560})
   globalThis.document = {
     body:{ append(el) { dialog = el } },
     querySelector:() => trigger,
     createElement:() => ({
-      style:{}, offsetWidth:220, offsetHeight:310, setAttribute(){}, querySelector:() => null,
+      style:{}, offsetWidth:220, offsetHeight:310, setAttribute(){},
+      querySelector:selector => selector === "input" ? input : null,
       showModal() { this.open = true }, close() { this.open = false }, remove(){},
     }),
   }
@@ -179,6 +181,17 @@ test("a sidebar share, copy and fork stay bound to the chosen row while navigati
   menu.open({}, 8)
   assert.equal(menu.active(), false)
   menu.open({}, 1)
+  const modifier = /^Mac/.test(globalThis.navigator?.platform || "") ? {metaKey:true} : {ctrlKey:true}
+  for (const panel of ["main", "rename"]) {
+    if (panel === "rename") { choose("rename"); input.value = "Unfinished title" }
+    for (const key of ["+", "=", "-", "0"]) {
+      dialog.onkeydown({...modifier, key, stopPropagation:() => assert.fail("blocked UI zoom " + key)})
+    }
+    window.dispatchEvent(new Event("resize"))
+    assert.equal(menu.active(), true)
+  }
+  assert.equal(input.value, "Unfinished title")
+  choose("back")
   s.sessions.reverse()
   menu.sync()
   choose("share")

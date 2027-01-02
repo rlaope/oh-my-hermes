@@ -507,3 +507,18 @@ test("UI zoom rejects invalid storage, coalesces rapid steps and recovers on nat
   assert.equal(saved.get("omh.desktop.zoom"), "115")
   assert.match(app.warnings[0], /Could not change UI zoom/)
 })
+test("a failed final zoom saves the last successful step, never the rejected target", async () => {
+  let finish
+  const store = new Map()
+  const storage = {getItem:k => store.get(k), setItem:(k,v) => store.set(k,v)}
+  const app = setup({storage, respond: (_, {percent}) => {
+    if (percent === 105) return new Promise(done => { finish = done })
+    throw Error("rejected")
+  }})
+  const pending = app.change("zoom", "in")
+  app.change("zoom", "in")
+  finish()
+  await pending
+  assert.equal(app.state.zoom, 105)
+  assert.equal(setup({storage}).state.zoom, 105)
+})

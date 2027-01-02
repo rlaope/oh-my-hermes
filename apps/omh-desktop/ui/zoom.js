@@ -14,6 +14,7 @@ export function connectZoom({state, view, storage, invoke, redraw, notify}) {
   async function sync() {
     if (busy) return
     busy = true
+    const initial = applied
     try {
       while (applied !== state.zoom) {
         const percent = state.zoom
@@ -23,7 +24,8 @@ export function connectZoom({state, view, storage, invoke, redraw, notify}) {
         } catch {
           if (percent !== state.zoom) continue
           state.zoom = applied
-          save = false
+          // Keep any earlier step that succeeded during this burst.
+          save = save && applied !== initial
           redraw()
           notify("Could not change UI zoom.")
         }
