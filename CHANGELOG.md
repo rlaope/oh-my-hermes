@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Double-click the OMH Desktop header to enlarge the window.** It works on the top of the
+  sidebar, the title and the free space beside it. Double-click again to go back.
+
 - **OMH Desktop connects your apps and installs plugins.** The new **Apps & plugins**
   screen lists services such as Gmail, Slack and Notion by category, with their logos.
   Press Connect, finish in the browser, and it is ready to use. Official and verified

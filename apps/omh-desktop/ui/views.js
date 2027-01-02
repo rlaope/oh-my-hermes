@@ -139,7 +139,7 @@ function topbar(s) {
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : ic("collapse", "side", "Show sidebar", "mobile")) +
     (s.page ? ic("backToChat", "left", "Back to conversation") :
       !s.offline && c.id ? projectButton(c) : "") +
-    (name ? '<span class="subject clip" title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
+    (name ? '<span class="subject clip" data-tauri-drag-region title="' + esc(name) + '">' + esc(name) + "</span>" : "") +
     '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
       ? ic(
