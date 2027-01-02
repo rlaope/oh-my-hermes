@@ -1137,7 +1137,7 @@
 @container aulist (max-width: 560px) {
   .au-row {
     grid-template-columns: 28px minmax(0, 1fr) 30px;
-    row-gap: 3px;
+    gap: 3px 10px;
   }
   .au-row > .ui-av {
     grid-row: 1 / span 3;
