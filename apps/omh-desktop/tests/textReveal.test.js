@@ -132,6 +132,34 @@ test("selection pauses without a busy frame loop and resumes without replaying c
   assert.equal(revealedText(row), null)
 })
 
+test("an answer flows at an even pace instead of popping in, whole or in chunks", () => {
+  const timed = (length, chunk) => {
+    const chat = conversation(), h = harness(chat), text = "가나다라 마바사. ".repeat(1000).slice(0, length)
+    let frames = 0, still = 0, longest = 0, biggest = 0, shown = 0
+    const step = row => {
+      h.tick(); frames++
+      const now = (revealedText(row) ?? row.text).length
+      still = now === shown ? still + 1 : 0
+      longest = Math.max(longest, still); biggest = Math.max(biggest, now - shown); shown = now
+    }
+    if (chunk) for (let at = 0; at < length; at += chunk) {
+      const row = h.event("message.delta", { text: text.slice(at, at + chunk) })
+      for (let n = 0; n < 18; n++) step(row)
+    }
+    const row = h.event("message.complete", { text })
+    while (h.frames.size && frames < 900) step(row)
+    assert.equal(revealedText(row), null)
+    return { seconds: frames / 60, longest, biggest }
+  }
+  const short = timed(134)
+  assert.ok(short.seconds > .8 && short.seconds < 1.4, JSON.stringify(short))
+  assert.ok(short.biggest <= 4, JSON.stringify(short))
+  const long = timed(6000)
+  assert.ok(long.seconds > 2 && long.seconds < 2.9, JSON.stringify(long))
+  const chunks = timed(1200, 60)
+  assert.ok(chunks.longest <= 2 && chunks.biggest <= 6, JSON.stringify(chunks))
+})
+
 test("large Markdown bursts catch up promptly, keep bounded frames and use authoritative corrections", () => {
   const chat = conversation(), h = harness(chat)
   const text = "# Details\n\n" + "**한글** and `code` with a [link](https://example.com).\n".repeat(100)

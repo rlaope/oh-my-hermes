@@ -30,10 +30,11 @@ function elapsed(c, start, end) {
 // The eyes stay in place for the whole stretch, so they can close on the mark that replaces them.
 const mark = (mood, sign) => '<span class="workMark" data-mood="' + mood + '" aria-hidden="true">' + eyes(true) + icon(sign) + "</span>"
 
-// What follows a stretch of steps before the next question.
+// What follows a stretch of steps in the same turn.
 function following(all, end) {
-  const next = all.findIndex((row, i) => i >= end && row.role === "user" && row.display_kind !== "failed_turn")
-  return all.slice(end, next < 0 ? undefined : next)
+  let next = end
+  while (next < all.length && !all[next - 1].turnEnd && (all[next].role !== "user" || all[next].display_kind === "failed_turn")) next++
+  return all.slice(end, next)
 }
 
 // A tick claims the work held, so it needs an answer after the steps and a known result for each of them.
@@ -95,7 +96,7 @@ export function foldWork(c, rows, notes, first) {
     const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, begin, end)
     const label = running ? "Working" : recorded ? "Work" : time ? "Worked for" : "Worked"
     const mood = running ? c.decisions?.length ? "wait" : inside.some(tool => tool.phase === "live") ? "work" : "think" :
-      ending(after, all[end - 1], tools)
+      c.running && !c.gap && start >= (c.turnStart ?? 0) ? "unsure" : ending(after, all[end - 1], tools)
     rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + key + '"><summary>' +
       mark(mood, { done: "tick", stopped: "x" }[mood] || "stack") + '<span class="verb' + (["work", "think"].includes(mood) ? " sweep" : "") + '">' + label + "</span>" + time +
       // While it runs the eyes and the time are enough. What happened is worth a word once it is over.

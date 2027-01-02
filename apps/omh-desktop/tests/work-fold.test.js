@@ -175,3 +175,19 @@ test("an interrupted answer keeps its cross after the next question", () => {
   c.messages.push({ role: "user", text: "Go on" }, { role: "assistant", text: "Sure." })
   assert.match(transcript(c), /data-mood="stopped"/)
 })
+
+test("a later automatic round never changes the mark of the turn before it", () => {
+  const moods = c => [...transcript(c).matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]).join()
+  const c = conversation({}); c.messages = [ask, read("/a.py"), run("ls"), say("Done.")]
+  observe(c, "error", { message: "Lost the line." })
+  assert.equal(moods(c), "done")
+  observe(c, "message.start", { turn_id: "t2" })
+  c.messages.push(read("/b.py"), run("pwd"))
+  observe(c, "message.complete", { turn_id: "t2", status: "error", error: "Provider error 500" })
+  assert.equal(moods(c), "done,stopped")
+})
+
+test("steps before a long note get no tick until the turn ends", () => {
+  const rows = [ask, read("/a.py"), run("ls"), say("Long note. ".repeat(40)), { role: "tool", name: "terminal", args: "{}", text: "" }]
+  assert.match(show(rows, { running: true, turnStart: 1 }), /data-mood="unsure"/)
+})
