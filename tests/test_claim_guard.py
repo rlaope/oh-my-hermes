@@ -213,7 +213,7 @@ class ReceiptGateAndHookIntegrationTest(unittest.TestCase):
         gaps = claim_guard.detect_receipt_gaps("I opened a PR.", t_push)
         self.assertEqual([g.verb for g in gaps], ["opened PR"])
 
-        # Bare unverified passes when a blocked receipt exists, fails when none exists.
+        # Saying something is unverified admits a gap; it claims nothing, with or without a blocked receipt.
         turn_truth.record_bound("s-cross", "t-blk", ["terminal"])
         turn_truth.record_gate("s-cross", "t-blk", "tool_policy_block", "terminal", reason="policy blocked")
         t_blk = turn_truth.get("s-cross", "t-blk")
@@ -223,7 +223,7 @@ class ReceiptGateAndHookIntegrationTest(unittest.TestCase):
         turn_truth.record_bound("s-cross", "t-empty", ["terminal"])
         t_empty = turn_truth.get("s-cross", "t-empty")
         assert t_empty is not None
-        self.assertEqual([g.verb for g in claim_guard.detect_receipt_gaps("Status: unverified.", t_empty)], ["unverified"])
+        self.assertEqual(claim_guard.detect_receipt_gaps("Status: unverified.", t_empty), ())
 
     def test_env_modes_on_shadow_off(self) -> None:
         turn_truth.record_bound("s-mode", "t-1", ["terminal"])

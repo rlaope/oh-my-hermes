@@ -89,13 +89,23 @@ _NO_HISTORY = object()
 # A message that only asks to see something gets no note under what was read; one that names a change or something wrong does.
 _ASKS_TO_CHANGE = re.compile(
     r"\b(?:fix\w*|add|change|make|remove|delete|update|implement|create|rename|refactor|should|must|needs?|wrong|too|broken|bug|"
-    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b",
+    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|arrum\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b"
+    # "resolve" and "repair" also describe behaviour ("how does OMH resolve chains?"): only as a request.
+    r"|(?:\A\W*|[.;!?]\s+|\b(?:(?:can|could|would) you|please|and|then|pode|poderia|por favor|e|depois)\s+)"
+    r"(?:resolve|resolva|resolver|solve|repair|solucion\w+)(?!\w)",
     re.IGNORECASE)
 _ASKS_TO_SEE = re.compile(
     r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:show|read|list|find|search|look|check|tell|explain|summari[sz]e|"
     r"what|where|when|which|who|why|how|mostr\w+|leia|list\w+|procur\w+|busqu\w+|veja|explique|diga|qual|quais|onde|quando|quem|"
     r"como|o que|por que)\b",
     re.IGNORECASE)
+# Asking why something went wrong is not asking to mend it.
+_ASKS_TO_EXPLAIN = re.compile(
+    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:tell\s+me\s+why|diga\s+por\s*que|why|por\s*que|explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
+    re.IGNORECASE)
+_SYMPTOM = re.compile(r"\b(?:wrong|broken|bug|errors?|fail\w*|crash\w*|slow|erro|falh\w+|lent[oa])\b", re.IGNORECASE)
+# A second request after the explanation, whatever its verb: "explain why it failed and patch it".
+_AND_MORE = re.compile(r"\b(?:and|then|e|depois)\b|[;.?!,]\s+\w", re.IGNORECASE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -787,6 +797,24 @@ def arm_compaction_reset(session_id: object, old_session_id: object = None) -> N
 
 def reset_compaction_resets() -> None:
     _compacted.clear()
+    _folds.clear()
+
+
+_FOLDS_DB = Path.home() / ".local/share/billion-context/sessions/index.db"
+_folds: dict[str, set[tuple[str, int]]] = {}  # proxy blocks seen per session; two can share a timestamp
+
+
+def _arm_on_proxy_fold(session: str) -> None:
+    """A proxy folds without `post_compaction`. A newer block arms the same reset; after a restart the first look does."""
+    if not session or not _FOLDS_DB.is_file():
+        return
+    with closing(connect_readonly(_FOLDS_DB, timeout=0.05)) as db:
+        blocks = set(db.execute("SELECT block_id, created_at FROM blocks WHERE session_id=? AND active=1", (session,)))
+    if new := blocks - _folds.get(session, set()):
+        _folds.setdefault(session, set()).update(new)
+        while len(_folds) > 500:
+            del _folds[next(iter(_folds))]
+        arm_compaction_reset(session)
 
 
 def _noted(original: Any, narrowed: Any, final: Any, turn: _Turn | None, kwargs: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -801,6 +829,7 @@ def _noted(original: Any, narrowed: Any, final: Any, turn: _Turn | None, kwargs:
             why = "thread_relay" if turn.relay else "in_chat_run" if turn.in_chat else "project_work_goes_to_board"
             noted = _with_line(final, f"[OMH narrow] mode=free_chat removed={len(gone)} kept_perennial={perennial} reason={why}")
     session = str(kwargs.get("session_id") or "")
+    _safe(_arm_on_proxy_fold, session)
     if session in _compacted and kwargs.get("turn_id") and (line := _safe(_reset_line, final, turn, kwargs)):
         if reset := _with_line(noted or final, line):
             _compacted.pop(session, None)
@@ -1395,8 +1424,69 @@ def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
         answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
 
 
+# Only a request that opens by asking for a text or picture ABOUT something. "an image upload", "an error message
+# for the form" or "um componente de diagrama" name code, so anything not listed here keeps the project note.
+_ASKS_FOR_A_DOCUMENT = re.compile(
+    r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
+    r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)\s+(?:me\s+)?"
+    r"(?:(?!(?:for|to|of|with|in|on|para|pra|de|do|da|com|no|na)\b)[\w-]+\s+){0,3}?"
+    r"(?:(?:e-?mail|reply|resposta)(?=\s+(?:to|for|para|pra)\b)|"
+    r"(?:diagram\w*|summary|document|report|draft|e-?mail|message|reply|image|chart|explanation|note|diagrama|resumo|"
+    r"documento|relat[oó]rio|mensagem|resposta|imagem|nota)(?=\s*(?:$|[.!?,;:\n]|(?:of|about|explaining|describing|"
+    r"showing|summari[sz]ing|that (?:explains|shows|describes)|sobre|explicando|mostrando|descrevendo|resumindo|"
+    r"disso|disto|desse|dessa|do|da|dos|das)\b)))", re.IGNORECASE)
+# A second thing is asked for, or the text goes into the codebase.
+_DOCUMENT_FOLLOWUP = re.compile(
+    r"(?:\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b|[.;:,!?\n])\s+"
+    r"(?:(?:please|por favor|can you|could you|voc[eê] pode|pode)\s+)?(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
+    r"wire|embed|rewrite|revert|patch|repair|resolve|refactor|send|publish|adicion\w+|atualiz\w+|alter\w+|corri\w+|refator[ae](?:r)?|"
+    r"escrev\w+|remov\w+|resolv\w+|envi\w+|public\w+)\b", re.IGNORECASE)
+# A product destination or recurring action is not a standalone document.
+_MORE_THAN_A_DOCUMENT = re.compile(
+    r"(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
+    r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer|home\s?page)s?(?![\w-])"
+    r"|\b(?:when(?:ever)?|every time|each time|(?:after|on) (?:each|every)|automatically|quando|sempre que|(?:ap[oó]s|depois de) cada|a cada|automaticamente)\b", re.IGNORECASE)
+# A screen named as what the text is about ("a diagram of the checkout page") is not a place to put it.
+_ITS_SUBJECT = re.compile(
+    r"\s*(?:of|about|explaining|describing|summari[sz]ing|sobre|explicando|descrevendo|resumindo|do|da)\s+"
+    r"(?:(?:the|our|a|an|o|as|os)\s+)?(?:(?!(?:on|in|at|to|for|below|above|when|na|no|em|para|quando)\b)[\w'’-]+\s+){0,2}?"
+    r"(?:page|screen|field|button|form|modal|dashboard|tab|menu|p[aá]gina|tela|campo|bot[aã]o|formul[aá]rio|painel)s?"
+    r"(?:\s+de\s+[\w-]+)?\s*[.!?]*\s*", re.IGNORECASE)
+# Asking for something to be made is a request even when it ends in "?".
+_ASKS_TO_MAKE = re.compile(
+    r"^\W*(?:(?:please|pls|can you|could you|por favor|pode|voc[eê] pode|vc pode)\W+)*"
+    r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)(?![\w-])", re.IGNORECASE)
+
+
+_PROJECT_DOCUMENT = re.compile(
+    r"\b(?:in|into|to|no|na)\s+(?:(?:the|our|your|o|a|nosso|nossa)\s+)?"
+    r"(?:repo\w*|code(?:base)?|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b",
+    re.IGNORECASE,
+)
+_DOCUMENT_SOURCE = re.compile(r"\b(?:what (?:is|'s|you (?:find|see))|o que (?:est[aá]|tem|h[aá]))\s*$", re.IGNORECASE)
+
+
+def _only_a_document(words: str) -> bool:
+    """A document is asked for and nothing else. When in doubt the project note stays."""
+    asked = _ASKS_FOR_A_DOCUMENT.search(words)
+    if not asked or _DOCUMENT_FOLLOWUP.search(words, asked.end()) or any(
+        not _DOCUMENT_SOURCE.search(words, asked.end(), destination.start())
+        for destination in _PROJECT_DOCUMENT.finditer(words, asked.end())
+    ):
+        return False
+    return bool(_ITS_SUBJECT.fullmatch(words, asked.end()) or not _MORE_THAN_A_DOCUMENT.search(words))
+
+
 def _routine(words: str) -> bool:
-    """Only asks to see something: no project change to point at."""
+    """Only asks to see something or for a document: no project change to point at."""
+    if _only_a_document(words):
+        return True
+    if _ASKS_TO_MAKE.match(words):
+        return False
+    if _ASKS_TO_EXPLAIN.match(words):
+        if _SYMPTOM.search(words) and _AND_MORE.search(words):
+            return False
+        return not _ASKS_TO_CHANGE.search(_SYMPTOM.sub("", words))
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 
 

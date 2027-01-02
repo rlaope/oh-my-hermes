@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..text_fold import routing_text_scope
-from .. import main_session, persistent_worker, runtime_paths
+from .. import cron_sweep, main_session, persistent_worker, runtime_paths
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -1049,6 +1049,7 @@ def _turn_context(*, optional_graph: list[str], **kwargs) -> dict[str, object] |
     # learns whether its stage-two escalation would have a reader.
     note_session_platform(kwargs.get("session_id"), kwargs.get("platform"))
     observe_plugin_hook_call("pre_llm_call", kwargs, bound_homes=(Path(omh_home), Path(hermes_home)))
+    cron_sweep.on_turn(omh_home, hermes_home)
     # Turn start is the freshest in-process view of the Shift+Tab yolo flag:
     # a toggle shows on the HUD at the user's next message, not only at the
     # next tool call.

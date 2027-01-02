@@ -46,6 +46,7 @@ observation is independent; see docs/ENGAGEMENT-OBSERVATION.md for its bounds.
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter
 from typing import Any, Final
 
@@ -290,6 +291,24 @@ def _mutation_effect(name: str, data: dict, status: str) -> str:
     return "landed" if landed else "unknown"
 
 
+_DOCUMENTS = (".md", ".html", ".txt", ".csv", ".docx", ".pdf", ".svg")
+
+
+def _document_outside_project(args: object, data: object = None) -> bool:
+    """A note or page written where no repository is: no project change to plan."""
+    resolved = data.get("resolved_path") if isinstance(data, dict) else None  # Hermes' own answer for a relative path
+    path = str(resolved or (args.get("path") if isinstance(args, dict) else "") or "")
+    target = os.path.expanduser(path)
+    if not os.path.isabs(target) or not target.lower().endswith(_DOCUMENTS):
+        return False
+    folder = os.path.dirname(target)
+    while folder != os.path.dirname(folder):
+        if os.path.exists(os.path.join(folder, ".git")):
+            return False
+        folder = os.path.dirname(folder)
+    return True
+
+
 def observe_engagement_outcome(**kwargs: Any) -> dict[str, Any] | None:
     """Keep an observer fault from skipping the other post-tool observers."""
     try:
@@ -333,7 +352,7 @@ def _observe_engagement_outcome(
         data = _result_object(result)
         event.update(kind="none", count=0, rendered=False)
         if name in FILE_MUTATING_TOOLS:
-            effect = _mutation_effect(name, data, status)
+            effect = "none" if _document_outside_project(args, data) else _mutation_effect(name, data, status)
             event["effect"] = effect
             field = {"landed": _MUTATIONS, "partial": "partial_file_mutations", "unknown": "unknown_file_mutations"}.get(effect)
             if field:

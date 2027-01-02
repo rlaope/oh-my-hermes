@@ -99,7 +99,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import change_checks, claim_guard, main_session, run_reliability, runtime_paths
+from .. import change_checks, claim_guard, cron_sweep, main_session, run_reliability, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -178,6 +178,12 @@ def transform_tool_result(**kwargs: Any) -> str | None:
 
 
 def _transform_tool_result(**kwargs: Any) -> str | None:
+    if claim_guard.turn_truth.is_claim_call(
+        kwargs.get("tool_call_id"),
+        session_id=kwargs.get("session_id"),
+        tool_name=kwargs.get("tool_name"),
+    ):
+        return None
     session_id = str(kwargs.get("session_id", "") or "")
     annotated = annotate_execute_code_result(
         tool_name=kwargs.get("tool_name"),
@@ -376,6 +382,10 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     if guard_outcome.notice and isinstance(reply, str) and not silence_token(reply):
         # Appended, never rewritten: preserves streamed prefix and skips [SILENT] markers.
         changed = appended(reply, guard_outcome.notice)
+    if isinstance(reply, str) and not silence_token(reply) and (
+            paused := cron_sweep.report(runtime_paths.plugin_home(kwargs.get("omh_home")), kwargs.get("platform"),
+                                        runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))):
+        changed = appended(changed if changed is not None else reply, paused)
     if changed is None:
         return stripped
     return changed

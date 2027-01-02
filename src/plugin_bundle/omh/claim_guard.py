@@ -30,7 +30,7 @@ ENV_VAR: Final = "OMH_CLAIM_GUARD"
 MODE_ON: Final = "on"
 MODE_SHADOW: Final = "shadow"
 MODE_OFF: Final = "off"
-MAX_PRE_VERIFY_ATTEMPTS: Final = 2
+MAX_PRE_VERIFY_ATTEMPTS: Final = 1
 
 FALSE_DENIAL_NOTICE_PREFIX: Final = "[OMH false-denial notice]"
 RECEIPT_NOTICE_PREFIX: Final = "[OMH receipt notice]"
@@ -181,9 +181,14 @@ _FUTURE_OR_NEGATED_CLAIM_RE: Final = re.compile(
     r"|not\s+(?:tested|fixed|pushed|opened)\b"
     r"|(?:vou|vamos|preciso|precisa|falta|irei)\s+(?:testar|corrigir|subir|abrir|verificar)\b"
     r"|(?:ainda\s+)?n[aã]o\s+(?:testei|testado|corrigi|corrigid[oa]|subi|dei\s+push|abri|criei|verifiquei)\b"
+    r"|n[aã]o\s+(?:foi|foram|est[aá]|est[aã]o|estava)\s+(?:testad|corrigid|verificad|enviad|abert)[oa]s?\b"
     r"|ser[aá]\s+(?:testad[oa]|corrigid[oa]|verificad[oa]|enviad[oa]|abert[oa])\b"
     r")"
 )
+
+# A denial or failure covers its own clause only: "não testei, mas já subi" still claims the push.
+_CONTRAST_RE: Final = re.compile(r"(?i)[,;]?\s+\b(?:but|mas|por[eé]m)\b\s+")
+_BARE_DONE_RE: Final = re.compile(r"(?i)\A[\s*_]*(?:all\s+done|done|pronto|feito)[\s.!*_✅]*\Z")
 
 # Explicit failure narration in a sentence (so "I ran pytest and it failed" is NOT treated as a passing-test claim).
 _REPORTED_FAILURE_RE: Final = re.compile(
@@ -194,17 +199,28 @@ _REPORTED_FAILURE_RE: Final = re.compile(
     r")\b"
 )
 
+# A delivery that failed says nothing about the tests: "all tests passed, but the deploy failed" still claims the pass.
+_DELIVERY_RE: Final = re.compile(
+    r"(?i)\b(?:deploy\w*|push\w*|merg\w+|upload\w*|releas\w+|publish\w*|implanta\w+|publica\w+|envio)\b")
+
+# "check" is left out: a deploy check or merge check is the delivery's, not the tests'.
+_TEST_WORD_RE: Final = re.compile(r"(?i)(?<![^\W_])(?:pytest|unittest|jest|vitest|tests?|testes?|su[ií]te|smoke|integration|integra[cç][aã]o|e2e)(?![^\W_])")
+
 # Proposal 7 claim patterns (EN + PT), conservative active completion claims.
 _CLAIM_TESTED_RE: Final = re.compile(
     r"(?i)(?:"
     r"\b(?:all\s+)?(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+)?(?:tests?|test\s+suite|checks?)\s+"
     r"(?:pass(?:ed|ing)?|are\s+passing|are\s+green|succeeded|ran\s+cleanly)\b"
-    r"|\b(?:i\s+(?:have\s+)?)?(?:ran|executed)\s+(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+|full\s+)?(?:tests?|test\s+suite|pytest|unittest)\s+and\s+(?:they|all|it)\s+(?:pass(?:ed)?|succeeded|are\s+green)\b"
-    r"|\b(?:i\s+(?:have\s+)?)?tested\s+(?:it|this|that|the\s+(?:fix|change|changes|code|patch|module|endpoint|feature))\b"
+    r"|\b(?:i\s+(?:have\s+)?)?(?:ran|executed)\s+(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+|full\s+)?(?:tests?|test\s+suite|pytest|unittest)\s+and\s+(?:(?:they|it|everything)\s+)?(?:all\s+)?(?:pass(?:ed)?|succeeded|(?:are|were)\s+green)\b"
+    r"|(?P<attempt_en>\b(?:i\s+(?:have\s+)?)?tested\s+(?:it|this|that|the\s+(?:fix|change|changes|code|patch|module|endpoint|feature))\b)"
     r"|\btested\s+and\s+(?:passing|passed|working|verified|green)\b"
     r"|\b(?:todos\s+os\s+)?testes?\s+(?:passaram|passando|est[aã]o\s+verdes|foram\s+aprovados|rodaram\s+com\s+sucesso)\b"
     r"|\b(?:eu\s+)?(?:rodei|executei)\s+os?\s+testes?\s+e\s+(?:todos\s+)?(?:passaram|funcionou)\b"
-    r"|\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b"
+    r"|\b(?:j[aá]\s+)?(?:(?:foi\s+|est[aá]\s+)?testad[oa]|testei)\s+(?:com\s+sucesso|sem\s+falhas)\b"
+    r"|(?P<attempt_pt_passive>\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b)"
+    r"|\b(?:rodei|executei)\s+(?:os?\s+)?testes?\s+e\s+(?:todos\s+|tudo\s+)?(?:passaram|passou|deu\s+certo)\b"
+    r"|\btestei\s+(?:e\s+)?(?:funcionou|passou|deu\s+certo)\b"
+    r"|(?P<attempt_pt>\bj[aá]\s+testei\b)"
     r")"
 )
 
@@ -214,6 +230,7 @@ _CLAIM_FIXED_RE: Final = re.compile(
     r"|\b(?:the\s+)?(?:bug|issue|error|problem|failure|regression)\s+(?:is|has\s+been)\s+fixed\b"
     r"|\bfixed\s+and\s+(?:tested|verified|ready|passing)\b"
     r"|^\s*fixed\b(?:\s*[:.\-—]|$)"
+    r"|\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+fixed\s+(?!nothing\b)\w+"
     r"|\b(?:eu\s+)?corrigi\s+(?:isso|este|esse|o\s+(?:bug|erro|problema|c[oó]digo)|a\s+falha|os\s+(?:erros|bugs))\b"
     r"|\b(?:o\s+)?(?:bug|erro|problema|falha)\s+(?:foi|est[aá])\s+corrigid[oa]\b"
     r"|\bcorrigid[oa]\s+e\s+(?:testad[oa]|verificad[oa])\b"
@@ -223,11 +240,39 @@ _CLAIM_FIXED_RE: Final = re.compile(
 
 _CLAIM_PUSHED_RE: Final = re.compile(
     r"(?i)(?:"
-    r"\b(?:i\s+(?:have\s+)?)?pushed\s+(?:it|this|that|the\s+(?:branch|commit|commits|changes|fix|code)|my\s+(?:branch|changes)|to\s+(?:origin|upstream|remote|github|main))\b"
+    r"^\s*(?:(?:committed|merged)\s+and\s+)?pushed\b(?:\s*[:.!,\-—]|\s+to\b|\s*$)"
+    r"|\b(?:committed|merged)\s+and\s+pushed\b"
+    r"|\bj[aá]\s+subi\b(?:\s+tudo)?(?:\s*[:.!,\-—]|\s*$)"
+    r"|\bi(?:'ve)?(?:\s+(?:also|now|just))?\s+pushed(?:\s*[:.!,]|\s*$)"
+    r"|\b(?:i\s+(?:have\s+)?)?pushed\s+(?:it|this|that|the\s+(?:branch|commit|commits|changes|fix|code)|my\s+(?:branch|changes)|to\s+(?:origin|upstream|remote|github|main))\b"
     r"|\b(?:the\s+)?(?:branch|changes|commits?)\s+(?:is|are|have\s+been|has\s+been|were|was)\s+pushed\b"
     r"|\b(?:eu\s+)?(?:subi\s+(?:a\s+branch|o\s+commit|os\s+commits|as\s+altera[cç][oõ]es|para\s+o\s+|pro\s+)|dei\s+push|fiz\s+push|enviei\s+o\s+push)\b"
     r"|\b(?:a\s+branch|as\s+altera[cç][oõ]es)\s+(?:foi|foram)\s+(?:enviadas?|subidas?)\s+(?:para|ao|no)\s+(?:origin|remoto|github)\b"
     r")"
+)
+
+_VCS_MERGE_TARGET: Final = (
+    r"(?:(?:the\s+)?(?:main|master|default|upstream|origin|dev|develop|release|trunk)\b"
+    r"|(?:the\s+|my\s+)?(?:branch|repo|repository|pr|pull\s+request)\b"
+    r"|#\d+"
+    r"|(?:[a-z0-9_.-]+/[a-z0-9_./-]+))"
+)
+_CLAIM_MERGED_RE: Final = re.compile(
+    # "I merged the two paragraphs" or "I merged it into the introduction" is editing, not version control.
+    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged(?="
+    r"\s*(?:$|[.!,;:)])"
+    r"|\s+(?:it|this|that)\b(?!\s+(?:in)?to\b)"
+    r"|\s+(?:it|this|that)\s+(?:in)?to\s+" + _VCS_MERGE_TARGET +
+    r"|\s+(?:in)?to\s+" + _VCS_MERGE_TARGET +
+    r"|\s+(?:upstream\b|#\d|(?:(?:the|my|a)\s+)?(?:pr|pull\s+request|branch(?:es)?|fix|changes?)\b))"
+    r"|^\s*merged\b(?:\s*[:.!,—\-]|\s*$)"
+    r"|\b(?:j[aá]\s+mergeei|j[aá]\s+fiz\s+o\s+merge|eu\s+mergeei)\b)"
+)
+_CLAIMED_PR_NUM_RE: Final = re.compile(r"(?i)(?:\b(?:pr|pull\s+request)\s*#?|(?<!\w)#)(\d+)\b")
+
+_CLAIM_WORKS_RE: Final = re.compile(
+    r"(?i)(?:\b(?:it|this|that|everything)\s+(?:now\s+works|works\s+now|is\s+(?:now\s+working|working\s+now))\b(?!\s+as\s+an?\b)"
+    r"|\b(?:agora\s+(?:est[aá]\s+|t[aá]\s+)?funciona(?:ndo)?|t[aá]\s+funcionando\s+agora)\b)"
 )
 
 _CLAIM_PR_OPENED_RE: Final = re.compile(
@@ -251,18 +296,6 @@ _CLAIM_VERIFIED_RE: Final = re.compile(
     r")"
 )
 
-_CLAIM_BARE_UNVERIFIED_RE: Final = re.compile(
-    r"(?i)(?:"
-    r"\bunverified\b"
-    r"|\b(?:remains?|is|are|left)\s+not\s+verified\b"
-    r"|\b(?:i\s+)?(?:could\s+not|couldn't|unable\s+to)\s+verify\b"
-    r"|\bn[aã]o\s+verificad[oa]\b"
-    r"|\bsem\s+verifica[cç][aã]o\b"
-    r"|\bn[aã]o\s+(?:consegui|foi\s+poss[ií]vel)\s+verificar\b"
-    r")"
-)
-
-
 @dataclass(frozen=True)
 class FalseDenialFinding:
     """One detected active false denial against ``TurnTruth``."""
@@ -275,7 +308,7 @@ class FalseDenialFinding:
 class ReceiptGapFinding:
     """One detected claim without a matching same-turn receipt."""
 
-    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "verified" | "unverified"
+    verb: str  # "tested" | "fixed" | "pushed" | "opened PR" | "merged" | "works" | "verified"
 
 
 @dataclass(frozen=True)
@@ -444,7 +477,9 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-    has_failure_or_block = bool(receipts.failures_or_blocks)
+    merge_receipts = tuple(r for r in receipts.deliveries if r.kind == "merge" and r.exit_code == 0)
+    has_merge = bool(merge_receipts)
+    merged_pr_refs = {r.ref for r in merge_receipts if r.ref.startswith("#")}
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -454,35 +489,52 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             seen.add(verb)
             gaps.append(ReceiptGapFinding(verb=verb))
 
-    for sentence in _sentences(reply_text):
-        if _is_sentence_exempt(sentence):
+    if _BARE_DONE_RE.match(turn_truth.strip_non_active_text(reply_text)) and not truth.executed_tools:
+        _add("done")
+
+    clauses = ((part, clause) for part in _sentences(reply_text.replace("\u2019", "'")) for clause in _CONTRAST_RE.split(part))
+    for whole, sentence in clauses:
+        if _is_sentence_exempt(whole):
             continue
 
-        # Bare "unverified" / "não verificado" requires a same-turn failure or block receipt.
-        if _CLAIM_BARE_UNVERIFIED_RE.search(sentence):
-            if not has_failure_or_block:
-                _add("unverified")
-            # Do not also fire positive "verified" on the same "unverified" sentence.
-            continue
-
+        # "unverified" / "não verificado" admits a gap and claims nothing; `\bverified` does not match inside it.
         # Future intent or explicit negation ("I haven't tested yet", "will push next").
         if _FUTURE_OR_NEGATED_CLAIM_RE.search(sentence):
             continue
 
         # Sentences explicitly reporting a failure ("ran pytest and it failed") are not positive pass claims.
         reporting_failure = _REPORTED_FAILURE_RE.search(sentence) is not None
+        # "I tested it, but pytest failed" is honest; "I pushed it, but the deploy failed" still claims the push.
+        no_pass_claimed = reporting_failure or any(
+            _REPORTED_FAILURE_RE.search(part) and (_TEST_WORD_RE.search(part) or not _DELIVERY_RE.search(part))
+            for part in _CONTRAST_RE.split(whole))
 
-        if not reporting_failure and _CLAIM_TESTED_RE.search(sentence):
-            if not has_passing_test:
-                _add("tested")
+        test_claims = _CLAIM_TESTED_RE.finditer(sentence)
+        if not has_passing_test and any(
+            not re.search(r"(?i)\b(?:not|nem|n[aã]o)\s*$", sentence[:claim.start()])
+            and (not claim.lastgroup or not no_pass_claimed) for claim in test_claims
+        ):
+            _add("tested")
 
-        if not reporting_failure and _CLAIM_FIXED_RE.search(sentence):
+        if not no_pass_claimed and _CLAIM_FIXED_RE.search(sentence):
             if not (has_file_edit and (has_passing_test or has_passing_verify)):
                 _add("fixed")
 
         if not reporting_failure and _CLAIM_PUSHED_RE.search(sentence):
             if not has_push:
                 _add("pushed")
+
+        if not reporting_failure and _CLAIM_MERGED_RE.search(sentence):
+            claimed_prs = {f"#{m.group(1)}" for m in _CLAIMED_PR_NUM_RE.finditer(sentence)}
+            if claimed_prs:
+                if not claimed_prs.issubset(merged_pr_refs):
+                    _add("merged")
+            elif not has_merge:
+                _add("merged")
+
+        if not no_pass_claimed and _CLAIM_WORKS_RE.search(sentence):
+            if not (has_passing_verify or has_passing_test):
+                _add("works")
 
         if not reporting_failure and _CLAIM_PR_OPENED_RE.search(sentence):
             if not has_pr:
@@ -594,6 +646,9 @@ def pre_verify_nudge(*, session_id: object, reply_text: object, attempt: int = 0
             turn_truth.record_event("false_denial_shadow", session_id=sid, turn_id=tid, detail=outcome.false_denial_notice)
         if outcome.receipt_gaps:
             turn_truth.record_event("receipt_gap_shadow", session_id=sid, turn_id=tid, detail=outcome.receipt_notice)
+        return ""
+
+    if not turn_truth.claim_retry(sid, tid):
         return ""
 
     lines: list[str] = []
