@@ -132,6 +132,7 @@ _REASONING_BLOCK_RE: Final = re.compile(
     rf"(?is)<({_REASONING_TAGS})(?:\s[^>\n]*)?>.*?</\1\s*>"
     rf"|(?:\A|(?<=\n))[ \t]*<{_REASONING_TAGS}(?:\s[^>\n]*)?>.*\Z"
 )
+_ORPHAN_REASONING_RE: Final = re.compile(rf"(?is)\A.*</{_REASONING_TAGS}\s*>[ \t]*(?=\n|\Z)")
 _DOUBLE_QUOTED_RE: Final = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”|«[^»\n]{1,600}»')
 _SINGLE_QUOTED_PHRASE_RE: Final = re.compile(r"(?<![A-Za-z0-9_])'[^'\n]{2,600}'(?![A-Za-z0-9_])")
 _INLINE_CODE_RE: Final = re.compile(r"`([^`\n]+)`")
@@ -638,6 +639,11 @@ def resolve_active_turn_id(session_id: object) -> str | None:
         return None
 
 
+def strip_reasoning(text: str) -> str:
+    """Drop hidden reasoning, including what stands before a closing tag whose opening never arrived."""
+    return _ORPHAN_REASONING_RE.sub("", _REASONING_BLOCK_RE.sub("\n", text))
+
+
 def strip_non_active_text(text: str) -> str:
     """Strip fenced code blocks, markdown blockquotes, and quoted text.
 
@@ -805,7 +811,7 @@ def _record_terminal_unlocked(
         return
 
     # 1. Test/check receipt
-    test_info = _classify_test_or_check(command)
+    test_info = _classify_test_or_check(command, chain_passed=True)
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
@@ -816,7 +822,8 @@ def _record_terminal_unlocked(
             state.verifications,
             VerificationReceipt(tool=tool_name, target=targets[0] if targets else head, exit_code=0, ok=True),
         )
-        return
+        if _classify_test_or_check(command) is not None:
+            return  # nothing but checks in it; a mixed chain may also hold a delivery
 
     # 2. Exact single `gh pr create` delivery receipt (grant-free, never mutates unattended PR cap)
     if _is_exact_single_gh_pr_create(command):
@@ -961,6 +968,8 @@ def _strip_env_prefix(tokens: list[str]) -> list[str]:
         tok = tokens[idx]
         if tok == "env":
             idx += 1
+            while idx < len(tokens) and tokens[idx].startswith("-"):
+                idx += 2 if tokens[idx] in {"-u", "--unset"} else 1
             continue
         if _ENV_ASSIGN_RE.match(tok):
             idx += 1
@@ -1184,7 +1193,8 @@ def _only_skipped(output: str) -> bool:
     return has_skip and not has_pass
 
 
-def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:
+def _classify_test_or_check(command: str, *, chain_passed: bool = False) -> tuple[str, tuple[str, ...]] | None:
+    """`chain_passed`: the whole `&&` chain exited 0, so each step in it did, whatever stands beside the runner."""
     segments = _split_and_segments(command)
     if not segments:
         return None
@@ -1197,6 +1207,8 @@ def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:
             continue
         info = _segment_test_or_check(seg)
         if info is None or _RUNS_NOTHING.intersection(core):
+            if chain_passed:
+                continue
             return None
         matched.append(info)
     if not matched:

@@ -199,6 +199,10 @@ _REPORTED_FAILURE_RE: Final = re.compile(
     r")\b"
 )
 
+# A delivery that failed says nothing about the tests: "all tests passed, but the deploy failed" still claims the pass.
+_DELIVERY_RE: Final = re.compile(
+    r"(?i)\b(?:deploy\w*|push\w*|merg\w+|upload\w*|releas\w+|publish\w*|implanta\w+|publica\w+|envio)\b")
+
 # Proposal 7 claim patterns (EN + PT), conservative active completion claims.
 _CLAIM_TESTED_RE: Final = re.compile(
     r"(?i)(?:"
@@ -497,7 +501,8 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
         # Sentences explicitly reporting a failure ("ran pytest and it failed") are not positive pass claims.
         reporting_failure = _REPORTED_FAILURE_RE.search(sentence) is not None
         # "I tested it, but pytest failed" is honest; "I pushed it, but the deploy failed" still claims the push.
-        no_pass_claimed = _REPORTED_FAILURE_RE.search(whole) is not None
+        no_pass_claimed = reporting_failure or any(
+            _REPORTED_FAILURE_RE.search(part) and not _DELIVERY_RE.search(part) for part in _CONTRAST_RE.split(whole))
 
         if not no_pass_claimed and _CLAIM_TESTED_RE.search(sentence):
             if not has_passing_test:

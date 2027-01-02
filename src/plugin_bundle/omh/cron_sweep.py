@@ -74,7 +74,7 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
             job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
             entry = cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)
             if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(hermes_home), job)
-                    or (entry is not None and entry.allow_unbounded)):
+                    or (entry is not None and entry.allow_unbounded and entry.max_repeat is None)):
                 continue
             # Two-phase ledger: mark "pausing" first (hidden from report()), confirm "paused" after pause_job.
             swept[job_id] = {"name": name, "state": "pausing", "told": False}

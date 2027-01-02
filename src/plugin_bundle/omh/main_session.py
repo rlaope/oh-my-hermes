@@ -96,6 +96,11 @@ _ASKS_TO_SEE = re.compile(
     r"what|where|when|which|who|why|how|mostr\w+|leia|list\w+|procur\w+|busqu\w+|veja|explique|diga|qual|quais|onde|quando|quem|"
     r"como|o que|por que)\b",
     re.IGNORECASE)
+# Asking why something went wrong is not asking to mend it.
+_ASKS_TO_EXPLAIN = re.compile(
+    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
+    re.IGNORECASE)
+_SYMPTOM = re.compile(r"\b(?:wrong|broken|bug|errors?|fail\w*|crash\w*|slow|erro|falh\w+|lent[oa])\b", re.IGNORECASE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -791,7 +796,7 @@ def reset_compaction_resets() -> None:
 
 
 _FOLDS_DB = Path.home() / ".local/share/billion-context/sessions/index.db"
-_folds: dict[str, int] = {}  # newest proxy block seen per session
+_folds: dict[str, set[tuple[str, int]]] = {}  # proxy blocks seen per session; two can share a timestamp
 
 
 def _arm_on_proxy_fold(session: str) -> None:
@@ -799,9 +804,9 @@ def _arm_on_proxy_fold(session: str) -> None:
     if not session or not _FOLDS_DB.is_file():
         return
     with closing(connect_readonly(_FOLDS_DB, timeout=0.05)) as db:
-        newest = db.execute("SELECT max(created_at) FROM blocks WHERE session_id=? AND active=1", (session,)).fetchone()[0]
-    if newest and newest > _folds.get(session, 0):
-        _folds[session] = newest
+        blocks = set(db.execute("SELECT block_id, created_at FROM blocks WHERE session_id=? AND active=1", (session,)))
+    if new := blocks - _folds.get(session, set()):
+        _folds.setdefault(session, set()).update(new)
         while len(_folds) > 500:
             del _folds[next(iter(_folds))]
         arm_compaction_reset(session)
@@ -1457,6 +1462,8 @@ def _routine(words: str) -> bool:
         return True
     if _ASKS_TO_MAKE.match(words):
         return False
+    if _ASKS_TO_EXPLAIN.match(words):
+        return not _ASKS_TO_CHANGE.search(_SYMPTOM.sub("", words))
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 
 

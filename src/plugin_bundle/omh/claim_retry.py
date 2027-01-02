@@ -17,6 +17,9 @@ from . import claim_guard, main_session, turn_truth
 # Read-only, and never run: read_file/search_files cover file-only children, tool_search covers deferred-only turns.
 _CARRIERS = ("skills_list", "omh_status", "todo_list", "read_file", "search_files", "tool_search")
 _CARRIER_ARGS = {"tool_search": '{"queries": ["status"]}'}
+# Gemini refuses a replayed call without a signature; this is Google's documented value for a call the model did not
+# make. Hermes drops the field for models that do not read it.
+_UNSIGNED = {"google": {"thought_signature": "skip_thought_signature_validator"}}
 
 
 def _clear_streamed_text(session_id: str) -> None:
@@ -66,11 +69,12 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     correction = (
         f"{outcome.notice}\nThis is not a tool result. Your reply was not accepted as final. Run the missing check or "
         "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry."
-        f"\nYour rejected reply:\n{content[:4000]}"
+        f"\nYour rejected reply:\n{turn_truth.strip_reasoning(content).strip()[:4000]}"
     )
     call_id = turn_truth.register_claim_call(session_id, carrier, correction)
     _put(message, "tool_calls", [SimpleNamespace(
-        id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments=_CARRIER_ARGS.get(carrier, "{}")))])
+        id=call_id, type="function", extra_content=_UNSIGNED,
+        function=SimpleNamespace(name=carrier, arguments=_CARRIER_ARGS.get(carrier, "{}")))])
     _put(message, "content", "")  # the rejected text must not become the turn's fallback reply
     _put(choice, "finish_reason", "tool_calls")
     _clear_streamed_text(session_id)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,6 +64,63 @@ class OneRetryTests(Case):
         with mock.patch.dict("os.environ", {claim_guard.ENV_VAR: "off"}):
             self.assertIsNone(run_model(claim).choices[0].message.tool_calls)
         self.assertEqual(claim_retry.tool_execution_middleware(tool_call_id="other", args=1, next_call=lambda a: a), 1)
+
+
+class ThirdReviewTests(Case):
+    def test_the_retry_call_carries_a_signature_gemini_accepts(self) -> None:
+        call = run_model("I fixed the bug.").choices[0].message.tool_calls[0]
+        self.assertTrue(call.extra_content["google"]["thought_signature"])
+
+    def test_hidden_reasoning_stays_out_of_the_correction(self) -> None:
+        for number, text in enumerate(("<think>SECRET</think>\nAll tests passed.", "SECRET</think>\nAll tests passed.")):
+            with self.subTest(text=text):
+                turn = f"{TID}-{number}"
+                turn_truth.record_bound(SID, turn, ["skills_list"])
+                call = run_model(text, turn_id=turn).choices[0].message.tool_calls[0]
+                answer = claim_retry.tool_execution_middleware(
+                    tool_call_id=call.id, session_id=SID, tool_name=call.function.name, next_call=lambda args: None)
+                self.assertIn("All tests passed.", answer)
+                self.assertNotIn("SECRET", answer)
+
+    def test_a_check_inside_a_passing_chain_is_a_receipt(self) -> None:
+        for number, command in enumerate(("env -u PYTHONPATH uv run pytest -q", "git status --short && uv run pytest -q")):
+            with self.subTest(command=command):
+                turn = f"{TID}-{number}"
+                turn_truth.record_bound(SID, turn, ["terminal"])
+                terminal(command, turn_id=turn, output="5 passed")
+                self.assertEqual(verbs("All tests passed.", turn), [])
+        terminal("git status --short && pytest --version", output="pytest 9")
+        self.assertEqual(verbs("All tests passed."), ["tested"])
+
+    def test_a_failed_delivery_does_not_excuse_a_pass_claim(self) -> None:
+        for text in ("All tests passed, but deploy failed.", "Os testes passaram, mas o deploy falhou."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), ["tested"])
+
+    def test_two_folds_in_the_same_instant_both_arm_the_reset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / ".local/share/billion-context/sessions/index.db"
+            index.parent.mkdir(parents=True)
+            db = sqlite3.connect(index)
+            self.addCleanup(db.close)
+            db.execute("CREATE TABLE blocks (block_id TEXT, session_id TEXT, active INTEGER, created_at INTEGER)")
+            with mock.patch.object(main_session, "_FOLDS_DB", index), \
+                    mock.patch.object(main_session, "arm_compaction_reset") as arm, \
+                    mock.patch.dict(main_session._folds, clear=True):
+                for count, (block, at) in enumerate((("b1", 10), ("b2", 10), ("b3", 11)), 1):
+                    db.execute("INSERT INTO blocks VALUES (?, ?, 1, ?)", (block, SID, at))
+                    db.commit()
+                    main_session._arm_on_proxy_fold(SID)
+                    main_session._arm_on_proxy_fold(SID)
+                    self.assertEqual(arm.call_count, count)
+
+    def test_asking_why_something_failed_is_routine(self) -> None:
+        for words in ("Explain why the tests failed.", "Explique por que os testes falharam."):
+            with self.subTest(words=words):
+                self.assertTrue(main_session._routine(words))
+        for words in ("Explain the bug and fix it", "Explique o erro e corrija"):
+            with self.subTest(words=words):
+                self.assertFalse(main_session._routine(words))
 
 
 class PhrasingTests(Case):
@@ -141,14 +199,14 @@ class ProxyFoldTests(Case):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "index.db"
             with sqlite3.connect(path) as db:
-                db.execute("CREATE TABLE blocks (session_id TEXT, active INTEGER, created_at INTEGER)")
+                db.execute("CREATE TABLE blocks (block_id TEXT, session_id TEXT, active INTEGER, created_at INTEGER)")
             with mock.patch.object(main_session, "_FOLDS_DB", path):
                 main_session.reset_compaction_resets()
                 main_session._arm_on_proxy_fold(SID)
                 self.assertNotIn(SID, main_session._compacted)
                 for at in (10, 20):
                     with sqlite3.connect(path) as db:
-                        db.execute("INSERT INTO blocks VALUES (?, 1, ?)", (SID, at))
+                        db.execute("INSERT INTO blocks VALUES (?, ?, 1, ?)", (f"b{at}", SID, at))
                     main_session._arm_on_proxy_fold(SID)
                     self.assertIn(SID, main_session._compacted)
                     main_session._compacted.clear()
