@@ -53,15 +53,23 @@ export const isFinished = (run: SwarmSummary) => run.status === "done" || run.st
 export const shouldPoll = (run: SwarmRun) => !isFinished(run) && !run.paused &&
   (run.status !== "blocked" || run.tickets.some(ticket => ticket.status === "running"));
 
-export const columns = ["blocked", "running", "reviewing", "pending", "done", "cancelled"] as const;
+export const columns = ["pending", "running", "reviewing", "done"] as const;
 export function columnOf(ticket: SwarmTicket) {
   return ticket.status === "running" && ticket.role === "review" ? "reviewing" : ticket.status;
 }
 
 export function boardColumns(tickets: SwarmTicket[]) {
-  const visible = tickets.filter(t => t.role !== "plan" || t.status !== "done");
-  return columns.map(id => ({ id, cards: visible.filter(t => columnOf(t) === id) }))
-    .filter(({cards}) => cards.length);
+  // Status exceptions belong on cards. Keep all four lanes in place throughout a run.
+  const lanes: Record<typeof columns[number], SwarmTicket[]> = { pending: [], running: [], reviewing: [], done: [] };
+  const blocked: SwarmTicket[] = [];
+  for (const ticket of tickets) {
+    if (ticket.role === "plan" && ticket.status === "done") continue;
+    const status = columnOf(ticket);
+    if (status === "blocked") blocked.push(ticket);
+    else lanes[status === "cancelled" ? "done" : status].push(ticket);
+  }
+  lanes.pending.unshift(...blocked);
+  return columns.map(id => ({ id, cards: lanes[id] }));
 }
 
 // Keep the project name readable without repeating multi-paragraph instructions from the side panel.

@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { fromCache } from "./listCache";
 import type { ThreadRow } from "./types";
 import { buildOverview, folderLeaf, threadsBadgeState } from "./overviewModel";
-import { rowPreview, rowStatus } from "./ThreadTree";
+import { rowPreview, rowStatus, threadDisplayTitle } from "./ThreadTree";
 
 const T0 = 1_800_000_000_000;
 const ev = (s: AppState, e: BridgeEvent, now = T0) => reduce(s, { type: "event", ev: e, now } as Action);
@@ -99,6 +99,48 @@ describe("threads overview model", () => {
     } });
     expect(rowPreview(s, "kami", previewed, T0).text).toContain("Finished review");
     expect(overviewText()).toContain("Finished review");
+  });
+
+  it("leaves room for the Swarm job name and preserves ordinary thread titles", () => {
+    expect(threadDisplayTitle("Swarm 01ab45ef · Check orders")).toBe("Swarm · Check orders");
+    expect(threadDisplayTitle("Swarm 01ab45ef · Verify results")).toBe("Swarm · " + t("swarm.review"));
+    expect(threadDisplayTitle("Swarm notes · Check orders")).toBe("Swarm notes · Check orders");
+  });
+
+  it("keeps Swarm coordinator instructions out of first-message previews", () => {
+    const s = initialState();
+    for (const [prefix, label] of [
+      ["plan\nPlan only.", t("swarm.plan")],
+      ["work Perform only this ticket", t("swarm.work")],
+      ["review Independently check every assignment", t("swarm.review")],
+      ["synthesis Synthesize the reviewed deliverables", t("swarm.synthesis")],
+    ]) {
+      const preview = "OMH Swarm · " + prefix + " …";
+      const tr = row("job", "Swarm 1234abcd · Task", {preview});
+      expect(rowPreview(s, "kami", tr, T0).text).toBe(label);
+      expect(rowPreview(s, "kami", {...tr, title: "Swarm notes"}, T0).text).toContain("OMH Swarm");
+    }
+  });
+
+  it("summarizes only structured Swarm responses and preserves ordinary chats and user messages", () => {
+    function preview(title: string, text: string, role: "assistant" | "user" = "assistant") {
+      const s = reduce(initialState(), { type: "chat.opened", bot: "fold:kami:job", now: T0, res: {
+        session_id: "job", model: "m", provider: "p", reasoning: "", running: false,
+        messages: [{ id: "answer", role, text, ts: 250 }],
+      } });
+      return rowPreview(s, "kami", row("job", title), T0).text;
+    }
+    const work = "Swarm 0123abcd · Check orders";
+    const answer = '{"status":"done","result":"**42 orders**","evidence":"6 × 7"}';
+    expect(preview(work, answer)).toBe("42 orders");
+    expect(preview(work, answer.replace("done", "blocked"))).toBe(t("swarm.blocked"));
+    expect(preview("Swarm 1234abcd · Plan tasks", '{"tasks":[{"title":"A"},{"title":"B"}]}')).toBe("A · B");
+    expect(preview("Swarm 1234abcd · Verify results", '{"verdict":"pass","evidence":"Verified 6 × 7"}')).toBe("Verified 6 × 7");
+    expect(preview(work, "OMH Swarm · work\nPerform only this ticket with normal Hermes permissions.", "user")).toBe(t("swarm.work"));
+    expect(preview("Swarm 1234abcd · Final report", "All ready")).toContain("All ready");
+    expect(preview(work, answer, "user")).toContain('"status":"done"');
+    expect(preview("Swarm notes", answer)).toContain('"status":"done"');
+    expect(preview(work, '{"status":"done","result":"ordinary JSON"}')).toContain('"status":"done"');
   });
 
   it("shows the empty message only after a successful open with no messages", () => {

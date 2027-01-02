@@ -151,6 +151,47 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.begin())["result"], run["result"])
         self.assertEqual(self.ids().count("plan"), 1)
 
+    async def test_only_running_ticket_details_publish_the_current_attempt_start(self):
+        self.threads.hold.add("A")
+        await self.begin()
+        run = await self.until(lambda r: "A" in self.ids() and any(
+            t["id"] == "B" and t["status"] == "done" for t in r["tickets"]))
+        active = [t for t in run["tickets"] if "started" in t]
+        self.assertEqual([t["id"] for t in active], ["A"])
+        started = active[0]["started"]
+        self.assertGreater(started, 0)
+        self.assertLessEqual(started, swarm.time.time())
+        self.assertFalse(any(key.startswith("_") for t in run["tickets"] for key in t))
+        self.assertNotIn("_bindings", run)
+        listing = (await self.app.request({"action": "list"}))["runs"][0]
+        self.assertTrue(listing["activity"])
+        self.assertTrue(all(set(t) == {"id", "title", "role", "bot", "status"} for t in listing["activity"]))
+        await self.app.close()
+        self.app = self.open()
+        paused = await self.ask()
+        self.assertTrue(paused["paused"])
+        self.assertFalse(any("started" in t for t in paused["tickets"]))
+        resumed = await self.ask("resume")
+        self.assertEqual([t["started"] for t in resumed["tickets"] if "started" in t], [started])
+        cancelled = await self.ask("cancel")
+        self.assertFalse(any("started" in t for t in cancelled["tickets"]))
+
+    async def test_attempt_clock_ignores_missing_or_invalid_private_timestamp(self):
+        self.threads.hold.add("plan")
+        await self.begin()
+        await self.until(lambda _: self.ids() == ["plan"])
+        stored = self.app.jobs[self.rid][0]
+        for value in (None, "old", False, -1, float("inf"), float("nan")):
+            ticket = dict(stored["tickets"][0], started=123)
+            if value is None:
+                ticket.pop("_started")
+            else:
+                ticket["_started"] = value
+            public = self.app._public(dict(stored, tickets=[ticket]))["tickets"][0]
+            self.assertNotIn("started", public)
+            self.assertNotIn("_started", public)
+            self.assertNotIn("_expected", public)
+
     def test_guard_advisory_preserved_without_accepting_other_trailing_text(self):
         note = "\n\n[OMH false-denial notice] Tool terminal was bound this turn; no live attempt ran."
         verdict = json.dumps(dict(verdict="pass", evidence="Checked both file subtotals with read_file."))

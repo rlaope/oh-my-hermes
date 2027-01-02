@@ -105,6 +105,53 @@ export function threadEmptyText(chat: Chat | undefined): string {
   return chat?.loaded && !chat.openError ? t("thread.empty") : "";
 }
 
+const swarmTitle = /^Swarm [a-f0-9]{8} · (.+)$/;
+
+// Keep the full attempt key in the accessible name and tooltip. The visible
+// title gives the job room instead of cutting it off after the key.
+export function threadDisplayTitle(title: string) {
+  const task = swarmTitle.exec(title)?.[1];
+  if (!task) return title;
+  const name = task === "Plan tasks" ? t("swarm.plan")
+    : task === "Verify results" ? t("swarm.review")
+    : task === "Final report" ? t("swarm.synthesis") : task;
+  return t("swarm.short") + " · " + name;
+}
+
+// SwarmTransport names attempts with an eight-character key. Match the payload as well:
+// people can give an ordinary conversation the same title. Never infer success from a prompt.
+function swarmPreview(title: string, raw: string, assistant: boolean): string | undefined {
+  if (!swarmTitle.test(title)) return;
+  if (!assistant) {
+    // thread.list flattens and truncates the coordinator's first message.
+    const prompt = raw.slice(0, 120).trimStart().replace(/\s+/g, " ");
+    if (prompt.startsWith("OMH Swarm · plan Plan only.")) return t("swarm.plan");
+    if (prompt.startsWith("OMH Swarm · work Perform only this ticket")) return t("swarm.work");
+    if (prompt.startsWith("OMH Swarm · review Independently check every assignment")) return t("swarm.review");
+    if (prompt.startsWith("OMH Swarm · synthesis Synthesize the reviewed deliverables")) return t("swarm.synthesis");
+    return;
+  }
+  if (raw.length > 24_000) return;
+  const text = raw.trim().replace(/^```(?:json)?\s*|```$/gi, "");
+  if (!text.startsWith("{")) return;
+  try {
+    const reply = JSON.parse(text);
+    if (title.endsWith(" · Plan tasks") && Array.isArray(reply.tasks) && reply.tasks.length &&
+        reply.tasks.every((task: unknown) => task && typeof task === "object" && "title" in task && typeof task.title === "string")) {
+      return plain(reply.tasks.map((task: { title: string }) => task.title).join(" · ")) || t("swarm.plan");
+    }
+    if (typeof reply.evidence !== "string") return;
+    if (title.endsWith(" · Verify results") && (reply.verdict === "pass" || reply.verdict === "fail")) {
+      return reply.verdict === "fail" ? t("swarm.blocked") : plain(reply.evidence) || t("swarm.review");
+    }
+    if (typeof reply.result === "string" && (reply.status === "done" || reply.status === "blocked")) {
+      return reply.status === "blocked" ? t("swarm.blocked") : plain(reply.result) || t("swarm.work");
+    }
+  } catch {
+    // Keep ordinary free-form messages intact.
+  }
+}
+
 /** A thread's second line and the time of its last activity, from what the store holds (no new reads): the question
  *  it asks, what it is doing now, else who said the last thing and what, else the bridge's preview of it. */
 export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: number): { text: string; kind: "ask" | "live" | "said" | "none"; ts: number } {
@@ -123,10 +170,14 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const liveStart = threadLiveStartedAt(chat);
   if (liveStart !== null) return { text: t("thread.working", { name, time: liveSpan((nowMs - liveStart) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
+    const summary = said.kind !== "splitTask" && swarmPreview(row.title, said.text, said.kind === "assistant");
+    if (summary) return { text: summary, kind: "said", ts };
     const text = plain(said.kind === "splitTask" ? said.task : said.text);
     if (text) return { text: t("thread.said", { name: said.kind === "user" ? t("thread.you") : name, text }), kind: "said", ts };
   }
   // Hermes' preview is the thread's first user row: the bot's task in a thread the bot opened
+  const summary = row.preview && swarmPreview(row.title, row.preview, false);
+  if (summary) return { text: summary, kind: "said", ts };
   const preview = row.preview ? plain(row.preview) : "";
   if (preview) return { text: t("thread.said", { name: row.split ? name : t("thread.you"), text: preview }), kind: "said", ts };
   return { text: threadEmptyText(chat), kind: "none", ts };
@@ -203,6 +254,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
       {shown.map((r, i) => {
         const st = rowStatus(s, bot, r);
         const title = r.title || t("thread.untitled");
+        const displayTitle = threadDisplayTitle(title);
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
         // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
@@ -230,11 +282,10 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
               className={pv.text ? "th-open" : "th-open th-title-only"}
               onClick={() => void s.openThread(bot, r.thread)}
               aria-label={unread > 0 ? `${label} · ${t("thread.unread", { n: unread })}` : label}
-              // the whole title as a tooltip only when the row cuts it: a tooltip repeating what is on screen floats over
-              // the chat beside the sidebar for nothing
+              // Expose the original when the visible title has been shortened.
               onMouseEnter={(e) => {
                 const el = e.currentTarget.querySelector<HTMLElement>(".th-title");
-                e.currentTarget.title = el && el.scrollWidth > el.clientWidth ? title : "";
+                e.currentTarget.title = displayTitle !== title || (el && el.scrollWidth > el.clientWidth) ? title : "";
               }}
               data-testid="thread-open"
             >
@@ -248,7 +299,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
                   </span>
                 )}
               </span>
-              <span className="th-title">{title}</span>
+              <span className="th-title">{displayTitle}</span>
               {/* who works in it: ONE mark, in the time's place while it shows (the first harness out; the tooltip names
                   them all, the thread's chat shows each), so the title keeps its room at the sidebar's default width */}
               <span className="th-harness">

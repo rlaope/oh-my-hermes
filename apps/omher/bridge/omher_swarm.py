@@ -367,10 +367,18 @@ class Swarm:
 
     def _public(self, run):
         data = copy.deepcopy({k: v for k, v in run.items() if not k.startswith("_")})
-        if "tickets" in data:
-            data["tickets"] = [{k: v for k, v in t.items() if not k.startswith("_")} for t in data["tickets"]]
         if run["status"] in ACTIVE and run["id"] not in self.jobs:
             data["paused"] = True
+        active = run["status"] in ACTIVE and not data.get("paused")
+        for ticket in data.get("tickets", []):
+            # A stopped or paused attempt can retain its deadline anchor on disk.
+            started = ticket.get("_started")
+            for key in list(ticket):
+                if key.startswith("_") or key == "started":
+                    del ticket[key]
+            if (active and ticket["status"] == "running" and type(started) in (int, float)
+                    and 0 < started < float("inf")):
+                ticket["started"] = started
         return data
 
     async def request(self, p):

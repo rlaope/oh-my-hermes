@@ -2,7 +2,7 @@ import type { Bot } from "../lib/protocol";
 import { describe, expect, it } from "vitest";
 import { swarmDraftKey } from "../app/drafts";
 import { initialState, reduce } from "../state/store";
-import { boardColumns, emptyTeam, goalTitle, members, missingMembers, pinTeam, progress, rememberRun, setRole, shouldPoll, teamRole, validTeam } from "./model";
+import { boardColumns, columnOf, emptyTeam, goalTitle, members, missingMembers, pinTeam, progress, rememberRun, setRole, shouldPoll, teamRole, validTeam } from "./model";
 import type { SwarmRun, SwarmTicket } from "./types";
 
 describe("Swarm destinations", () => {
@@ -61,22 +61,45 @@ describe("Swarm board", () => {
   const run: SwarmRun = { id: "r1", status: "working", updated: 50, goal: "Goal", bots: ["lead", "peer:kami", "check"],
     tickets: [plan, worker, review], messages: [] };
 
-  it("counts deliverables consistently and keeps the completed plan out of Done", () => {
-    const columns = boardColumns(run.tickets);
-    expect(columns.map(c => [c.id, c.cards.length])).toEqual([["running", 1], ["pending", 1]]);
+  function laneIds(tickets: SwarmTicket[]) {
+    const lanes = boardColumns(tickets);
+    expect(lanes.map(c => c.id)).toEqual(["pending", "running", "reviewing", "done"]);
+    return lanes.map(c => c.cards.map(ticket => ticket.id));
+  }
+
+  it("shows all four lanes before and during planning without counting the planner as work", () => {
+    expect(laneIds([])).toEqual([[], [], [], []]);
+    expect(laneIds([{...plan, status: "pending"}])).toEqual([["plan"], [], [], []]);
+    const planning: SwarmTicket[] = [{...plan, status: "running"}];
+    expect(laneIds(planning)).toEqual([[], ["plan"], [], []]);
+    expect(progress(planning)).toEqual({ done: 0, total: 0 });
+  });
+
+  it("moves cards through the same lanes and keeps the completed plan out of Done", () => {
+    expect(laneIds(run.tickets)).toEqual([["review"], ["t1"], [], []]);
     expect(progress(run.tickets)).toEqual({ done: 0, total: 2 });
+    const checked: SwarmTicket = {...worker, status: "done"};
+    expect(laneIds([plan, checked, {...review, status: "running"}])).toEqual([[], [], ["review"], ["t1"]]);
     const finished = run.tickets.map(t => ({...t, status: "done" as const}));
-    expect(boardColumns(finished).map(c => c.id)).toEqual(["done"]);
-    expect(boardColumns(finished).find(c => c.id === "done")?.cards).toHaveLength(progress(finished).done);
+    const final: SwarmTicket = {...worker, id: "final", role: "synthesis"};
+    expect(laneIds([...finished, final])).toEqual([[], ["final"], [], ["t1", "review"]]);
+    expect(laneIds([...finished, {...final, status: "done"}])).toEqual([[], [], [], ["t1", "review", "final"]]);
     expect(progress(finished)).toEqual({ done: 2, total: 2 });
   });
 
-  it("shows blocked plans and actual reviews in their own columns", () => {
-    expect(boardColumns([{...plan, status: "blocked"}])[0].id).toBe("blocked");
-    const inReview = boardColumns([{...review, status: "running"}]);
-    expect(boardColumns([...run.tickets, {...worker, id: "b", status: "blocked"}]).map(c => c.id))
-      .toEqual(["blocked", "running", "pending"]);
-    expect(inReview.find(c => c.id === "reviewing")?.cards[0].bot).toBe("check");
+  it("puts blocked cards first in Pending without changing status or reordering them", () => {
+    const blocked: SwarmTicket = {...worker, status: "blocked"};
+    expect(laneIds([{...plan, status: "blocked"}])).toEqual([["plan"], [], [], []]);
+    expect(laneIds([review, blocked, {...blocked, id: "t2"}])).toEqual([["t1", "t2", "review"], [], [], []]);
+    expect(columnOf(blocked)).toBe("blocked");
+  });
+
+  it("keeps cancelled cards in the last lane without giving completion credit", () => {
+    const cancelled: SwarmTicket = {...review, status: "cancelled"};
+    const tickets = [plan, {...worker, status: "done" as const}, cancelled];
+    expect(laneIds(tickets)).toEqual([[], [], [], ["t1", "review"]]);
+    expect(columnOf(cancelled)).toBe("cancelled");
+    expect(progress(tickets)).toEqual({ done: 1, total: 2 });
   });
 
   it("stops polling when inactive and never merges runs from different sessions", () => {

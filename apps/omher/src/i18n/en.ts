@@ -55,6 +55,8 @@ const messages = {
   "swarm.teamFull": ["Team full · 8 bots", "팀 정원 8명에 도달했어요", "チームは上限の8体です", "已达团队上限 8 个机器人"],
   "swarm.retryHint": ["Send any changes first, then retry.", "변경 사항이 있으면 먼저 보낸 뒤 다시 시도하세요.", "変更がある場合は送信してから再試行してください。", "请先发送修改内容，再重试。"],
   "swarm.scope": ["All tickets in this swarm", "이 스웜의 전체 티켓", "このスウォームの全チケット", "本次协作的全部工单"],
+  "swarm.progress": ["Swarm progress", "스웜 진행 상황", "スウォームの進捗", "协作进度"],
+  "swarm.completedCount": ["{done}/{total} complete", "{done}/{total} 완료", "{done}/{total} 完了", "已完成 {done}/{total}"],
   "swarm.activeOne": ["1 active ticket", "티켓 1개 진행 중", "チケット1件進行中", "1 个工单进行中"],
   "swarm.activeCount": ["{n} active tickets", "티켓 {n}개 진행 중", "チケット{n}件進行中", "{n} 个工单进行中"],
   "swarm.share": ["Starting shares the goal and results with the selected bots on their machines.", "시작하면 선택한 봇이 각 머신에서 목표와 결과를 공유해요.", "開始すると、選択したボットの各マシンで目標と結果が共有されます。", "开始后，所选机器上的机器人将共享目标和结果。"],
