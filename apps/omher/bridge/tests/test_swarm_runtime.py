@@ -151,6 +151,18 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.begin())["result"], run["result"])
         self.assertEqual(self.ids().count("plan"), 1)
 
+    async def test_synthesis_receives_format_request_and_reviewed_evidence(self):
+        self.start["text"] = "검토 결과를 JSON으로만 답해 주세요."
+        await self.begin()
+        run = await self.settled()
+        self.assertEqual(run["status"], "done")
+        tid, _, data = self.threads.calls[-1]
+        self.assertEqual(tid, "synthesis")
+        self.assertEqual(data["goal"], self.start["text"])
+        by_id = {item["id"]: item["result"] for item in data["inputs"]}
+        self.assertEqual(by_id["review"], "Compared all three values to the fixture.")
+        self.assertIn("Evidence: Checked fixture A", by_id["A"])
+
     async def test_only_running_ticket_details_publish_the_current_attempt_start(self):
         self.threads.hold.add("A")
         await self.begin()

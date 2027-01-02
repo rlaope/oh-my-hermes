@@ -167,8 +167,12 @@ def _prompt(run, ticket):
     else:
         instruction = (
             "Synthesize the reviewed deliverables into the user's final answer in their language. "
-            "Summarize evidence, artifact references and limitations. Do not modify anything, "
-            "run commands, publish, deploy or claim unobserved results."
+            "Honor the user's requested format. Otherwise, start with one short plain paragraph giving "
+            "the answer and any caveat that changes it. Skip headings and preambles. If useful, add up to "
+            "three short Markdown bullets starting with '- ' for the key supporting facts. Separate the "
+            "answer, list and any further detail with blank lines. Include only relevant verification "
+            "evidence, artifact references and limitations. Avoid repeating calculations or ticket logs. "
+            "Do not modify anything, run commands, publish, deploy or claim unobserved results."
         )
     if role != "plan":
         data["inputs"] = [
