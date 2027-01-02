@@ -2218,10 +2218,11 @@ _GROK_4_7: Final[dict[str, object]] = {
     },
     "surface_notes": {
         "hermes": (
-            "Hermes Agent at 2bd378ed1b sends no `reasoning` field to `grok-4.7` on the xai route, "
-            "because its effort allow list stops at `grok-4.6`, so the model runs at its default "
-            "`high` whatever effort is asked; over OpenRouter the effort is clamped to the "
-            "catalog's `supported_efforts`; observed in the Hermes source, not a vendor statement"
+            "Hermes Agent from 3e8f47f161 (2027-01-01) sends a chosen effort to `grok-4.7` on the xai "
+            "route and no `reasoning` field when none is chosen; an older Hermes never sends one, so "
+            "the model runs at its default `high` whatever effort is asked; over OpenRouter the "
+            "effort is clamped to the catalog's `supported_efforts`; observed in the Hermes source, "
+            "not a vendor statement"
         ),
     },
     "documented_traits": (
@@ -2246,6 +2247,91 @@ _GROK_4_7: Final[dict[str, object]] = {
         "https://docs.x.ai/developers/models/grok-4.7",
         "https://docs.x.ai/developers/model-capabilities/text/reasoning",
         "https://docs.x.ai/developers/models",
+    ),
+}
+
+# Grok 5 Beta (xAI, 2026-12-31). Reasoning cannot be disabled and the ladder is
+# `low`, `medium` (the default), `high`, and `max`: `max` is its top rung where
+# Grok 4.7's is `xhigh`. `off` and `minimal` are raised to `low` on record.
+# `xhigh` is not a documented rung, but Hermes observed the live API accept it
+# (hermes-agent 3e8f47f161), so it is not listed as unsupported and passes as
+# asked; listing it would raise a request to the costlier `max`. API access is
+# limited to selected enterprise teams, so no shipped chain names this id.
+_GROK_5_BETA: Final[dict[str, object]] = {
+    **_model_identity("grok-5-beta", "grok", "grok-5", "thinking"),
+    "released": "2026-12-31",
+    "rollout": (
+        "limited beta: API access is limited to selected enterprise teams, and a team without "
+        "access does not see the model; a released id is not account-level readiness evidence"
+    ),
+    "served_ids": {"first_party": "grok-5-beta"},
+    # Not published; "" renders as not stated.
+    "knowledge_cutoff": "",
+    "context_window_tokens": 576_000,
+    "max_input_tokens": 576_000,
+    "max_output_tokens": 128_000,
+    "limits_note": (
+        "the 576,000-token window covers input and output together, so the input field carries the "
+        "window; 128,000 is the default `max_output_tokens`, which counts reasoning and tool calls "
+        "as well as the answer, and xAI publishes no separate hard output cap"
+    ),
+    "reasoning_efforts": ("low", "medium", "high", "max"),
+    "effort_floor": "low",
+    "effort_default": "medium",
+    "unsupported_efforts": {
+        "off": "reasoning cannot be disabled; `none` returns HTTP 400",
+        "minimal": "not a documented `reasoning_effort` value",
+    },
+    "tool_calling": {
+        "api": "responses",
+        "note": (
+            "function calling, web search, X search, and code execution are supported on the "
+            "Responses API; every response carries `reasoning.encrypted_content`, and reasoning "
+            "items go back unchanged in the next request's input"
+        ),
+    },
+    "unsupported_parameters": ("presence_penalty", "frequency_penalty", "stop"),
+    "unsupported_parameters_note": (
+        "Chat Completions returns HTTP 400 for these three and the Responses API ignores them; "
+        "batch sampling (`n` above 1) returns HTTP 400"
+    ),
+    "runtime_mechanisms": {
+        "encrypted_reasoning_passback": "documented_not_observed",
+    },
+    "surface_notes": {
+        "hermes": (
+            "Hermes Agent from 3e8f47f161 (2027-01-01) sends a chosen effort up to `max` on the xai "
+            "route and none when unset; its tests record `xhigh` accepted live, which xAI's page "
+            "does not list; an older Hermes sends no effort, so the model runs at its default "
+            "`medium`; observed in the Hermes source, not a vendor statement"
+        ),
+    },
+    "documented_traits": (
+        "always reasons; `reasoning_effort` accepts `low`, `medium`, `high`, and `max`, and "
+        "`medium` is the default",
+        "reasoning and tool calls count against `max_output_tokens`, so a tight cap can end a "
+        "response during reasoning",
+    ),
+    # xAI list price (docs.x.ai/developers/models/grok-5-beta, read
+    # 2027-01-02). The beta bills half of it; this record carries the list
+    # card. Cached input is the default tenth of input.
+    "pricing_usd_per_mtok": {
+        "input": 2.0,
+        "cached_input": 0.20,
+        "output": 6.0,
+        "long_context_256k_prompt": (
+            "input 4.00, cached input 0.40, output 12.00 for every token of a request whose prompt "
+            "reaches 256,000 tokens"
+        ),
+        "beta_promotion": "50% off every list rate during the beta; no end date is published",
+    },
+    **_sources_without_data_policy(
+        "2027-01-02",
+        "https://docs.x.ai/developers/models/grok-5-beta",
+        "https://docs.x.ai/developers/grok-5-beta",
+        "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+        "https://docs.x.ai/developers/pricing",
+        "https://spacexsi.com/news/grok-5",
     ),
 }
 
@@ -2674,6 +2760,7 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "gemini-4-carbon": _GEMINI_4_CARBON,
     "gemini-3.5-flash-lite": _GEMINI_3_5_FLASH_LITE,
     "grok-4.7": _GROK_4_7,
+    "grok-5-beta": _GROK_5_BETA,
     "qwen4-max": _QWEN4_MAX,
     "qwen4-35b-a3b": _QWEN4_35B_A3B,
     "jev-1.13.0": _JEV_1_13,

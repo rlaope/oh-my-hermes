@@ -61,7 +61,7 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `gemini` | `gemini-` | `gemini-4-argon`, `google/gemini-4-argon`, `gemini-3.1-pro` |
 | `kimi` | `kimi-` | `kimi-k3`, `kimi-k3-ultrafast`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`, `moonshotai/kimi-k3.1-pro` |
 | `glm` | `glm-` | `glm-5.3`, `glm-5.2-ultrafast` |
-| `grok` | `grok-` | `grok-build-0.1` |
+| `grok` | `grok-` | `grok-4.7`, `grok-5-beta`, `grok-4.20`, `x-ai/grok-4.7` |
 | `qwen` | `qwen-`, aliases `qwen3-`, `qwen3.`, `qwen4-`, and `qwen4.`; Ollama `qwen3:<tag>` / `qwen4:<tag>` | `qwen3-coder`, `qwen/qwen3.8-flash`, `qwen4-max`, `qwen/qwen4-max`, `qwen4-max-preview`, `qwen4-35b-a3b`, `qwen4:35b-a3b`, `qwen3:8b` |
 | `deepseek` | `deepseek-` | `deepseek-v4.1-flash`, `deepseek-flash` (the first-party pointer), `deepseek/deepseek-v4.1-flash` |
 | `mistral` | `mistral-` | Mistral Large / Medium ids |
@@ -1727,8 +1727,17 @@ effort, in both lanes, the shared final order included.
   previous chains on `benchmarks/live-model-tools/v1`, through a served
   `google-ai-ultra` route; no served route existed on the onboarding machine.
 
-### `grok` (Grok Build 0.1, formerly Grok Code Fast)
+### `grok` (Grok 5 Beta, Grok 4.7, and the retired Grok Build 0.1)
 
+- **Generation note (2027-01-02):** xAI released Grok 5 in beta on 2026-12-31
+  as `grok-5-beta`, limited to selected enterprise teams. It has an exact
+  contract: `low`, `medium` (default), `high`, and `max`, no off switch, a
+  576,000-token window, and a 2/6 list price the beta halves. It is in no
+  shipped chain while access is limited. xAI ended Grok Build 0.1 on
+  2026-11-19, so Grok 4.7 now holds the `x_platform_data` slot. The family
+  block below applies to both unchanged and is unmeasured on either. xAI's
+  pages state no verbosity or eagerness trait for Grok 5 to counter. The
+  4.7-vs-5 pair is the named, unrun follow-up, blocked on beta access.
 - **Generation note (2026-10-01):** xAI retired Grok Code Fast on
   2026-05-15; its model page lists `grok-code-fast-1`, the bare
   `grok-code-fast`, and `grok-code-fast-1-0825` as aliases of
@@ -2873,6 +2882,7 @@ choose models by, not a guarantee for another persona or skill.
 | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` (exact contracts, no exact calibration) | yes → `kimi` | yes, through the family block | exact documented contracts (three-rung `low`/`high`/`max` ladder with `max` as default, every other rung raised on record; Highspeed has its own rate card); K3.1 Pro holds every former Kimi K3 slot since 2026-10-24, Highspeed is recognition-only; the K3-vs-K3.1 pair is the named follow-up, blocked on a served route |
 | `gemini-helium` (exact contract) | yes → `gemini` | yes, through the family block | API key route with a `minimal` floor and `high` default. The `quick` chain requests `low`. Role performance remains unmeasured. |
 | `gemini-4-argon` (exact contract, no exact calibration) | yes → `gemini` | yes, through the family block | exact documented contract (`low`/`medium`/`high` ladder with `medium` as default and no off switch; `off` and `minimal` raised on record, rungs above `high` passed through); heads `google-search` at `medium` and closes `synthesize` at `high`; the 3.1-Pro-vs-Argon pair is the named follow-up, blocked on a served route |
+| `grok-5-beta` (exact contract, no exact calibration, access-gated) | yes → `grok` | yes, through the family block | exact documented contract (`low`/`medium`/`high`/`max` ladder with `medium` as default and no off switch; `off` and `minimal` raised on record, the undocumented `xhigh` passed through because Hermes observed it accepted); priced at the list card, not the 50% beta promotion; in no shipped chain while xAI limits access; the 4.7-vs-5 pair is the named follow-up |
 | `qwen4-max` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (`low`/`high`/`xhigh` ladder, `high` default, the vendor's mapping table for every other rung, so nothing is raised); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain (placement is an open owner decision); editorial and unmeasured, the 3.8-Max-vs-4-Max and `family` vs `optimized` pairs are the named follow-up. `qwen4-max-preview` is recognized only and keeps the family block |
 | `qwen4-35b-a3b` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (the card's `off`/`low`/`high`/`xhigh` ladder, `high` default, `off` a rung, `minimal` and `medium` raised on record because no vendor mapping is published for this id); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain; editorial and unmeasured, the `family` vs `optimized` pair is the named follow-up |
 | `jev` (non-generative) | yes | no, and none applies → no calibration pair | recognized, contracted (`jev-1.13.0`, with `jev-latest` and `jev-preview` as declared aliases), priced with a free output side, and in no chain by decision; the route answers `model_refused` and both chain editors refuse it. The coverage audit reports `effort`, `category_projection`, and `provider_eligibility` as `missing`, which is the honest reading for a model with no effort parameter and no chain membership — greening any of them would need an invented rung or an invented chain entry |

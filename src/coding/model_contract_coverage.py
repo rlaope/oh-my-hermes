@@ -50,7 +50,7 @@ _MODEL_DOCS: Final[dict[str, tuple[str, ...]]] = dict.fromkeys(
         "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5",
         "deepseek-v4.1-flash", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed",
         "gemini-4-argon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite",
-        "claude-fable-5-1", "claude-fable-5-2", "grok-4.7", "qwen4-max", "qwen4-35b-a3b", "jev-1.13.0",
+        "claude-fable-5-1", "claude-fable-5-2", "grok-4.7", "grok-5-beta", "qwen4-max", "qwen4-35b-a3b", "jev-1.13.0",
     ),
     ("MODEL_OPTI.md", "docs/MODEL-ONBOARDING.md"),
 )

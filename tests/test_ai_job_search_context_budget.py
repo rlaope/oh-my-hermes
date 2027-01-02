@@ -757,7 +757,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Only codegraph-refresh and codebase-uml add C# and C/C++. Restoring them reproduces bbd237c5...873c.
         # Only codegraph-refresh and codebase-uml name tsconfig aliases and in-repository packages.
         # Restoring those two bodies reproduces 1406b6c0...8726.
-        self.assertEqual(_digest(legacy_hashes), '79d65129da4cb2f91dc05f3cfbf5aa97ac752c53d0c442eaeae019fb5d3b73b9')
+        # Only model-setup adds Grok Build 0.1 to its superseded list. Restoring its prior body
+        # reproduces 79d65129...73b9.
+        self.assertEqual(_digest(legacy_hashes), '363bc6293bcc3fc1a5ff5ed31533a7eadb29ac31e5f1ad131d5dadc3fb0ae92a')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

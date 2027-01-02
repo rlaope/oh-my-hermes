@@ -403,7 +403,9 @@ Rules that have held across every onboarding so far:
   of one family moved in one pass, the shared final order included; and on
   2026-12-12 to GPT-6.2 Astra behind GPT-6.3 Astra, with GPT-6.3 Astra also
   taking the head of `deep-work` at `max`. On 2026-12-22 Opus 5.6 and
-  Sonnet 5.6 replaced their 5.5 predecessors at the same efforts).
+  Sonnet 5.6 replaced their 5.5 predecessors at the same efforts; and on
+  2027-01-02 Grok 4.7 took the `x_platform_data` slot of Grok Build 0.1,
+  which xAI stopped serving on 2026-11-19).
   Record each retirement as a `RETIREMENT_DECISIONS` row with its
   own `decision_date`. The table is keyed by model id, so a second
   retirement of the same id rewrites its row rather than adding one: GPT-5.6

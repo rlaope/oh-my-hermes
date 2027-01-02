@@ -3421,7 +3421,7 @@ The shipped catalog is editorial policy, not benchmark output:
 | `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.6 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
 | `synthesize` | Merging many results into one answer | Claude Opus 5.6 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
 | `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`) |
-| `x_platform_data` affinity | X-platform data affinity | Grok Build 0.1, Kimi K3.1 Pro, Gemini 4 Argon |
+| `x_platform_data` affinity | X-platform data affinity | Grok 4.7, Kimi K3.1 Pro, Gemini 4 Argon |
 | Shared final order (`last_resort.any`) | Last resort when a chain is exhausted | Claude Opus 5.6 (`medium`), GPT-6.2 Sol (`medium`) |
 <!-- omh:model-chain-table:end -->
 
@@ -4093,7 +4093,7 @@ nothing, and vendors reprice. Put your own rates in
   "schema_version": "model_price_overrides/v1",
   "models": {
     "claude-fable-5-2": {"input_per_mtok": 8.0, "output_per_mtok": 40.0},
-    "grok-build-0.1": {"input_per_mtok": 1.0, "output_per_mtok": 2.0},
+    "grok-4.7": {"input_per_mtok": 2.0, "output_per_mtok": 6.0},
     "my-free-tier-model": {"input_per_mtok": 0, "output_per_mtok": 0}
   }
 }
