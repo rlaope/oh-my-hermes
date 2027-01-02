@@ -146,5 +146,19 @@ class ReceiptCommandShapeTests(unittest.TestCase):
         self.assertEqual(self._receipts(PASSING, shape), ())
 
 
+class ForeignRunnerZeroTests(unittest.TestCase):
+    def test_a_cargo_or_ctest_run_that_ran_nothing_earns_no_receipt(self) -> None:
+        for command, output in (
+            ("cargo test", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored"),
+            ("ctest -N", "Test #1: a\n\nTotal Tests: 1"),
+        ):
+            turn_truth.reset_for_tests()
+            turn_truth.record_tool({"session_id": "s", "turn_id": "t", "tool_name": "terminal",
+                                    "args": {"command": command},
+                                    "result": json.dumps({"output": output, "exit_code": 0}), "status": "ok"})
+            truth = turn_truth.get("s", "t")
+            self.assertFalse(truth and any(r.exit_code == 0 for r in truth.receipts.test_checks), command)
+
+
 if __name__ == "__main__":
     unittest.main()

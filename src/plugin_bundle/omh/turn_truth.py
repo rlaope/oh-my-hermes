@@ -1125,7 +1125,7 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
 
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
-_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures", "--markers", "--no-run", "--list", "-list", "-VV", "-vh"}
+_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures", "--markers", "--no-run", "--list", "-list", "-N", "-VV", "-vh"}
 
 
 # Collection or setup only (also through a variable or `-o addopts=`), or a shell step that can skip the run.
@@ -1455,6 +1455,9 @@ def _only_skipped(output: str) -> bool:
     # `pytest -qq` prints only progress marks: all skipped or xfailed has no pass among them.
     marks = "".join(re.findall(r"(?m)^([.sxXEF]+)[ \t]+\[[ \d]+%\][ \t]*$", output))
     if marks and not set(marks) & {".", "X"}:
+        return True
+    cargo = re.findall(r"test result: \w+\. (\d+) passed", output)
+    if cargo and not any(int(n) for n in cargo):
         return True
     ran = _UNITTEST_SUMMARY_RE.findall(output)
     if ran and all(
