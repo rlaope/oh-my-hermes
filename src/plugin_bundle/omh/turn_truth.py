@@ -555,9 +555,7 @@ def claim_retry(session_id: str, turn_id: str) -> bool:
     with _LOCK:
         if (session_id, turn_id) in _RETRIED:
             return False
-        _RETRIED[(session_id, turn_id)] = None
-        while len(_RETRIED) > 512:
-            del _RETRIED[next(iter(_RETRIED))]
+        _RETRIED[(session_id, turn_id)] = None  # never evicted: an evicted live turn could be forced twice
         return True
 
 
@@ -825,6 +823,8 @@ def _record_terminal_unlocked(
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
+            return
+        if "--if-present" in command and not _TESTS_RAN_RE.search(output):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
@@ -1105,7 +1105,7 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
 
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
-_RUNS_NOTHING = _INFO_ONLY | {"--if-present", "--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
+_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
 
 
 # Exit 0 is not a merge (queued, auto, stopped before the commit, already up to date): the output has to say so.
@@ -1129,6 +1129,9 @@ _ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
 # What a project script says when it passes; its format is its own.
 _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
+# `--if-present` may find no test script at all: only a count of tests that ran shows it did.
+_TESTS_RAN_RE: Final = re.compile(
+    r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|\bpass(?:ed)?:?\s+[1-9]|^ok\b|\bran\s+[1-9]\d*\s+tests?\b")
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
@@ -1200,6 +1203,10 @@ def _only_skipped(output: str) -> bool:
         return False
     if _ZERO_TESTS_RE.search(output):
         return True
+    if "no tests to run" in output:  # `go test -run` that matched nothing still says ok
+        return not any(
+            line.startswith("ok") and "no tests to run" not in line and "[no test files]" not in line
+            for line in output.splitlines())
     has_skip = False
     has_pass = False
     for line in output.splitlines():

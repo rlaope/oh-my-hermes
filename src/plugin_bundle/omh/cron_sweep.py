@@ -15,6 +15,8 @@ from . import cron_policy_gate, open_goals
 from .memory_state_files import state_file_lock, write_text_atomic
 
 STATE_FILE = "cron-swept.json"
+# Pauses this process saw land, so a resume wins even when the ledger could not confirm one.
+_LANDED: set[tuple[str, str]] = set()
 REASON = "OMH: endless recurring job, not in cron-allowlist.json"
 _UNATTENDED = frozenset({"cron", "kanban", "subagent", "webhook", "api_server", "a2a", "acp"})
 
@@ -40,6 +42,7 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
     """Pause what is new and return its ids."""
     path = Path(omh_home) / STATE_FILE
     paused: list[str] = []
+    home = str(Path(hermes_home))  # profiles may share one OMH home, each with its own cron store
     # Hermes' own store lock (reentrant), so no edit lands between the check and the pause.
     store_lock = getattr(cron_jobs, "_jobs_lock", contextlib.nullcontext)
     with state_file_lock(path), store_lock():
@@ -51,17 +54,18 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
         jobs_by_id = {str(job.get("id") or ""): job for job in jobs if job.get("id")}
         reconciled = False
         for job_id, row in list(swept.items()):
-            if _row_state(row) != "pausing":
+            if _row_state(row) != "pausing" or row.get("home", home) != home:
                 continue
             current = jobs_by_id.get(job_id)
             if current is None:
                 del swept[job_id]
                 reconciled = True
-            elif current.get("state") == "paused" or current.get("enabled") is False:
+            elif current.get("state") == "paused" or current.get("enabled") is False or (home, job_id) in _LANDED:
                 swept[job_id] = {
                     "name": str(row.get("name") or current.get("name") or ""),
                     "state": "paused",
                     "told": bool(row.get("told")),
+                    "home": home,
                 }
                 reconciled = True
             else:
@@ -77,7 +81,7 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
                     or (entry is not None and entry.allow_unbounded and entry.max_repeat is None)):
                 continue
             # Two-phase ledger: mark "pausing" first (hidden from report()), confirm "paused" after pause_job.
-            swept[job_id] = {"name": name, "state": "pausing", "told": False}
+            swept[job_id] = {"name": name, "state": "pausing", "told": False, "home": home}
             write_text_atomic(path, json.dumps(swept, indent=1))
             done = False
             try:
@@ -87,7 +91,8 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
                     del swept[job_id]
                     write_text_atomic(path, json.dumps(swept, indent=1))
             if done:
-                swept[job_id] = {"name": name, "state": "paused", "told": False}
+                _LANDED.add((home, job_id))
+                swept[job_id] = {"name": name, "state": "paused", "told": False, "home": home}
                 write_text_atomic(path, json.dumps(swept, indent=1))
                 paused.append(job_id)
     return paused
@@ -103,7 +108,7 @@ def on_turn(omh_home: str | Path, hermes_home: str | Path) -> None:
         return
 
 
-def report(omh_home: str | Path, platform: object) -> str:
+def report(omh_home: str | Path, platform: object, hermes_home: str | Path | None = None) -> str:
     """The line an attended reply carries once for pauses not yet told, else ""."""
     if str(platform or "") in _UNATTENDED:
         return ""
@@ -113,7 +118,9 @@ def report(omh_home: str | Path, platform: object) -> str:
     try:
         with state_file_lock(path):
             swept = _read(path)
-            news = [job_id for job_id, row in swept.items() if _row_state(row) == "paused" and not row.get("told")]
+            mine = None if hermes_home is None else str(Path(hermes_home))
+            news = [job_id for job_id, row in swept.items() if _row_state(row) == "paused" and not row.get("told")
+                    and (mine is None or row.get("home", mine) == mine)]
             if not news:
                 return ""
             listed = "; ".join(f"{swept[job_id]['name']} ({job_id})" for job_id in news)

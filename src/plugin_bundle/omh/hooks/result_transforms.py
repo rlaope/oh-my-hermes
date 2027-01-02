@@ -383,7 +383,8 @@ def transform_llm_output(**kwargs: Any) -> str | None:
         # Appended, never rewritten: preserves streamed prefix and skips [SILENT] markers.
         changed = appended(reply, guard_outcome.notice)
     if isinstance(reply, str) and not silence_token(reply) and (
-            paused := cron_sweep.report(runtime_paths.plugin_home(kwargs.get("omh_home")), kwargs.get("platform"))):
+            paused := cron_sweep.report(runtime_paths.plugin_home(kwargs.get("omh_home")), kwargs.get("platform"),
+                                        runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))):
         changed = appended(changed if changed is not None else reply, paused)
     if changed is None:
         return stripped

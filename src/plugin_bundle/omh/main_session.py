@@ -1438,7 +1438,7 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
 # A second thing is asked for, or the text goes into the codebase.
 _MORE_THAN_A_DOCUMENT = re.compile(
     r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;:,!?\n]\s*\S"
-    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo)\b"
+    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b"
     # it names a place in a product, or a thing that has to happen on its own
     r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
     r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer|home\s?page)s?(?![\w-])"

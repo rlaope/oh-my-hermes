@@ -254,12 +254,44 @@ class EndlessJobTests(unittest.TestCase):
             self.assertEqual(cron_sweep.report(home, "cli"), "")
 
 
+class SharedHomeSweepTests(unittest.TestCase):
+    def test_another_profile_does_not_consume_the_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home, one, two = Path(tmp), Path(tmp) / "one", Path(tmp) / "two"
+            (home / "cron-allowlist.json").write_text('{"jobs": []}', "utf-8")
+            self.assertEqual(cron_sweep.sweep(home, Jobs([job("a")]), one), ["a"])
+            self.assertEqual(cron_sweep.sweep(home, Jobs([]), two), [])
+            self.assertEqual(cron_sweep.report(home, "cli", two), "")
+            self.assertIn("job a (a)", cron_sweep.report(home, "cli", one))
+
+    def test_a_resume_wins_when_the_ledger_could_not_confirm_the_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "cron-allowlist.json").write_text('{"jobs": []}', "utf-8")
+            item = job("b")
+            store = Jobs([item])
+            real_write = cron_sweep.write_text_atomic
+
+            def fail_confirm(path: Path, text: str) -> None:
+                if '"paused"' in text:
+                    raise OSError("disk full")
+                real_write(path, text)
+
+            with mock.patch.object(cron_sweep, "write_text_atomic", side_effect=fail_confirm):
+                with self.assertRaises(OSError):
+                    cron_sweep.sweep(home, store, home)
+            item.update(enabled=True, state="scheduled")  # the person resumes
+            self.assertEqual(cron_sweep.sweep(home, store, home), [])
+            self.assertEqual(item["state"], "scheduled")
+
+
 class QuietNudgeTests(unittest.TestCase):
     def test_a_document_request_is_not_a_project_change(self) -> None:
         for words in ("Make a diagram explaining this work", "write me an email about the delay", "cria um resumo disso"):
             with self.subTest(words=words):
                 self.assertTrue(main_session._routine(words))
-        for words in ("create a diagram component in the app", "fix the header"):
+        for words in ("create a diagram component in the app", "fix the header",
+                      "Write a note about the API change in the README.", "escreve um resumo disso no docs"):
             with self.subTest(words=words):
                 self.assertFalse(main_session._routine(words))
 
@@ -616,6 +648,8 @@ class SixthReviewTests(Case):
         for number, (command, output) in enumerate((
             ("python3 -m unittest -q test_login # focused smoke test", "Ran 1 test in 0.1s\n\nOK"),
             ("python3 -m unittest -q test_login && exit 0", "Ran 1 test in 0.1s\n\nOK"),
+            ("npm run test --if-present", "Tests:       5 passed, 5 total"),
+            ("go test ./... -run TestLogin", "ok  \texample.com/a\t0.1s\nok  \texample.com/b\t0.1s [no tests to run]"),
             ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed\n3 skipped in 0.1s"),
         )):
             with self.subTest(command=command):
@@ -625,6 +659,9 @@ class SixthReviewTests(Case):
         for number, (command, output) in enumerate((
             ("npm run build && npm test --if-present", "built in 1.2s"),
             ("git status --short && go test ./...", "M a.go\n?   \texample.com/a\t[no test files]"),
+            ("npm run build && npm test --if-present", "\u2713 built in 1.2s"),
+            ("go test ./... -run TestTypo", "ok  \texample.com/a\t0.1s [no tests to run]"),
+            ("go test -run TestTypo", "testing: warning: no tests to run\nPASS\nok  \texample.com/a\t0.1s [no tests to run]"),
         )):
             with self.subTest(command=command):
                 self.assertEqual(self._claim(number, command, output), ["tested"])
