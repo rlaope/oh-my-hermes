@@ -186,9 +186,9 @@ def _metrics_errors(raw: Mapping[str, object], label: str) -> list[str]:
     key_errors = _key_set_errors(raw, _METRICS_KEYS, label)
     if key_errors:
         return key_errors
-    # `cleanup_tail_ms` is the one metric the producer can derive negatively
-    # (cleanup finishing before the last non-cleanup task), so it is held to
-    # `int` rather than to `>= 0`; a committed projection carries it as-is.
+    # The producer now floors `cleanup_tail_ms` at 0, but projections committed
+    # before that may carry a negative one (cleanup finishing before the last
+    # non-cleanup task), so it is held to `int` and carried as-is.
     return [
         f"{label}.{name} must be {'an integer' if name == 'cleanup_tail_ms' else 'a nonnegative integer'}"
         for name in sorted(_METRICS_KEYS)

@@ -1339,8 +1339,11 @@ Three properties are worth knowing before quoting the numbers:
   observation journal it already keeps. Dispatch is the only timestamped
   process-start evidence there, so a fallback projection is coarser by
   construction.
-- **An unreconcilable lifecycle reports gaps, not metrics.** A dependency cycle
-  or an out-of-order dependency leaves `metrics` as `null` and lists explicit
+- **An unreconcilable lifecycle reports gaps, not metrics.** A dependency cycle,
+  an out-of-order dependency, a retry that starts before the previous attempt
+  finished (`overlapping_retry`), or one attempt whose events disagree on its
+  dependencies, resource class, phase, or reuse
+  (`attempt_metadata_mismatch`) leaves `metrics` as `null` and lists explicit
   `evidence_gaps` entries naming the task and the reason. A malformed or
   hand-edited journal line does the same. The reader caps bytes, line length,
   and record count before parsing; crossing a bound yields
