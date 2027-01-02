@@ -2082,9 +2082,11 @@ rest of this page says.
   on such a terminal Esc and the next key typed as one burst can read as
   Alt and that key: type them apart when it matters (Esc then `b`, or `f`).
 - Only the composer that holds your draft is modal, including while it
-  takes a steer for an agent you picked or a rewind you picked. An answer
-  typed to a question Hermes asks (a clarify question's own answer, a sudo
-  password or a secret, which are masked) and the tell row after an
+  takes a steer for an agent you picked or a rewind you picked. The one
+  other modal field is a clarify question's text field: it opens in INSERT,
+  the first Esc goes to NORMAL and keeps the question and your text, and in
+  NORMAL Esc cancels the question and ↑↓ go back to its choices. Enter sends
+  the text. A sudo password, a secret (both masked) and the tell row after an
   approval are typed into composers of their own, which are not modal;
   approvals, pickers, the agent list and pagers keep their own keys (pagers
   add Ctrl+D/U/F/B, `g`/`gg`, and `/` line search + `n`/`N` on flat pagers; in

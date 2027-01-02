@@ -12,6 +12,10 @@ All notable changes will be documented here.
   a picture or a gradient now shows behind the OMH terminal too, and comes back
   when you leave a launch look that has its own background. The OH-MY-HERMES logo
   is solid again in terminals that raise text contrast, without rows of `#` in it.
+- **Vim mode works in a question's text field.** With `display.vim_mode` on,
+  the first Esc goes to NORMAL and keeps the question open with your text, and
+  a second Esc cancels it. Before, one Esc threw the question away. Passwords,
+  secrets and the tell row stay as they were.
 - **`omh codegraph` finds far more of the links between your files.** In
   TypeScript and JavaScript it now follows `tsconfig` aliases such as `@/lib`,
   packages of the same repository, and `require()` inside functions. In Python
