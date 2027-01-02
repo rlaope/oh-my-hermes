@@ -286,15 +286,13 @@ function composer(s, home) {
     '<div class="draftEditor"><div class="draftHighlight" aria-hidden="true"></div>' +
     '<textarea id="draft" aria-autocomplete="list" aria-controls="' + (s.menu === "mention" ? "mentions" : "invocations") +
     '" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
-    (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
+    (dictating() ? "Listening…" : c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
       ? "Ask Hermes anything, / for commands, $ for skills, @ for files"
       : "Reply to Hermes…") +
-    '">' +
+    (dictating() ? '" readonly>' : '">') +
     esc(c.draft) +
-    '</textarea></div><div class="row tools">' +
-    ic("add", "plus", "Add context") +
-    modelButton(c) +
-    '<span class="space"></span>' +
+    '</textarea></div><div class="row tools' + (dictating() ? ' micBar">' :
+      '">' + ic("add", "plus", "Add context") + modelButton(c) + '<span class="space"></span>') +
     dictationControls(s) +
     btn(
       "send",
@@ -303,7 +301,7 @@ function composer(s, home) {
       !c.id && !projectArgs(c)
         ? "Choose a project or select No project before sending"
         : c.running && s.queueFollowups && !c.draft.trimStart().startsWith("/") ? "Queue follow-up" : "Send message",
-      s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
+      s.restoring || s.updating || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     (showLocation && s.menu === "projects" ? "" : menu(s)) +

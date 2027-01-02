@@ -2370,6 +2370,8 @@ async function sendQueued(c, index) {
 
 function sendDraft(queueOnce = false) {
   const c = s.c
+  // The last words are still being recognized. Send once they are in the draft.
+  if (dictating()) return dictationAction(s, "micSend", render, notify, () => action(() => sendDraft(queueOnce)))
   if (c.running && !c.files.length && (queueOnce || s.queueFollowups && !c.draft.trimStart().startsWith("/")))
     return queueDraft()
   return submit()
@@ -3986,7 +3988,7 @@ app.addEventListener("compositionstart", (e) => {
   composing = true
   if (e?.target?.id === "draft") clearPrompt(s.c)
   syncDraftHighlight($("#draft"), "")
-  if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
+  if (dictating()) action(() => dictationAction(s, "micLeave", render, notify))
 })
 app.addEventListener("compositionend", (e) => {
   composing = false
@@ -3998,7 +4000,7 @@ app.addEventListener("compositionend", (e) => {
   const nextDecision = s.c.decisions[0]?.request_id != null ? String(s.c.decisions[0].request_id) : ""
   // A dialog request can arrive before the IME releases the composer. Flush
   // the deferred paint once, without losing the final input or dialog focus.
-  if (paintAfterComposition || $(".micLive") || shownDecision !== nextDecision) {
+  if (paintAfterComposition || $(".micBar") || shownDecision !== nextDecision) {
     const opened = s.modal && !$(".dialog")
     render()
     if (opened) focusDialog()

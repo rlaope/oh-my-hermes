@@ -11,6 +11,8 @@ mod menu;
 mod preview;
 mod runtime;
 mod setup;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod speech;
 mod updates;
 mod wallpaper;
 mod window_state;
@@ -622,13 +624,16 @@ fn main() {
             attachments::selection_preview,
             attachments::release_selection,
             dictation::start_dictation,
-            dictation::end_dictation
+            dictation::end_dictation,
+            dictation::fetch_speech_model
         ]))
         .build(tauri::generate_context!())
         .expect("Unable to open Oh-My-Hermes")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 window_state::flush(app);
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                speech::close();
                 app.state::<preview::PreviewState>().shutdown();
                 app.state::<media_stream::MediaStreamState>().shutdown();
                 app.state::<attachments::Selections>().cleanup();
