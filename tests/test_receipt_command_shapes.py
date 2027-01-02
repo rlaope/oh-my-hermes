@@ -1,0 +1,97 @@
+"""A test run keeps its receipt in ordinary shell shapes, and a hidden failure never earns one."""
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from omh.plugin_bundle.omh import turn_truth
+
+PASSING = "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        pass\n"
+FAILING = PASSING.replace("pass\n", "self.fail('x')\n")
+SKIPPED = PASSING.replace("pass\n", "self.skipTest('x')\n")
+EMPTY = "import unittest\n"
+
+# {run} is the test command.
+SHAPES = (
+    "P=/x; {run}",
+    "P=/x\n{run}",
+    "cd .\n{run}",
+    "cd .; {run}",
+    "set -e\ncd .\n{run}",
+    "set -e; {run}",
+    "git --version; {run}",
+    "{run} 2>&1 | tail -5",
+    "{run} 2>&1 | tail -n 3",
+    "cd . && {run} 2>&1 | tail -5",
+    "{run} 2>&1; echo done",
+    "{run} 2>&1\necho done",
+    "{run} 2>&1 | tail -5; echo \"exit=$?\"",
+    "PY={py}\n$PY -m unittest test_case 2>&1; echo \"unittest_exit=$?\"",
+    "export PY={py}; \"$PY\" -B -m unittest test_case 2>&1 | tail -n 5",
+    "{py} -B -u -m unittest test_case",
+    "{run} > t.log 2>&1; echo \"test_rc=$?\"; tail -n 5 t.log",
+    "{run} 2>&1; {py} --version",
+)
+# The runner is hidden, may not have run, or another command could have printed the summary.
+NEVER = (
+    "{run} || true",
+    "{run} 2>&1 | head -2",
+    "{run} 2>&1 | grep Ran",
+    "{run} >/dev/null 2>&1; echo OK",
+    "{run} 2>&1 | tail -0; echo done",
+    "{run} &\necho done",
+    "exit 0\n{run}",
+    "echo \"{run}\"; echo done",
+    "cat <<EOF\n{run}\nEOF",
+    "{run} > t.log 2>&1; echo done",
+    "{run} > t.log 2>&1; tail -n 1 t.log",
+    "$PY -m unittest test_case; echo done",
+)
+
+
+@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+class ReceiptCommandShapeTests(unittest.TestCase):
+    def _receipts(self, body: str, shape: str) -> tuple:
+        turn_truth.reset_for_tests()
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "test_case.py").write_text(body)
+            py = shlex.quote(sys.executable)
+            command = shape.format(py=py, run=f"{py} -m unittest test_case")
+            done = subprocess.run(["bash", "-c", command], cwd=tmp, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=60)
+        turn_truth.record_tool({
+            "session_id": "s", "turn_id": "t", "tool_name": "terminal", "args": {"command": command},
+            "result": json.dumps({"output": done.stdout, "exit_code": done.returncode}), "status": "ok",
+        })
+        truth = turn_truth.get("s", "t")
+        return tuple(r for r in truth.receipts.test_checks if r.exit_code == 0) if truth else ()
+
+    def test_passing_run_earns_a_receipt(self) -> None:
+        for shape in SHAPES:
+            with self.subTest(shape=shape):
+                self.assertTrue(self._receipts(PASSING, shape))
+
+    def test_failed_zero_or_skipped_run_earns_none(self) -> None:
+        for body in (FAILING, EMPTY, SKIPPED):
+            for shape in SHAPES + NEVER:
+                with self.subTest(body=body, shape=shape):
+                    self.assertEqual(self._receipts(body, shape), ())
+
+    def test_hidden_or_unrun_runner_earns_none(self) -> None:
+        for shape in NEVER:
+            with self.subTest(shape=shape):
+                self.assertEqual(self._receipts(PASSING, shape), ())
+
+    def test_one_visible_pass_does_not_cover_a_second_hidden_run(self) -> None:
+        shape = "{run} 2>&1; {run} 2>&1 | tail -0; echo done"
+        self.assertEqual(self._receipts(PASSING, shape), ())
+
+
+if __name__ == "__main__":
+    unittest.main()
