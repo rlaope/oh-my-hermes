@@ -19,8 +19,10 @@ import xml.etree.ElementTree as ElementTree
 import shop_cache
 
 BATCH = 24
+# A full banner can be 2 MB, and one answer has to stay under the window's 16 MB line.
+BANNER_BATCH = 4
 TIMEOUT = 8
-RASTER_LIMIT = 1024 * 1024
+RASTER_LIMIT = 2 * 1024 * 1024
 SVG_LIMIT = 128 * 1024
 KEEP_SECONDS = 30 * 24 * 3600
 RETRY_SECONDS = 24 * 3600

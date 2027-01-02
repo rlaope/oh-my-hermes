@@ -52,7 +52,8 @@ class TestPluginShop(unittest.TestCase):
         ]})
         self.assertEqual(len(data["plugins"]), 2)
         self.assertEqual(data["plugins"][1]["repo"], "")
-        self.assertEqual(len(data["plugins"][1]["description"]), 500)
+        self.assertEqual(len(data["plugins"][1]["description"]), 1001)
+        self.assertTrue(data["plugins"][1]["description"].endswith("…"))
         self.assertNotIn("do-not-share", json.dumps(data))
         for invalid in (None, {}, {"source": "cache", "plugins": []}, {"source": "live", "plugins": "bad"}):
             self.assertEqual(_public(invalid), {"plugins": [], "source": "unavailable"})

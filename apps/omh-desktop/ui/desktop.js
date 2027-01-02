@@ -11,7 +11,7 @@ import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, checkRestartDebt, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
-import { filterShop, shopAction } from "./shop.js"
+import { filterShop, shopAction, shopFocused, shopKey, shopPainted } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
 import { commandHistory, commandResults, historyEntries } from "./commandHistory.js"
 import { admitPrompt, beginPrompt, canRecall, failSubmission, recallArrow, rememberPrompt } from "./turnJournal.js"
@@ -361,6 +361,7 @@ function render() {
     '.dialog details[data-default-open][data-row]:not([open])',
   )].map(node => node.dataset.row)
   const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const shopFocus = el?.closest?.("#shopRoot") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
   const old = $(".content")
@@ -396,6 +397,7 @@ function render() {
     ".appearancePane",
     ".settingsTabs",
     "#shopResults",
+    ".shopPanel",
     ".routingCategories",
     ".routingDetails",
     ".subagentLog",
@@ -484,6 +486,9 @@ function render() {
       node.scrollLeft = left
     }
   }
+  shopPainted(s)
+  if (shopFocus && !document.activeElement?.closest?.("#shopRoot"))
+    $('#shopRoot [data-action="' + shopFocus + '"]')?.focus({ preventScroll: true })
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
   if (usageFocus && s.modal?.accountPanel)
     $(usageFocus === "usageAccount" ? "#usageAccount" : '.usagePopup [data-action="' + usageFocus + '"]')?.focus({preventScroll:true})
@@ -1555,7 +1560,7 @@ function recover(restart = false) {
       lastProbe = Date.now()
       syncSessions(s.sessions)
       if (s.page === "providerUsage") void loadUsage(s, {rpc, render})
-      if (s.page === "shop") action(() => shopAction("shop", s, render, notify))
+      if (s.page === "shop") action(() => shopAction("shop", "", s, shopTools))
       if (!s.offline) {
         loadCatalog()
         loadDefaults()
@@ -1656,7 +1661,7 @@ function event(name, p) {
     return
   }
   if (name === "sessions.changed") return laterRefresh()
-  if (name === "cron.changed" && s.page === "automations") return action(() => integrations("automations"))
+  if (name === "cron.changed" && s.page === "automations") return action(() => automations())
   if (name === "plugin.omh.kanban.changed") {
     if (s.page === "places") return action(() => loadPlaces(true))
     return
@@ -1857,23 +1862,35 @@ async function loadPlaces(force = false) {
   render()
 }
 
-async function integrations(key) {
+async function automations() {
   if (!s.page) await leave()
-  s.page = key
+  s.page = "automations"
   s.items = null
   s.drawer = false
   s.modal = null
   render()
   try {
-    const cron = key === "automations"
-    const data = await rpc(cron ? "cron.list" : "plugins.list")
-    if (s.page === key) s.items = cron ? data.jobs || [] : data.plugins || []
+    const data = await rpc("cron.list")
+    if (s.page === "automations") s.items = data.jobs || []
   } catch (e) {
     s.items = []
     throw e
   } finally {
     render()
   }
+}
+
+const shopTools = {
+  render,
+  invoke: (name, args) => window.__TAURI__.core.invoke(name, args),
+  // A provider's sign-in page belongs in a real browser, where the person is already signed in.
+  openPage: async url => (await shopTools.invoke("desktop_open_link", {
+    url, target: s.linkTarget === "aside" ? "aside" : "system",
+  }))?.ok === true,
+  draft: async line => {
+    if (s.c.readOnly) await fresh()
+    edit(s.c.draft?.trim() ? s.c.draft.trimEnd() + "\n" + line : line)
+  },
 }
 
 function revealSelection() {
@@ -2574,7 +2591,7 @@ async function act(element, shiftKey = false) {
   if (
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
-      "new", "profile", "project", "models", "plugins", "automations", "places", "fork", "yolo", "openRequest",
+      "new", "profile", "project", "models", "automations", "places", "fork", "yolo", "openRequest",
       "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
@@ -2639,7 +2656,7 @@ async function act(element, shiftKey = false) {
   if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx, element)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
-    return shopAction(key, s, render, notify)
+    return shopAction(key, idx, s, shopTools)
   }
   if (key === "routing" || key.startsWith("route")) {
     if (s.offline) return
@@ -3505,8 +3522,7 @@ async function act(element, shiftKey = false) {
     case "activityRefresh":
       return activity(c)
     case "automations":
-    case "plugins":
-      return integrations(key)
+      return automations()
     case "item":
       return modal(s.items[idx].name || "Details", details(s.items[idx]))
     case "addJob":
@@ -3525,7 +3541,7 @@ async function act(element, shiftKey = false) {
         "Create",
         async () => {
           await rpc("cron.manage", { action: "add", name, schedule, prompt, confirmed: true })
-          await integrations("automations")
+          await automations()
         },
       )
     }
@@ -3538,7 +3554,7 @@ async function act(element, shiftKey = false) {
         job.enabled ? "Pause" : "Resume",
         async () => {
           await rpc("cron.manage", { action: op, name: job.job_id })
-          await integrations("automations")
+          await automations()
         },
       )
     }
@@ -3969,6 +3985,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if (promptKey(s, e, edit, fit)) return
+  if (shopKey(e, s)) return
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
     if (s.chatSearch?.open && !s.modal) return closeChatSearch()
@@ -4135,6 +4152,7 @@ function restartPrompt(gatewayOnly = false) {
     remember: saveTabs, recover }, gatewayOnly)
 }
 function focusChanged() {
+  if (!document.hidden) shopFocused(s)
   probe()
   void checkForUpdates()
   if (!visibleChat()) return

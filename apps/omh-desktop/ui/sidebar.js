@@ -285,7 +285,7 @@ function draw(s) {
           ["attention", "inbox", "Inbox"],
           ["places", "stack", "Places"],
           ["automations", "clock", "Automations"],
-          ["plugins", "grid", "Plugins"],
+          ["shop", "grid", "Apps & plugins"],
           ["routing", "route", "Model routing"],
         ]
     )

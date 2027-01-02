@@ -59,6 +59,12 @@ def _line(value, limit):
     return " ".join(value[:limit].split()) if isinstance(value, str) and "\x00" not in value else ""
 
 
+def _about(value, limit=1000):
+    """A disclosure can sit at the end of a long description, so a cut is always marked."""
+    line = _line(value, limit)
+    return line + "…" if line and len(value) > limit else line
+
+
 def _lines(value, count, limit):
     return [line for item in (value if isinstance(value, list) else [])[:count] if (line := _line(item, limit))]
 
@@ -79,7 +85,7 @@ def _public(data):
         declared = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
         plugin = {
             "name": name, "title": _line(row.get("title"), 150) or name,
-            "description": _line(row.get("description"), 500),
+            "description": _about(row.get("description")),
             "tier": row["tier"], "category": _line(row.get("category"), 40) or "general",
             "repo": repo if re.fullmatch(r"https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", repo) else "",
         }

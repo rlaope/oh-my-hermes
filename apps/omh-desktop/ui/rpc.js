@@ -41,13 +41,13 @@ export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
   ])
 }
 
-export function rpc(method, params = {}) {
+export function rpc(method, params = {}, timeout = 180000) {
   const id = windowNonce + "-" + (++nextId)
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id)
       reject(new Error("No reply from Hermes. Check the session before retrying."))
-    }, 180000)
+    }, timeout)
     pending.set(id, {
       resolve: (result) => {
         clearTimeout(timer)

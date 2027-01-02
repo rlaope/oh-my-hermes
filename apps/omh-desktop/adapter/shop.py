@@ -76,7 +76,8 @@ class Shop:
     def _plugins_images(self, p):
         _only(p, "kind", "ids")
         kind, ids = p.get("kind"), p.get("ids")
-        if kind not in ("owner", "banner") or not isinstance(ids, list) or len(ids) > shop_images.BATCH:
+        most = {"owner": shop_images.BATCH, "banner": shop_images.BANNER_BATCH}.get(kind, 0)
+        if not most or not isinstance(ids, list) or len(ids) > most:
             raise ValueError("Choose a short list of pictures.")
         with self._lock:
             rows = {name: self._catalog[name] for name in ids if isinstance(name, str) and name in self._catalog}

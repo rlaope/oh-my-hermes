@@ -108,6 +108,7 @@ class TestShop(unittest.TestCase):
             ("plugins.update", {"key": "web"}), ("plugins.toggle", {"key": "other", "enable": True}),
             ("plugins.toggle", {"key": "web", "enable": 1}), ("plugins.images", {"kind": "url", "ids": []}),
             ("plugins.images", {"kind": "owner", "ids": ["curated"] * 99}),
+            ("plugins.images", {"kind": "banner", "ids": ["curated"] * 5}),
         ):
             with self.subTest(method=method, params=params), self.assertRaises(ValueError):
                 self.shop.handle(method, params)
