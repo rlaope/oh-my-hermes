@@ -837,6 +837,9 @@ def _record_terminal_unlocked(
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not check_output.strip()) or _only_skipped(check_output):
             return
+        # A redirect that left nothing to read may have hidden "Ran 0 tests", which older Pythons exit 0 on.
+        if ">" in command and not check_output.strip():
+            return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
         _append_bounded(
@@ -1118,7 +1121,7 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
 
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
-_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
+_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--setup-only", "--setup-plan", "--fixtures", "--markers", "--no-run", "--list", "-list"}
 
 
 # Exit 0 is not a merge (queued, auto, stopped before the commit, already up to date): the output has to say so.
@@ -1233,12 +1236,19 @@ def _npm_test_output(output: str) -> str:
                      for phase in test_phases)
 
 
-# A `;`, newline or `| tail` can hide a runner's exit code. There the runner's own summary has to prove the pass.
-_SHELL_KEYWORDS: Final = frozenset({
-    "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done", "case", "esac",
-    "function", "select", "coproc", "{", "}", "!", "eval", "trap", "alias",
-})
-_AFTER_MASKED_RUNNER: Final = _TRIVIAL_NOOP_COMMANDS | {"git", "wc", "set"}
+# A `;`, newline or `| tail` can hide a runner's exit code. There only an allowlisted shape is read,
+# and the runner's own summary has to prove the pass. Anything not listed earns nothing.
+# Only `$?` and PIPESTATUS expand; no `.`, `#` or "pass": an echo cannot spell a summary.
+_SAFE_ECHO_RE: Final = re.compile(r"(?!.*(?i:pass))(?:[\w =:?\[\]|-]|\$\?|\$\{PIPESTATUS\[\d\]\})*")
+_SAFE_SET_RE: Final = re.compile(r"-[euxo]+|pipefail|errexit|nounset")
+_SAFE_GIT: Final = frozenset({"status", "rev-parse", "branch", "--version"})
+_UNSAFE_ASSIGN_RE: Final = re.compile(r"(?:PATH|IFS|PYTEST_\w*)=")
+_PLAIN_FILE_RE: Final = re.compile(r"(?!/dev/)[\w./-]+")
+# Flags that still leave the runner running tests and printing its summary.
+_PLAIN_RUNNER_FLAG_RE: Final = re.compile(
+    r"-(?:v{1,3}|q|x|b|f|k|m|s|t|p|n|race|run|count=\d+)"
+    r"|--(?:verbose|buffer|failfast|no-header|tb=(?:short|line|long)|maxfail=\d+|ignore=.+"
+    r"|test|run|release|workspace|lib|all|runInBand)")
 _UNITTEST_SUMMARY_RE = re.compile(r"(?m)^Ran ([1-9]\d*) tests? in [\d.]+s\n\nOK(?: \(([^)\n]*)\))?[ \t]*$")
 _OTHER_SUMMARY_RES: Final = (
     re.compile(r"(?m)^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* passed\b[^\n]* in [\d.]+s\b"),  # pytest
@@ -1320,66 +1330,87 @@ def _proven_passes(output: str) -> int:
         return 0
     count = 0
     for ran, detail in _UNITTEST_SUMMARY_RE.findall(output):
-        skipped = re.search(r"skipped=(\d+)", detail)
-        count += int(ran) > (int(skipped[1]) if skipped else 0)
+        not_passed = sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", detail))
+        count += int(ran) > not_passed
     count += sum(len(pattern.findall(output)) for pattern in _OTHER_SUMMARY_RES)
     if _NODE_NO_FAIL_RE.search(output):
         count += len(_NODE_PASS_RE.findall(output))
     return count
 
 
+def _plain_flags(core: list[str]) -> bool:
+    """Every runner flag is a known one that neither skips the run nor hides its summary."""
+    rest = _unwrap_runner(core)[1:]
+    if rest and _basename(_unwrap_runner(core)[0]).startswith("python"):
+        while rest and re.fullmatch(r"-[BbEIOPqRsSuv]+|-W.+", rest[0]):
+            rest = rest[1:]
+        rest = rest[2:] if rest[:1] == ["-m"] else rest
+    return all(_PLAIN_RUNNER_FLAG_RE.fullmatch(t) for t in rest if t.startswith("-"))
+
+
 def _classify_test_sequence(command: str, output: str) -> tuple[str, tuple[str, ...]] | None:
-    """A runner among `;`, newline, `&&` or `| tail` steps, credited only when its pass is proven."""
+    """A test runner among `;`, newline, `&&` or `| tail` steps, credited only when its pass is proven."""
     statements = _shell_statements(command)
     if not statements or not any(op in (";", "|") for _, op in statements):
         return None  # a plain `&&` chain is judged above
-    last_list = 1 + max((i for i, (_, op) in enumerate(statements[:-1]) if op == ";"), default=-1)
+    has_and = any(op == "&&" for _, op in statements)
     matched: list[tuple[str, tuple[str, ...]]] = []
     assigned: dict[str, str] = {}
     log_file = ""  # where a redirected runner wrote, until a later step prints it
-    masked = unmasked_tests = 0
     piped = False
-    for i, (tokens, operator) in enumerate(statements):
+    for tokens, operator in statements:
+        if piped:
+            if not _keeps_summary(tokens):
+                return None
+            piped = operator == "|"
+            continue
         pairs = tokens[1:] if tokens[0] == "export" else tokens
         if pairs and all(_ENV_ASSIGN_RE.match(t) for t in pairs):
-            assigned.update(t.split("=", 1) for t in pairs)
-        core = _strip_env_prefix(tokens)
-        if core and (name := re.fullmatch(r"\$\{?(\w+)\}?", core[0])) and name[1] in assigned:
-            core = [assigned[name[1]], *core[1:]]  # `PY=/x/python` then `$PY -m unittest`
-            tokens = core
-        head = _basename(core[0]) if core else ""
-        if head in _ENDS_SHELL or head in _SHELL_KEYWORDS or (
-                head == "set" and any(t == "noexec" or (t.startswith("-") and "n" in t) for t in core[1:])):
-            return None
-        info = _segment_test_or_check(tokens)
-        if piped:
-            if info is not None or not _keeps_summary(core):
+            for name, value in (t.split("=", 1) for t in pairs):
+                if name in assigned or "$" in value or _UNSAFE_ASSIGN_RE.match(f"{name}="):
+                    return None
+                assigned[name] = value
+            if operator == "|":
                 return None
-        elif info is not None and not _RUNS_NOTHING.intersection(core):
-            matched.append(info)
+            continue
+        core = _strip_env_prefix(tokens)
+        if not core or any(_UNSAFE_ASSIGN_RE.match(t) for t in tokens[:len(tokens) - len(core)]):
+            return None
+        if (name := re.fullmatch(r"\$\{?(\w+)\}?", core[0])) and name[1] in assigned:
+            if not _basename(assigned[name[1]]).startswith("python"):
+                return None
+            core = [assigned[name[1]], *core[1:]]  # `PY=/x/python` then `$PY -m unittest`
+        head, args = core[0], core[1:]
+        info = _segment_test_or_check(core)
+        if info is not None:
+            if log_file or not _plain_flags(core):
+                return None
             redirects = [j for j, t in enumerate(core) if ">" in t or "<" in t]
             if redirects:
-                first = redirects[0]
-                target = core[first].lstrip("&1>") or "".join(core[first + 1:first + 2])
-                if operator == "|" or log_file or len(redirects) > 1 or "<" in core[first] or not target:
+                found = re.fullmatch(r"1?>(.*)", core[redirects[0]])
+                target = (found[1] or "".join(core[redirects[0] + 1:redirects[0] + 2])) if found else ""
+                if len(redirects) > 1 or has_and or operator == "|" or not _PLAIN_FILE_RE.fullmatch(target):
                     return None
                 log_file = target
-                masked += 1
-            elif i < last_list or operator == "|":
-                masked += 1
-            else:
-                unmasked_tests += info[0] not in _DIRECT_CHECK_RUNNERS
-        elif log_file and head in ("cat", "tail") and core[-1] == log_file and (
-                head == "cat" or _keeps_summary(["tail", *core[1:-1]])):
+            if info[0] not in _DIRECT_CHECK_RUNNERS:
+                matched.append(info)
+        elif head == "echo" and _SAFE_ECHO_RE.fullmatch(" ".join(args)):
+            pass
+        elif log_file and head in ("cat", "tail") and args[-1:] == [log_file] and (
+                head == "cat" or _keeps_summary(["tail", *args[:-1]])):
             log_file = ""
-        elif masked and head and head not in _AFTER_MASKED_RUNNER and not _INFO_ONLY.intersection(core):
-            return None  # a later command could print the summary the hidden exit code no longer backs
+        elif log_file:
+            return None  # only an echo may stand between a redirected run and the step that prints it
+        elif not (
+            (head == "cd" and len(args) == 1)
+            or (head == "set" and args and all(_SAFE_SET_RE.fullmatch(t) for t in args))
+            or (head == "git" and args and args[0] in _SAFE_GIT)
+            or (_basename(head).startswith("python") and args == ["--version"])
+        ):
+            return None
         piped = operator == "|"
-    if log_file or not matched or (masked and _proven_passes(output) < masked + unmasked_tests):
+    if log_file or not matched or _proven_passes(output) < len(matched):
         return None
-    last_line = (output.strip().splitlines() or [""])[-1]
-    if not masked and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)):
-        return None  # another step's "passed" does not turn a skip-only run into a pass
     heads = "+".join(dict.fromkeys(item[0] for item in matched))
     return heads, tuple(dict.fromkeys(t for item in matched for t in item[1]))[:8]
 
@@ -1390,9 +1421,15 @@ def _only_skipped(output: str) -> bool:
         return False
     if _ZERO_TESTS_RE.search(output):
         return True
+    # `pytest -qq` prints only progress marks: all skipped or xfailed has no pass among them.
+    marks = "".join(re.findall(r"(?m)^([.sxXEF]+)[ \t]+\[[ \d]+%\][ \t]*$", output))
+    if marks and not set(marks) & {".", "X"}:
+        return True
     ran = _UNITTEST_SUMMARY_RE.findall(output)
-    if ran and all(f"skipped={count}" in detail for count, detail in ran):
-        return True  # unittest ends "OK (skipped=N)" even when all N of its N tests were skipped
+    if ran and all(
+            sum(int(n) for n in re.findall(r"(?:skipped|expected failures)=(\d+)", detail)) >= int(count)
+            for count, detail in ran):
+        return True  # unittest ends "OK (...)" even when none of its N tests passed
     # Explicit counts outrank individual labels: a green Node suite can contain only skipped tests.
     pass_totals = _PASS_TOTAL_RE.findall(output)
     if pass_totals and not any((tap_or_spec or junit).lstrip("0") for tap_or_spec, junit in pass_totals):
@@ -1450,6 +1487,8 @@ def _classify_test_or_check(command: str, *, chain_passed: bool = False) -> tupl
         if _basename(core[0]) == "cd":
             continue
         info = _segment_test_or_check(seg)
+        if any(t.startswith("PYTEST_ADDOPTS=") for t in seg[:len(seg) - len(core)]):
+            info = None  # the variable can turn the run into a collection or setup pass
         if info is None or _RUNS_NOTHING.intersection(core):
             if chain_passed:
                 continue

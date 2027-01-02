@@ -16,6 +16,7 @@ PASSING = "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\
 FAILING = PASSING.replace("pass\n", "self.fail('x')\n")
 SKIPPED = PASSING.replace("pass\n", "self.skipTest('x')\n")
 EMPTY = "import unittest\n"
+XFAIL = FAILING.replace("    def test_it", "    @unittest.expectedFailure\n    def test_it")
 
 # {run} is the test command.
 SHAPES = (
@@ -52,6 +53,26 @@ NEVER = (
     "{run} > t.log 2>&1; echo done",
     "{run} > t.log 2>&1; tail -n 1 t.log",
     "$PY -m unittest test_case; echo done",
+    "{run} 2>/dev/null",
+    "PYTEST_ADDOPTS=--collect-only {py} -B -m pytest -q test_case.py",
+    "{py} -B -m pytest --setup-only test_case.py",
+    # Each of these once earned a receipt for a failed or unrun runner.
+    "mkdir -p sub; {run} > t.log 2>&1; cd sub; tail -n 3 t.log",
+    "{run} > 1t.log 2>&1; tail -n 3 t.log",
+    "LOG=a.log; {run} > $LOG 2>&1; LOG=b.log; tail -n 3 $LOG",
+    "command {run}; {run} >/dev/null 2>&1; echo $?; tail -n 3 /dev/null",
+    "{run} >/dev/null 2>&1; printf '1 passed in 0.01s\\n'",
+    "{run} >/dev/null 2>&1; echo '1 passed in 0.01s'",
+    "false && {run} > t.log 2>&1; tail -n 3 t.log",
+    ". ./stop.sh; {run}",
+    "source ./stop.sh; {run}",
+    "builtin exit 0; {run}",
+    "PY={py}; PY=true; $PY -m unittest test_case; echo done",
+    "{run} --help; echo done",
+    "PYTEST_ADDOPTS=--collect-only {run}; echo done",
+    "{py} -m pytest --version; echo done",
+    "{py} -m pytest --setup-only test_case.py; echo done",
+    "{py} -m pytest -qq -s --tb=no --no-summary test_case.py 2>&1 | tail -n 5",
 )
 
 
@@ -61,6 +82,10 @@ class ReceiptCommandShapeTests(unittest.TestCase):
         turn_truth.reset_for_tests()
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "test_case.py").write_text(body)
+            Path(tmp, "stop.sh").write_text("exit 0\n")
+            # A stale passing log, for the shapes that read the wrong file.
+            for log in ("t.log", "b.log"):
+                Path(tmp, log).write_text("Ran 1 test in 0.001s\n\nOK\n")
             py = shlex.quote(sys.executable)
             command = shape.format(py=py, run=f"{py} -m unittest test_case")
             done = subprocess.run(["bash", "-c", command], cwd=tmp, stdout=subprocess.PIPE,
@@ -78,7 +103,7 @@ class ReceiptCommandShapeTests(unittest.TestCase):
                 self.assertTrue(self._receipts(PASSING, shape))
 
     def test_failed_zero_or_skipped_run_earns_none(self) -> None:
-        for body in (FAILING, EMPTY, SKIPPED):
+        for body in (FAILING, EMPTY, SKIPPED, XFAIL):
             for shape in SHAPES + NEVER:
                 with self.subTest(body=body, shape=shape):
                     self.assertEqual(self._receipts(body, shape), ())
@@ -87,6 +112,10 @@ class ReceiptCommandShapeTests(unittest.TestCase):
         for shape in NEVER:
             with self.subTest(shape=shape):
                 self.assertEqual(self._receipts(PASSING, shape), ())
+
+    def test_quiet_pytest_that_only_skipped_earns_none(self) -> None:
+        self.assertEqual(self._receipts(SKIPPED, "{py} -B -m pytest -qq test_case.py"), ())
+        self.assertTrue(self._receipts(PASSING, "{py} -B -m pytest -qq test_case.py"))
 
     def test_one_visible_pass_does_not_cover_a_second_hidden_run(self) -> None:
         shape = "{run} 2>&1; {run} 2>&1 | tail -0; echo done"
