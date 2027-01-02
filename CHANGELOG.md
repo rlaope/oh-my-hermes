@@ -15,10 +15,19 @@ All notable changes will be documented here.
   Follow the work in the sidebar, steer a ticket from the board, and have a separate bot
   check the results. Retrying a rejected ticket keeps unrelated results intact.
 
+- **A finished Todo list in OMH Desktop leaves by itself.** It folds when the last
+  task is done, disappears a few seconds after the reply, and goes at once when you
+  send the next prompt. Unfinished or blocked work stays, a new list shows up again,
+  and the tasks button at the top right brings a finished one back.
+
 - **The OMH terminal keeps the picture behind it.** In omher, a terminal theme with
   a picture or a gradient now shows behind the OMH terminal too, and comes back
   when you leave a launch look that has its own background. The OH-MY-HERMES logo
   is solid again in terminals that raise text contrast, without rows of `#` in it.
+- **Vim mode works in a question's text field.** With `display.vim_mode` on,
+  the first Esc goes to NORMAL and keeps the question open with your text, and
+  a second Esc cancels it. Before, one Esc threw the question away. Passwords,
+  secrets and the tell row stay as they were.
 - **`omh codegraph` finds far more of the links between your files.** In
   TypeScript and JavaScript it now follows `tsconfig` aliases such as `@/lib`,
   packages of the same repository, and `require()` inside functions. In Python

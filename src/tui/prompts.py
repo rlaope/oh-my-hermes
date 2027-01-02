@@ -74,7 +74,7 @@ from .keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Paste, list_nav_step
 from .markdown import wrap_prefixed
 from .style import Line, Span, Style, fill, is_fill
 from .theme import CATCH_MARK, Theme
-from .width import TAB_CELLS, cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import TAB_CELLS, cell_width, char_width, clusters, line_width, truncate, truncate_left, truncate_line, wrap_line
 
 # The order is the distance from safe: deny first, then the narrowest allow
 # (selected as the slot opens, `APPROVAL_DEFAULT`), then the broadest. `always` is Hermes' permanent allow:
@@ -257,6 +257,12 @@ class PromptSlot:
     # The field's words before the composer's caret, as `draft` shows them: where the caret stands on the field's row.
     draft_before: str = ""
     draft_marks: tuple[tuple[int, int], ...] = ()
+    # Vim VISUAL's selection in `draft`, for the field's row, which draws no composer to show it.
+    draft_selection: tuple[int, int] | None = None
+    # The field is modal and in INSERT, so its next Esc only leaves INSERT and the key rows must not say it cancels.
+    field_insert: bool = False
+    # The field is in NORMAL or VISUAL: the caret stands on a character, which a scrolled row keeps in view.
+    field_normal: bool = False
     # What the model wrote only into its reasoning before asking a clarify with no reply text (`silent_lead`),
     # drawn dim above the first question as its context; "" when the reply said it, or nothing could be read.
     silent_lead: str = ""
@@ -313,15 +319,22 @@ class PromptSlot:
             return APPROVAL_KEYS
         if self.method == "clarify":
             if not self._current_choices():
-                return CLARIFY_TEXT_KEYS
+                return self._field_keys(CLARIFY_TEXT_KEYS)
             if self.typing:
-                return CLARIFY_FIELD_KEYS
+                return self._field_keys(CLARIFY_FIELD_KEYS)
             if not self._other_row():
                 return CLARIFY_CLOSED_KEYS
             if self._multi():
                 return tuple(form.format(send=self._submit_label().lower()) for form in CLARIFY_MULTI_KEYS)
             return CLARIFY_CHOICE_KEYS
         return VALUE_KEYS
+
+    def _field_keys(self, forms: tuple[str, ...]) -> tuple[str, ...]:
+        """`forms`, with what Esc does in a modal field's INSERT."""
+        if not self.field_insert:
+            return forms
+        return tuple(form.replace("esc cancels", "esc normal").replace("Esc to cancel", "Esc for NORMAL")
+                     for form in forms)
 
     def keys_while(self, turn_runs: bool) -> tuple[str, ...]:
         """`keys`, for whether a turn runs: an approval's deny stops only a turn that runs (`APPROVAL_IDLE_KEYS`)."""
@@ -956,7 +969,7 @@ class PromptSlot:
             lead_rows = [*lead_rows[: LEAD_ROWS - 1], _ends_with_more(lead_rows[LEAD_ROWS - 1], width, theme)]
         head: list[Line] = [*lead_rows, *wrap_line(
             (Span("? ", theme.user), Span(str(question.get("question", "")) + counter, theme.text), *queued), width)]
-        return _keep_ends([*head, (Span("  type an answer and press enter · esc cancels", theme.hint),)], max_rows,
+        return _keep_ends([*head, (Span(self._field_keys(("  type an answer and press enter · esc cancels",))[0], theme.hint),)], max_rows,
                           width, theme)
 
     def _with_silent_lead(self, lead: str) -> str:
@@ -1054,6 +1067,8 @@ class PromptSlot:
             kind = "field" if self.typing else "choice" if not self._multi() else "multi" if (
                 self.selected != self._submit_row()) else "send" if self.ticked or self.draft_sent.strip() else "skip"
             forms = tuple(form.format(send=self._submit_label()) for form in CLARIFY_FOOTERS[kind])
+            if kind == "field":
+                forms = self._field_keys(forms)
             said = [f"{form} · {waited}" for form in forms] + list(forms) if waited else list(forms)
             indent = " " * len(SLOT_BAR)
             fits = [form for form in said if cell_width(indent + form) <= width]
@@ -1074,29 +1089,35 @@ class PromptSlot:
 
         def styled(text: str, offset: int = 0) -> tuple[Span, ...]:
             # Ranges refer to the labelled one-line draft, not to screen cells.
+            def inside(span: tuple[int, int]) -> tuple[int, int]:
+                return max(span[0] - offset, 0), min(span[1] - offset, len(text))
+
+            marks = [inside(mark) for mark in self.draft_marks] if not self.masked else []
+            selected = inside(self.draft_selection) if self.draft_selection else (0, 0)
+            cuts = sorted({0, len(text), *(at for span in (*marks, selected) for at in span if 0 <= at <= len(text))})
             spans: list[Span] = []
-            at = 0
-            for left, right in self.draft_marks if not self.masked else ():
-                left, right = max(left - offset, 0), min(right - offset, len(text))
-                if right <= left:
-                    continue
-                spans.extend((Span(text[at:left], theme.text),
-                              Span(text[left:right], replace(theme.text, underline=True))))
-                at = right
-            spans.append(Span(text[at:], theme.text))
+            for left, right in zip(cuts, cuts[1:]):
+                style = theme.text
+                if any(start <= left and right <= end for start, end in marks):
+                    style = replace(style, underline=True)
+                if selected[0] <= left and right <= selected[1]:
+                    style = replace(style, reverse=True)
+                spans.append(Span(text[left:right], style))
             return tuple(spans)
         if cell_width(words) <= room:
             return (*mark, *styled(words)), start + cell_width(before)
+        under = next(iter(clusters(words[len(before):])), "") if self.field_normal else ""
         # Scroll: the caret's words end the row, unless it stands near the start.
         head = cell_width(before)
-        if head < room:
+        if head + cell_width(under) < room:
             return (*mark, *truncate_line(styled(words), room)), start + head
-        shown = truncate_left(before, room)
+        kept = before + under
+        shown = truncate_left(kept, room)
         # Words after the caret that the row cannot show: a dim `…` where they start, under the caret.
-        rest = (Span("…", theme.muted),) if len(before) < len(words) else ()
-        cut = len(before) - len(shown) + 1
-        body = (Span("…", theme.text), *styled(shown[1:], cut)) if shown != before else styled(shown)
-        return (*mark, *body, *rest), start + cell_width(shown)
+        rest = (Span("…", theme.muted),) if len(kept) < len(words) else ()
+        cut = len(kept) - len(shown) + 1
+        body = (Span("…", theme.text), *styled(shown[1:], cut)) if shown != kept else styled(shown)
+        return (*mark, *body, *rest), start + cell_width(shown) - cell_width(under)
 
     def _value_lines(self, width: int, theme: Theme, queued: Line) -> list[Line]:
         label = {

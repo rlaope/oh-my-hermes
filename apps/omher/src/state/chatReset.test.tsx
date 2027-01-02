@@ -100,10 +100,15 @@ describe("canonical chat.reset and /undo state handling (#3575)", () => {
     const store = createStore(f.bridge, { now: () => (clock += 10) });
     await store.actions.init();
 
-    // Seed btw answer and a next-prompt suggestion before resetting
+    // Seed a btw answer and an official suggestion for an admitted, completed turn.
     f.emit({ event: "btw.answer", bot: "kami", task_id: "b1", question: "q", text: "a", error: "" });
-    f.emit({ event: "turn.start", bot: "kami" });
-    f.emit({ event: "turn.end", bot: "kami", outcome: "done", suggestion: { text: "keep going", source: "hermes" } });
+    f.emit({ event: "turn.start", bot: "kami", admission_key: "legacy-submit" });
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done", suggestion: { text: "legacy", source: "hermes" } });
+    expect(store.getState().chats.kami!.suggestion).toBeUndefined();
+    f.emit({ event: "turn.start", bot: "kami", admission_key: "reset-submit" });
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    const official = { event: "prompt.suggestion", bot: "kami", text: "keep going", turn_id: "reset-screen-turn", admission_key: "reset-submit" } as const;
+    f.emit(official);
     expect(store.getState().chats.kami!.items.some((i) => i.kind === "user" && i.text === "first")).toBe(true);
     expect(store.getState().chats.kami!.btw?.text).toBe("a");
     expect(store.getState().chats.kami!.suggestion).toBe("keep going");
@@ -118,6 +123,9 @@ describe("canonical chat.reset and /undo state handling (#3575)", () => {
     expect(chat.turn).toBeNull();
     expect(chat.lastTurn).toBeNull();
     expect(chat.resetSeq).toBe(1);
+    f.emit(official);
+    expect(store.getState().chats.kami!.suggestion).toBeUndefined();
+    expect(f.ops("chat.send").map((p) => p.text)).toEqual(["/new"]);
   });
 
   it("exposes chatReset action sending canonical chat.reset op for main chat and threads", async () => {

@@ -130,7 +130,7 @@ class WindowsPeer(unittest.TestCase):
         (self.agent / 'hermes.exe').write_bytes(f'MZ\0#!{sys.executable} -I not-a-launcher'.encode())
         code, lines, _ = self.launch('cmd', BRIDGE)
         self.assertNotEqual(code, 0)
-        self.assertTrue(any(x.startswith('OMHER_PEER_NO_HERMES') for x in lines), lines)
+        self.assertEqual(lines, ['OMHER_PEER_PATH'])
 
     def test_explicit_venv_precedes_a_different_homes_launcher(self):
         import venv
@@ -285,6 +285,142 @@ class WindowsPeer(unittest.TestCase):
         self.assertIn('OMHER_PEER_BAD_COPY', lines)
         self.assertNotIn('started', lines)
         self.assertEqual(list(cache.iterdir()), [target])
+
+    def test_stale_launcher_does_not_hide_a_working_fallback(self):
+        missing = self.home / 'old path' / 'python.exe'
+        (self.agent / 'hermes.exe').write_bytes(f'MZ\0#!{missing} -I\nPK\x03\x04'.encode())
+        code, lines, err = self.launch('cmd', BRIDGE)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(lines[-1], 'started')
+
+    def test_moved_python_is_not_a_missing_install(self):
+        missing = self.home / 'old path' / 'python.exe'
+        self.shim.write_text(f'@echo off\n"{missing}" -I\n', encoding='utf-8')
+        for shell in ('cmd', 'powershell'):
+            with self.subTest(shell=shell):
+                code, lines, _ = self.launch(shell, b'')
+                self.assertNotEqual(code, 0)
+                self.assertEqual(lines, ['OMHER_PEER_PATH'])
+        self.env['OMHER_HERMES_PYTHON'] = sys.executable
+        self.assertEqual(self.launch('cmd', BRIDGE)[0], 0)
+
+    def test_bad_override_directory_and_truncated_launcher_are_path_errors(self):
+        self.shim.unlink()
+        directory = self.home / 'local/hermes/hermes-agent/venv/Scripts/python.exe'
+        exe = self.agent / 'hermes.exe'
+        self.env['OMHER_HERMES_PYTHON'] = str(self.home / 'missing.exe')
+        for case in ('override', 'directory', 'truncated'):
+            with self.subTest(case=case):
+                if case == 'directory':
+                    del self.env['OMHER_HERMES_PYTHON']
+                    directory.mkdir(parents=True)
+                elif case == 'truncated':
+                    directory.rmdir()
+                    exe.write_bytes(b'MZ')
+                code, lines, _ = self.launch('cmd', b'')
+                self.assertEqual(code, 3)
+                self.assertEqual(lines, ['OMHER_PEER_PATH'])
+
+    def git_discovery(self, env):
+        import shutil
+
+        bash = shutil.which('bash.exe', path=str(Path(os.environ['ProgramFiles']) / 'Git/bin'))
+        if not bash:
+            self.skipTest('requires Git Bash')
+        script = (SRC / 'peers.rs').read_text(encoding='utf-8').split(
+            'pub const DISCOVER_PYTHON: &str = r#"', 1)[1].split('"#;', 1)[0]
+        return subprocess.run([bash, '-c', 'set -u\nPATH=/usr/bin:/bin\n' + script], env=env,
+                              capture_output=True, timeout=LAUNCH_LIMIT)
+
+    def test_git_bash_legacy_home_follows_user_profile_without_localappdata(self):
+        env = dict(self.env, HOME=str(self.home))
+        env.pop('LOCALAPPDATA', None)
+        legacy = self.home / '.hermes/bin/hermes.cmd'
+        legacy.parent.mkdir(parents=True)
+        self.shim.replace(legacy)
+        result = self.git_discovery(env)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.decode().splitlines()[0], f'OMHER_PEER_PYTHON {sys.executable}')
+        preferred = self.home / 'AppData/Local/hermes/bin/hermes.cmd'
+        preferred.parent.mkdir(parents=True)
+        # The same real interpreter, spelled differently so the selected shim is observable.
+        legacy.write_bytes(f'@echo off\n"{Path(sys.executable).as_posix()}" -I\n'.encode())
+        preferred.write_bytes(f'@echo off\n"{sys.executable}" -I\n'.encode())
+        result = self.git_discovery(env)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.decode().splitlines()[0], f'OMHER_PEER_PYTHON {sys.executable}')
+
+    def test_windows_discovery_parity(self):
+        python = Path(sys.executable)
+        exe = self.agent / 'hermes.exe'
+        self.shim.unlink()
+        for case in ('single', 'utf16', 'utf32', 'cr-only', 'user-home', 'truncated', 'bad-prefix', 'oversize', 'valid',
+                     'padded-home', 'padded-pin', 'profile', 'default'):
+            with self.subTest(case=case):
+                self.env.pop('OMHER_HERMES_PYTHON', None)
+                self.env.pop('HERMES_HOME', None)
+                exe.unlink(missing_ok=True)
+                self.shim.unlink(missing_ok=True)
+                home = self.home / 'local/hermes'
+                if case in ('truncated', 'bad-prefix', 'oversize', 'valid', 'cr-only'):
+                    prefix = b'#x' if case == 'bad-prefix' else b'#!'
+                    suffix = b'' if case == 'truncated' else b'\r\nPK\x03\x04'
+                    if case == 'cr-only':
+                        suffix = b'\rPK\x03\x04'
+                    exe.write_bytes(b'MZ\0' + prefix + f'"{python}" -I'.encode() + suffix)
+                    if case == 'oversize':
+                        with exe.open('ab') as stream:
+                            stream.truncate(4194305)
+                elif case == 'padded-pin':
+                    self.env['OMHER_HERMES_PYTHON'] = f' {python} '
+                else:
+                    if case == 'padded-home':
+                        self.env['HERMES_HOME'] = f' {home} '
+                    elif case == 'profile':
+                        self.env['HERMES_HOME'] = str(home / 'profiles/demo')
+                    elif case == 'default':
+                        self.env['HERMES_HOME'] = str(self.home / 'elsewhere')
+                    quote = "'" if case == 'single' else '"'
+                    self.shim.write_bytes(f'@echo off\r\n{quote}{python}{quote} -I\r\n'.encode(
+                        {'utf16': 'utf-16', 'utf32': 'utf-32'}.get(case, 'utf-8')))
+                env = self.env.copy()
+                if case in ('profile', 'padded-home'):
+                    env['LOCALAPPDATA'] = str(self.home / 'empty')
+                if case == 'user-home':
+                    env.update(LOCALAPPDATA='', HOME=str(self.home))
+                    dest = self.home / 'AppData/Local/hermes/bin/hermes.cmd'
+                    dest.parent.mkdir(parents=True)
+                    self.shim.replace(dest)
+                result = self.git_discovery(env)
+                script = (SRC / 'peer_windows.ps1').read_text(encoding='utf-8').split('$start =', 1)[0]
+                native = subprocess.run(['powershell.exe', '-NoProfile', '-Command', script + '\nWrite-Output $py'],
+                                        env=env, capture_output=True, timeout=LAUNCH_LIMIT)
+                if case in ('truncated', 'bad-prefix', 'oversize'):
+                    for run in (native, result):
+                        self.assertEqual(run.returncode, 3, run.stderr)
+                        self.assertEqual(run.stdout.strip(), b'OMHER_PEER_PATH')
+                else:
+                    for run in (native, result):
+                        self.assertEqual(run.returncode, 0, run.stderr)
+                        selected = run.stdout.decode().splitlines()[0].removeprefix('OMHER_PEER_PYTHON ')
+                        self.assertEqual(Path(selected), python)
+
+    def test_git_bash_and_powershell_require_the_same_batch_header(self):
+        warm = False
+        for header, valid in [('', False), ('rem unrelated\n', False), ('\n@echo off\n', False),
+                              ('@echo off\n', True), ('\ufeff@ECHO OFF\r\n\r\n', True)]:
+            with self.subTest(header=header):
+                self.shim.write_bytes(f'{header}"{sys.executable}" -I\r\n'.encode())
+                result = self.git_discovery(self.env)
+                code, lines, _ = self.launch('cmd', BRIDGE if valid else b'', warm=warm)
+                warm = warm or valid
+                self.assertEqual(code, 0 if valid else 3, lines)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if valid:
+                    self.assertTrue(result.stdout.startswith(b'OMHER_PEER_PYTHON '))
+                else:
+                    self.assertEqual(result.stdout.strip(), b'OMHER_PEER_PATH')
+                    self.assertEqual(lines, ['OMHER_PEER_PATH'])
 
     def test_missing_interpreter_is_explicit(self):
         self.shim.unlink()

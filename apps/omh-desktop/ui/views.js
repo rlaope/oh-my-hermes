@@ -27,6 +27,7 @@ import { textOf } from "./state.js"
 import { interview } from "./interview.js"
 import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
+import { dockOpen } from "./taskDock.js"
 
 export const base = (path) =>
   String(path || "")
@@ -147,7 +148,7 @@ function topbar(s) {
           "collapseTasks",
           c.tasks.todos?.length ? "todo" : "dag",
           "Toggle tasks",
-          c.collapsed ? "" : "sel",
+          dockOpen(c) ? "sel" : "",
         )
       : "") +
     ic("search", "search", "Find actions and work (" + keys.search + ")") +

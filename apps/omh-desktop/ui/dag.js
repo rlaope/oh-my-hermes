@@ -1,6 +1,7 @@
 import { btn, esc, icon } from "./art.js"
 import { categoryMark } from "./dag-visuals.js"
 import { dagBusy, mark } from "./render.js"
+import { showTasks } from "./taskDock.js"
 
 const back = () => btn("dagPick:back", icon("left") + "Back to DAG", "soft")
 
@@ -169,7 +170,7 @@ export async function dagAction(s, key, idx, { call, modal, render, notify, conf
       return modal("Retry · " + title, routes(next), { dagPicker: next, nodeId: node.id })
     }
     c.tab = "dag"
-    c.collapsed = false
+    showTasks(c)
     s.modal = null
     notify("Retry requested. The new node will show the observed model and outcome.")
   } catch (error) {

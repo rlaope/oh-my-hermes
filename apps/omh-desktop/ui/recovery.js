@@ -142,7 +142,7 @@ export async function restoreSessions(s, rpc, context, current) {
         checkpoint ? undefined : pending ? { text: pending.text, attachments: pending.attachments,
           reason: "connection", ambiguous: true } : c.interruption
       const previousCommands = commandSnapshot(c)
-      Object.assign(c, resumed, { draft: c.draft, files: c.files, collapsed: c.collapsed, tab: c.tab,
+      Object.assign(c, resumed, { draft: c.draft, files: c.files, collapsed: c.collapsed, dock: c.dock, tab: c.tab,
         // The new handle cannot confirm receipt of an in-flight follow-up.
         queue: c.queue, queuePaused: !!c.queue?.length,
         previousCommands, interruption, checkpoint, recall: undefined, turn: null,

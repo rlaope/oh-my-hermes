@@ -108,6 +108,7 @@ from ..local_patch_recovery import augment_patch_failure, classify_patch_result
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
+from ..omher_surface import omher_turn
 from ..output_compactor import compact_large_tool_output
 from ..persistent_worker import _inside_execute_code_sandbox
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output, silence_token
@@ -324,31 +325,37 @@ def _judged_room_key(kwargs: dict[str, Any]) -> str:
     return session_room_key()
 
 
+def _strip_next_prompt(text: object) -> str | None:
+    stripped = without_next_prompt(text)
+    if stripped is None:
+        return None
+    # Hermes treats an empty output-hook result as unchanged.
+    return stripped if stripped.strip() else BLOCK_ONLY_REPLY
+
+
 def transform_llm_output(**kwargs: Any) -> str | None:
     """The reply without its `omh-next` blocks (`next_prompt`), then every other end-of-turn pass over that reply.
 
-    The next-prompt block that ends a reply is not prose: it goes first, whatever the next-prompt setting, so the
-    persisted row, every export, memory and summary read the reply without it, and the passes below see the reply
-    the person reads. A block that does not end the reply is reply text and stays. When none of them changes it, the stripped reply is this hook's answer. A reply that was nothing but a
-    block becomes `BLOCK_ONLY_REPLY`: Hermes reads an empty answer from this hook as "unchanged" and would keep the
-    block (`agent/turn_finalizer.py`).
+    On an omher turn, `omh-next` is reply text and only the other passes run.
+    Otherwise a trailing legacy block goes first, whatever the next-prompt setting, so the persisted row and
+    downstream passes see the reply without it. A block that does not end the reply stays.
     """
-    stripped = without_next_prompt(kwargs.get("response_text"))
+    strip_legacy = not omher_turn()
+    stripped = _strip_next_prompt(kwargs.get("response_text")) if strip_legacy else None
     if stripped is not None:
-        stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
         kwargs = {**kwargs, "response_text": stripped}
     told = main_session.written(kwargs)
     if told is not None:
         stripped = told
         kwargs = {**kwargs, "response_text": told}
-    changed = _transform_reply(**kwargs)
+    changed = _transform_reply(strip_legacy=strip_legacy, **kwargs)
     # A pass can bring back text this hook never saw (the round-end sentinel restores the answer `pre_verify`
     # stashed, block and all): strip any trailing next-prompt block before final claim/receipt checks so
     # appended notices sit at the true end and never mask a block.
-    if changed is not None:
-        again = without_next_prompt(changed)
+    if strip_legacy and changed is not None:
+        again = _strip_next_prompt(changed)
         if again is not None:
-            changed = again if again.strip() else BLOCK_ONLY_REPLY
+            changed = again
     session_id = str(kwargs.get("session_id") or "")
     reply = changed if changed is not None else (stripped if stripped is not None else kwargs.get("response_text"))
     guard_outcome = (
@@ -374,7 +381,7 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     return changed
 
 
-def _transform_reply(**kwargs: Any) -> str | None:
+def _transform_reply(*, strip_legacy: bool, **kwargs: Any) -> str | None:
     """The end-of-turn half of unarmed remote waits, then the delegation snapshot.
 
     Hermes fires this once per turn after the tool loop with ``response_text``,
@@ -408,12 +415,12 @@ def _transform_reply(**kwargs: Any) -> str | None:
     answer passes unchanged.
     """
     restored = restore_round_end_answer(session_id=kwargs.get("session_id"), response_text=kwargs.get("response_text"))
-    if restored is not None:
+    if restored is not None and strip_legacy:
         # The stashed answer is the model's reply before the round-end check, block and all: it loses its block here,
         # before any pass below appends to it and the block stops being the reply's end.
-        without = without_next_prompt(restored)
+        without = _strip_next_prompt(restored)
         if without is not None:
-            restored = without if without.strip() else BLOCK_ONLY_REPLY
+            restored = without
     handled, replacement = judged_reply(
         kwargs.get("turn_id"), restored if restored is not None else kwargs.get("response_text"),
         room_key=_judged_room_key(kwargs),

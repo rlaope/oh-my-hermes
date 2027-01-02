@@ -25,7 +25,7 @@ import { ProvidersPage } from "./providers/ProvidersPage";
 import { TerminalPage } from "./terminal/TerminalPage";
 import { SshMarker } from "../peers/SshMarker";
 import { RemoteMachines } from "../peers/RemoteMachines";
-import { openChangeServer, serverLabel, useServerMode } from "../app/remote";
+import { openChangeServer, phonePage, serverLabel, useServerMode } from "../app/remote";
 import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
@@ -40,6 +40,7 @@ import { MemoryPage } from "./memory/MemoryPage";
 import { UsagePage } from "./UsagePage";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { DelegatedFast } from "./DelegatedFast";
+import { SuggestionProfile } from "./SuggestionProfile";
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
 import { WaitTime } from "./WaitTime";
@@ -89,10 +90,10 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const list = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   // the conditions the pages show their rows under (search.ts `when`)
-  const remote = useServerMode().mode === "remote";
+  const { mode } = useServerMode();
   const shells = useShells();
   const results = q.trim()
-    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, themes: !!themeHost(), bots: s.bots }), q)
+    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote: mode === "remote", wsl: mode === "wsl", phone: phonePage(), shells: !!shells?.length, themes: !!themeHost(), bots: s.bots }), q)
     : null;
 
   // ⌘F / Ctrl+F while Settings is the surface in use (nothing focused, or focus in it); a terminal or the chat keeps
@@ -360,6 +361,7 @@ function providerName(opts: ModelOptions | undefined, slug: string): string {
 }
 
 function BotPage({ bot }: { bot: Bot }) {
+  const desktop = useServerMode().mode === "local" && !phonePage();
   const s = useStore();
   const chat = s.chats[bot.name];
   const opts = s.models[bot.name];
@@ -403,6 +405,7 @@ function BotPage({ bot }: { bot: Bot }) {
         </div>
       </div>
       <BotFacts info={info} />
+      {desktop && <SuggestionProfile key={bot.name} bot={bot.name} title={t("sug.title")} />}
       <BotSections key={bot.name} bot={bot} />
 
       <div className="st-gh">{t("set.profile")}</div>
