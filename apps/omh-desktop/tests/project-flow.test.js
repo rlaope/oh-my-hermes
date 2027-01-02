@@ -16,6 +16,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
     set innerHTML(value) { menuWrites++; menuHtml = value },
   }
   const calls = []
+  const zooms = []
   const released = []
   let holdSteer, resumeSteer, finishInstall, holdActivity, resumeActivity, holdPrompt, resumePrompt
   let windowCloses = 0, finishRestart, restarts = 0
@@ -28,6 +29,7 @@ test("a new chat can send directly or opt into a folder before its first send", 
     event: { listen: addEventListener },
     core: {
       async invoke(name, args) {
+        if (name === "desktop_zoom") return zooms.push(args.percent)
         if (name === "desktop_reconnect") {
           restarts++
           return new Promise(resolve => { finishRestart = resolve })
@@ -147,6 +149,15 @@ test("a new chat can send directly or opt into a folder before its first send", 
   await command("closeTab")
   assert.equal(windowCloses, 1)
   assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
+  const priorAppearance = store.get("omh.desktop.appearance.v1")
+  for (const key of ["=", "+", "-", "0"]) {
+    let prevented = false
+    handlers.keydown({ key, metaKey:true, target:draft, preventDefault() { prevented = true } })
+    assert.equal(prevented, true)
+    await settle()
+  }
+  assert.deepEqual(zooms, [105,110,105,100])
+  assert.equal(store.get("omh.desktop.appearance.v1"), priorAppearance)
   await click("grouping")
   await click("refresh")
   assert.equal(paramsFor("session.list").length, 2)

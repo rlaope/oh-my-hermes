@@ -2,6 +2,21 @@
 //! percentage for the invoking main window.
 use serde_json::Value;
 
+fn zoom_factor(percent: u8) -> Result<f64, String> {
+    if !(75..=125).contains(&percent) || !percent.is_multiple_of(5) {
+        return Err("Invalid UI zoom.".into());
+    }
+    Ok(f64::from(percent) / 100.0)
+}
+
+// The main_only handler admits app windows only. Never accept a target label.
+#[tauri::command]
+pub fn desktop_zoom(webview: tauri::Webview, percent: u8) -> Result<(), String> {
+    webview
+        .set_zoom(zoom_factor(percent)?)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn desktop_transparency(webview: tauri::Webview, transparency: u8) -> Result<Value, String> {
     if webview.label() != "main" {
@@ -75,7 +90,18 @@ pub fn desktop_icon(webview: tauri::Webview, variant: String) -> Result<Value, S
 
 #[cfg(test)]
 mod tests {
-    use super::icon;
+    use super::{icon, zoom_factor};
+
+    #[test]
+    fn zoom_accepts_only_supported_steps() {
+        for n in 0..=u8::MAX {
+            if (75..=125).step_by(5).any(|step| step == n) {
+                assert_eq!(zoom_factor(n).unwrap(), f64::from(n) / 100.0);
+            } else {
+                assert!(zoom_factor(n).is_err());
+            }
+        }
+    }
 
     #[test]
     fn dock_choices_only_load_bundled_assets() {

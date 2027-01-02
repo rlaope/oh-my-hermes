@@ -479,9 +479,15 @@ On macOS, **Window transparency** lets the desktop behind the main window
 show through. It starts at 0% and fades the entire window, including text,
 by up to 15%. Reduce Transparency in macOS keeps the window opaque.
 
-Under **Text size**, adjust the chat and composer font size from `12px` to `20px`
-(default `14px`) via the slider, preset chips, or `Cmd/Ctrl + = / - / 0`. The
-saved size is applied before first paint on startup.
+Under **UI zoom**, use the presets or the − and + buttons to scale the whole
+interface from 75% to 125% in five-point steps. Hold `Cmd` (macOS) or `Ctrl`
+(Windows/Linux) and press `+` or `=` to zoom in, `-` to zoom out, or `0` to
+reset to 100%. Desktop remembers the zoom on this device across windows and
+restarts. In the image viewer, unmodified keys still control the image.
+
+**Text size** separately sets the chat and composer font from `12px` to `20px`
+(default `14px`) with the slider or presets. The shortcuts above used to change
+this setting. Zooming or resetting zoom preserves your saved text size.
 
 Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
 photo on Mac. Change **Opacity** independently and switch between **New chat**

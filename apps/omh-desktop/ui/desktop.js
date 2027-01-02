@@ -79,7 +79,7 @@ import { mountMedia, rememberMedia, photoAction, videoAction } from "./mediaPrev
 import { closeViewer, viewing } from "./imageViewer.js"
 import { routingAction } from "./routing.js"
 import { activeChat, adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
-import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
+import { shortcutAllowed, shortcutFor, shortcutSheet, zoomShortcut } from "./shortcuts.js"
 
 import { preferences, setPreference, chooseSource } from "./preferences.js"
 import { agentWork } from "./agentWork.js"
@@ -4011,6 +4011,13 @@ function dispatchShortcut(name) {
 }
 
 document.addEventListener("keydown", (e) => {
+  const zoom = !composing && zoomShortcut(e)
+  if (zoom) {
+    e.preventDefault()
+    looks.change("zoom", zoom)
+    notify("UI zoom " + s.appearance.zoom + "%", 1200)
+    return
+  }
   if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && rowMenu.context(e)) return
   if (gatewayOpen()) {
     const key = shortcutFor(e)
@@ -4025,26 +4032,7 @@ document.addEventListener("keydown", (e) => {
     action(() => window.__TAURI__?.core?.invoke?.("desktop_new_window"))
     return
   }
-  if (command && !e.altKey && (key === "=" || key === "+" || key === "-" || key === "0") && !s.modal) {
-    if (key === "0") {
-      e.preventDefault()
-      looks.change("fontSize", 14)
-      notify("Text size 14px")
-      return
-    }
-    if (key === "=" || key === "+") {
-      e.preventDefault()
-      looks.change("fontSize", (s.appearance?.fontSize || 14) + 1)
-      notify("Text size " + s.appearance.fontSize + "px")
-      return
-    }
-    if (key === "-") {
-      e.preventDefault()
-      looks.change("fontSize", (s.appearance?.fontSize || 14) - 1)
-      notify("Text size " + s.appearance.fontSize + "px")
-      return
-    }
-  }
+
   if (promptKey(s, e, edit, fit)) return
   if (shopKey(e, s)) return
   if (key === "escape") {

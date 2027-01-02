@@ -34,6 +34,16 @@ export function shortcutFor(e, apple = mac) {
   return (e.shiftKey ? shifted : codes)[code] || ""
 }
 
+// Zoom remains available during setup, offline and in dialogs. Prefer the
+// typed symbol so a layout's + key is not mistaken for a numbered tab.
+export function zoomShortcut(e, apple = mac) {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || e.getModifierState?.("AltGraph")) return ""
+  if (apple ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return ""
+  if (e.key === "+" || e.key === "=") return "in"
+  if (e.key === "-") return "out"
+  return e.key === "0" ? "100" : ""
+}
+
 export function shortcutAllowed(s, action) {
   if (typeof action !== "string" || (!Object.hasOwn(keys, action) && !/^tabNumber:[1-9]$/.test(action))) return false
   if (action === "closeTab") return true
@@ -60,6 +70,7 @@ export function shortcutSheet(offline = false) {
     ["Navigation", [
       ["Search", keys.search], ["Gateway", keys.gateway], ["Toggle sidebar", keys.collapse],
       ["Settings", keys.settings], ["Keyboard shortcuts", keys.shortcuts],
+      ["UI zoom in / out / reset", mod + "+ / " + mod + "− / " + mod + "0"],
       ["Dismiss or go back", "Esc"],
     ]],
     ["Image viewer", [

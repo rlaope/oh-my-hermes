@@ -595,6 +595,7 @@ fn main() {
         .invoke_handler(links::main_only(tauri::generate_handler![
             appearance::desktop_icon,
             appearance::desktop_transparency,
+            appearance::desktop_zoom,
             wallpaper::desktop_wallpaper,
             links::desktop_open_link,
             links::desktop_new_window,
