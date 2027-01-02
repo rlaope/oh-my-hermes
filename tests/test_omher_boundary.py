@@ -2008,7 +2008,8 @@ class DocPins(unittest.TestCase):
         # 135: desktop-only GPT-Live preferences and checked session admission, extending rule 99.
         # 136: Windows desktop opt-in WSL2 backend integration (`wsl.rs`), fixed `wsl.exe` spawn + loopback bridge.
         # 137: desktop Swarm uses selected local and peer threads.
-        self.assertEqual(numbers, [n for n in range(1, 138) if n != 125 or 125 in numbers])
+        # 138: private opt-in for an owner-checked, local admission default.
+        self.assertEqual(numbers, [n for n in range(1, 139) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
@@ -10743,6 +10744,18 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                          {"thread.open", "thread.list", "thread.create", "chat.send", "chat.steer", "chat.interrupt"})
         config = json.loads((app / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(config["bundle"]["resources"]["../bridge/omher_swarm.py"], "bridge/omher_swarm.py")
+
+    def test_rule_138_admission_default(self) -> None:
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        self.assertIn("138. The local desktop can opt into an admission-only YOLO default", doc)
+        self.assertIn("yolo-default.json", doc)
+        self.assertIn("omher_yolo_default", doc)
+        fn = next(f for f in _bridge_functions(self.tree) if f.name == "_turn_yolo_default")
+        body = ast.unparse(fn)
+        self.assertIn("_is_phone_ws", body)
+        self.assertIn("_read_private_json", body)
+        self.assertIn("'config.get'", body)
+        assert_excludes(self, body, "config.set", "session.create", "approval.respond")
 
     def test_rule_134_session_yolo(self) -> None:
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")

@@ -24449,6 +24449,56 @@ class Bridge:
         except OSError as exc:
             raise BridgeError("swarm", "Could not access the local Swarm run. Check its storage.") from exc
 
+    async def _turn_yolo_default(self, conn, sid, chat, ws) -> bool:
+        """Rule 138: a private opt-in and positive owner decision, never a session write."""
+        if (ws is None or not self.local_desktop or self.read_only or ws not in self.clients
+                or self._is_phone_ws(ws) or ":" in conn.name or (chat and chat.kind != "thread")):
+            return False
+        target = chat or conn
+        client, epoch = conn.client, (conn.attach_n, target.reset_epoch, target.gap_epoch)
+
+        def current():
+            if (not self.local_desktop or self.read_only or ws not in self.clients or self._is_phone_ws(ws)
+                    or self.conns.get(conn.name) is not conn or not conn.connected
+                    or conn.client is not client or target.resets_in_flight or target.approval_uncertain
+                    or epoch != (conn.attach_n, target.reset_epoch, target.gap_epoch)):
+                return False
+            if chat:
+                if (conn.folders.get(chat.id) is not chat or chat.runtime_id != sid
+                        or chat.id in conn.archiving_threads or not self._is_thread(conn, chat.id)):
+                    return False
+                ids = chat.ids | {chat.id}
+                if not ids.isdisjoint(conn.main_ids):
+                    return False
+            else:
+                if conn.main_id != sid:
+                    return False
+                ids = conn.main_ids
+            return all(other is chat or (key not in ids and ids.isdisjoint(other.ids))
+                       for key, other in conn.folders.items())
+
+        if not current():
+            return False
+
+        def require_current():
+            if not current():
+                raise BridgeError("not_found", "Reopen this conversation")
+
+        pref = await asyncio.to_thread(_read_private_json, self.omher_home, "yolo-default.json", 256)
+        require_current()
+        if (not pref or set(pref) != {"version", "enabled"} or type(pref["version"]) is not int
+                or pref["version"] != 1 or pref["enabled"] is not True):
+            return False
+        key = "omher_yolo_default"
+        try:
+            decision = await self._call(conn, "config.get", session_id=sid, key=key)
+        except Exception as exc:
+            if not _named(exc, "GatewayRPCError"):
+                raise
+            decision = None  # older owner: no inference from the ordinary 0/1 display value
+        require_current()
+        return decision == {"key": key, "scope": "session", "session_id": sid, "value": "1"}
+
     async def op_approval_mode(self, p, ws) -> dict:
         """Rule 134: probe the session key before writing. Profile policy is display only."""
         bot, session = p.get("bot"), p.get("session")
@@ -24531,7 +24581,13 @@ class Bridge:
             if profile not in ("manual", "smart", "off"):
                 raise BridgeError("unsupported", "Profile policy unavailable")
             # No intervening profile RPC between the session probe and decision.
-            return await flag(), profile
+            enabled = await flag()
+            if not enabled and profile != "manual":
+                enabled = await self._turn_yolo_default(conn, sid, chat, ws)
+                check_target()
+                if enabled:
+                    target.inherited_yolo_marker = conversation[1]
+            return enabled, profile
 
         check_target()
         # One opaque freshness marker on this live chat, shared by windows, never sent to Hermes.
@@ -24544,7 +24600,9 @@ class Bridge:
         # Serialize the whole decision so a later intent cannot skip a pending change.
         async with conn.approval_locks.setdefault(sid, asyncio.Lock()):
             enabled, profile = await snapshot()
-            if "yolo" in p and enabled != p["yolo"]:
+            # A missing probe cannot turn the person's OFF into a successful no-op.
+            revoke = writing and not p["yolo"] and getattr(target, "inherited_yolo_marker", None) == marker
+            if writing and (enabled != p["yolo"] or revoke):
                 value = "1" if p["yolo"] else "0"
                 saved = await self._call_optional_rpc(conn, "config.set", session_id=sid, key="yolo", value=value)
                 # Readback confirms current settings, not durable persistence.
@@ -24558,6 +24616,8 @@ class Bridge:
                         or saved.get("key") != "yolo" or saved.get("scope") != "session"
                         or saved.get("value") != value or enabled != p["yolo"]):
                     raise BridgeError("unconfirmed", "Session YOLO could not be confirmed")
+                if revoke:
+                    target.inherited_yolo_marker = None
             return {"yolo": enabled, "profile": profile, "conversation": conversation[1]}
 
     async def op_chat_persistent(self, p, ws) -> dict:
@@ -24823,7 +24883,8 @@ class Bridge:
             conn.persistent.hold("New user input")
         pending[request] = (fingerprint, None)
         try:
-            res = await self._submit_input(conn, main, text, request, True, attachments=attachments, ws=ws, chat=chat)
+            inherit = await self._turn_yolo_default(conn, main, chat, ws)
+            res = await self._submit_input(conn, main, text, request, True, attachments=attachments, ws=ws, chat=chat, inherit=inherit)
         except Exception:
             # Retry uses the same input id (Hermes admission deduplication).
             pending.pop(request, None)
@@ -24835,7 +24896,7 @@ class Bridge:
             pending.pop(next(iter(pending)))
         return result
 
-    async def op_chat_send(self, p, ws=None) -> dict:
+    async def op_chat_send(self, p, ws=None, *, split_origin=None) -> dict:
         text = p.get("text")
         if not isinstance(text, str) or not text.strip():
             raise BridgeError("bad_request", "missing text")
@@ -24967,9 +25028,18 @@ class Bridge:
         if text:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
             # the turn's start can beat its reply
+            desktop_ws = None if p.get("phone") else ws
+            if split_origin:
+                desktop_ws = split_origin[0]
+            inherit = (not command and not confirm_reply and not voice_opts
+                       and await self._turn_yolo_default(conn, main, chat, desktop_ws))
+            if split_origin and split_origin[1:] != (conn.main_id, conn.attach_n, conn.reset_epoch, conn.gap_epoch):
+                inherit = False
+            if inherit and asked is not None:
+                asked["desktop_origin"] = (desktop_ws, main, conn.attach_n, conn.reset_epoch, conn.gap_epoch)
             send = {"asked": asked, "input": input_id, "allow_split": auto_thread} if chat is None else None
             res = await self._submit_input(conn, main, text, input_id, queued, attachments=attachments,
-                                           voice_opts=voice_opts, send=send, ws=ws, chat=chat)
+                                           voice_opts=voice_opts, send=send, ws=ws, chat=chat, inherit=inherit)
             res = res if isinstance(res, dict) else {}
             if her_prime and chat is not None:
                 chat.her_primed = True
@@ -25759,7 +25829,7 @@ class Bridge:
         }
 
     async def _submit_input(self, conn, main, text, input_id, queued=False, *, attachments=None, voice_opts=None,
-                            send=None, ws=None, chat=None):
+                            send=None, ws=None, chat=None, inherit=False):
         """Only a human main-chat send owns a potential split. Retire its reservation on refusal."""
         # A turn may start before the receipt. Capture its page and profile epoch before awaiting Hermes;
         # cached message replies never submit again and cannot claim the original page's admission.
@@ -25772,7 +25842,7 @@ class Bridge:
             while len(conn.split_sends) > 32:
                 conn.split_sends.pop(0)
         try:
-            res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
+            res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts, inherit=inherit)
         except Exception:
             if send is not None:
                 conn.split_sends = [s for s in conn.split_sends if s is not send]
@@ -25785,13 +25855,15 @@ class Bridge:
         return res
 
     async def _submit(self, conn: Conn, main_id: str, text: str, input_id: str, queued: bool = False,
-                      attachments: list[dict[str, str]] | None = None, voice: dict | None = None):
+                      attachments: list[dict[str, str]] | None = None, voice: dict | None = None, *, inherit=False):
         # The single place a turn is sent. It takes the main chat's id or a folder chat's that this bridge
         # created (both from _target), and nothing else. ``queued`` (a message the app held, steer queue): when the
         # session is still busy, Hermes runs it after that work in its own FIFO, never as a steer or interrupt.
         # ``attachments`` always goes, None for none (Hermes refuses an empty list): without it Hermes adds every picture
         # staged in this chat and not sent yet, such as one of a message whose other file could not be attached.
         batch: dict = {"clarify_batch": True} if conn.clarify_batch else {}
+        if inherit:
+            batch["omher_yolo"] = True
         batch["attachments"] = attachments or None
         if queued:
             batch["queued"] = True
@@ -28027,7 +28099,7 @@ class Bridge:
         if fresh:
             # of every message this turn answers: a steer after the picture ("and this too") does not lose it
             pictures = [pic for one in conn.split_turn for pic in one.get("pictures", ())]
-            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked, pictures))
+            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked, pictures, aid=conn.split_aid))
 
     def _split_start(self, conn: Conn, aid) -> None:
         """A main-chat turn starts (``aid``: the admission id its message.start names, or None): whether it is the
@@ -28155,9 +28227,16 @@ class Bridge:
                     chat.split = True
                 stage = "send"
                 aids = [_stage_attachment(conn, chat.runtime_id, "image", pic) for pic in pictures or ()] if chat else []
+                # The task can start after _end_turn has cleared split_aid. An anonymous
+                # turn's FIFO guess is not evidence of a local human send.
+                origin = asked.get("desktop_origin") if asked and aid else None
+                parent = None
+                if (origin and origin[1:] == (conn.main_id, conn.attach_n, conn.reset_epoch, conn.gap_epoch)
+                        and await self._turn_yolo_default(conn, conn.main_id, None, origin[0])):
+                    parent = origin
                 sent = await self.op_chat_send({"bot": conn.name, "session": tid,
                                                 "text": split_task_text(block["task"], said),
-                                                **({"attachment_ids": aids} if aids else {})})
+                                                **({"attachment_ids": aids} if aids else {})}, split_origin=parent)
                 stage = ""
                 # omher's record: this thread is the bot's, its task went with this input id (never the row's words)
                 conn.split_threads[tid] = {
