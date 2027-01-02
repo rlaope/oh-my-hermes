@@ -52,6 +52,7 @@ import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from 
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
+import { showTasks, syncDock, toggleTasks } from "./taskDock.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
 import { projectArgs, projectFolders, chooseProject, recentProjects, stageRoute } from "./project.js"
@@ -324,6 +325,14 @@ function saveTabs() {
   saveFailed = failed
 }
 
+let dockTimer = null
+function scheduleDock() {
+  clearTimeout(dockTimer)
+  // Do not take the panel away from under the pointer or the keyboard focus.
+  const wait = syncDock(s.c, !!$(".graphlayer:hover, .graphlayer:focus-within"))
+  if (wait) dockTimer = setTimeout(renderSoft, wait)
+}
+
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
@@ -414,6 +423,7 @@ function render() {
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
+  scheduleDock()
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
   // Reconcile #mainView incrementally so text selection, focus, open disclosures,
@@ -1987,7 +1997,7 @@ async function submit(override, confirmed = false, showUser = false) {
   if (c.running && !slash && c.files.length) return
   if (!override && (text === "/todos" || text === "/dag")) {
     c.tab = text.slice(1)
-    c.collapsed = false
+    showTasks(c)
   }
   const draft = c.draft
   const attachments = [...c.files]
@@ -2114,7 +2124,7 @@ async function submit(override, confirmed = false, showUser = false) {
       c.tasks = result
       if (text.startsWith("/dag")) {
         c.tab = "dag"
-        c.collapsed = false
+        showTasks(c)
       }
       // The live strip owns the round count as soon as Hermes admits the goal.
       const admittedGoal = result.submitted && /^\/(persistent|ulw-loop)\b/i.test(text)
@@ -3650,7 +3660,7 @@ async function act(element, shiftKey = false) {
     case "decision":
       return decide(c, idx, element)
     case "collapseTasks":
-      c.collapsed = !c.collapsed
+      toggleTasks(c)
       break
     case "toggleTodoFold": {
       const items = (c.tasks.todos || []).filter(t => t.status !== "cancelled")

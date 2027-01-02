@@ -15,6 +15,7 @@ import { screenToolTitle } from "./computerActivity.js"
 import { fileReview, reviewRow } from "./fileReview.js"
 import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
+import { dockOpen } from "./taskDock.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
 import { collectPullRequests } from "./pullRequests.js"
@@ -855,7 +856,7 @@ function todoRow(t, c) {
 
 export function taskView(c, effects = true) {
   const { todos = [], dag } = c.tasks
-  if (c.collapsed || !(todos.length || dag)) return ""
+  if (!dockOpen(c) || !(todos.length || dag)) return ""
   const items = todos.filter(t => t.status !== "cancelled")
   const count = items.filter(t => t.status === "completed").length
   const allDone = items.length > 0 && count === items.length
@@ -905,7 +906,7 @@ export function taskView(c, effects = true) {
           "</div>")
     : isLayers ? layerList(dag.nodes) : graph(dag)
   return '<div class="graphlayer' + (todoFolded ? " todoCompact" : "") + (tabCount > 1 ? " multiTab" : " singleTab") +
-    (allDone && isTodo ? " todoAllDone" : "") + '">' + header + body + "</div>"
+    (allDone && isTodo ? " todoAllDone" : "") + (c.dock?.leave ? " leaving" : "") + '">' + header + body + "</div>"
 }
 
 export function persistent(c) {

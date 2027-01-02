@@ -504,7 +504,7 @@ When multiple conversations are open, a tab strip appears above the chat (config
 | --- | --- |
 | Enter, Shift+Enter | Submit or steer the active turn, or insert a newline. IME composition keeps Enter. |
 | + | Attach images and files, inspect workspace files, ask a side question or find a command. |
-| /todos | Show the session checklist. Hermes Todo updates replace the list. An OMH projection fills in for older sessions. |
+| /todos | Show the session checklist. Hermes Todo updates replace the list. An OMH projection fills in for older sessions. A finished list folds, then leaves a few seconds after the turn, or as soon as you send the next prompt. The tasks button at the top right brings it back. |
 | /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Switch between the graph and **Layers** to see dependencies. Select a node for its recorded status and evidence. |
 | /agents followed by a task | Ask Hermes to load the installed delegation workflow. |
 | /persistent start followed by a goal | Begin bounded foreground work. Pause, resume and stop are available above the composer. Leaving the view pauses automatic continuation. |

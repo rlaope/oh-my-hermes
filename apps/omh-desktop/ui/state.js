@@ -7,6 +7,7 @@ import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
 import { trackCompression } from "./conversationFold.js"
 import { clearTodoSpark, observeTodos, settleTodos } from "./todoSpark.js"
+import { dismissTasks } from "./taskDock.js"
 
 export function conversation(data = {}) {
   return {
@@ -46,6 +47,7 @@ export function conversation(data = {}) {
     tab: "todos",
     collapsed: false,
     todoOpen: undefined,
+    dock: undefined,
     activity: "",
     activeAgents: new Set(),
     agentMarks: [],
@@ -182,6 +184,7 @@ export function observe(c, event, p, showReasoning = false) {
     case "message.start":
       if ((turn && turn === c.turn) || (p.turn_id && p.turn_id === c.streamId)) return false
       clearTodoSpark(c)
+      dismissTasks(c)
       c.streamId = p.turn_id
       c.sealed = -1
       endTools(c)
