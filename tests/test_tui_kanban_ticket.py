@@ -48,6 +48,8 @@ from test_tui_kanban_actions import key, make_app, type_text
 from _assertions import assert_attributes
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 class TicketEvidenceAndShapingTests(unittest.TestCase):
     def setUp(self) -> None:

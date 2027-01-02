@@ -24,6 +24,8 @@ from omh.tui.gateway import Event, ServerRequest
 from omh.tui.silent_lead import read_silent_lead
 from omh.tui.theme import DEFAULT_THEME
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 STORED = "local-abc"
 CALL = "toolu_01PrjRxSkV5m2sK6xPcpzb4q"
 # The owner's turn, as Hermes stored it: no reply text, the explanation in `reasoning`.

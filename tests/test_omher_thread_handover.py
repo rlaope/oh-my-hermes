@@ -16,6 +16,8 @@ from uuid import uuid4
 
 from omh.plugin_bundle.omh import thread_handover as relay
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 class ReceiptTests(unittest.TestCase):
     def setUp(self):

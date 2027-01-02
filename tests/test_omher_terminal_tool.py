@@ -32,6 +32,8 @@ from omh.plugin_bundle.omh.tools.omher_terminal_tool import (  # noqa: E402
     omher_present,
 )
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 LID = "abcdefgh23"
 # The tool answers `unavailable` on Windows before it reads or writes anything (omher does not share terminals there),
 # so the tests of what it reads and writes run off Windows only; the faked-win32 test below runs everywhere.

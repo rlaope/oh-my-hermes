@@ -12,6 +12,8 @@ from _cli_harness import run_cli
 from omh.plugin_bundle.omh import card_contract, main_session, native_question_watch as watch, open_goals
 import test_open_goals as goals
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 HOUR, kb = goals.HOUR, goals.kb
 kbc, kbn = getattr(goals, "kbc", None), getattr(goals, "kbn", None)
 

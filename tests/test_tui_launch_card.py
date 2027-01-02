@@ -71,6 +71,8 @@ from omh.tui.theme import (
 )
 from omh.tui.width import line_width
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 MEMBERS = (("plan", ("omh-plan", "dag-ulw", "ulw-plan")), ("ship", ("omh-code-review", "omh-backend")))
 SKILLS = {"general": ["omh-plan", "dag-ulw", "ulw-plan", "ulw-work", "omh-code-review", "omh-backend", "omh-lone"],
           "devops": ["docker"], "creative": ["poem", "omh-backend"]}

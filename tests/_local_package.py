@@ -7,6 +7,7 @@ import sys
 from types import ModuleType
 from pathlib import Path
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
 from _test_temp_root import make_test_tempdir
 
 
@@ -26,9 +27,7 @@ def _redirect_home_env_to_temp_root() -> None:
     `atexit` (rather than `addCleanup`, which needs a `TestCase` instance) is
     the correct registration here: this runs once at import time for the
     whole process, not per test. It still does not run when the interpreter
-    is killed outright, which is why the directory is nested under the
-    shared, swept parent from `_test_temp_root` (issue #1731) instead of a
-    bare `tempfile.TemporaryDirectory(prefix=...)` in the system temp dir.
+    is killed outright; the run watcher removes the enclosing directory then.
     """
     holder = make_test_tempdir(prefix="omh-test-home-")
     atexit.register(holder.cleanup)

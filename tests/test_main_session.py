@@ -23,6 +23,8 @@ from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, local_middleware, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, session_hooks, tool_hooks
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 try:
     from gateway import session_context, status as gateway_status, whatsapp_identity
     from gateway.config import Platform

@@ -63,6 +63,8 @@ from omh.tui.width import cell_width
 from test_tui_modes import make_app, notices, type_text
 from test_tui_theme import oklab
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 ANSWERED = "#1E1E1E"  # what the terminal answered the startup background query with
 WALLPAPER_ON = {"COLORTERM": "truecolor", "TERM": "xterm-256color", "OMH_TUI_WALLPAPER": "1"}
 MARK = "░"  # the test scene's glyph: every cell of the screen lit with it, so any cell it reaches shows

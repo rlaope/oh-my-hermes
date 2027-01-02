@@ -22,6 +22,8 @@ from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
 from test_kanban_lifecycle_e2e import _commit_file, _init_repo
 import test_main_session as chats
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 try:
     from cron import executions, jobs, scheduler
     from gateway.kanban_watchers_notifier import TERMINAL_KINDS

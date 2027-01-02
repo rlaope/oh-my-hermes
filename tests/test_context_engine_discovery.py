@@ -18,6 +18,8 @@ from pathlib import Path
 
 from omh.install import plugin_loader_observation as loader
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 BUNDLE_DIR = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh"
 
 # Runs under Hermes' own interpreter, against a disposable home holding this checkout's bundle.

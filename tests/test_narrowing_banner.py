@@ -10,6 +10,8 @@ from unittest.mock import patch
 from _module_patch import patch_module_stubs
 from omh.plugin_bundle.omh import main_session
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 BANNER = "[OMH narrow] mode=free_chat removed=2 kept_perennial=yes reason=project_work_goes_to_board"
 NAMES = ("kanban_create", "read_file", "tool_call", "skill_view", "execute_code", "delegate_task")
 

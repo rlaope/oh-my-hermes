@@ -25,6 +25,8 @@ from omh.tui.background import PROCESSES_FILE
 from omh.tui.gateway import Event
 from omh.tui.panels import HudSnapshot
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 STORED = "local-2a4c083d5eee"
 PROC = "proc_ef351977cfd7"
 NOW = 1_794_644_600.0

@@ -23,6 +23,8 @@ from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
 import test_main_session as chats
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 # What one real call of each tool looks like, the grouped computer_use calls of Hermes 1.1.0 included.
 CALLS = {
     "computer_use": ({"action": "click", "element": 3}, {"action": "run_steps", "steps": [{"action": "type", "text": "jazz"}, {"action": "key", "keys": "return"}]},

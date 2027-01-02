@@ -7,6 +7,8 @@ from omh.plugin_bundle.omh import main_session
 
 from test_narrowing_banner import NotesCase
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 FOUND = json.dumps({"content": "1|import os"})
 
 

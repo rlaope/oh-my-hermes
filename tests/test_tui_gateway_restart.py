@@ -72,6 +72,8 @@ from omh.tui.gateway_restart import RestartImpact, RestartResult
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, Key
 from omh.tui.transcript import NOTICE_ERROR, NOTICE_WARN
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 HOST = Gateway(
     "running", True, 4242, active_agents=2, served=("default", "kami"), supervised=True,
     platforms=(Platform("kami:discord", "connected", current=True), Platform("telegram", "connected", current=True),

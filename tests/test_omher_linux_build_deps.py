@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "apps" / "omher" / "scripts" / "linux-build-deps.sh"
 RUNNER_LIST = (
