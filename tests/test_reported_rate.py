@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 import _load_local_omh  # noqa: F401
 
-from omh.quality.common_request_coverage import build_common_request_coverage_demo  # noqa: E402
+from omh.quality import reported_rate as reported_rate_module  # noqa: E402
+from omh.quality.common_request_coverage import _family_summary, build_common_request_coverage_demo  # noqa: E402
 from omh.quality.hermes_ux_quality import build_hermes_ux_quality_demo  # noqa: E402
 from omh.quality.reported_rate import (  # noqa: E402
     NO_OBSERVATIONS_BASIS,
@@ -58,6 +60,49 @@ class ReportedRateContractTests(unittest.TestCase):
             format_reported_rate(rate),
             "75.0% — 3/4 routing cases (resolved + handed_off); excluded: infra_error",
         )
+
+    def test_target_is_judged_on_the_counts_not_the_displayed_percent(self) -> None:
+        for numerator, denominator, target, shown, met in (
+            (113, 119, 95.0, 95.0, False),  # 94.958% only displays as 95.0
+            (114, 119, 95.0, 95.8, True),
+            (94, 99, 95.0, 94.9, False),
+            (19, 20, 95.0, 95.0, True),
+            (19, 20, 95, 95.0, True),
+            (0, 0, 95.0, None, False),
+            (0, 5, 0.0, 0.0, True),
+            (1999, 2000, 100.0, 100.0, False),
+            (1234, 10000, 12.34, 12.3, True),  # displays below a target it meets
+            (641, 1000, 64.1, 64.1, True),  # 64.1 has no exact binary form
+            (6409, 10000, 64.1, 64.1, False),
+        ):
+            with self.subTest(numerator=numerator, denominator=denominator, target=target):
+                rate = reported_rate(
+                    numerator=numerator,
+                    denominator=denominator,
+                    numerator_of=("resolved", "handed_off"),
+                    denominator_of="routing cases",
+                )
+                self.assertIs(meets_target(rate, target), met)
+                self.assertEqual(rate.to_payload()["percent"], shown)
+                self.assertEqual(reported_rate_shape_errors(rate.to_payload()), ())
+
+    def test_an_extreme_target_is_bounded_before_the_exact_comparison(self) -> None:
+        # Fraction("1e999999999") would expand the whole power of ten.
+        self.assertEqual(reported_rate_module.exact_target("1e999999999"), math.inf)
+        rate = reported_rate(
+            numerator=5, denominator=5, numerator_of=("passing_case",), denominator_of="demo cases"
+        )
+        for target in (math.inf, math.nan):
+            with self.subTest(target=target):
+                self.assertFalse(meets_target(rate, target))
+
+    def test_family_rollup_misses_a_target_it_only_reaches_by_rounding(self) -> None:
+        for passing, total, met in ((113, 119, False), (19, 20, True)):
+            with self.subTest(passing=passing, total=total):
+                rows = [{"family": "synthetic", "passed": index < passing} for index in range(total)]
+                (family,) = _family_summary(rows)
+                self.assertEqual(family["coverage_percent"], 95.0)
+                self.assertIs(family["target_met"], met)
 
     def test_a_rate_must_name_what_it_divided(self) -> None:
         for kwargs in (

@@ -8,6 +8,7 @@ from ..installer import OmhError
 from ..local_store import read_json_object_result
 from ..maintenance.release import _normalize_release_version
 from ..maintenance.release_identity import verify_release_evidence_bundle
+from ..quality.common_request_coverage import common_request_coverage_text
 from ..release import (
     DEFAULT_HERMES_SKILL,
     DEFAULT_HERMES_TAP,
@@ -573,11 +574,15 @@ def _print_release_evidence_bundle_summary(payload: dict[str, object]) -> None:
             f"(missing markers {summary.get('router_fast_path_missing_marker_count')})"
         )
     if "common_request_coverage_passing" in summary or "common_request_coverage_total" in summary:
+        coverage_text, target_text = common_request_coverage_text(
+            summary.get("common_request_coverage_passing"),
+            summary.get("common_request_coverage_total"),
+            summary.get("common_request_coverage_target"),
+        )
         print(
             "  Common request coverage: "
             f"{summary.get('common_request_coverage_passing')}/{summary.get('common_request_coverage_total')} "
-            f"({summary.get('common_request_coverage_percent')}%; "
-            f"target {summary.get('common_request_coverage_target')}%; "
+            f"({coverage_text}; target {target_text}; "
             f"generic ack {summary.get('common_request_generic_ack_count')}; "
             f"popular plugin families {summary.get('popular_plugin_family_covered')}/"
             f"{summary.get('popular_plugin_family_total')} at "
