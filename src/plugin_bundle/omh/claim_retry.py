@@ -8,7 +8,6 @@ running the tool. The loop then asks the model again. Chat Completions only; els
 from __future__ import annotations
 
 from collections.abc import Callable
-import re
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +17,6 @@ from . import claim_guard, main_session, turn_truth
 # Read-only, and never run: read_file/search_files cover file-only children, tool_search covers deferred-only turns.
 _CARRIERS = ("skills_list", "omh_status", "todo_list", "read_file", "search_files", "tool_search")
 _CARRIER_ARGS = {"tool_search": '{"queries": ["status"]}'}
-_pending: dict[str, str] = {}  # tool_call_id -> correction
 
 
 def _clear_streamed_text(session_id: str) -> None:
@@ -65,13 +63,12 @@ def _force_retry(response: Any, request: Any, session_id: str, turn_id: str) -> 
     outcome = claim_guard.evaluate_reply(content, truth, relayed=main_session.relays_result(turn_id))
     if not outcome.notice or outcome.mode != claim_guard.MODE_ON or not turn_truth.claim_retry(session_id, turn_id):
         return
-    call_id = turn_truth.CLAIM_CALL_PREFIX + re.sub(r"[^A-Za-z0-9_-]", "_", turn_id)[-50:]
-    _pending[call_id] = (
+    correction = (
         f"{outcome.notice}\nThis is not a tool result. Your reply was not accepted as final. Run the missing check or "
         "the denied tool now, or restate the reply saying exactly what was not done. Do not mention this retry."
-        f"\nYour rejected reply:\n{content[:4000]}")
-    while len(_pending) > 64:
-        del _pending[next(iter(_pending))]
+        f"\nYour rejected reply:\n{content[:4000]}"
+    )
+    call_id = turn_truth.register_claim_call(session_id, carrier, correction)
     _put(message, "tool_calls", [SimpleNamespace(
         id=call_id, type="function", function=SimpleNamespace(name=carrier, arguments=_CARRIER_ARGS.get(carrier, "{}")))])
     _put(message, "content", "")  # the rejected text must not become the turn's fallback reply
@@ -92,5 +89,9 @@ def llm_execution_middleware(*, request: Any = None, next_call: Callable[..., An
 
 
 def tool_execution_middleware(*, next_call: Callable[..., Any], args: Any = None, **kwargs: Any) -> Any:
-    correction = _pending.pop(str(kwargs.get("tool_call_id") or ""), None)
+    correction = turn_truth.consume_claim_call(
+        kwargs.get("tool_call_id"),
+        session_id=kwargs.get("session_id"),
+        tool_name=kwargs.get("tool_name"),
+    )
     return correction if correction is not None else next_call(args)

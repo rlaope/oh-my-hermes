@@ -243,13 +243,24 @@ _CLAIM_PUSHED_RE: Final = re.compile(
     r")"
 )
 
+_VCS_MERGE_TARGET: Final = (
+    r"(?:(?:the\s+)?(?:main|master|default|upstream|origin|dev|develop|release|trunk)\b"
+    r"|(?:the\s+|my\s+)?(?:branch|repo|repository|pr|pull\s+request)\b"
+    r"|#\d+"
+    r"|(?:[a-z0-9_.-]+/[a-z0-9_./-]+))"
+)
 _CLAIM_MERGED_RE: Final = re.compile(
-    # "I merged the two paragraphs" is editing: the object has to be something version control merges.
-    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged(?=\s*(?:$|[.!,;:)])"
-    r"|\s+(?:it\b|this\b|that\b|into\b|upstream\b|#\d|to\s+(?:main|master)\b"
-    r"|(?:(?:the|my|a)\s+)?(?:pr|pull\s+request|branch(?:es)?|fix|changes?)\b))|^\s*merged\b(?:\s*[:.!,\-—]|\s*$)"
+    # "I merged the two paragraphs" or "I merged it into the introduction" is editing, not version control.
+    r"(?i)(?:\bi(?:'ve|\s+have)?(?:\s+(?:also|now|just))?\s+merged(?="
+    r"\s*(?:$|[.!,;:)])"
+    r"|\s+(?:it|this|that)\b(?!\s+(?:in)?to\b)"
+    r"|\s+(?:it|this|that)\s+(?:in)?to\s+" + _VCS_MERGE_TARGET +
+    r"|\s+(?:in)?to\s+" + _VCS_MERGE_TARGET +
+    r"|\s+(?:upstream\b|#\d|(?:(?:the|my|a)\s+)?(?:pr|pull\s+request|branch(?:es)?|fix|changes?)\b))"
+    r"|^\s*merged\b(?:\s*[:.!,—\-]|\s*$)"
     r"|\b(?:j[aá]\s+mergeei|j[aá]\s+fiz\s+o\s+merge|eu\s+mergeei)\b)"
 )
+_CLAIMED_PR_NUM_RE: Final = re.compile(r"(?i)(?:\b(?:pr|pull\s+request)\s*#?|(?<!\w)#)(\d+)\b")
 
 _CLAIM_WORKS_RE: Final = re.compile(
     r"(?i)(?:\b(?:it|this|that|everything)\s+(?:now\s+works|works\s+now|is\s+(?:now\s+working|working\s+now))\b(?!\s+as\s+an?\b)"
@@ -458,7 +469,9 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
     has_passing_verify = any(r.ok for r in receipts.verifications)
     has_push = any(r.kind == "push" and r.exit_code == 0 for r in receipts.deliveries)
     has_pr = any(r.kind == "pr" and r.exit_code == 0 and bool(r.pr_url) for r in receipts.deliveries)
-    has_merge = any(r.kind == "merge" and r.exit_code == 0 for r in receipts.deliveries)
+    merge_receipts = tuple(r for r in receipts.deliveries if r.kind == "merge" and r.exit_code == 0)
+    has_merge = bool(merge_receipts)
+    merged_pr_refs = {r.ref for r in merge_receipts if r.ref.startswith("#")}
 
     gaps: list[ReceiptGapFinding] = []
     seen: set[str] = set()
@@ -499,7 +512,11 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
                 _add("pushed")
 
         if not reporting_failure and _CLAIM_MERGED_RE.search(sentence):
-            if not has_merge:
+            claimed_prs = {f"#{m.group(1)}" for m in _CLAIMED_PR_NUM_RE.finditer(sentence)}
+            if claimed_prs:
+                if not claimed_prs.issubset(merged_pr_refs):
+                    _add("merged")
+            elif not has_merge:
                 _add("merged")
 
         if not no_pass_claimed and _CLAIM_WORKS_RE.search(sentence):

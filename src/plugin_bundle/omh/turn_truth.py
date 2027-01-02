@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import json
 import os
 import re
+import secrets
 import shlex
 import sys
 from threading import Lock
@@ -122,10 +123,14 @@ _ENV_ASSIGN_RE: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
 _OMH_TAG_RE: Final = re.compile(r"\[OMH\s+([A-Za-z0-9_ .-]{1,48})\]")
 _FENCED_BLOCK_RE: Final = re.compile(r"(?ms)^[ \t]*(```|~~~)[^\n]*\n.*?(?:^[ \t]*\1[ \t]*$|\Z)")
 _BLOCKQUOTE_LINE_RE: Final = re.compile(r"(?m)^[ \t]*>.*$")
-# Hidden reasoning is not the reply. An unclosed tag counts only at a line start, so prose naming it survives.
+# Hidden reasoning is not the reply (aligned with Hermes StreamingThinkScrubber).
+# An unclosed tag counts only at a line start, so prose naming it survives.
+_REASONING_TAGS: Final = (
+    r"(?:think|thinking|reasoning|thought|reasoning_scratchpad|思考|反思|推理|推敲|mm:think)"
+)
 _REASONING_BLOCK_RE: Final = re.compile(
-    r"(?is)<(think|thinking|reasoning|thought|reasoning_scratchpad)>.*?</\1>"
-    r"|(?:\A|(?<=\n))[ \t]*<(?:think|thinking|reasoning|thought|reasoning_scratchpad)>.*\Z"
+    rf"(?is)<({_REASONING_TAGS})(?:\s[^>\n]*)?>.*?</\1\s*>"
+    rf"|(?:\A|(?<=\n))[ \t]*<{_REASONING_TAGS}(?:\s[^>\n]*)?>.*\Z"
 )
 _DOUBLE_QUOTED_RE: Final = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”|«[^»\n]{1,600}»')
 _SINGLE_QUOTED_PHRASE_RE: Final = re.compile(r"(?<![A-Za-z0-9_])'[^'\n]{2,600}'(?![A-Za-z0-9_])")
@@ -374,10 +379,14 @@ def record_gate(
 
 def record_tool(kwargs: Mapping[str, object]) -> None:
     """Record raw ``post_tool_call`` outcome and metadata-only receipts for ``(session_id, turn_id)``."""
-    if str(kwargs.get("tool_call_id") or "").startswith(CLAIM_CALL_PREFIX):
-        return  # the forced retry's carrier never ran, so it proves nothing
     if not isinstance(kwargs, Mapping):
         return
+    if is_claim_call(
+        kwargs.get("tool_call_id"),
+        session_id=kwargs.get("session_id"),
+        tool_name=kwargs.get("tool_name"),
+    ):
+        return  # the forced retry's carrier never ran, so it proves nothing
     sid = _norm_id(kwargs.get("session_id"))
     tid = _norm_id(kwargs.get("turn_id"))
     tool_name = _norm_id(kwargs.get("tool_name"))
@@ -458,9 +467,86 @@ def clear_session(session_id: object) -> None:
         for key in keys:
             _LEDGER.pop(key, None)
         _NEXT_TURN_NOTES.pop(sid, None)
+        for cid in [k for k, v in _PENDING_CLAIM_CALLS.items() if v[0] == sid]:
+            _PENDING_CLAIM_CALLS.pop(cid, None)
+        for cid in [k for k, v in _CONSUMED_CLAIM_CALLS.items() if v[0] == sid]:
+            _CONSUMED_CLAIM_CALLS.pop(cid, None)
 
 
 _RETRIED: dict[tuple[str, str], None] = {}
+_PENDING_CLAIM_CALLS: dict[str, tuple[str, str, str]] = {}  # call_id -> (session_id, tool_name, correction)
+_CONSUMED_CLAIM_CALLS: dict[str, tuple[str, str]] = {}  # call_id -> (session_id, tool_name)
+
+
+def register_claim_call(session_id: str, tool_name: str, correction: str) -> str:
+    """Mint an unguessable single-use call id bound to ``(session_id, tool_name)``."""
+    call_id = CLAIM_CALL_PREFIX + secrets.token_hex(16)
+    with _LOCK:
+        _PENDING_CLAIM_CALLS[call_id] = (session_id, tool_name, correction)
+        while len(_PENDING_CLAIM_CALLS) > 64:
+            del _PENDING_CLAIM_CALLS[next(iter(_PENDING_CLAIM_CALLS))]
+    return call_id
+
+
+def _claim_entry_matches(
+    entry: tuple[str, str], *, session_id: object = None, tool_name: object = None
+) -> bool:
+    reg_sid, reg_tool = entry
+    sid = _norm_id(session_id)
+    tool = _norm_id(tool_name)
+    if sid and sid != reg_sid:
+        return False
+    if tool and tool != reg_tool:
+        return False
+    return True
+
+
+def is_pending_claim_call(
+    tool_call_id: object, *, session_id: object = None, tool_name: object = None
+) -> bool:
+    """True only for an active, unconsumed synthetic retry call matching session and tool."""
+    cid = _norm_id(tool_call_id)
+    if not cid:
+        return False
+    with _LOCK:
+        entry = _PENDING_CLAIM_CALLS.get(cid)
+        if entry is not None and _claim_entry_matches((entry[0], entry[1]), session_id=session_id, tool_name=tool_name):
+            return True
+        _CONSUMED_CLAIM_CALLS.pop(cid, None)
+        return False
+
+
+def consume_claim_call(
+    tool_call_id: object, *, session_id: object = None, tool_name: object = None
+) -> str | None:
+    """Atomically consume a pending synthetic retry call and return its correction text."""
+    cid = _norm_id(tool_call_id)
+    if not cid:
+        return None
+    with _LOCK:
+        entry = _PENDING_CLAIM_CALLS.get(cid)
+        if entry is None or not _claim_entry_matches((entry[0], entry[1]), session_id=session_id, tool_name=tool_name):
+            return None
+        del _PENDING_CLAIM_CALLS[cid]
+        _CONSUMED_CLAIM_CALLS[cid] = (entry[0], entry[1])
+        while len(_CONSUMED_CLAIM_CALLS) > 128:
+            del _CONSUMED_CLAIM_CALLS[next(iter(_CONSUMED_CLAIM_CALLS))]
+        return entry[2]
+
+
+def is_claim_call(
+    tool_call_id: object, *, session_id: object = None, tool_name: object = None
+) -> bool:
+    """True only for a genuinely minted synthetic retry call (pending or consumed)."""
+    cid = _norm_id(tool_call_id)
+    if not cid:
+        return False
+    with _LOCK:
+        pending = _PENDING_CLAIM_CALLS.get(cid)
+        if pending is not None and _claim_entry_matches((pending[0], pending[1]), session_id=session_id, tool_name=tool_name):
+            return True
+        consumed = _CONSUMED_CLAIM_CALLS.get(cid)
+        return consumed is not None and _claim_entry_matches(consumed, session_id=session_id, tool_name=tool_name)
 
 
 def claim_retry(session_id: str, turn_id: str) -> bool:
@@ -478,6 +564,8 @@ def reset_for_tests() -> None:
     """Clear all in-memory turn truth, telemetry events, and next-turn notes."""
     with _LOCK:
         _RETRIED.clear()
+        _PENDING_CLAIM_CALLS.clear()
+        _CONSUMED_CLAIM_CALLS.clear()
         _LEDGER.clear()
         _EVENTS.clear()
         _NEXT_TURN_NOTES.clear()
@@ -718,10 +806,10 @@ def _record_terminal_unlocked(
 
     # 1. Test/check receipt
     test_info = _classify_test_or_check(command)
-    # A project's own script that printed nothing shows no check ran.
-    if test_info is not None and (
-        not test_info[0].endswith((".sh", ".py")) or (output.strip() and not _only_skipped(output))
-    ):
+    if test_info is not None:
+        # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
+        if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
+            return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
         _append_bounded(
@@ -742,8 +830,13 @@ def _record_terminal_unlocked(
             )
         return
 
-    if _is_completed_merge(command, output):
-        _append_bounded(state.deliveries, DeliveryReceipt(kind="merge", repo="", ref="", sha="", pr_url="", exit_code=0))
+    merge_info = _extract_completed_merge(command, output)
+    if merge_info is not None:
+        repo, ref, pr_url = merge_info
+        _append_bounded(
+            state.deliveries,
+            DeliveryReceipt(kind="merge", repo=repo, ref=ref, sha="", pr_url=pr_url, exit_code=0),
+        )
         return
 
     # 3. Exact `git push` delivery receipt
@@ -996,33 +1089,99 @@ _MERGE_DONE = {
     "gh": re.compile(r"^[\u2713\u2714] (?:Squashed and merged|Rebased and merged|Merged) pull request", re.MULTILINE),
     "git": re.compile(r"^(?:Merge made by|Fast-forward)", re.MULTILINE),
 }
+_GH_MERGE_NUM_RE: Final = re.compile(
+    r"^[\u2713\u2714] (?:Squashed and merged|Rebased and merged|Merged) pull request #(\d+)\b", re.MULTILINE
+)
+_PR_REF_TOKEN_RE: Final = re.compile(r"^#?(\d+)$")
+_GH_VALUE_FLAGS: Final = frozenset(
+    {"-R", "--repo", "--json", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--author-email", "--match-head-commit"}
+)
 _MERGE_UNDONE = re.compile(r"stopped before committing|not updating HEAD")
-_SKIP_LINE_RE: Final = re.compile(r"(?im)^\W*skip(?:ped|ping)?\b")
+_SKIP_PREFIX_RE: Final = re.compile(r"(?i)^\W*skip(?:ped|ping)?\b")
+_ZERO_TESTS_RE: Final = re.compile(r"(?i)\b(?:no tests ran|ran\s+0\s+tests)\b")
+_SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
+_ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
 
-def _is_completed_merge(command: str, output: str) -> bool:
+def _gh_pr_target(tokens: list[str]) -> tuple[str, str, str]:
+    """Extract ``(repo, ref, pr_url)`` from positional args after ``gh pr <subcmd>``."""
+    idx = 3
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in _GH_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        parsed = parse_pr_url(tok)
+        if parsed is not None:
+            return parsed[0], f"#{parsed[1]}", tok
+        matched = _PR_REF_TOKEN_RE.match(tok)
+        if matched is not None:
+            return "", f"#{matched.group(1)}", ""
+        return "", "", ""
+    return "", "", ""
+
+
+def _extract_completed_merge(command: str, output: str) -> tuple[str, str, str] | None:
     segments = _non_cd_segments(command)
     if not segments or len(segments) != 1 or _MERGE_UNDONE.search(output):
-        return False
+        return None
     tokens = segments[0]
     tool = _basename(tokens[0])
-    asks = tokens[1:3] in (["pr", "merge"], ["pr", "view"]) if tool == "gh" else tokens[1:2] == ["merge"]
-    if tool == "gh" and any(t.split("=")[0] in ("-q", "--jq", "-t", "--template") for t in tokens):
-        return False  # a filter prints whatever it is told to, so its output proves nothing
-    if tool == "gh" and tokens[1:3] == ["pr", "view"]:
-        # Only the state field counts: a body can quote another merge.
-        try:
-            answer = json.loads(output)
-        except ValueError:
-            return False
-        return isinstance(answer, dict) and answer.get("state") == "MERGED"
-    return tool in _MERGE_DONE and asks and bool(_MERGE_DONE[tool].search(output))
+    if tool == "gh":
+        if tokens[1:3] not in (["pr", "merge"], ["pr", "view"]):
+            return None
+        if any(t.split("=")[0] in ("-q", "--jq", "-t", "--template") for t in tokens):
+            return None  # a filter prints whatever it is told to, so its output proves nothing
+        cmd_repo, cmd_ref, cmd_url = _gh_pr_target(tokens)
+        if tokens[1:3] == ["pr", "view"]:
+            # Only the state field counts: a body can quote another merge.
+            try:
+                answer = json.loads(output)
+            except ValueError:
+                return None
+            if not isinstance(answer, dict) or answer.get("state") != "MERGED":
+                return None
+            repo, ref, pr_url = cmd_repo, cmd_ref, cmd_url
+            url_val = answer.get("url")
+            if isinstance(url_val, str):
+                parsed = parse_pr_url(url_val)
+                if parsed is not None:
+                    repo, ref, pr_url = parsed[0], f"#{parsed[1]}", url_val
+            num_val = answer.get("number")
+            if not ref and isinstance(num_val, int) and not isinstance(num_val, bool) and num_val > 0:
+                ref = f"#{num_val}"
+            return repo, ref, pr_url
+        if not _MERGE_DONE["gh"].search(output):
+            return None
+        matched = _GH_MERGE_NUM_RE.search(output)
+        ref = f"#{matched.group(1)}" if matched is not None else cmd_ref
+        return cmd_repo, ref, cmd_url
+    if tool == "git" and tokens[1:2] == ["merge"] and _MERGE_DONE["git"].search(output):
+        return "", "git", ""
+    return None
 
 
 def _only_skipped(output: str) -> bool:
-    """A script that says it skipped and reports nothing passing ran no check."""
-    return bool(_SKIP_LINE_RE.search(output)) and not _PASS_MARK_RE.search(output)
+    """Output that reports skips or zero tests with no passing check on a non-skip line."""
+    if not output.strip():
+        return False
+    if _ZERO_TESTS_RE.search(output):
+        return True
+    has_skip = False
+    has_pass = False
+    for line in output.splitlines():
+        if _SKIP_PREFIX_RE.search(line):
+            has_skip = True
+            continue
+        if _SKIP_COUNT_RE.search(line):
+            has_skip = True
+        if _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", line)):
+            has_pass = True
+    return has_skip and not has_pass
 
 
 def _classify_test_or_check(command: str) -> tuple[str, tuple[str, ...]] | None:

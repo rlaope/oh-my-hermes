@@ -32,6 +32,10 @@ def _read(path: Path) -> dict[str, Any]:
     return {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
 
 
+def _row_state(row: dict[str, Any]) -> str:
+    return str(row.get("state") or "paused")
+
+
 def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
     """Pause what is new and return its ids."""
     path = Path(omh_home) / STATE_FILE
@@ -43,14 +47,37 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
         if not present or error:
             return []
         swept = _read(path)
-        for job in cron_jobs.load_jobs():
+        jobs = list(cron_jobs.load_jobs())
+        jobs_by_id = {str(job.get("id") or ""): job for job in jobs if job.get("id")}
+        reconciled = False
+        for job_id, row in list(swept.items()):
+            if _row_state(row) != "pausing":
+                continue
+            current = jobs_by_id.get(job_id)
+            if current is None:
+                del swept[job_id]
+                reconciled = True
+            elif current.get("state") == "paused" or current.get("enabled") is False:
+                swept[job_id] = {
+                    "name": str(row.get("name") or current.get("name") or ""),
+                    "state": "paused",
+                    "told": bool(row.get("told")),
+                }
+                reconciled = True
+            else:
+                del swept[job_id]
+                reconciled = True
+        if reconciled:
+            write_text_atomic(path, json.dumps(swept, indent=1))
+
+        for job in jobs:
             job_id, name = str(job.get("id") or ""), str(job.get("name") or "")
             entry = cron_policy_gate.find_allowlist_entry(entries, job_id=job_id, name=name)
             if (not job_id or job_id in swept or not _endless(job) or open_goals.managed_job(Path(hermes_home), job)
                     or (entry is not None and entry.allow_unbounded)):
                 continue
-            # Ledger first: a pause it cannot record would be repeated over the person's resume.
-            swept[job_id] = {"name": name, "told": False}
+            # Two-phase ledger: mark "pausing" first (hidden from report()), confirm "paused" after pause_job.
+            swept[job_id] = {"name": name, "state": "pausing", "told": False}
             write_text_atomic(path, json.dumps(swept, indent=1))
             done = False
             try:
@@ -60,6 +87,8 @@ def sweep(omh_home: Path, cron_jobs: Any, hermes_home: Path) -> list[str]:
                     del swept[job_id]
                     write_text_atomic(path, json.dumps(swept, indent=1))
             if done:
+                swept[job_id] = {"name": name, "state": "paused", "told": False}
+                write_text_atomic(path, json.dumps(swept, indent=1))
                 paused.append(job_id)
     return paused
 
@@ -84,7 +113,7 @@ def report(omh_home: str | Path, platform: object) -> str:
     try:
         with state_file_lock(path):
             swept = _read(path)
-            news = [job_id for job_id, row in swept.items() if not row.get("told")]
+            news = [job_id for job_id, row in swept.items() if _row_state(row) == "paused" and not row.get("told")]
             if not news:
                 return ""
             listed = "; ".join(f"{swept[job_id]['name']} ({job_id})" for job_id in news)

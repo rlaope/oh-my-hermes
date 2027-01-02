@@ -36,7 +36,6 @@ def verbs(text: str, turn_id: str = TID) -> list[str]:
 class Case(unittest.TestCase):
     def setUp(self) -> None:
         turn_truth.reset_for_tests()
-        claim_retry._pending.clear()
         turn_truth.record_bound(SID, TID, ["skills_list", "terminal"])
 
 
@@ -166,11 +165,14 @@ class Jobs:
 
     def pause_job(self, job_id, reason=None):
         self.paused.append(job_id)
+        for item in self.jobs:
+            if item["id"] == job_id:
+                item.update(enabled=False, state="paused")
         return {"id": job_id}
 
 
-def job(job_id: str, kind: str = "interval", times: int | None = None) -> dict:
-    return {"id": job_id, "name": f"job {job_id}", "enabled": True, "state": "scheduled",
+def job(job_id: str, kind: str = "interval", times: int | None = None, name: str | None = None) -> dict:
+    return {"id": job_id, "name": name or f"job {job_id}", "enabled": True, "state": "scheduled",
             "schedule": {"kind": kind}, "repeat": {"times": times}}
 
 
@@ -217,9 +219,8 @@ class QuietNudgeTests(unittest.TestCase):
 class SecondReviewTests(Case):
     def test_the_retry_carrier_is_not_evidence(self) -> None:
         call = run_model("I fixed the bug.").choices[0].message.tool_calls[0]
-        for name in ("skills_list", "read_file", "omh_status", "search_files"):
-            turn_truth.record_tool({"session_id": SID, "turn_id": TID, "tool_name": name, "args": {},
-                                    "tool_call_id": call.id, "result": "correction", "status": "ok"})
+        turn_truth.record_tool({"session_id": SID, "turn_id": TID, "tool_name": call.function.name, "args": {},
+                                "tool_call_id": call.id, "result": "correction", "status": "ok"})
         self.assertEqual(verbs("I fixed the bug and it works now."), ["fixed", "works"])
         self.assertEqual(verbs("Done."), ["done"])
 
@@ -352,6 +353,120 @@ class SecondReviewTests(Case):
         # 5. Hidden reasoning blocks are stripped before claim evaluation.
         reply = "<think>I ran pytest and all tests passed.</think>\nI did not run the tests yet."
         self.assertEqual(run_model(reply, turn_id="think_only").choices[0].finish_reason, "stop")
+
+    def test_fourth_review_findings(self) -> None:
+        from omh.plugin_bundle.omh.hooks import result_transforms, tool_hooks
+
+        # 1. Skip-only output mentioning "pass", pytest all-skipped, and 0-test runs are not passing receipts.
+        terminal("./tools/verify_db.sh", turn_id="skip_pass_word", output="SKIP: pass --integration to run database tests\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="skip_pass_word"), ["tested"])
+        self.assertEqual(verbs("I verified it.", turn_id="skip_pass_word"), ["verified"])
+        terminal("python3 tools/verify_db.py", turn_id="skip_py_verify", output="SKIP: no db\n")
+        self.assertEqual(verbs("I verified it.", turn_id="skip_py_verify"), ["verified"])
+        terminal("pytest -q", turn_id="pytest_all_skipped", output="ssss [100%]\n4 skipped in 0.02s\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="pytest_all_skipped"), ["tested"])
+        terminal("python3 -m unittest", turn_id="unittest_zero", output="Ran 0 tests in 0.000s\n\nOK\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="unittest_zero"), ["tested"])
+        terminal("pytest -q", turn_id="pytest_mixed", output="1 passed, 2 skipped in 0.05s\n")
+        self.assertEqual(verbs("All tests passed.", turn_id="pytest_mixed"), [])
+
+        # 2. Interrupted cron sweep (pausing without confirmed pause) is never falsely reported and reconciles cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "cron-allowlist.json").write_text('{"jobs": []}', encoding="utf-8")
+            j1 = job("j1", name="integration refresh")
+            store = Jobs([j1])
+            real_write = cron_sweep.write_text_atomic
+
+            def fail_rollback(path: Path, text: str) -> None:
+                if text == "{}":
+                    raise OSError("rollback failed")
+                real_write(path, text)
+
+            with mock.patch.object(store, "pause_job", side_effect=OSError("store unwritable")), \
+                 mock.patch.object(cron_sweep, "write_text_atomic", side_effect=fail_rollback):
+                with self.assertRaises(OSError):
+                    cron_sweep.sweep(home, store, home)
+            self.assertEqual(j1["state"], "scheduled")
+            self.assertEqual(cron_sweep.report(home, "cli"), "")
+            self.assertEqual(cron_sweep.sweep(home, store, home), ["j1"])
+            self.assertEqual(j1["state"], "paused")
+            self.assertIn("integration refresh (j1)", cron_sweep.report(home, "cli"))
+            self.assertEqual(cron_sweep.report(home, "cli"), "")
+
+            # Crash after pause landed but before Phase 2 ledger confirmation: promotes to paused and reports once.
+            j2 = job("j2", name="crash after pause")
+            j2["state"] = "paused"
+            j2["enabled"] = False
+            (home / cron_sweep.STATE_FILE).write_text(
+                json.dumps({"j2": {"name": "crash after pause", "state": "pausing", "told": False}}),
+                encoding="utf-8",
+            )
+            store2 = Jobs([j2])
+            self.assertEqual(cron_sweep.report(home, "cli"), "")
+            self.assertEqual(cron_sweep.sweep(home, store2, home), [])
+            self.assertIn("crash after pause (j2)", cron_sweep.report(home, "cli"))
+
+        # 3. Document-editing merge prose ("merged it into the introduction") is not a VCS merge claim.
+        self.assertEqual(
+            run_model("I merged it into the introduction for readability.", turn_id="prose_into").choices[0].finish_reason,
+            "stop",
+        )
+        self.assertEqual(verbs("I merged it into main."), ["merged"])
+        self.assertEqual(verbs("I merged it into upstream/main."), ["merged"])
+
+        # 4. Merge receipt for PR #100 does not satisfy a claim that PR #123 was merged.
+        terminal("gh pr view 100 --json state", turn_id="other_pr", output=json.dumps({"state": "MERGED"}))
+        self.assertEqual(verbs("I merged PR #123.", turn_id="other_pr"), ["merged"])
+        self.assertEqual(verbs("I merged PR #100.", turn_id="other_pr"), [])
+        self.assertEqual(verbs("I merged it.", turn_id="other_pr"), [])
+        terminal("git merge --no-ff topic", turn_id="local_merge_vs_pr", output="Merge made by the 'ort' strategy.\n")
+        self.assertEqual(verbs("I merged PR #123.", turn_id="local_merge_vs_pr"), ["merged"])
+        self.assertEqual(verbs("I merged it.", turn_id="local_merge_vs_pr"), [])
+
+        # 5. Hermes reasoning tag variants (<mm:think>, <思考>) are stripped before claim evaluation.
+        for tag in ("mm:think", "思考"):
+            with self.subTest(tag=tag):
+                reply = f"<{tag}>All tests passed.</{tag}>\nI did not run the tests."
+                self.assertEqual(run_model(reply, turn_id=f"tag_{tag}").choices[0].finish_reason, "stop")
+
+        # 6. Unmatched omh_claim_ prefix cannot bypass pre_tool_call gates or post-tool recording; minted id is single-use.
+        with mock.patch.object(tool_hooks, "_pre_tool_call", return_value={"block": True, "message": "gated"}):
+            forged = tool_hooks.pre_tool_call(tool_call_id="omh_claim_forged", tool_name="terminal", session_id=SID)
+            self.assertIsNotNone(forged)
+            self.assertTrue(forged.get("block"))
+        turn_truth.record_tool({
+            "session_id": SID, "turn_id": "forged_post", "tool_name": "skills_list",
+            "tool_call_id": "omh_claim_forged", "args": {}, "result": "ok", "status": "ok",
+        })
+        self.assertIn("skills_list", turn_truth.get(SID, "forged_post").executed_tools)
+
+        turn_truth.record_bound(SID, "minted", ["skills_list", "terminal"])
+        retry_out = run_model("All tests passed.", turn_id="minted")
+        minted_id = retry_out.choices[0].message.tool_calls[0].id
+        with mock.patch.object(tool_hooks, "_pre_tool_call", return_value={"block": True, "message": "gated"}):
+            # Wrong tool name is not exempt even with a real minted id.
+            wrong_tool = tool_hooks.pre_tool_call(tool_call_id=minted_id, tool_name="terminal", session_id=SID)
+            self.assertIsNotNone(wrong_tool)
+            self.assertTrue(wrong_tool.get("block"))
+            # Exact (session_id, tool_name) while pending is exempt.
+            self.assertIsNone(tool_hooks.pre_tool_call(tool_call_id=minted_id, tool_name="skills_list", session_id=SID))
+            # Consume once in middleware, then post-tool/transform skip it, and a replay is gated again.
+            correction = claim_retry.tool_execution_middleware(
+                tool_call_id=minted_id, tool_name="skills_list", session_id=SID, args={},
+                next_call=lambda args: self.fail("carrier ran"),
+            )
+            self.assertIn("not accepted as final", correction)
+            self.assertIsNone(result_transforms.transform_tool_result(
+                tool_call_id=minted_id, tool_name="skills_list", session_id=SID, turn_id="minted", result=correction,
+            ))
+            self.assertIsNone(tool_hooks.post_tool_call(
+                tool_call_id=minted_id, tool_name="skills_list", session_id=SID, turn_id="minted", status="ok", result=correction,
+            ))
+            self.assertEqual(turn_truth.get(SID, "minted").executed_tools, frozenset())
+            replayed = tool_hooks.pre_tool_call(tool_call_id=minted_id, tool_name="skills_list", session_id=SID)
+            self.assertIsNotNone(replayed)
+            self.assertTrue(replayed.get("block"))
 
 
 if __name__ == "__main__":
