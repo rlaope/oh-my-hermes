@@ -1,5 +1,5 @@
 .tools .mic,
-.tools .micLive button {
+.tools.micBar button:not(.send) {
   flex: none;
   width: 28px;
   height: 28px;
@@ -7,24 +7,35 @@
   border-radius: 50%;
 }
 
-.micLive {
+/* As tall as the row it replaces, so the draft does not move. */
+.tools.micBar {
+  min-height: 32px;
+}
+
+.micWave {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  color: color-mix(in srgb, var(--ink) 82%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px calc(100% - 20px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 32px calc(100% - 20px), transparent);
+}
+
+.micTime {
   flex: none;
-  gap: 2px;
-  padding: 1px 2px 1px 10px;
-  border: 1px solid color-mix(in srgb, var(--pink) 40%, var(--line));
-  border-radius: 17px;
-  color: var(--pink);
-  background: color-mix(in srgb, var(--pink) 12%, var(--side));
+  min-width: 36px;
+  margin: 0 4px 0 6px;
+  color: var(--dim);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-.micLive [role="status"] {
-  margin-right: 3px;
-  white-space: nowrap;
-}
-
-.tools .micLive .micStop {
-  color: var(--pink);
+.micGet {
+  flex: none;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .micStop .i {
@@ -32,7 +43,11 @@
 }
 
 .mic:hover,
-.tools .micLive button:hover {
+.tools.micBar button:not(.send):hover {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+#draft[readonly] {
+  cursor: default;
 }

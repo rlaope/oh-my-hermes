@@ -1,0 +1,4 @@
+# The speech library otherwise tunes itself for the processor of the build machine,
+# and a package built on a newer Mac would crash on an older one.
+[env]
+GGML_NATIVE = "OFF"

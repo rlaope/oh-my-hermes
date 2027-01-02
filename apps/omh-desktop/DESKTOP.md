@@ -409,10 +409,22 @@ stores counters, timestamps relative to start, state and recorded cost beside th
 checkpoint. A completed goal keeps its observed duration when reopened. Older
 checkpoints without a finish observation have no duration.
 
-On macOS, select the microphone to dictate into an editable draft. The first use requests
-microphone and speech recognition access. Dictation requires on-device recognition for
-your language and stops after 55 seconds. Review the text before sending. Switching
-conversations or leaving the app cancels capture.
+On macOS, select the microphone to dictate into an editable draft. The words appear in
+the draft while you speak, above a waveform and the elapsed time. Select the square to
+stop and keep the text, the cross or Esc to discard it, or the send arrow or Enter to
+send it once the last words are in. Dictation stops after five minutes. Switching
+conversations or leaving the app closes the microphone and keeps the text.
+
+On Macs with Apple silicon, dictation recognizes the language of each sentence by itself,
+so you can change languages while you speak. The first use downloads the Whisper
+large-v3-turbo speech model (574 MB) to
+`~/Library/Application Support/dev.ohmyhermes.desktop/speech` and checks it against a
+fixed checksum. Delete that folder to free the space. The model runs inside the app, and
+audio never leaves the Mac. Until the download finishes, and always on Intel Macs, the
+macOS recognizer listens in the first of your System Settings languages that it supports
+on the device. That recognizer also asks for speech recognition access.
+
+Building the macOS app for Apple silicon from source requires CMake (`brew install cmake`).
 
 ## Memory
 
