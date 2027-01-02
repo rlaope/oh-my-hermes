@@ -29,7 +29,7 @@ use std::{
         Arc, Mutex, MutexGuard,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -129,11 +129,15 @@ impl Client {
 
 fn detach(mut child: Child) {
     drop(child.stdin.take());
-    for _ in 0..40 {
+    // Timers can be coalesced on background macOS processes. Bound the grace
+    // period by elapsed time, not the number of times the thread woke up.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
         if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
-        thread::sleep(Duration::from_millis(50));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(50)));
     }
     let _ = child.kill();
     let _ = child.wait();
