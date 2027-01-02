@@ -22,9 +22,7 @@ function counts(tools) {
 }
 
 // Only times Hermes gave. A turn without them says nothing about how long it took.
-function elapsed(c, start, end, first) {
-  // A window that opens in the middle of the work does not show when it began.
-  if (start === first && start > 0 && c.messages[start - 1].role !== "user") return ""
+function elapsed(c, start, end) {
   const from = c.messages[start - 1]?.timestamp
   const to = c.messages[end]?.role === "assistant" && c.messages[end].timestamp
   return from && to && to > from ? todoTime(from, to) : ""
@@ -49,6 +47,15 @@ export function foldWork(c, rows, notes, first) {
     const kept = new Set(outside.map(tool => tool.index))
     const inside = tools.filter(tool => !kept.has(tool.index))
     if (inside.length < 2) { start = end; continue }
+    // A long turn is drawn from its middle. The line still speaks for the whole stretch, and keeps its key as it grows.
+    let begin = start
+    while (begin > 0 && begin <= first && (all[begin - 1].role === "tool" || notes.has(begin - 1))) begin--
+    let key = begin
+    while (all[key].role !== "tool") key++
+    for (let i = start - 1; i >= begin; i--) if (all[i].role === "tool") {
+      const tool = toolRow(all[i], i, c.info?.cwd)
+      if (!tool.media) inside.unshift(tool)
+    }
     let inner = ""
     for (let i = start; i < end;) {
       if (all[i].role !== "tool") { inner += rows[i++ - first]; continue }
@@ -67,9 +74,9 @@ export function foldWork(c, rows, notes, first) {
     }).join(" · ")
     const recorded = inside.every(tool => tool.phase === "recorded")
     const now = running && (inside.findLast(tool => tool.phase === "live")?.title || clean(c.activity) || "Thinking")
-    const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, start, end, first)
+    const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, begin, end)
     const label = running ? "Working" : recorded ? "Work" : time ? "Worked for" : "Worked"
-    rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + tools[0].index + '"><summary>' +
+    rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + key + '"><summary>' +
       icon("stack") + '<span class="verb' + (running ? " shimmer" : "") + '">' + label + "</span>" + time +
       '<span class="workFacts clip">' + esc(running ? now : counts(inside).join(" · ")) + "</span>" +
       (troubles ? '<span class="workFailed">' + troubles + "</span>" : "") + icon("right", "disclose") +

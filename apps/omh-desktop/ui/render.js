@@ -565,7 +565,9 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
   const win = windowedSlice(c.messages, WINDOW_MESSAGE_LIMIT, !!c.showAllMessages)
   const startIdx = Math.max(fold.start, win.start)
   const hiddenByWindow = startIdx > fold.start ? startIdx - fold.start : 0
-  const notes = compactUpdates ? progressNotes(c, startIdx) : null
+  let turn = startIdx
+  while (compactUpdates && turn > 0 && c.messages[turn]?.role !== "user") turn--
+  const notes = compactUpdates ? progressNotes(c, turn) : null
   const rows = c.messages.slice(startIdx).map((r, offset) => {
     const i = startIdx + offset
     if (r.role === "user") {

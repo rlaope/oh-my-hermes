@@ -86,21 +86,42 @@ test("a long script is named by its steps, and a short command stays as written"
   const same = (command, title) => assert.equal(commandTitle(command), title, command)
   for (const command of ["npm test", "git status", "rm -rf build"]) same(command, "")
   same("cd \"$HOME/x\" && PY=../.venv/bin/python; $PY -m unittest -v test_v6 > a.log 2>&1; echo \"done; ok\"; cat a.log", "tests, cat")
-  same("cd x && rm -f out/*.png && python3 render6.py sunset && python3 render6.py seven", "rm, render6.py")
+  same("cd x && rm -f out/*.png && python3 render6.py sunset && python3 render6.py seven", "rm, render6.py sunset, render6.py seven")
   same("python3 - <<'EOF'\nimport os\nEOF\ngit push origin main", "git push, python script")
-  same("a=1; ffprobe a.mp4 | head; ffmpeg -i a b; cmp a b; sox a b; echo ok", "ffprobe, ffmpeg, sox +2")
+  same("a=1; ffprobe a.mp4 | head; ffmpeg -i a b; cmp a b; sox a b; echo ok", "ffprobe, ffmpeg, sox a +2")
   same("for i in $(seq 1 20); do [ -f a.py ] && break; sleep 2; done; python3 a.py", "a.py")
   same("cat > look/beat3.py <<'EOF'\nprint(1)\nEOF\n$PY look/beat3.py", "write beat3.py, beat3.py")
-  const html = show([ask, run("cd /x && python3 render6.py <b> && ls"), say("ok")])
-  assert.match(html, />render6\.py, ls<.*python3 render6\.py &lt;b&gt;/s)
+  const html = show([ask, run("cd /x && python3 render6.py '<b>' && ls"), say("ok")])
+  assert.match(html, />render6\.py, ls<.*python3 render6\.py (?:'|&#39;)&lt;b&gt;/s)
 })
 
 test("a title always names what deletes or reaches out, or the script is shown as written", () => {
-  const scripts = { "ls # don't worry\nrm -rf build": "rm, ls", "a; b; c; npm publish": "npm publish, a, b +1", "timeout 300 rm -rf build && ls": "rm, ls",
-    "git -C /srv/app push --force origin main && ls": "git push, ls", "ls && \\rm -rf build": "rm, ls", "ls | xargs rm": "rm, ls",
-    "make a; make b; make c; npm run deploy": "npm run deploy, make a, make b +1", "ls; bash deploy.sh --test": "deploy.sh, ls",
+  const scripts = { "ls # don't worry\nrm -rf build": "rm, ls", "a; b; c; npm publish": "npm publish, a, b, c", "timeout 300 rm -rf build && ls": "rm, ls",
+    "git -C /srv/app push --force origin main && ls": "git push --force, ls", "ls && \\rm -rf build": "rm, ls", "ls | xargs rm": "rm, ls",
+    "make a; make b; make c; npm run deploy": "npm run deploy, make a, make b, make c", "ls; bash deploy.sh --test": "deploy.sh, ls",
     "grep a <<< input\nrm -rf build\nls": "", "nice -n 10 rm -rf build && ls": "", "env -u FOO rm -rf build && ls": "", "(rm -rf build; ls)": "",
     "echo $(curl -X POST https://x.test -d @secret) && ls": "", "echo hi > /etc/hosts; ls": "write /etc/hosts, ls", "ls; echo \"a > b\" > \"$X y\"": "", "ls; $TOOL -rf build": "", "ls | xargs -0 rm": "", "ls; find . -name '*.py' -delete": "",
-    "ls; bash <<EOF\nrm -rf build\nEOF": "", "ls; ssh host 'rm -rf build'": "", "echo `rm -rf build`; ls": "", "ls; echo \"<<EOF\"\nrm -rf build": "", "ls; $(./wipe.sh)": "" }
+    "ls; bash <<EOF\nrm -rf build\nEOF": "", "ls; ssh host 'rm -rf build'": "", "echo `rm -rf build`; ls": "", "ls; echo \"<<EOF\"\nrm -rf build": "rm, ls", "ls; $(./wipe.sh)": "",
+    "X=$(cat b.json | gh api -X POST /repos/a/b/issues --input -); ls": "", "ls; echo $(git tag -d v1; gh release upload v2 a.zip)": "", "ls; echo $(cat m.txt | mail -s hi a@b.c)": "",
+    "ls; echo \"$(rm -rf x)\"": "", "N=$(ls | wc -l); python3 a.py": "a.py", "a; b; c; sqlite3 prod.db 'DROP TABLE users'": "a, b, c, sqlite3", "a; b; c; cp x ~/.zshrc": "a, b, c, cp x",
+    "a; b; c; python3 x.py > ~/.zshrc": "write ~/.zshrc, a, b, c, x.py", "a; b; c; npx vercel --prod": "a, b, c, vercel", "ls; sed -i '' s/a/b/ /etc/hosts": "sed -i, ls",
+    "ls; gh pr merge 3 --admin": "gh pr merge, ls", "ls; gh api -X DELETE /repos/a/b": "gh api DELETE, ls", "ls; docker compose down -v": "docker compose down, ls", "ls; git branch -D main": "git branch -D, ls",
+    "ls; python3 manage.py flush": "manage.py flush, ls", "ls; rails db:drop": "rails db:drop, ls", ". ./env.sh && ls": "source env.sh, ls", "cat a > x.py > /etc/hosts; ls": "write /etc/hosts, write x.py, ls",
+    "a; b; c; d; e; f": "", "ls; awk '{print > \"/etc/x\"}' a": "", "ls; cat <<EOF\n$(rm -rf x)\nEOF": "" }
   for (const [script, title] of Object.entries(scripts)) assert.equal(commandTitle(script), title, script)
+})
+
+test("a title is ready at once, however the quotes fall", () => {
+  const began = performance.now()
+  for (const part of ["\\[\\d+\\]\\s", "\\\"", "$(", "\"", "'", "<<A ", "> ", "((", "\\"])
+    for (const start of ["cd logs && awk -F\\\" '/", "ls; echo \"", "ls; "]) commandTitle(start + part.repeat(3000))
+  assert.ok(performance.now() - began < 1500)
+})
+
+test("a long turn keeps one key and its whole time while its start is out of view", () => {
+  const rows = n => [ask, run("pwd"), say("Checking."), ...Array.from({ length: n }, (_, i) => run("echo " + i))]
+  const key = n => show(rows(n), { running: true, turnStart: 1 }).match(/workFold live" data-row="([^"]+)"/)?.[1]
+  assert.deepEqual(new Set([20, 84, 85, 110].map(key)), new Set(["work-1"]))
+  const done = show([...rows(110), say("Done.", { timestamp: 1250 })])
+  assert.match(done, /Worked for.*4m 10s.*111 commands/s)
 })
