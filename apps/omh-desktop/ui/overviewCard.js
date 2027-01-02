@@ -43,6 +43,7 @@ export function syncOverview(s, width) {
     !c.overviewClosed && width >= ROOM && hasWork(c)
   const opened = want && !s.drawer
   s.drawer = s.drawerAuto = want
+  if (!want && s.menu === "overview") s.menu = ""
   if (opened) s.workbenchTab = "overview"
   return opened
 }
@@ -68,7 +69,8 @@ function prRow(pr) {
     '<span class="clip ovPrTitle">' + esc(pr.title || pr.repo) + "</span></button></div>"
 }
 
-function content(s) {
+// A separate window has no main view, so it leaves out what opens a page there.
+function content(s, popout) {
   const c = s.c
   const { diff, prs, artifacts } = facts(c)
   const agents = c.agents || [], jobs = jobsOf(c)
@@ -80,7 +82,7 @@ function content(s) {
   const listHead = (key, text, count) => btn(key, label(text, count) + mini("right"), "wide ovSecBtn")
   return '<div class="ovPrimary">' +
     row("review", "review", "Review", delta) + row("files", "file", "Files") + row("terminal", "term", "Terminal") +
-    row("browser", "globe", "Browser") + row("plugins", "puzzle", "Plugins", '<i class="space"></i>' + mini("right")) + "</div>" +
+    row("browser", "globe", "Browser") + (popout ? "" : row("plugins", "puzzle", "Plugins", '<i class="space"></i>' + mini("right"))) + "</div>" +
     (prs.length ? section(head("Pull Requests", prs.length), prs.slice(0, 4).map(prRow).join("") +
       (prs.length > 4 ? btn("prListAll", "See all", "ovSeeAll") : "")) : "") +
     (agents.length ? section(listHead("agents", "Subagents", agents.length), live.map(([agent, i]) =>
@@ -94,7 +96,8 @@ function content(s) {
 }
 
 const item = (key, glyph, text) => btn(key, icon(glyph) + "<span>" + text + "</span>", "wide")
-const tools = c => item("commandHistory", "clock", "Command history") + item("agentWork", "agents", "Agent work") +
+const tools = (c, popout) => item("commandHistory", "clock", "Command history") +
+  (popout ? "" : item("agentWork", "agents", "Agent work")) +
   (c.id && !c.readOnly ? item("activityRefresh", "refresh", "Refresh activity") : "")
 
 function moreMenu(s) {
@@ -111,8 +114,9 @@ function moreMenu(s) {
 export function overview(s) {
   // Files, artifacts, preview and rules need a wide, resizable panel. So does
   // a separate window, where the card has no conversation to sit beside.
-  if ((s.workbenchTab || "overview") !== "overview" || globalThis.document?.body?.classList?.contains("popoutMode"))
-    return workbenchPanel(s, content(s) + section(tools(s.c)))
+  const popout = !!globalThis.document?.body?.classList?.contains("popoutMode")
+  if (popout || (s.workbenchTab || "overview") !== "overview")
+    return workbenchPanel(s, content(s, popout) + section(tools(s.c, popout)))
   const menu = s.menu === "overview"
   return '<aside class="overviewCard" aria-label="Overview"><div class="ovCard">' +
     '<div class="ovTitle row"><span class="space">Overview</span>' +

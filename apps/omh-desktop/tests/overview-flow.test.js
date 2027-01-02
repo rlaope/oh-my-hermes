@@ -4,7 +4,13 @@ import { setImmediate as settle } from "node:timers/promises"
 
 test("the painted card follows the window, and archiving offers an Undo that works", async () => {
   const events = {}, windowEvents = {}
-  const app = { innerHTML: "", addEventListener: (k, cb) => { events[k] = cb } }
+  class Element { closest() { return this } matches() { return false } focus() { focused = this } }
+  let focused = null, painted = ""
+  const options = [new Element(), new Element(), new Element()], list = { scrollTop: 0, scrollLeft: 0 }
+  Object.assign(globalThis, { HTMLElement: Element, HTMLButtonElement: Element, HTMLSelectElement: class {},
+    HTMLInputElement: class {}, HTMLTextAreaElement: class {} })
+  // A new painting starts at the top, as a real one does.
+  const app = { get innerHTML() { return painted }, set innerHTML(html) { painted = html; list.scrollTop = 0 }, addEventListener: (k, cb) => { events[k] = cb } }
   const on = (k, cb) => { events[k] = cb }
   const results = {
     environment: { profile: "work", profiles: [{ name: "work", configured: true, omh: true }], hermes: true },
@@ -20,7 +26,8 @@ test("the painted card follows the window, and archiving offers an Undo that wor
   globalThis.document = {
     addEventListener: on, documentElement: { addEventListener() {} }, hasFocus: () => true, createElement: node,
     body: { append: el => toasts.add(el) },
-    querySelectorAll: () => [], querySelector: key => key === "#app" ? app : null,
+    querySelectorAll: key => key.startsWith(".ovMenu button") ? options : [],
+    querySelector: key => ({ "#app": app, ".ovBody": list, ".ovMenu button": options[0] })[key] || null,
   }
   globalThis.matchMedia = () => ({ matches: true, addEventListener() {} })
   globalThis.requestAnimationFrame = cb => setTimeout(cb, 0)
@@ -60,10 +67,21 @@ test("the painted card follows the window, and archiving offers an Undo that wor
     await resize(1440)
     assert.ok(card.test(app.innerHTML))
 
+    click({ action: "overviewMenu" })
+    await wait(50)
+    assert.ok(/class="pop ovMenu"/.test(app.innerHTML))
+    assert.equal(focused, options[0], "the menu opens with its first item ready")
+    events.keydown({ key: "ArrowDown", target: options[0], preventDefault() {} })
+    assert.equal(focused, options[1])
+    click({ action: "overviewMenu" })
+    await wait(50)
+
     assert.ok(row.test(app.innerHTML))
+    list.scrollTop = 40
     click({ action: "threadArchive", index: "1", conversation: "old", operation: "archive" })
     await wait(50)
     assert.ok(!row.test(app.innerHTML))
+    assert.equal(list.scrollTop, 40)
     assert.equal(toasts.size, 1)
     const undo = [...toasts][0].children.find(el => el.className === "undo")
     undo.onclick({ detail: 1 })

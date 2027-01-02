@@ -72,6 +72,20 @@ test("the card lists each file once, hides empty groups and keeps every panel in
   assert.match(overview(s), /wbTabs/)
 })
 
+test("a separate window leaves out what opens in the main view, and an automatic close takes its menu along", () => {
+  const s = app()
+  globalThis.document = { body: { classList: { contains: name => name === "popoutMode" } } }
+  try {
+    const html = overview(Object.assign(s, { workbench: {}, catalog: [] }))
+    assert.match(html, /data-action="commandHistory"/)
+    assert.doesNotMatch(html, /data-action="(agentWork|plugins)"/)
+  } finally { delete globalThis.document }
+  syncOverview(s, ROOM)
+  s.menu = "overview"
+  syncOverview(s, ROOM - 1)
+  assert.equal(s.menu, "")
+})
+
 test("archiving offers Undo, which restores the row and keeps its pin", () => {
   const saved = new Map()
   const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) }
@@ -90,4 +104,8 @@ test("archiving offers Undo, which restores the row and keeps its pin", () => {
   offered.undo()
   assert.deepEqual(shelf.get("chat"), { pinned: true })
   assert.deepEqual(JSON.parse(saved.get(shelf.key)), [["chat", { pinned: true }]])
+  let focused = ""
+  globalThis.document = { querySelector: key => ({ focus: () => { focused = key } }) }
+  try { offered.undo(true) } finally { delete globalThis.document }
+  assert.equal(focused, '[data-action="session:0"]')
 })

@@ -5,7 +5,7 @@ export const sidebarGrip = '<div class="sidebarGrip" role="separator" tabindex="
   'aria-valuemin="' + minWidth + '" aria-valuemax="' + maxWidth + '" aria-valuenow="254" ' +
   'title="Drag or use arrow keys to resize. Double-click or press Home to reset."></div>'
 
-function savedWidth(storage) {
+export function savedWidth(storage) {
   try {
     const width = Number(storage.getItem(key))
     if (Number.isInteger(width) && width >= minWidth && width <= maxWidth) return width

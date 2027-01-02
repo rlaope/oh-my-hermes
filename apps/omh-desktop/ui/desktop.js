@@ -1,6 +1,6 @@
 import { reasoningEnabled, toggleReasoning, saveReply, restoreReplies, forgetReplies } from "./replyHistory.js"
 import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
-import { setupSidebarResize } from "./sidebarResize.js"
+import { setupSidebarResize, savedWidth } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
@@ -190,10 +190,12 @@ function hasActiveSelection() {
 }
 
 // At 1000 px and below the card covers the chat, so it only opens by hand.
-let roomy = false
+let roomy = false, sideWidth = savedWidth(localStorage) || 254
 function overviewRoom() {
   const width = window.innerWidth || 0
-  return width > 1000 ? width - (s.connected && !s.collapsed ? $("#conversationSidebar")?.offsetWidth || 254 : 0) : 0
+  // A hidden sidebar returns at the width it had.
+  sideWidth = $("#conversationSidebar")?.offsetWidth || sideWidth
+  return width > 1000 ? width - (s.connected && !s.collapsed ? sideWidth : 0) : 0
 }
 function resized() {
   syncPreviewHost()
@@ -3312,7 +3314,7 @@ async function act(element, shiftKey = false) {
     case "overviewMenu":
       s.menu = s.menu === "overview" ? "" : "overview"
       render()
-      return $('[data-action="overviewMenu"]')?.focus({ preventScroll: true })
+      return $(s.menu ? ".ovMenu button" : '[data-action="overviewMenu"]')?.focus({ preventScroll: true })
     case "overview":
       toggleOverview(s)
       if (s.drawer) {
