@@ -523,9 +523,9 @@ mod tests {
         assert!(ready(&dir));
         let wav = fs::read(std::env::var("OMH_SPEECH_WAV").unwrap()).unwrap();
         let data = wav.windows(4).position(|name| name == b"data").unwrap() + 8;
-        let samples: Vec<f32> = wav[data..]
-            .chunks_exact(2)
-            .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
+        let samples: Vec<f32> = (data..wav.len() - 1)
+            .step_by(2)
+            .map(|at| f32::from(i16::from_le_bytes([wav[at], wav[at + 1]])) / 32768.0)
             .collect();
         let feed = Arc::new(Feed::default());
         let source = feed.clone();
