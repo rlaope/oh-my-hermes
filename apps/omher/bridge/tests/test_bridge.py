@@ -2432,7 +2432,13 @@ class ReadOnlyRule(BridgeCase):
         # _git_ship and _ship_gh: rule 93's ship row, the only git writes and `gh auth status` / `gh pr create`
         # (test_diff_ship runs them against real repositories);
         # _run_gh_capped: rule 117's read-only PR inspection; _probe_agent_version: rule 118's allow-listed `--version`
-        self.assertEqual(uses, ["_git", "_git_capped", "_git_ship", "_ship_gh", "_run_gh_capped", "_run_omh", "_run_usage_cli", "_hermes_run", "gh_pr_view",
+        # Rule 96: one fixed interpreter/script; no profile or request data in argv.
+        backend = next(fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and fn.name == "_suggestion_profile_backend")
+        call, = [n for n in ast.walk(backend) if isinstance(n, ast.Call) and ast.unparse(n.func) == "subprocess.run"]
+        self.assertEqual([ast.unparse(arg) for arg in call.args],
+                         ["[sys.executable, '-B', '-P', '-X', 'utf8', '-c', _SUGGESTION_PROFILE_SCRIPT]"])
+        self.assertNotIn("shell", [kw.arg for kw in call.keywords])
+        self.assertEqual(uses, ["_suggestion_profile_backend", "_git", "_git_capped", "_git_ship", "_ship_gh", "_run_gh_capped", "_run_omh", "_run_usage_cli", "_hermes_run", "gh_pr_view",
                                 "run_hermes_restart", "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban", "_probe_agent_version"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)

@@ -83,6 +83,16 @@ describe("Settings search: matching and ranking", () => {
     expect(rank(got.find((e) => e.title === "When the window closes")!, "tray")).toBe(4);
   });
 
+  it("finds next-message suggestions on the desktop profile page only", () => {
+    setLang("ko");
+    for (const q of ["프롬프트", "다음 메시지", "prompt suggestions"]) {
+      expect(titles(q)).toContain("다음 메시지 제안 · Kami");
+      expect(titles(q, ctx({ remote: true }))).not.toContain("다음 메시지 제안 · Kami");
+      expect(titles(q, ctx({ phone: true }))).not.toContain("다음 메시지 제안 · Kami");
+      expect(titles(q, ctx({ wsl: true }))).not.toContain("다음 메시지 제안 · Kami");
+    }
+  });
+
   it("offers each bot's page and its settings under the bot's name", () => {
     expect(titles("kami")[0]).toBe("Kami · Bots");
     expect(titles("persona")).toContain("Persona · Kami");
@@ -213,7 +223,7 @@ function labels(text: string): Found[] {
     for (const m of text.matchAll(re)) out.push({ key: m[1], at: m.index ?? 0, text });
   };
   // <Row title={t("key")} …>, the tag's own title
-  for (const m of text.matchAll(/<(?:Row|ComponentUpdateRow)\b/g)) {
+  for (const m of text.matchAll(/<(?:Row|ComponentUpdateRow|SuggestionProfile)\b/g)) {
     const tag = text.slice(m.index, text.indexOf(">", text.indexOf("title=", m.index)));
     const title = /title=\{t\("([\w.-]+)"/.exec(tag);
     if (title && !tag.slice(4).includes("<")) out.push({ key: title[1], at: m.index ?? 0, text });
@@ -232,6 +242,7 @@ function labels(text: string): Found[] {
 /** The condition a label sits behind in its source, from the checks the pages use. */
 function guard(f: Found): When | undefined {
   const before = f.text.slice(Math.max(0, f.at - 160), f.at);
+  if (/\{desktop && \s*$/.test(before)) return "desktop";
   if (/\{remote && \(\s*$/.test(before)) return "remote";
   if (/\{!remote && \s*$/.test(before)) return "local";
   if (/isMac(Platform)?\(\) && \(\s*$/.test(before)) return "mac";

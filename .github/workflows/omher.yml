@@ -43,7 +43,54 @@ jobs:
           PYTHONPATH: tests
         run: python -m unittest tests.test_omher_boundary -v
 
-  # The whole Playwright suite on Linux: four runners of two shards each (scripts/e2e-shards.sh, OMHER_E2E_PART),
+  stock-hermes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      STOCK_REF: 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec # NousResearch/hermes-agent v1.1.1
+      BRIDGE_BASE: a5254bebd4941f220b0ab48f8fe612ed4e97849d
+    defaults:
+      run:
+        working-directory: apps/omher
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # the comparison reads the pinned bridge with git show
+          persist-credentials: false
+      - name: Verify baseline and stock sources
+        run: |
+          git cat-file -e "$BRIDGE_BASE:apps/omher/bridge/omher_bridge.py"
+          git init "$RUNNER_TEMP/stock"
+          git -C "$RUNNER_TEMP/stock" fetch --depth=1 https://github.com/NousResearch/hermes-agent.git "$STOCK_REF"
+          git -C "$RUNNER_TEMP/stock" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/stock" rev-parse HEAD)" = "$STOCK_REF"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install stock Hermes and browser dependencies
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: |
+          python -m pip install -e "$RUNNER_TEMP/stock" pyyaml
+          npm install --global pnpm@11
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Profile settings, official publisher and real bridge browser tests
+        run: |
+          export HOME="$(mktemp -d)"
+          export HERMES_HOME="$HOME/.hermes" HERMES_BASE_HOME="$HOME/.hermes" HERMES_MANAGED_DIR="$HOME/managed" OMH_HOME="$HOME/.omh"
+          export PYTHONPATH="$RUNNER_TEMP/stock:$PWD/bridge/tests"
+          export OMHER_PROFILE_PYTHON="$(command -v python)"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers"
+          python -c 'import hermes_cli, os, pathlib; assert pathlib.Path(hermes_cli.__file__).resolve().is_relative_to(pathlib.Path(os.environ["RUNNER_TEMP"]) / "stock")'
+          python -m unittest discover -s bridge/integration -v
+          pnpm exec playwright test --config playwright.hermes.config.ts
+
+  # The mock Playwright suite on Linux: four runners of two shards each (scripts/e2e-shards.sh, OMHER_E2E_PART),
   # every shard its own Vite + mock bridge. Linux runners start at once; macOS ones queued 45-65 minutes.
   e2e:
     strategy:

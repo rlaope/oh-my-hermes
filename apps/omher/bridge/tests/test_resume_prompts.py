@@ -123,8 +123,16 @@ class ResumePrompts(BridgeCase):
             bridge = env.bridge
             with mock.patch.object(bridge, "_chat_emit") as emit:
                 reply = await bridge.op_chat_open({"bot": "kami"})
-                with mock.patch.object(bridge, "_next_prompt", side_effect=reply.after):
+                # Replay at the first await in completion, before any final message can be emitted.
+                leftover = bridge._leftover_steer
+
+                async def replay_then_continue(*args):
+                    await reply.after()
+                    await leftover(*args)
+
+                with mock.patch.object(bridge, "_leftover_steer", side_effect=replay_then_continue) as fence:
                     await bridge._main_event(bridge.conns["kami"], "message.complete", {}, {"text": "Done"})
+                    fence.assert_awaited_once()
                 self.assertEqual(requests(emit), [])
 
     async def test_thread_end_or_new_generation_between_reply_and_replay_retires_only_that_snapshot(self):

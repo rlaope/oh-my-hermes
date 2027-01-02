@@ -14,7 +14,7 @@ import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillToke
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, workflowMenu, type AgentCommand } from "./commands";
-import { getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
+import { draftRevision, getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { useNarrow, usePhone } from "../../app/narrow";
@@ -69,6 +69,9 @@ const MAX_H = 200;
  *  marks the draft taken by the one composer it was for. */
 const appliedDrafts = new WeakSet<object>();
 
+// Keep an untouched fill quiet across chat switches, without retaining its text or tagging a later draft.
+const suggestionRevisions = new Map<string, number>();
+
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
  * the text; if one fails nothing is sent and the chips stay. A "Reply there" chip sits above the text: the
@@ -81,7 +84,7 @@ const appliedDrafts = new WeakSet<object>();
  * ArrowUp on the first line and ArrowDown on the last walk the person's earlier prompts of this chat (promptHistory.ts).
  * With `voice` (a bot's main chat or thread) a microphone records in this window and the bot's own Hermes puts what was
  * said in the draft at the caret, unsent (BOUNDARY rule 54); Enter stops a recording, Escape cancels it.
- * The opt-in next-prompt suggestion (BOUNDARY rule 96) the chat's last turn offered (`Chat.suggestion`) shows as ghost
+ * The official next-prompt suggestion (BOUNDARY rule 96) for this chat's last turn shows as ghost
  * text in the mirror layer of the empty box: Tab, or ArrowRight at the end, fills the box with it (never while an IME
  * composes); Esc or any typing drops it, and so does leaving the chat. It is never sent: Enter stays the person's. */
 export function Composer({
@@ -202,16 +205,24 @@ export function Composer({
   const narrow = useNarrow();
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
+  const [filledSuggestion, setFilledSuggestion] = useState(() =>
+    suggestionRevisions.get(bot.name) === draftRevision(bot.name) ? text : null,
+  );
   // A restored draft, suggestion, transcript or app-provided draft cannot enable a loop by itself.
   const prefilledText = useRef(text);
   const direct = useRef("");
   const textRevision = useRef(0);
-  useEffect(() => setDraft(bot.name, text), [bot.name, text]);
+  useEffect(() => {
+    setDraft(bot.name, text);
+    if (filledSuggestion === text) suggestionRevisions.set(bot.name, draftRevision(bot.name));
+    else suggestionRevisions.delete(bot.name);
+  }, [bot.name, text, filledSuggestion]);
   useEffect(
     () =>
       onDraftChange(() => {
         const external = getDraft(bot.name);
         if (recall.current?.draft === external) return;
+        if (!recall.current) setFilledSuggestion((filled) => filled === external ? filled : null);
         recall.current = null;
         if (external !== direct.current) direct.current = "";
         setText(external);
@@ -268,7 +279,8 @@ export function Composer({
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
-  const edit = (next: string, human = false) => {
+  const edit = (next: string, human = false, source?: "suggestion") => {
+    setFilledSuggestion(source === "suggestion" ? next : null);
     direct.current = human ? next : "";
     textRevision.current++;
     recall.current = null;
@@ -296,12 +308,14 @@ export function Composer({
   const [typePulse, setTypePulse] = useState(0);
   const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
   const fileCwd = fileTarget?.cwd;
+  // Rule 96: a fill is draft text, not a request for completions, even if the caret moves or a list is cached.
+  const completionText = text === filledSuggestion ? "" : text;
   const mentionQuery = useMemo(() => {
     if (!narrow || phonePage() || !focused || caret === null || (!fileBot && !fileCwd)) return null;
-    const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, caret));
+    const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(completionText.slice(0, caret));
     if (!match) return null;
     return { start: caret - match[1].length - 1, end: caret, params: { bot: fileBot, cwd: fileCwd, query: match[1], limit: 8 } };
-  }, [narrow, focused, caret, text, fileBot, fileCwd]);
+  }, [narrow, focused, caret, completionText, fileBot, fileCwd]);
   const [mentions, setMentions] = useState<{ query: NonNullable<typeof mentionQuery>; entries: WorkspaceFileEntry[] }>();
   const [mentionIdx, setMentionIdx] = useState(0);
   const mentionHits = mentions?.query === mentionQuery ? mentions.entries : [];
@@ -338,7 +352,7 @@ export function Composer({
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(phonePage() ? null : text.length || null); // a kept draft goes on at its end
   const skillBot = skillsOf ?? bot.name;
-  const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
+  const wantSkills = skillsOn && (/(^|\s)\$/.test(completionText) || /^\/[\w-]*$/.test(completionText));
   const loadSkills = store.skills;
   useEffect(() => {
     if (!wantSkills || skills) return;
@@ -351,7 +365,7 @@ export function Composer({
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
   // `./` at the start: the built-in ./thread row (no skill list needed; skills are `$name`)
-  const tFrag = onNewThread ? threadFragment(text) : null;
+  const tFrag = onNewThread ? threadFragment(completionText) : null;
   const [tDismissed, setTDismissed] = useState<string | null>(null);
   const threadPicking = tFrag !== null && focused && tDismissed !== text;
   const tPop = useRef<HTMLDivElement>(null);
@@ -361,7 +375,7 @@ export function Composer({
     edit(next);
     ref.current?.focus();
   };
-  const frag = skills && caret !== null ? fragmentAt(text, caret) : null;
+  const frag = skills && caret !== null ? fragmentAt(completionText, caret) : null;
   const fragKey = frag ? `${frag.start}:${frag.query}` : null;
   const items = useMemo(() => (frag && skills ? matchSkills(skills, frag.query) : []), [skills, fragKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // a row is chosen from the start only when what is typed begins a skill's name. A name that merely contains it
@@ -372,7 +386,7 @@ export function Composer({
   // a bot chat has no agent command list of its own: ask the bridge for what Hermes answers here, the first time
   // the box starts with `/` (a SESSIONS chat passes its own list instead, and keeps it)
   const [slash, setSlash] = useState<AgentCommand[] | null>(null);
-  const wantSlashes = !commands && skillsOn && /^\/[\w:-]*$/.test(text);
+  const wantSlashes = !commands && skillsOn && /^\/[\w:-]*$/.test(completionText);
   const loadSlashes = store.slashCommands;
   useEffect(() => {
     if (!wantSlashes || slash) return;
@@ -404,7 +418,7 @@ export function Composer({
     (!focused || (caret !== null && !tokens.some((tok) => tok.kind === "skill" && tok.start < caret && caret < tok.end)));
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
-  const cq = menu?.length ? commandQuery(text) : null;
+  const cq = menu?.length ? commandQuery(completionText) : null;
   const cqKey = cq ? `${cq.prefix}${cq.query}` : null;
   const cmd = useMemo(() => (cq && menu ? matchCommands(menu, cq.prefix, cq.query) : null), [menu, cqKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [cmdActive, setCmdActive] = useState(0);
@@ -688,7 +702,7 @@ export function Composer({
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
-  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !target && !running && !asking && !offline && !mic.busy
+  const ghost = suggestion && !commandLike(suggestion, skills ? names : null) && !text && !chips.length && !designElements.length && !reply && !target && !running && !asking && !offline && !mic.busy && !sending
     ? suggestion
     : "";
   // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)
@@ -696,10 +710,11 @@ export function Composer({
   /** Tab or ArrowRight on the ghost: the box holds the suggestion, caret at its end, and the suggestion is spent. It
    *  only fills the box; sending it stays the person's Enter. */
   const fillSuggestion = () => {
+    // A draft sync or a profile/socket invalidation can beat the React render in this key handler.
+    if (ref.current?.value !== "" || getDraft(bot.name) || !store.takeSuggestion(bot.name, ghost)) return;
     prefilledText.current = ghost;
     placeCaret.current = ghost.length;
-    edit(ghost);
-    dropSuggestion(bot.name);
+    edit(ghost, false, "suggestion");
   };
 
   const send = async (forceQueue = false) => {
@@ -1016,7 +1031,7 @@ export function Composer({
               onSelect={(e) => trackCaret(e.currentTarget)}
               onScroll={syncMirror}
               onFocus={(e) => { setFocused(true); if (desktopSyntax) trackCaret(e.currentTarget); }}
-              onCompositionStart={() => setComposingDraft(true)}
+              onCompositionStart={() => { setComposingDraft(true); dropSuggestion(bot.name); }}
               onCompositionEnd={(e) => { setComposingDraft(false); trackCaret(e.currentTarget); }}
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
@@ -1060,7 +1075,7 @@ export function Composer({
                     return;
                   }
                 }
-                const key = suggestionKey(e, ghost, composing, e.currentTarget.selectionEnd === e.currentTarget.value.length);
+                const key = suggestionKey(e, e.currentTarget.value ? "" : ghost, composing, e.currentTarget.selectionEnd === e.currentTarget.value.length);
                 if (key) {
                   e.preventDefault();
                   if (key === "fill") fillSuggestion();

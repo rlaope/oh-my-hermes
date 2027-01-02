@@ -31,7 +31,7 @@ export type PageOp =
 export type OpRule =
   /** Sent on a server too: what it carries is the person's own typing, a name, or an id or path the server named. */
   | { send: "always"; why: string }
-  /** Never sent on a server: it is about a folder, file or session of this computer. */
+  /** Never sent on a server: it is a local-only or desktop-only operation. */
   | { send: "never"; key: Key; why: string }
   /** Refused on a server when `field` is given (it holds this computer's folder or bytes); sent without it. */
   | { send: "without"; field: string; key: Key; why: string };
@@ -52,6 +52,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   hello: ok("no fields"),
   "updates.component": { send: "never", key: HERE, why: "the installation on this computer only" },
   "bots.list": ok("no fields"),
+  "suggestion.profile.get": { send: "never", key: HERE, why: "profile suggestion settings require the local desktop bridge" },
+  "suggestion.profile.set": { send: "never", key: HERE, why: "profile suggestion changes require the local desktop bridge" },
   "chat.open": ok("bot name only"),
   "chat.send": ok("text the person typed; reply_to is a session id the server listed"),
   "chat.approval_mode": { send: "never", key: HERE, why: "local desktop session only" },

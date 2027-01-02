@@ -101,13 +101,11 @@ check-then-use window remains under the per-user temp root.
   OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
   end its reply with a fenced `omh-next` block holding one next prompt in the
   user's language, or none. Only the saved choice decides it (a terminal's
-  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui` and
-  omher's chats (its bridge opens sessions with no source, which Hermes
-  resolves to `tui`) get it too. omher's bridge reads the same contract: it
-  hides the block while a reply streams, strips it from the final text and
-  offers its text on `turn.end` by the saved mode only, and omher's composer
-  only fills itself with it ([omher Boundary](OMHER-BOUNDARY.md), rule 96).
-  It rides the turn Hermes
+  `OMH_SUGGEST` is the TUI's alone). Hermes' own `hermes --tui` gets the
+  instruction too. The plugin skips both the instruction and block handling
+  for turns attributed to omher. Its composer uses Hermes' separate
+  `prompt.suggestion` event ([omher Boundary](OMHER-BOUNDARY.md), rule 96),
+  which may involve an extra model request by Hermes. The OMH TUI suggestion rides the turn Hermes
   already makes: OMH makes no model call, and a local-only setup gets no
   instruction (`state` only).
   `transform_llm_output` strips the block when it ends the reply, as the
@@ -119,7 +117,7 @@ check-then-use window remains under the per-user temp root.
   string, so it wins over any other plugin's `transform_llm_output` there
   (Hermes takes the first non-empty answer). `state`
   mode sends no instruction and builds the suggestion from OMH's own state.
-  The OMH TUI and omher only fill their empty composer with it (Tab or Right);
+  The OMH TUI only fills its empty composer with it (Tab or Right);
   Esc or any other key drops it, a new turn or session makes it stale, and
   nothing ever sends it: Enter stays the person's ([OMH TUI Boundary](OMH-TUI-BOUNDARY.md),
   Next-prompt suggestion; omher's rule 96). The contract, `src/plugin_bundle/omh/next_prompt.py`,
@@ -556,9 +554,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   OMH TUI in one terminal only). `hermes` mode adds one
   `pre_llm_call` instruction on OMH TUI turns for a fenced `omh-next` block,
   stripped by `transform_llm_output` before the reply is persisted; `state`
-  mode spends no token and reads OMH's own state. The TUI and omher (its bridge
-  reads the same contract, BOUNDARY rule 96) only fill their empty composer
-  (Tab or Right); nothing sends it.
+  mode spends no token and reads OMH's own state. The TUI only fills the empty
+  composer (Tab or Right); nothing sends it. omher fills from Hermes' own
+  suggestion event instead (BOUNDARY rule 96).
 - The `show-reel` toolkit scripts `toolkit/scripts/eleven.py` and `narrate.py`
   (ElevenLabs, by spawning `curl` with the key on stdin): package data the user
   runs with their own `ELEVENLABS_API_KEY`. OMH never imports or runs

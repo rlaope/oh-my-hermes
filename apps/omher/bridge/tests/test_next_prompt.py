@@ -1,378 +1,481 @@
-"""The next-prompt suggestion (BOUNDARY rule 96): the bridge reads OMH's own `next_prompt` contract, hides an `omh-next`
-block while a reply streams, strips it from the final text, and offers its text on `turn.end` only as the saved mode
-(`omh theme suggest`, in the OMH home the bot's plugin uses) allows, with OMH's state as the fallback. Nothing here
-sends a prompt. A temp Hermes home and a temp OMH home; no real Hermes, no real ~/.omh."""
+"""Rule 96 wire controls. Gateway and both page sockets are isolated; no provider runs."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
 import json
-import os
 import sys
-import tempfile
-import types
-import unittest
+import uuid
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
 
-import omher_bridge as ob  # noqa: E402
-from test_bridge import MAIN_STORED, BridgeCase, Env  # noqa: E402
+import test_bridge as fixtures
+from test_bridge import MAIN_RUNTIME, MAIN_STORED, BridgeCase, Env  # noqa: E402
 
-NP = ob.next_prompt_contract()
-REPLY = "Done: the tests pass.\n\n```omh-next\nRun the linter next\n```"
-
-
-def streamed(text: str, step: int = 1, final: bool = True) -> str:
-    """What the page gets of `text` streamed `step` characters at a time, as the bridge hands it on."""
-    raw = sent = ""
-    for i in range(0, len(text), step):
-        raw += text[i:i + step]
-        sent += ob.next_prompt_shown(raw, sent, NP)
-    return sent + (ob.next_prompt_shown(raw, sent, NP, final=True) if final else "")
+CLOSED = "한국어 예시:\n\n```omh-next\n린터를 실행해 줘\n```"
+OPEN = CLOSED.rsplit("\n", 1)[0]
+SUGGEST = {"text": "검증 결과를 요약해 줘", "turn_id": "screen-turn"}
 
 
-class Contract(unittest.TestCase):
-    def test_the_bridge_reads_omhs_own_contract(self):
-        self.assertIsNotNone(NP)
-        self.assertEqual(NP.__name__, "omh.plugin_bundle.omh.next_prompt")
-        self.assertIs(ob.next_prompt_contract(), NP)  # looked up once
-
-    def test_the_block_never_reaches_the_page_while_it_streams(self):
-        for step in (1, 2, 3, 7, len(REPLY)):
-            seen = streamed(REPLY, step, final=False)
-            self.assertNotIn("`", seen, step)
-            self.assertNotIn("Run the linter", seen, step)
-            self.assertTrue("Done: the tests pass.\n\n".startswith(seen), (step, seen))
-            self.assertEqual(streamed(REPLY, step).strip(), "Done: the tests pass.", step)
-
-    def test_other_fences_stream_whole(self):
-        code = "Here:\n\n```python\nprint('x')\n```\n\nand `inline` code ``a``."
-        for step in (1, 2, 5):
-            self.assertEqual(streamed(code, step), code, step)
-
-    def test_a_block_that_did_not_end_the_reply_comes_back_at_the_end(self):
-        # an unclosed block that went on for lines is reply text (`split_next_prompt`); the final flush sends it
-        text = "Intro\n```omh-next\nline one\nline two"
-        self.assertEqual(streamed(text, 3), text)
-
-    def test_a_block_text_followed_is_released_with_that_text(self):
-        # review: a mid-reply block is reply text (the stored reply keeps it); the page must get it too
-        text = "The format:\n```omh-next\nRun tests\n```\nThat is all.\n"
-        for step in (1, 4, 13):
-            self.assertEqual(streamed(text, step), text, step)
-        raw = sent = ""
-        for chunk in ["The format:\n", "```omh-next\nRun tests\n```\n", "That is all.\n"]:
-            raw += chunk
-            sent += ob.next_prompt_shown(raw, sent, NP)
-        self.assertEqual(sent, text)
-
-    def test_a_block_still_open_is_held_however_long(self):
-        text = "Done.\n\n```omh-next\nfirst line\nsecond line"
-        for step in (1, 3, 7):
-            self.assertNotIn("omh-next", streamed(text, step, final=False), step)
-            self.assertNotIn("first", streamed(text, step, final=False), step)
-            self.assertEqual(streamed(text + "\n```", step).strip(), "Done.", step)
-
-    def test_the_page_only_ever_gets_an_extension(self):
-        sent = "Done.\n"
-        self.assertEqual(ob.next_prompt_shown("Done.\n```omh-next\nx", sent, NP), "")
-        self.assertEqual(ob.next_prompt_shown("Done.\n`", "Done.", NP), "")
+def candidates(socket):
+    return [x for x in socket.events if x["event"] == "prompt.suggestion"]
 
 
-def _home(root: Path, mode: str | None) -> Path:
-    home = root / "omh-home"
-    (home / "tui").mkdir(parents=True)
-    if mode is not None:
-        (home / "tui" / "theme.json").write_text(
-            json.dumps({"schema_version": NP.THEME_STORE_SCHEMA, NP.SUGGEST_KEY: mode}), encoding="utf-8")
-    return home
+def push(client, kind, payload, *, aid="adm1", seq, sid=MAIN_RUNTIME):
+    client.push(kind, payload, sid=sid, admission_id=aid, execution_generation=4,
+                replay_epoch="epoch", seq=seq)
 
 
-def _point(env: Env, home: Path) -> None:
-    """The kami profile's OMH plugin uses `home` (`plugins.entries.omh.settings.omh_home`), as omh_home_for reads it."""
-    cfg = env.home / "profiles" / "kami" / "config.yaml"
-    cfg.write_text(cfg.read_text() + f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {home}\n")
+class NextPrompt(BridgeCase):
+    PEER_TOKEN = fixtures.Peers.PEER_TOKEN
+    async def opened(self, env):
+        env.bridge.local_desktop = True
+        owner = await self.open(env)
+        other = await self.open(env)
+        self.assertTrue((await owner.req("chat.open", bot="kami"))["ok"])
+        return owner, other, env.clients["kami"]
 
+    async def barrier(self, other, client):
+        # A trailing known frame through the same gateway pump fences the negative assertions.
+        marker = f"barrier-{len(other.events)}"
+        client.push("status.update", {"text": marker})
+        await other.until(lambda events: any(x.get("text") == marker for x in events))
 
-def _dag(home: Path, *, paused: bool, old: bool = False) -> None:
-    folder = home / "runtime" / "dag" / f"{MAIN_STORED}-abc"
-    folder.mkdir(parents=True)
-    record = {"schema_version": "omh_dag/v1", "run": "r1", "name": "r1", "session_id": MAIN_STORED,
-              "cancelled_at": None, "defined_at": 1.0, "updated_at": 2.0,
-              "nodes": [{"id": "a", "label": "a", "depends_on": [], "attempts": []}]}
-    if paused:
-        record["paused_at"] = 1.5
-    (folder / "r1.json").write_text(json.dumps(record), encoding="utf-8")
-    if old:  # nothing moved the record for a day: an abandoned run
-        os.utime(folder / "r1.json", (1.0, 1.0))
+    async def test_reuses_one_official_event_only_on_owner_after_terminal(self):
+        async with Env() as env:
+            owner, other, client = await self.opened(env)
+            sent = await owner.req("chat.send", bot="kami", text="테스트해 줘", auto_thread=False)
+            self.assertTrue(sent["ok"], sent)
+            push(client, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            push(client, "prompt.suggestion", SUGGEST, seq=2)  # before terminal: not eligible
+            await self.barrier(other, client)
+            self.assertEqual(candidates(owner), [])
+            push(client, "message.complete", {"text": "통과했습니다.", "status": "complete"}, seq=3)
+            push(client, "prompt.suggestion", {**SUGGEST, "turn_id": "internal-model-id"}, seq=4)
+            push(client, "prompt.suggestion", SUGGEST, seq=5)
+            push(client, "prompt.suggestion", SUGGEST, seq=6)
+            await self.barrier(other, client)
+            expected = {"event": "prompt.suggestion", "bot": "kami", **SUGGEST,
+                        "admission_key": sent["result"]["admission_key"]}
+            self.assertEqual(candidates(owner), [expected])
+            self.assertEqual(candidates(other), [])
+            self.assertLess(owner.kinds().index("turn.end"), owner.kinds().index("prompt.suggestion"))
+            self.assertEqual([p["text"] for p in client.find("prompt.submit")], ["테스트해 줘"])
 
+    async def test_thread_message_reply_keeps_the_offer_on_the_original_page_and_thread(self):
+        from test_threads import ThreadEnv
 
-class StreamCost(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.bridge = ob.Bridge(token="test", hermes_home=self.root / "hermes", omher_home=self.root / "omher")
-        self.conn = ob.Conn({"name": "bot", "path": self.root})
-        self.deltas = []
+        async with ThreadEnv() as env:
+            owner, other, client = await self.opened(env)
+            thread = (await owner.req("thread.create", bot="kami", title="One"))["result"]["thread"]
+            row = (await owner.req("thread.open", bot="kami", thread=thread))["result"]["messages"][-1]
+            sid = f"rt-{thread}"
+            client.history[sid] = [{"role": "user", "row_id": 1, "text": "first"},
+                                   {"role": "assistant", "row_id": 2, "text": "answer"}]
+            ref = {"id": row["id"], "stamp": row["reply_stamp"], "request": str(uuid.uuid4())}
+            params = dict(bot="kami", session=thread, text="why?", message_reply=ref)
+            sent = await owner.req("chat.send", **params)
+            self.assertTrue(sent["ok"], sent)
+            self.assertEqual((await other.req("chat.send", **params))["result"], sent["result"])
+            [submit] = client.find("prompt.submit")
+            self.assertEqual(submit["session_id"], sid)
+            for seq, (kind, payload) in enumerate([
+                ("message.start", {"turn_id": SUGGEST["turn_id"]}),
+                ("message.complete", {"text": "done", "status": "complete"}),
+                ("prompt.suggestion", SUGGEST), ("prompt.suggestion", SUGGEST),
+            ], 1):
+                push(client, kind, payload, seq=seq, sid=sid, aid="adm")
+            await self.barrier(other, client)
+            self.assertEqual(candidates(owner), [{"event": "prompt.suggestion", "bot": "kami", "session": thread,
+                                                  **SUGGEST, "admission_key": sent["result"]["admission_key"]}])
+            self.assertEqual(candidates(other), [])
 
-        async def emit(event, bot, **fields):
-            if event == "delta":
-                self.deltas.append(fields["text"])
+    async def reply_params(self, owner, client):
+        opened = await owner.req("chat.open", bot="kami")
+        row = opened["result"]["messages"][-1]
+        # The fake gateway keeps session.history separate from the resume snapshot.
+        client.history[MAIN_RUNTIME] = [{"role": "assistant", "row_id": int(row["id"]), "text": row["text"]}]
+        return {"bot": "kami", "text": "이 답변을 확인해 줘", "message_reply": {
+            "id": row["id"], "stamp": row["reply_stamp"], "request": str(uuid.uuid4()),
+        }}
 
-        self.bridge.emit = emit
+    async def test_message_reply_retry_cannot_claim_or_repeat_the_first_pages_offer(self):
+        async with Env() as env:
+            owner, other, client = await self.opened(env)
+            params = await self.reply_params(owner, client)
+            sent = await owner.req("chat.send", **params)
+            self.assertTrue(sent["ok"], sent)
+            retry = await other.req("chat.send", **params)
+            self.assertTrue(retry["ok"], retry)
+            self.assertEqual(retry["result"], sent["result"])
+            push(client, "message.start", {"turn_id": SUGGEST["turn_id"]}, seq=1)
+            push(client, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=4)
+            await self.barrier(other, client)
+            await self.barrier(owner, client)
+            self.assertEqual([p["input_id"] for p in client.find("prompt.submit")], [params["message_reply"]["request"]])
+            self.assertEqual([f["outcome"] for f in owner.events if f["event"] == "turn.end"], ["done"])
+            self.assertEqual(candidates(other), [])
+            self.assertEqual(candidates(owner), [{"event": "prompt.suggestion", "bot": "kami", **SUGGEST,
+                                                  "admission_key": sent["result"]["admission_key"]}])
 
-    async def delta(self, text):
-        await self.bridge._main_event(self.conn, "message.delta", {}, {"text": text})
+    async def test_message_reply_start_before_receipt_respects_profile_epoch(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                async with Env() as env:
+                    owner, other, client = await self.opened(env)
+                    params = await self.reply_params(owner, client)
+                    rpc, submitted, release = client.rpc, asyncio.Event(), asyncio.Event()
 
-    async def test_ordinary_stream_never_reparses_the_growing_reply_per_delta(self):
-        parts = ["한글 📦 ", "some `text`", " continued.\n"] * 300
-        with mock.patch.object(NP, "split_next_prompt", wraps=NP.split_next_prompt) as split:
-            for part in parts:
-                await self.delta(part)
-            await self.bridge._next_segment_end(self.conn, None)
-            self.assertEqual(self.deltas, parts)
-            self.assertEqual(self.conn.next.said, "".join(parts))
-            self.assertLessEqual(split.call_count, 2)
+                    async def hold_receipt(method, **kwargs):
+                        result = await rpc(method, **kwargs)
+                        if method == "prompt.submit":
+                            submitted.set()
+                            await release.wait()
+                        return result
 
-    async def test_each_delta_matches_full_segment_parsing_even_across_fence_boundaries(self):
-        for reply in (REPLY, "Before\n```python\nprint('x')\n```\nAfter `inline`",
-                      "Before\n```omh-next\nfirst\nsecond", "A\r```omh-next\rB\r```",
-                      "한글\n  ```omh-next\n다음 📦\n```\nmore text", "Before\n``",
-                      "~~~md\n```omh-next\nx\n```\n~~~\n" + REPLY):
-            for step in (1, 2, 5, 13, len(reply)):
-                self.deltas.clear()
-                raw = sent = ""
-                expected = []
-                for i in range(0, len(reply), step):
-                    part = reply[i:i + step]
-                    raw += part
-                    shown = ob.next_prompt_shown(raw, sent, NP)
-                    if shown:
-                        expected.append(shown)
-                        sent += shown
-                    await self.delta(part)
-                    self.assertEqual(self.deltas, expected, (reply, step, i))
-                await self.bridge._next_segment_end(self.conn, None)
-                self.assertEqual("".join(self.deltas), streamed(reply, step), (reply, step))
-                self.assertEqual((self.conn.next.said, self.conn.next.block), NP.split_next_prompt(reply))
+                    client.rpc = hold_receipt
+                    sending = asyncio.create_task(owner.req("chat.send", **params))
+                    try:
+                        await asyncio.wait_for(submitted.wait(), 3)
+                        push(client, "message.start", {"turn_id": SUGGEST["turn_id"]}, seq=1)
+                        await other.until(lambda events: any(x["event"] == "turn.start" for x in events))
+                        if stale:
+                            await env.bridge._suggestion_profile_invalidate("kami", pending=True)
+                            await env.bridge._suggestion_profile_invalidate("kami", pending=False)
+                        self.assertFalse(sending.done())
+                    finally:
+                        release.set()
+                    self.assertTrue((await sending)["ok"])
+                    push(client, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+                    client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+                    await self.barrier(owner, client)
+                    await self.barrier(other, client)
+                    self.assertEqual(candidates(other), [])
+                    self.assertEqual([x["text"] for x in candidates(owner)], [] if stale else [SUGGEST["text"]])
 
+    async def test_message_reply_refusal_releases_request_for_retry(self):
+        async with Env() as env:
+            first, retry, client = await self.opened(env)
+            params = await self.reply_params(first, client)
+            client.answers["prompt.submit"] = fixtures.GatewayRPCError("invalid_params", {"reason": "invalid_params"})
+            self.assertFalse((await first.req("chat.send", **params))["ok"])
+            del client.answers["prompt.submit"]
+            self.assertTrue((await retry.req("chat.send", **params))["ok"])
+            self.assertEqual([p["input_id"] for p in client.find("prompt.submit")], [params["message_reply"]["request"]] * 2)
+            push(client, "message.start", {"turn_id": SUGGEST["turn_id"]}, seq=1)
+            push(client, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            await self.barrier(first, client)
+            await self.barrier(retry, client)
+            self.assertEqual(candidates(first), [])
+            self.assertEqual([x["text"] for x in candidates(retry)], [SUGGEST["text"]])
 
-class Lookup(unittest.TestCase):
-    """The contract is looked up once; a broken or partial OMH counts as none, cached, and replies pass through."""
+    async def test_legacy_modes_never_parse_examples_or_make_fallback(self):
+        for mode in (None, "off", "state", "hermes"):
+            for text, status in ((CLOSED, "complete"), (OPEN, "complete"), (OPEN, "interrupted")):
+                with self.subTest(mode=mode, status=status, closed=text == CLOSED):
+                    async with Env() as env:
+                        home = env.home / "omh"
+                        (home / "tui").mkdir(parents=True)
+                        theme = home / "tui" / "theme.json"
+                        saved = json.dumps({"schema_version": "omh_tui_theme/v1", "suggest": mode}).encode()
+                        if mode is not None:
+                            theme.write_bytes(saved)
+                        dag = home / "runtime" / "dag" / f"{MAIN_STORED}-control"
+                        dag.mkdir(parents=True)
+                        (dag / "paused.json").write_text(json.dumps({
+                            "schema_version": "omh_dag/v1", "run": "paused", "name": "Paused", "session_id": MAIN_STORED,
+                            "cancelled_at": None, "defined_at": 1.0, "updated_at": 2.0, "paused_at": 1.5,
+                            "nodes": [{"id": "a", "label": "a", "depends_on": [], "attempts": []}],
+                        }), encoding="utf-8")
+                        cfg = env.home / "profiles" / "kami" / "config.yaml"
+                        cfg.write_text(cfg.read_text() + f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {home.as_posix()}\n")
+                        owner, other, client = await self.opened(env)
+                        client.push("message.start")
+                        for i in range(0, len(text), 4):
+                            client.push("message.delta", {"text": text[i:i+4]})
+                        client.push("message.complete", {"text": text, "status": status})
+                        await self.barrier(other, client)
+                        self.assertEqual("".join(x["text"] for x in owner.events if x["event"] == "delta"), text)
+                        self.assertEqual([x["text"] for x in owner.events if x["event"] == "message"], [text])
+                        ends = [x for x in owner.events if x["event"] == "turn.end"]
+                        self.assertEqual([x["outcome"] for x in ends], ["interrupted" if status == "interrupted" else "done"])
+                        self.assertNotIn("suggestion", ends[0])
+                        self.assertEqual(candidates(owner), [])
+                        self.assertEqual(client.find("prompt.submit"), [])
+                        self.assertEqual(theme.read_bytes() if theme.exists() else None, saved if mode else None)
 
-    def setUp(self):
-        self.saved = list(ob._NEXT_PROMPT)
-        ob._NEXT_PROMPT.clear()
-        self.addCleanup(lambda: (ob._NEXT_PROMPT.clear(), ob._NEXT_PROMPT.extend(self.saved)))
+    async def test_profile_transition_and_replayed_and_failed_turns_are_inert(self):
+        async with Env() as env:
+            owner, other, client = await self.opened(env)
+            client.answers["prompt.submit"] = lambda params: {"admission_id": params["text"], "status": "started"}
+            send = lambda aid: owner.req("chat.send", bot="kami", text=aid, auto_thread=False)
+            for i, kind in enumerate(("foreign", "interrupted", "partial", "paused", "error", "epoch", "replay", "done")):
+                sid, aid, turn_id = MAIN_RUNTIME, f"adm-{kind}", f"turn-{kind}"
+                if kind != "foreign":
+                    self.assertTrue((await send(aid))["ok"])
+                push(client, "message.start", {"turn_id": turn_id}, aid=aid, seq=3*i+1)
+                if kind == "epoch":
+                    await self.barrier(other, client)
+                    await env.bridge._suggestion_profile_invalidate("kami", pending=True)
+                    await env.bridge._suggestion_profile_invalidate("kami", pending=False)
+                if kind == "replay":
+                    client.push("session.replay_gap")
+                completion = {"text": "검증 완료", "status": kind if kind in ("interrupted", "error") else "complete"}
+                if kind in ("partial", "paused"):
+                    completion[kind] = True
+                push(client, "message.complete", completion, aid=aid, seq=3*i+2)
+                client.push("prompt.suggestion", {**SUGGEST, "turn_id": turn_id}, sid=sid,
+                            replay_epoch="epoch", seq=3*i+3)  # official frame has no execution stamp
+                await self.barrier(other, client)
+                self.assertEqual([x["turn_id"] for x in candidates(owner)], [turn_id] if kind == "done" else [])
+            self.assertEqual(candidates(other), [])
+            self.assertEqual([p["text"] for p in client.find("prompt.submit")],
+                             [f"adm-{k}" for k in ("interrupted", "partial", "paused", "error", "epoch", "replay", "done")])
 
-    def test_an_omh_that_fails_to_import_is_none_once(self):
-        with mock.patch.object(ob, "_ensure_omh_importable", side_effect=SyntaxError("bad")) as find:
-            with self.assertLogs(ob.log, "WARNING"):
-                self.assertIsNone(ob.next_prompt_contract())
-            self.assertIsNone(ob.next_prompt_contract())
-        self.assertEqual(find.call_count, 1)
+    async def test_start_can_beat_the_receipt(self):
+        async with Env(slow={"prompt.submit"}) as env:
+            owner, other, client = await self.opened(env)
+            submitting = asyncio.create_task(owner.req("chat.send", bot="kami", text="검사해 줘", auto_thread=False))
+            async with asyncio.timeout(3):
+                while not client.find("prompt.submit"):
+                    await asyncio.sleep(0)
+            self.assertFalse(submitting.done())
+            push(client, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            await other.until(lambda ev: any(x["event"] == "turn.start" for x in ev))
+            self.assertFalse(submitting.done())
+            self.assertTrue((await submitting)["ok"])
+            push(client, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            await self.barrier(other, client)
+            self.assertEqual([x["text"] for x in candidates(owner)], [SUGGEST["text"]])
 
-    def test_an_older_contract_without_every_part_is_none(self):
-        partial = types.ModuleType("next_prompt")
-        partial.split_next_prompt = NP.split_next_prompt
-        with mock.patch.dict(sys.modules, {"omh.plugin_bundle.omh.next_prompt": partial}), \
-                mock.patch.object(ob, "_ensure_omh_importable"), \
-                mock.patch.object(sys.modules["omh.plugin_bundle.omh"], "next_prompt", partial, create=True):
-            self.assertIsNone(ob.next_prompt_contract())
+    async def test_ssh_bridge_delivers_only_to_the_submitting_page(self):
+        async with AsyncExitStack() as stack:
+            local, peer, url = await fixtures.Peers._two(self, stack)
+            local.bridge.local_desktop = True
+            peer.bridge.suggestion_profile_app = True
+            owner = await self.open(local)
+            other = await self.open(local)
+            self.assertTrue((await owner.req("peers.attach", peer="mac", label="Fixture", host="demo@host.example", url=url))["ok"])
+            bot = "mac:mini"
+            self.assertTrue((await owner.req("chat.open", bot=bot))["ok"])
+            sent = await owner.req("chat.send", bot=bot, text="테스트해 줘", auto_thread=False)
+            self.assertTrue(sent["ok"], sent)
+            client = peer.clients["mini"]
+            push(client, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            push(client, "message.complete", {"text": "끝", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            await self.barrier(other, client)
+            self.assertEqual(candidates(owner), [{"event": "prompt.suggestion", "bot": bot, **SUGGEST,
+                                                  "admission_key": sent["result"]["admission_key"]}])
+            self.assertEqual(candidates(other), [])
+            self.assertEqual(len(client.find("prompt.submit")), 1)
 
+    async def test_peer_save_retirement(self):
+        for order in ("settle-first", "replace", "detach"):
+            with self.subTest(order=order):
+                await self.check_peer_save_retirement(order)
 
-class TurnEnd(BridgeCase):
-    async def turn(self, mode: str | None, frames, *, dag: bool | None = None, old: bool = False):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = _home(Path(tmp), mode)
-            if dag is not None:
-                _dag(home, paused=dag, old=old)
-            async with Env() as env:
-                _point(env, home)
-                s = await self.open(env)
-                await s.req("chat.open", bot="kami")
-                c = env.clients["kami"]
-                c.push("message.start")
-                for typ, payload in frames:
-                    c.push(typ, payload)
-                await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
-                sends = [m for m, _ in c.calls if m == "prompt.submit"]
-                self.assertEqual(sends, [], "a suggestion never sends anything")
-                return s.events
+    async def test_peer_completion_reaches_slow_page_after_reader_retires(self):
+        for reason in ("conflict", "disconnect"):
+            for timing in ("before", "after", "superseded"):
+                with self.subTest(reason=reason, timing=timing):
+                    await self.check_peer_save_retirement(reason, slow=timing)
 
-    @staticmethod
-    def deltas(events) -> str:
-        return "".join(e["text"] for e in events if e["event"] == "delta")
+    async def check_peer_save_retirement(self, order, *, slow=None):
+        async with AsyncExitStack() as stack:
+            local = await stack.enter_async_context(Env())
+            local.bridge.local_desktop = True
+            old, fresh = Env(), Env()
+            for peer in (old, fresh):
+                peer.bridge.token = self.PEER_TOKEN
+                peer.bridge.suggestion_profile_app = True
+                await stack.enter_async_context(peer)
+            owner, other = await self.open(local), await self.open(local)
+            bot = "far:kami"
+            release = asyncio.Event()
+            writes = []
 
-    @staticmethod
-    def end(events) -> dict:
-        return [e for e in events if e["event"] == "turn.end"][0]
+            async def held(home, payload):
+                writes.append(home)
+                await release.wait()
+                return {"error": "suggestion_conflict"}
 
-    def stream(self, text: str, step: int = 4):
-        return [("message.delta", {"text": text[i:i + step]}) for i in range(0, len(text), step)]
+            async def read(home, payload):
+                if payload is not None:
+                    writes.append(home)
+                return {"configured": True, "effective": True, "writable": True, "revision": "b" * 64}
 
-    async def test_streamed_reply_hides_the_block_and_offers_its_text(self):
-        ev = await self.turn("hermes", [*self.stream(REPLY), ("message.complete", {"text": None})])
-        self.assertNotIn("omh-next", self.deltas(ev))
-        self.assertNotIn("Run the linter", self.deltas(ev))
-        self.assertEqual(self.deltas(ev).strip(), "Done: the tests pass.")
-        end = self.end(ev)
-        self.assertEqual(end["outcome"], "done")
-        self.assertEqual(end["suggestion"], {"text": "Run the linter next", "source": "hermes"})
+            def changes(events):
+                return [e["pending"] for e in events if e["event"] == "suggestion.profile.changed" and e["bot"] == bot]
 
-    async def test_the_final_text_loses_its_block(self):
-        ev = await self.turn("hermes", [*self.stream(REPLY), ("message.complete", {"text": REPLY})])
-        message = [e for e in ev if e["event"] == "message"][0]
-        self.assertEqual(message["text"], "Done: the tests pass.")
-        self.assertEqual(self.end(ev)["suggestion"]["text"], "Run the linter next")
+            old.bridge._suggestion_profile_call = held
+            fresh.bridge._suggestion_profile_call = read
+            await fixtures.Peers._attach(self, other, old.url(self.PEER_TOKEN), peer="far")
+            retired = local.bridge.peers["far"]
+            write = asyncio.create_task(owner.req("suggestion.profile.set", bot=bot, enabled=False,
+                                                  expected="a" * 64, confirmed=True))
+            self.addCleanup(write.cancel)
+            try:
+                await other.until(lambda events: changes(events) == [True])
+                if order == "settle-first":
+                    release.set()
+                    self.assertEqual((await write)["error"]["code"], "suggestion_conflict")
+                if order == "detach":
+                    self.assertTrue((await other.req("peers.detach", peer="far"))["ok"])
+                if slow is None:
+                    await fixtures.Peers._attach(self, other, fresh.url(self.PEER_TOKEN), peer="far")
+                else:
+                    await self.replace_with_slow_page(local, owner, other, retired, fresh, release,
+                                                      changes, order, slow, write)
+            finally:
+                release.set()
+            self.assertEqual(retired.pending, {}, "retiring the link must settle outstanding RPCs")
+            result = await owner.req("suggestion.profile.get", bot=bot)
+            self.assertEqual(result["result"]["revision"], "b" * 64)
+            self.assertTrue((await owner.req("chat.open", bot=bot))["ok"])
+            sent = await owner.req("chat.send", bot=bot, text="테스트해 줘", auto_thread=False)
+            self.assertTrue(sent["ok"], sent)
+            client = fresh.clients["kami"]
+            push(client, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            push(client, "message.complete", {"text": "끝", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            await self.barrier(other, client)
+            self.assertEqual(len(client.find("prompt.submit")), 1)
+            self.assertEqual(candidates(other), [])
+            expected = [True, False]
+            if slow == "superseded":
+                expected = [True, True, False]
+            self.assertEqual((changes(other.events), len(candidates(owner))), (expected, 1))
+            self.assertEqual(changes(owner.events), [True, False] * (2 if slow == "superseded" else 1))
+            self.assertEqual(candidates(owner)[0]["admission_key"], sent["result"]["admission_key"])
+            settled = order == "settle-first" or (order == "conflict" and slow == "before")
+            self.assertEqual((await write)["error"]["code"],
+                             "suggestion_conflict" if settled else "suggestion_unverified")
+            # Windows may give the fixture an 8.3 temp root; the bridge resolves it.
+            self.assertEqual(writes, [old.home.resolve() / "profiles" / "kami"])
+            self.assertFalse(local.connects)
+            # A delayed completion or loss callback from the old link cannot unlock a new save.
+            current = local.bridge.peers["far"]
+            frame = {"event": "suggestion.profile.changed", "bot": "kami", "pending": True}
+            await local.bridge._peer_event(current, frame)
+            await local.bridge._peer_event(retired, {**frame, "pending": False})
+            await local.bridge._peer_lost(retired)
+            self.assertFalse(local.bridge._suggestion_profile_ready(bot))
+            await local.bridge._peer_event(current, {**frame, "pending": False})
+            await self.barrier(other, client)
+            self.assertEqual(changes(other.events), expected + [True, False])
 
-    async def test_the_kept_final_text_still_offers_what_streamed(self):
-        # the OMH plugin strips the block from the text Hermes keeps: the suggestion is the one that streamed
-        ev = await self.turn("hermes", [*self.stream(REPLY), ("message.complete", {"text": "Done: the tests pass."})])
-        self.assertEqual(self.end(ev)["suggestion"], {"text": "Run the linter next", "source": "hermes"})
-
-    async def test_off_strips_but_offers_nothing(self):
-        for mode in (None, "off"):
-            ev = await self.turn(mode, [*self.stream(REPLY), ("message.complete", {"text": REPLY})])
-            self.assertNotIn("omh-next", self.deltas(ev), mode)
-            self.assertEqual([e for e in ev if e["event"] == "message"][0]["text"], "Done: the tests pass.")
-            self.assertNotIn("suggestion", self.end(ev), mode)
-
-    async def test_refused_suggestions_are_none(self):
-        for body in ("/deploy now", "!rm -rf build", "x" * 121):
-            reply = f"Done.\n\n```omh-next\n{body}\n```"
-            ev = await self.turn("hermes", [*self.stream(reply), ("message.complete", {"text": None})])
-            self.assertNotIn(body, self.deltas(ev))
-            self.assertNotIn("suggestion", self.end(ev), body)
-
-    async def test_control_characters_are_dropped(self):
-        reply = "Done.\n\n```omh-next\nRun\x07 the​  tests\n```"
-        ev = await self.turn("hermes", [*self.stream(reply), ("message.complete", {"text": None})])
-        self.assertEqual(self.end(ev)["suggestion"]["text"], "Run the tests")
-
-    async def test_an_interrupted_or_failed_turn_offers_nothing(self):
-        for status in ("interrupted", "error"):
-            ev = await self.turn("hermes", [*self.stream(REPLY), ("message.complete", {"text": None, "status": status})])
-            self.assertNotIn("suggestion", self.end(ev), status)
-
-    async def test_hermes_mode_falls_back_to_omhs_state(self):
-        ev = await self.turn("hermes", [*self.stream("Paused it."), ("message.complete", {"text": "Paused it."})], dag=True)
-        self.assertEqual(self.end(ev)["suggestion"], {"text": "Resume the paused run", "source": "state"})
-
-    async def test_state_mode_reads_state_only(self):
-        ev = await self.turn("state", [*self.stream(REPLY), ("message.complete", {"text": None})], dag=False)
-        self.assertNotIn("omh-next", self.deltas(ev))
-        self.assertEqual(self.end(ev)["suggestion"], {"text": "Continue the run", "source": "state"})
-        ev = await self.turn("state", [*self.stream(REPLY), ("message.complete", {"text": None})])
-        self.assertNotIn("suggestion", self.end(ev))
-
-
-    async def test_a_segment_boundary_flushes_and_resets_the_hold(self):
-        # review repro: a fence closed at the end of commentary must not glue to the answer's first line
-        frames = [
-            ("message.delta", {"text": "Let me run:\n```sh\nls\n```", "turn_id": "t1", "segment": 0}),
-            ("message.interim", {"text": "Let me run:\n```sh\nls\n```", "already_streamed": True, "turn_id": "t1",
-                                 "segment": 0}),
-            ("message.delta", {"text": "Done, all good.\n\n```omh-next\nRun lint\n```", "turn_id": "t1", "segment": 1}),
-            ("message.complete", {"text": None}),
-        ]
-        for mode in (None, "hermes"):
-            ev = await self.turn(mode, frames)
-            seg0 = "".join(e["text"] for e in ev if e["event"] == "delta" and e.get("segment_id") == "progress-t1-0")
-            seg1 = "".join(e["text"] for e in ev if e["event"] == "delta" and e.get("segment_id") == "progress-t1-1")
-            self.assertEqual(seg0, "Let me run:\n```sh\nls\n```", mode)
-            self.assertEqual(seg1.strip(), "Done, all good.", mode)
-            self.assertNotIn("omh-next", self.deltas(ev), mode)
-            progress = [e for e in ev if e["event"] == "progress"][0]
-            self.assertEqual(progress["text"], "Let me run:\n```sh\nls\n```")
-            # the delta that completes segment 0 goes before the note that seals it
-            kinds = [e["event"] for e in ev if e["event"] in ("delta", "progress")]
-            self.assertEqual(kinds[:3], ["delta", "delta", "progress"])
-            end = self.end(ev)
-            if mode == "hermes":
-                self.assertEqual(end["suggestion"], {"text": "Run lint", "source": "hermes"})
+    async def replace_with_slow_page(self, local, owner, other, retired, fresh, release, changes, reason, timing, write):
+        # Block one desktop socket only. The writer seeing false proves retirement has already started.
+        bridge = local.bridge
+        lock = next(lock for ws, lock in bridge._send_locks.items() if ws.remote_address == other.ws.local_address)
+        frame = {"event": "suggestion.profile.changed", "bot": "kami", "pending": True}
+        async with lock:
+            if reason == "conflict":
+                release.set()
             else:
-                self.assertNotIn("suggestion", end)
+                await retired.ws.close()
+            await owner.until(lambda events: changes(events) == [True, False])
+            self.assertEqual(changes(other.events), [True])
+            if timing != "before":
+                attach = asyncio.create_task(fixtures.Peers._attach(self, owner, fresh.url(self.PEER_TOKEN), peer="far"))
+                self.addCleanup(attach.cancel)
+                done, _ = await asyncio.wait([retired.reader], timeout=3)
+                self.assertIn(retired.reader, done)
+                if timing == "superseded":
+                    newer = asyncio.create_task(bridge._peer_event(bridge.peers["far"], frame))
+                    self.addCleanup(newer.cancel)
+                    await owner.until(lambda events: changes(events) == [True, False, True])
+        if timing == "before":
+            await write  # Fence the control reply before replacing the link.
+            await other.until(lambda events: changes(events) == [True, False])
+            await fixtures.Peers._attach(self, owner, fresh.url(self.PEER_TOKEN), peer="far")
+        else:
+            await attach
+            if timing == "superseded":
+                await newer
+                await other.until(lambda events: len(changes(events)) >= 2)
+                self.assertEqual(changes(other.events), [True, True])
+                self.assertFalse(bridge._suggestion_profile_ready("far:kami"))
+                await bridge._peer_event(bridge.peers["far"], {**frame, "pending": False})
 
-    async def test_text_null_boundary_and_tool_start_flush_too(self):
-        frames = [
-            ("message.delta", {"text": "Checking `x`:\n``"}),
-            ("tool.start", {"tool_id": "t", "name": "terminal", "args": {"command": "ls"}}),
-            ("tool.complete", {"tool_id": "t", "name": "terminal", "duration_s": 0.1}),
-            ("message.delta", {"text": "All set.\n\n```omh-next\nShip it\n```"}),
-            ("message.delta", {"text": None}),
-            ("message.complete", {"text": None}),
-        ]
-        ev = await self.turn("hermes", frames)
-        shown = [e["event"] + ":" + e.get("text", "") for e in ev if e["event"] in ("delta", "tool.start")]
-        self.assertEqual(shown[:3], ["delta:Checking `x`:", "delta:\n``", "tool.start:"])
-        self.assertEqual(self.deltas(ev), "Checking `x`:\n``All set.")
-        # the last segment's block, kept across Hermes' boundary before the completion
-        self.assertEqual(self.end(ev)["suggestion"], {"text": "Ship it", "source": "hermes"})
+    async def test_replacement_write_can_start_before_old_close_finishes(self):
+        async with AsyncExitStack() as stack:
+            local, peer, url = await fixtures.Peers._two(self, stack)
+            local.bridge.local_desktop = True
+            page = await self.open(local)
+            await fixtures.Peers._attach(self, page, url)
+            old = local.bridge.peers["mac"]
+            frame = {"event": "suggestion.profile.changed", "bot": "mini", "pending": True}
+            await local.bridge._peer_event(old, frame)
+            close = old.close
 
-    async def test_a_tool_calls_commentary_block_is_no_suggestion(self):
-        frames = [
-            ("message.delta", {"text": "Looking.\n\n```omh-next\nToo early\n```"}),
-            ("tool.start", {"tool_id": "t", "name": "terminal", "args": {"command": "ls"}}),
-            ("message.complete", {"text": None}),
-        ]
-        ev = await self.turn("hermes", frames)
-        self.assertNotIn("suggestion", self.end(ev))
+            async def overlap():
+                current = local.bridge.peers["mac"]
+                self.assertIsNot(current, old)
+                await local.bridge._peer_event(current, frame)
+                await close()
 
-    async def test_a_commentary_block_never_reaches_a_final_that_comes_as_a_string(self):
-        # review: commentary sealed by a boundary, then a tool call, then a final reply that only arrives as text
-        commentary = "Looking first.\n\n```omh-next\nToo early\n```"
-        sealed = [
-            [("message.delta", {"text": commentary}), ("message.delta", {"text": None})],
-            [("message.delta", {"text": commentary, "turn_id": "t1", "segment": 0}),
-             ("message.interim", {"text": commentary, "already_streamed": True, "turn_id": "t1", "segment": 0})],
-        ]
-        for frames in sealed:
-            for between in ([("tool.start", {"tool_id": "t", "name": "terminal", "args": {"command": "ls"}})], []):
-                ev = await self.turn("hermes", [*frames, *between, ("message.complete", {"text": "All done."})])
-                self.assertNotIn("suggestion", self.end(ev), (frames[-1][0], bool(between)))
-        # the segment a boundary sealed is the final reply when the final text is that segment: its block stands
-        ev = await self.turn("hermes", [("message.delta", {"text": REPLY}), ("message.delta", {"text": None}),
-                                        ("message.complete", {"text": "Done: the tests pass."})])
-        self.assertEqual(self.end(ev)["suggestion"], {"text": "Run the linter next", "source": "hermes"})
+            old.close = overlap
+            await fixtures.Peers._attach(self, page, url)
+            self.assertFalse(local.bridge._suggestion_profile_ready("mac:mini"))
+            current = local.bridge.peers["mac"]
+            await current.ws.close()
+            await page.until(lambda es: any(e["event"] == "suggestion.profile.changed" and not e["pending"] for e in es))
+            self.assertTrue(local.bridge._suggestion_profile_ready("mac:mini"))
+            self.assertEqual([e["pending"] for e in page.events if e["event"] == "suggestion.profile.changed"],
+                             [True, True, False])
 
-    async def test_a_mid_reply_block_reaches_the_page_on_a_streamed_reply(self):
-        chunks = ["The format:\n", "```omh-next\nRun tests\n```\n", "That is all.\n"]
-        ev = await self.turn("hermes", [*(("message.delta", {"text": c}) for c in chunks),
-                                        ("message.complete", {"text": None})])
-        self.assertEqual(self.deltas(ev), "".join(chunks))
-        self.assertNotIn("suggestion", self.end(ev))
+    async def test_tool_and_interim_boundaries_preserve_literal_text_and_terminal(self):
+        async with Env() as env:
+            owner, other, client = await self.opened(env)
+            client.push("message.start")
+            client.push("message.delta", {"text": OPEN, "turn_id": "screen", "segment": 0})
+            client.push("message.interim", {"text": OPEN, "turn_id": "screen", "segment": 0, "already_streamed": True})
+            client.push("tool.start", {"tool_id": "term", "name": "terminal", "args": {"command": "ls"}})
+            client.push("tool.complete", {"tool_id": "term", "name": "terminal", "duration_s": 0.1})
+            client.push("message.delta", {"text": CLOSED, "turn_id": "screen", "segment": 1})
+            client.push("message.delta", {"text": None})
+            client.push("message.complete", {"text": None, "status": "complete"})
+            await self.barrier(other, client)
+            self.assertEqual([(x["event"], x.get("text")) for x in owner.events
+                              if x["event"] in ("delta", "progress", "tool.start", "tool.end", "turn.end")],
+                             [("delta", OPEN), ("progress", OPEN), ("tool.start", None), ("tool.end", None),
+                              ("delta", CLOSED), ("turn.end", None)])
+            self.assertEqual(candidates(owner), [])
 
-    async def test_omhers_own_command_leads_are_refused(self):
-        for body in ("./thread split the work", "$plan the release", "./thread"):
-            reply = f"Done.\n\n```omh-next\n{body}\n```"
-            ev = await self.turn("hermes", [*self.stream(reply), ("message.complete", {"text": None})])
-            self.assertNotIn("suggestion", self.end(ev), body)
-        ev = await self.turn("hermes", [*self.stream("Done.\n\n```omh-next\n./threads.sh twice\n```"),
-                                        ("message.complete", {"text": None})])
-        self.assertEqual(self.end(ev)["suggestion"]["text"], "./threads.sh twice")
-
-    async def test_an_error_end_keeps_what_was_held_back(self):
-        ev = await self.turn("hermes", [("message.delta", {"text": "Partial:\n``"}), ("error", {"message": "boom"})])
-        self.assertEqual(self.deltas(ev), "Partial:\n``")
-        self.assertEqual(self.end(ev)["outcome"], "error")
-
-    async def test_an_abandoned_running_run_is_no_suggestion(self):
-        ev = await self.turn("state", [*self.stream("ok"), ("message.complete", {"text": "ok"})], dag=False, old=True)
-        self.assertNotIn("suggestion", self.end(ev))
-        ev = await self.turn("state", [*self.stream("ok"), ("message.complete", {"text": "ok"})], dag=True, old=True)
-        self.assertEqual(self.end(ev)["suggestion"]["text"], "Resume the paused run")  # paused waits on the person
-
-    async def test_the_turn_ends_even_when_the_suggestion_read_breaks(self):
-        with mock.patch.object(ob.Bridge, "_next_suggestion", side_effect=RuntimeError("boom")), \
-                self.assertLogs(ob.log, "ERROR"):
-            ev = await self.turn("hermes", [*self.stream(REPLY), ("message.complete", {"text": None})])
-        self.assertEqual(self.end(ev)["outcome"], "done")
-        self.assertNotIn("suggestion", self.end(ev))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    async def test_gateway_and_page_reconnects_do_not_replay_candidates(self):
+        async with Env() as env:
+            owner, observer, old = await self.opened(env)
+            self.assertTrue((await owner.req("chat.send", bot="kami", text="첫 요청", auto_thread=False))["ok"])
+            push(old, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            push(old, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+            await self.barrier(observer, old)
+            await owner.ws.close()
+            await env.bridge._drop(env.bridge.conns["kami"], emit=False)
+            fresh = await self.open(env)
+            self.assertTrue((await fresh.req("chat.open", bot="kami"))["ok"])
+            client = env.clients["kami"]
+            self.assertIsNot(client, old)
+            push(client, "message.start", {"turn_id": "screen-turn"}, seq=1)
+            push(client, "message.complete", {"text": "완료", "status": "complete"}, seq=2)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=3)
+            await self.barrier(observer, client)
+            self.assertEqual(candidates(fresh), [])
+            self.assertEqual(candidates(observer), [])
+            self.assertEqual(client.find("prompt.submit"), [])
+            client.answers["prompt.submit"] = {"admission_id": "adm-new", "status": "started"}
+            self.assertTrue((await fresh.req("chat.send", bot="kami", text="새 요청", auto_thread=False))["ok"])
+            push(client, "message.start", {"turn_id": "fresh-turn"}, aid="adm-new", seq=4)
+            push(client, "message.complete", {"text": "완료", "status": "complete"}, aid="adm-new", seq=5)
+            client.push("prompt.suggestion", SUGGEST, replay_epoch="epoch", seq=6)
+            client.push("prompt.suggestion", {**SUGGEST, "turn_id": "fresh-turn"}, replay_epoch="epoch", seq=7)
+            await self.barrier(observer, client)
+            self.assertEqual([x["turn_id"] for x in candidates(fresh)], ["fresh-turn"])

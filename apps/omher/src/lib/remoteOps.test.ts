@@ -51,6 +51,24 @@ const ops = Object.entries(REMOTE_OPS) as [PageOp, OpRule][];
 afterEach(() => noteServerMode({ mode: "local" }));
 
 describe("the page's one outgoing filter (rule 47)", () => {
+  it.each([
+    ["suggestion.profile.get", { bot: "peer:kami" }],
+    ["suggestion.profile.set", { bot: "peer:kami", enabled: false, expected: "prior", confirmed: true }],
+  ] as const)("%s is desktop-only and never reaches the socket in remote-only mode", async (op, params) => {
+    noteServerMode({ mode: "remote", host: "demo@vps" });
+    const { b, sock } = await client();
+    await expect(b.request("bots.list", {})).resolves.toEqual({});
+    const before = sentOps(sock);
+    expect(before).toMatchObject([{ op: "bots.list" }]);
+    await expect(send(b, op, params)).rejects.toMatchObject({ code: "remote_only" });
+    expect(sentOps(sock)).toEqual(before);
+
+    noteServerMode({ mode: "local" });
+    await expect(send(b, op, params)).resolves.toEqual({});
+    expect(sentOps(sock).slice(before.length)).toMatchObject([{ op, ...params }]);
+    expect(REMOTE_OPS[op]).toMatchObject({ send: "never", key: "remote.notHere" });
+  });
+
   it("on a server: every op that carries this computer is refused before the socket; the rest are sent", async () => {
     noteServerMode({ mode: "remote", host: "demo@vps" });
     const { b, sock } = await client();

@@ -263,14 +263,12 @@ The next-prompt suggestion is opt-in and off by default: `OMH_SUGGEST=1`
 TUI in that terminal only: the OMH plugin inside Hermes asks for a block only
 when the saved choice is `hermes`, whatever a terminal says, so `OMH_SUGGEST=1`
 over a saved `off` shows state suggestions only, and `OMH_SUGGEST=0` over a
-saved `hermes` hides them while Hermes is still asked. The plugin tells
-platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
+saved `hermes` hides them while Hermes is still asked. Hermes' own `hermes
 --tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
 turns get the instruction too, and only its final text, not its stream, loses
-the block. So do omher's chats: its bridge opens sessions with no source, which
-Hermes resolves to `tui`, and it reads this same contract, so omher hides the
-block while it streams and offers the suggestion in its own composer, which it
-only fills ([omher Boundary](OMHER-BOUNDARY.md), rule 96). After a turn ends complete, the
+the block. The plugin excludes turns attributed to omher: its composer uses
+Hermes' separate `prompt.suggestion` event instead ([omher Boundary](OMHER-BOUNDARY.md),
+rule 96). After a turn ends complete, the
 TUI shows one suggested next prompt as ghost text in the empty main composer,
 in the placeholder's place. In `hermes` mode it is the reply's own fenced
 `omh-next` block, which the OMH plugin asked for in the same turn and which the

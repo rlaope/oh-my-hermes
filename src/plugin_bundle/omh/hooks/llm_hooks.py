@@ -75,7 +75,7 @@ from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
 from ..next_prompt import INSTRUCTION, MODE_HERMES, saved_mode, wants_instruction
-from ..omher_surface import media_instruction
+from ..omher_surface import media_instruction, omher_turn
 from ..user_owner_ids import configured_owner_ids
 from ..omh_roles import extract_role_marker, role_context_payload
 from ..plan_follow_on import DAG_ULW, acceptance_line, plan_turn_line
@@ -932,11 +932,14 @@ def _next_prompt_instruction(kwargs: dict) -> str:
 
     Off by default, and read from the saved choice only (`omh theme suggest`): a
     terminal's `OMH_SUGGEST` is the OMH TUI's alone, never the gateway's. The
-    platform and parent are checked before any home is read. A detached fork
+    client, platform and parent are checked before any home is read. omher
+    uses official suggestions, never the OMH instruction. A detached fork
     (it names its own session as parent) and a delegated child get nothing, a platform with no surface that strips the
     block while it streams gets nothing, and a local-only setup is `state`
     mode only: no instruction, no token.
     """
+    if omher_turn():
+        return ""
     if not wants_instruction(MODE_HERMES, platform=kwargs.get("platform"),
                              parent_session_id=kwargs.get("parent_session_id"), local_only=False):
         return ""

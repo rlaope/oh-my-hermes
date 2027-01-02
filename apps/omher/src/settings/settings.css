@@ -210,6 +210,54 @@
 .st-btn:disabled {
   opacity: 0.5;
 }
+/* Profile-wide suggestions sit in the scrollable bot page, not above the settings navigation. */
+.st-sug {
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.st-sug .st-row {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-bottom: 6px;
+}
+.st-sug .st-k b { font-weight: 600; }
+.st-sug-state, .st-sug-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.st-sug-state strong {
+  color: var(--ink);
+  background: var(--active-row);
+  padding: 2px 8px;
+  border-radius: var(--r);
+}
+.st-sug-body { padding: 0 13px 12px; }
+.st-sug-note:not(:empty) { margin-top: 7px; color: var(--ink); }
+.st-sug-actions { margin-top: 10px; }
+.st-sug .st-btn { white-space: normal; height: auto; min-height: 28px; padding-block: 4px; }
+.st-sug .st-btn[aria-pressed="true"] { background: var(--active-row); opacity: 1; border-color: var(--line-strong); }
+.st-sug .st-btn:last-child:not(.st-sug-apply) { margin-inline-start: auto; }
+.st-sug-review {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 10px;
+  color: var(--ink);
+}
+.st-sug-review .st-sug-actions { justify-content: flex-end; }
+.st-sug-review .st-sug-apply, .st-sug-review .st-sug-apply:hover:not(:disabled) {
+  color: var(--bg);
+  background: var(--ink);
+}
+.st-sug-review .st-sug-apply:hover:not(:disabled) { opacity: 0.88; }
+.st-sug details { margin-top: 9px; }
+.st-sug summary { cursor: pointer; width: fit-content; font-weight: 500; }
+.st-sug summary:hover { color: var(--ink); }
+.st-sug details > div { margin-top: 6px; }
 /* a button beside a segmented control (Sounds: Play, On/Off) */
 .st-pair {
   display: flex;

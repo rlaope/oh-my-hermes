@@ -36,6 +36,7 @@ import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   BridgeError,
+  SuggestionProfileState,
   Op,
   OpParams,
   OpResult,
@@ -857,9 +858,9 @@ export interface Chat {
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
   lastEventAt?: number;
-  /** The opt-in next prompt the last turn's end offered (`turn.end` `suggestion`, BOUNDARY rule 96): the empty
-   *  composer shows it and Tab fills it; it is never sent. A new turn, Esc, typing, a fill or leaving the chat drops it. */
+  /** An official candidate for this window's last completed turn, never persisted. */
   suggestion?: string;
+  suggestionTurn?: { admission: string; complete: boolean };
   /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
    *  event. */
   stepsUnknown?: boolean;
@@ -987,6 +988,8 @@ export interface AppState {
   /** The open chat came up without the person asking for it, maybe while they typed in another: its box takes no focus. */
   uninvited: boolean;
   chats: Record<string, Chat>;
+  suggestionPending: Record<string, boolean>;
+  suggestionProfiles: Record<string, SuggestionProfileRead>;
   unread: Record<string, number>;
   elsewhere: Record<string, Away[]>;
   routines: Record<string, Routine[]>;
@@ -1326,6 +1329,8 @@ export function initialState(): AppState {
     computerGone: null,
     uninvited: false,
     chats: {},
+    suggestionPending: {},
+    suggestionProfiles: {},
     unread: {},
     elsewhere: {},
     routines: {},
@@ -2139,6 +2144,7 @@ export type Action =
   | { type: "target.set"; bot: string; target?: MessageReply }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | { type: "suggestion.drop"; bot: string }
+  | { type: "suggestion.profile.state"; bot: string; entry: SuggestionProfileRead; invalidate?: boolean }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string; unsure?: boolean }
   | { type: "send.retry"; bot: string; id: string }
@@ -2384,6 +2390,81 @@ function invalidateApproval(chat: Chat, previousSeq = chat.approvalSeq ?? 0): Ch
 
 const canResync = (chat: Chat | undefined, bot: string) =>
   chat?.loaded && (chat.threadOwner === undefined || chat.threadOwner === bot);
+
+function clearSuggestion(state: AppState, key: string): AppState {
+  const chat = state.chats[key];
+  return chat?.suggestion || chat?.suggestionTurn
+    ? touchChat(state, key, (c) => ({ ...c, suggestion: undefined, suggestionTurn: undefined })) : state;
+}
+
+function invalidateSuggestionProfile(state: AppState, bot: string): AppState {
+  const known = [...botNames(state), bot];
+  for (const key of Object.keys(state.chats)) {
+    if (chatTarget(key, known).bot === bot) state = clearSuggestion(state, key);
+  }
+  return state;
+}
+
+export interface SuggestionProfileRead {
+  value?: SuggestionProfileState;
+  busy?: "reading" | "saving";
+  readError?: string;
+  notice?: string;
+}
+
+function profileSettingsBot(state: AppState): string | undefined {
+  if (state.ui.view !== "settings" || !state.ui.settingsPage.startsWith("bot:")) return;
+  const bot = state.ui.settingsPage.slice(4);
+  return state.bots.some((b) => b.name === bot) ? bot : undefined;
+}
+
+function validSuggestionProfile(value: SuggestionProfileState, bot: string): boolean {
+  const sep = bot.indexOf(":");
+  const host = sep < 0 ? "local" : bot.slice(0, sep);
+  return !!value && value.host === host && value.profile === bot.slice(sep + 1) &&
+    (value.configured === null || typeof value.configured === "boolean") && typeof value.effective === "boolean" &&
+    typeof value.writable === "boolean" && typeof value.revision === "string" && !!value.revision && value.runtime_verified === false;
+}
+
+function withSuggestionEvent(before: AppState, next: AppState, ev: BridgeEvent): AppState {
+  const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+  if (ev.event === "suggestion.profile.changed" && !ev.session) {
+    const busy = next.suggestionProfiles[ev.bot]?.busy === "saving" ? "saving" : undefined;
+    return { ...invalidateSuggestionProfile(next, ev.bot),
+      suggestionPending: { ...next.suggestionPending, [ev.bot]: ev.pending },
+      suggestionProfiles: { ...next.suggestionProfiles, [ev.bot]: { busy } },
+    };
+  }
+  if (ev.event === "bot.restarted" || (ev.event === "bot.status" && ev.status === "offline")) {
+    return invalidateSuggestionProfile(next, ev.bot);
+  }
+  if (ev.event === "chat.resync" || ev.event === "rewound" || ev.event === "chat.reset" ||
+      (ev.event === "chat.lost" && ev.lost)) return clearSuggestion(next, key);
+  const showing = before.conn === "open" && openChatKey(before) === key && !before.suggestionPending[ev.bot];
+  const chat = before.chats[key];
+  switch (ev.event) {
+    case "turn.start": {
+      const admission = ev.admission_key;
+      return showing && admission
+        ? touchChat(next, key, (c) => ({ ...c, suggestion: undefined, suggestionTurn: { admission, complete: false } }))
+        : clearSuggestion(next, key);
+    }
+    case "turn.end": {
+      const eligible = chat?.suggestionTurn;
+      return showing && eligible && !eligible.complete && eligible.admission === chat?.turn?.admissionKey && ev.outcome === "done" && !ev.quiet
+        ? touchChat(next, key, (c) => ({ ...c, suggestionTurn: { ...eligible, complete: true } }))
+        : clearSuggestion(next, key);
+    }
+    case "prompt.suggestion":
+      // Turn.id in the UI is not the wire turn_id. The bridge binds that ID and proves ownership;
+      // the client matches its admission key to the visible start and normal end, once.
+      return showing && !chat?.turn && chat?.suggestionTurn?.complete && chat.suggestionTurn.admission === ev.admission_key &&
+        typeof ev.turn_id === "string" && !!ev.turn_id && typeof ev.text === "string" && !!ev.text.trim()
+        ? touchChat(next, key, (c) => ({ ...c, suggestion: ev.text, suggestionTurn: undefined })) : next;
+    default:
+      return next;
+  }
+}
 
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   if (ev.event === "chat.resync") {
@@ -2921,8 +3002,6 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the turn ended with a steer still unanswered: there is no answer left for it to join, so it reads as held
         // until the reply, or the steer's deadline, says what became of it
         if (c.steering) base = withItems(base, base.items.map((i) => (i.kind === "user" && i.id === c.steering && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
-        // rule 96: the next prompt a turn that ended complete offers; any other end offers none
-        const suggestion = ev.outcome === "done" && !ev.quiet ? ev.suggestion?.text || undefined : undefined;
         const ended = endTurn(base, now, ev.outcome, ev.error, bgWaiting === 0);
         return {
           ...ended,
@@ -2933,7 +3012,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           pendingTurn: null,
           steeredUnread: undefined,
           steerAck: null,
-          suggestion,
+          suggestion: undefined,
         };
       });
     case "chat.bg":
@@ -3098,6 +3177,9 @@ export function reduce(state: AppState, a: Action): AppState {
     const leaving = threadKey(state.selectedBot, state.ui.thread);
     if (next.chats[leaving]?.target) next = touchChat(next, leaving, c => ({ ...c, target: undefined }));
   }
+
+  const wasChat = openChatKey(state);
+  if (wasChat && wasChat !== openChatKey(next)) next = clearSuggestion(next, wasChat);
   if (state.ui.chatPreview && a.type !== "ui.chatPreview") {
     const left = next.selectedBot !== state.selectedBot || next.ui.thread !== state.ui.thread || next.ui.view !== "chat";
     if (left || !next.ui.panelOpen || a.type === "ui.panelTab" || a.type === "ui.run" || a.type === "ui.restore" || (a.type === "ui.panelMax" && a.tab)) {
@@ -3160,9 +3242,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         const her = !!session && state.herSession[owner] === session;
-        chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, persistentStarts: undefined, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        const cleaned = { ...ended, suggestion: undefined, suggestionTurn: undefined, bgWaiting: 0 };
+        chats[b] = isSessionChat(b) && !thread && !her ? cleaned : { ...cleaned, stale: true, persistentStarts: undefined, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
-      return { ...state, conn: a.status, chats, ownerScope: null, ownerScopeSettled: false };
+      return { ...state, conn: a.status, chats, suggestionPending: {}, suggestionProfiles: {}, ownerScope: null, ownerScopeSettled: false };
     }
     case "owner.scope":
       if (state.conn !== "open") return state;
@@ -3318,14 +3401,19 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "approval.invalidate":
       return touchChat(state, a.bot, c => invalidateApproval(c, a.previousSeq));
     case "chat.opened":
-      return touchChat(state, a.bot, (c) => ({
-        ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)),
-        threadOwner: a.threadOwner ?? c.threadOwner,
-        openError: null,
-        // A read already in flight at the gap can update history, but only the follow-up confirms approval.
-        openedOn: a.previewOnly ? undefined :
-          a.approvalSeq === undefined || a.approvalSeq === (c.approvalSeq ?? 0) ? state.connectionId : c.openedOn,
-      }));
+      return touchChat(state, a.bot, (c) => {
+        const next = applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot));
+        const changed = !!c.sessionId && next.sessionId !== c.sessionId;
+        return {
+          ...next,
+          ...(changed ? { suggestion: undefined, suggestionTurn: undefined } : {}),
+          threadOwner: a.threadOwner ?? c.threadOwner,
+          openError: null,
+          // A read already in flight at the gap can update history, but only the follow-up confirms approval.
+          openedOn: a.previewOnly ? undefined :
+            a.approvalSeq === undefined || a.approvalSeq === (c.approvalSeq ?? 0) ? state.connectionId : c.openedOn,
+        };
+      });
     case "persistent.submit":
       if (state.chats[a.bot]?.sessionId !== a.session) return state;
       return touchChat(state, a.bot, c => {
@@ -3380,6 +3468,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "suggestion.drop":
       return state.chats[a.bot]?.suggestion === undefined ? state : touchChat(state, a.bot, (c) => ({ ...c, suggestion: undefined }));
+    case "suggestion.profile.state":
+      return { ...(a.invalidate ? invalidateSuggestionProfile(state, a.bot) : state), suggestionProfiles: { ...state.suggestionProfiles, [a.bot]: a.entry } };
     case "chat.lost":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
     case "send.ok": {
@@ -3425,7 +3515,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "queue.idle":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
-      return reduceEvent(state, a.ev, a.now);
+      return withSuggestionEvent(state, reduceEvent(state, a.ev, a.now), a.ev);
     case "approval.resolved":
       return touchChat(state, a.bot, (c) =>
         doneWaiting(
@@ -4456,6 +4546,9 @@ export interface Actions {
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
   dropSuggestion(key: string): void;
+  takeSuggestion(key: string, expected: string): boolean;
+  refreshSuggestionProfile(bot: string): Promise<void>;
+  saveSuggestionProfile(bot: string, enabled: boolean, expected: string): Promise<void>;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
   sendWithFiles(text: string, files: OutFile[], targetBot?: string): Promise<void>;
   interrupt(targetBot?: string): Promise<void>;
@@ -4986,6 +5079,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let markResumed: () => void = () => {};
   const resumed = new Promise<void>((r) => (markResumed = r));
   const eventFns = new Set<(ev: BridgeEvent) => void>();
+  const suggestionWrites = new Set<string>();
   // skills.list per bot: the promise (asked once) and the names, for hoisting tokens when a message is sent
   const skillLists = new Map<string, Promise<Skill[]>>();
   const skillNames = new Map<string, string[]>();
@@ -5148,9 +5242,55 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     // Text and thinking chunks cannot release a queue or alter its persisted rows.
     // The bridge still resets this chat's quiet timer on every event.
-    if (!restoringQueue && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
+    const suggestionOnly = a.type === "suggestion.drop" || a.type === "suggestion.profile.state" ||
+      (a.type === "event" && (a.ev.event === "prompt.suggestion" || a.ev.event === "suggestion.profile.changed"));
+    if (!restoringQueue && !suggestionOnly && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
+    const bot = profileSettingsBot(state);
+    if (bot && (bot !== profileSettingsBot(was) || was.connectionId !== state.connectionId ||
+      (a.type === "event" && a.ev.event === "suggestion.profile.changed" && !a.ev.session && a.ev.bot === bot && !a.ev.pending))) {
+      void refreshSuggestionProfile(bot);
+    }
     return true;
   };
+  const canReadSuggestionProfile = (bot: string) => state.conn === "open" && !phonePage() && serverMode().mode === "local" &&
+    profileSettingsBot(state) === bot && !state.suggestionPending[bot] && !suggestionWrites.has(bot);
+  const profileError = (error: unknown, fallback: string): string => {
+    const code = (error as { code?: unknown } | null)?.code;
+    return typeof code === "string" ? code : fallback;
+  };
+  async function refreshSuggestionProfile(bot: string, notice?: string, savedEnabled?: boolean) {
+    if (!canReadSuggestionProfile(bot) || state.suggestionProfiles[bot]?.busy === "reading") return;
+    const reading: SuggestionProfileRead = { busy: "reading", notice };
+    dispatch({ type: "suggestion.profile.state", bot, entry: reading });
+    let entry: SuggestionProfileRead;
+    try {
+      const value = await bridge.request("suggestion.profile.get", { bot });
+      if (!validSuggestionProfile(value, bot)) throw { code: "suggestion_unknown" };
+      entry = { value, notice: notice === "saved" && (value.configured !== savedEnabled || value.effective !== savedEnabled)
+        ? "suggestion_conflict" : notice };
+    } catch (error) {
+      entry = { readError: profileError(error, "suggestion_unknown"), notice: notice === "saved" ? "suggestion_unverified" : notice };
+    }
+    if (state.suggestionProfiles[bot] === reading) dispatch({ type: "suggestion.profile.state", bot, entry });
+  }
+  async function saveSuggestionProfile(bot: string, enabled: boolean, expected: string) {
+    const value = state.suggestionProfiles[bot]?.value;
+    if (!canReadSuggestionProfile(bot) || !value?.writable || expected !== value.revision || value.configured === enabled) return;
+    const connection = state.connectionId;
+    suggestionWrites.add(bot);
+    dispatch({ type: "suggestion.profile.state", bot, entry: { busy: "saving" }, invalidate: true });
+    let notice = "saved";
+    try {
+      const result = await bridge.request("suggestion.profile.set", { bot, enabled, expected, confirmed: true });
+      if (!validSuggestionProfile(result, bot) || result.configured !== enabled || result.effective !== enabled) notice = "suggestion_unverified";
+    } catch (error) {
+      notice = profileError(error, "suggestion_unverified");
+    } finally {
+      suggestionWrites.delete(bot);
+    }
+    // A missing or stale response never issues another write. Only a fresh read can reconcile it.
+    await refreshSuggestionProfile(bot, state.connectionId === connection ? notice : "suggestion_unverified", enabled);
+  }
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn
   const threadKeys = new Set<string>();
@@ -7016,6 +7156,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dropSuggestion(key) {
       dispatch({ type: "suggestion.drop", bot: key });
     },
+    takeSuggestion(key, expected) {
+      if (!expected || openChatKey(state) !== key || state.chats[key]?.suggestion !== expected) return false;
+      dispatch({ type: "suggestion.drop", bot: key });
+      return true;
+    },
+    refreshSuggestionProfile: (bot) => refreshSuggestionProfile(bot),
+    saveSuggestionProfile,
     async sendWithFiles(text, files, targetBot) {
       const bot = botArg(targetBot);
       if (!bot) return;
