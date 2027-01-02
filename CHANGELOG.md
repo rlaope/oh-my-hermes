@@ -8,6 +8,12 @@ All notable changes will be documented here.
   Follow the work in the sidebar, steer a ticket from the board, and have a separate bot
   check the results. Retrying a rejected ticket keeps unrelated results intact.
 
+- **The OMH Desktop overview opens by itself, as a small card.** It appears beside
+  the conversation when there are changes, pull requests, subagents or artifacts to
+  see, lists each edited file once, and stays closed where you closed it. Files,
+  preview and rules moved to its ⋮ menu, and long tab names no longer add a scroll bar.
+- **Archiving a conversation can be undone.** A line above the message field offers
+  Undo for seven seconds.
 - **A finished Todo list in OMH Desktop leaves by itself.** It folds when the last
   task is done, disappears a few seconds after the reply, and goes at once when you
   send the next prompt. Unfinished or blocked work stays, a new list shows up again,

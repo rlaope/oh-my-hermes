@@ -2,7 +2,7 @@ import { btn, icon } from "./art.js"
 import { destinations, linkTarget } from "./links.js"
 
 const prefix = "omh.desktop."
-const options = { snow: true, promptHints: true, followAgents: false, compactUpdates: true, showTabBar: true, queueFollowups: false }
+const options = { snow: true, promptHints: true, followAgents: false, compactUpdates: true, showTabBar: true, autoOverview: true, queueFollowups: false }
 
 export function preferences(storage) {
   const values = { ...options, linkTarget: "internal" }

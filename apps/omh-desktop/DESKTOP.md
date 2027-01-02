@@ -588,7 +588,7 @@ thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
 reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
-The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with five tabs:
+The overview is a card beside the conversation. It opens by itself when the conversation has changes, pull requests, subagents, background tasks or artifacts and the window has room. Closing it holds for that conversation. Turn this off under **Settings → General → Show the overview automatically** or in the card's ⋮ menu. The same menu opens the resizable **Workbench** panel (drag its left divider to adjust width) with five tabs:
 - **Overview** groups session tool output, observed Pull Requests (with state icons and hover detail cards strictly from session records), subagents, background jobs, and artifact shortcuts alongside Review (`+added -removed` diff stats), Files, Terminal, Browser, and Plugins.
 - **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
 - **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
