@@ -7,7 +7,7 @@ import { PageBack } from "../app/PageBack";
 import { locale, t } from "../i18n";
 import { startKey, clearStart } from "./submission";
 import { slots } from "../features";
-import { Markdown } from "../chat/parts/Markdown";
+import { SwarmResult } from "./SwarmResult";
 import { composing } from "../lib/ime";
 import type { Bot } from "../lib/protocol";
 import { AttachCard } from "../peers/AttachCard";
@@ -210,6 +210,8 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
   const closed = run && isFinished(run);
   const readOnly = closed || ticket?.status === "done" || ticket?.status === "cancelled";
   const result = ticket ? ticket.result : run?.result;
+  const report = run?.status === "done" && !!run.result;
+  const heading = report ? t("swarm.result") : run ? t("swarm.scope") : t("swarm.new");
   const blocked = run?.tickets.find(item => item.status === "blocked");
   const retry = ticket?.status === "blocked" && run?.status === "blocked";
   const placeholder = run ? t("swarm.followup") : t("swarm.goal");
@@ -239,8 +241,9 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
   };
   return <aside className="sw-side" data-testid="swarm-panel">
     <div className="sw-row sw-side-head">
-        {ticket && <button className="sw-link" type="button" onClick={clear}><ArrowLeft />{t("swarm.scope")}</button>}
-        {!ticket && <strong>{run ? t("swarm.scope") : t("swarm.new")}</strong>}
+        {ticket && <button className="sw-link" type="button" onClick={clear}><ArrowLeft />{heading}</button>}
+        {!ticket && <strong>{heading}</strong>}
+        {!ticket && report && <Owner bots={bots} name={run.bots[0]}/>}
         {run && !ticket && !closed && <button type="button" className="sw-link" disabled={busy}
           onClick={() => confirm ? void mutate({action:"cancel", run:run.id}).then(() => setConfirm(false)) : setConfirm(true)}>
           {confirm ? t("swarm.confirm") : t("swarm.cancel")}
@@ -249,13 +252,11 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
       </div>
     {run?.paused && <button type="button" className="pg-btn sw-resume" disabled={busy}
       onClick={() => void mutate({ action: "resume", run: run.id })}>{t("swarm.resume")}</button>}
-    <div className="sw-context">
+    <div className="sw-context" key={report && !ticket ? "result" : "conversation"}>
       {run && !ticket && blocked && <button className="sw-attention" type="button" onClick={() => pick(blocked.id)}>
         {t("swarm.blocked")} · {blocked.title}
       </button>}
-      {run && !ticket && (run.result ? <details className="sw-attempt">
-        <summary>{t("swarm.objective")}</summary><p>{run.goal}</p>
-      </details> : <p className="sw-user">{run.goal}</p>)}
+      {run && !ticket && !report && <p className="sw-user">{run.goal}</p>}
       {ticket && run && <>
         <h2>{ticket.role === "work" ? ticket.title : t(`swarm.${ticket.role}`)}</h2>
         <Owner bots={bots} name={ticket.bot}/>
@@ -287,11 +288,12 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
         })}
       </>}
       {!ticket && run?.error && <p className="sw-alert">{run.error}</p>}
+      {result && report && !ticket && <SwarmResult text={result} final/>}
+      {report && !ticket && <details className="sw-more">
+        <summary>{t("swarm.objective")}</summary><p>{run.goal}</p>
+      </details>}
       {run?.messages.filter(msg => (msg.ticket || undefined) === ticket?.id).map((msg, i) => <p key={i} className="sw-user">{msg.text}</p>)}
-      {result && run && <>
-        {!ticket && <Owner bots={bots} name={run.bots[0]}/>}
-        <div className="sw-result md"><Markdown text={result} allowImages={false}/></div>
-      </>}
+      {result && (ticket || !report) && <SwarmResult text={result} final={ticket?.role === "synthesis" && ticket.status === "done"}/>}
     </div>
     {retry && run && <Retry key={ticket.attempt} {...{run, ticket, bots, mutate}} busy={busy || !!text.trim()}/>}
     {!readOnly && <form className="sw-compose" onSubmit={e => { e.preventDefault(); void submit(); }}>

@@ -50,6 +50,8 @@ const messages = {
   "swarm.none": ["Off", "참여 안 함", "参加しない", "不参与"],
   "swarm.inactive": ["Remove missing bots", "목록에서 사라진 봇 제외", "見つからないボットを除外", "移除不可用的机器人"],
   "swarm.needBots": ["Add at least two bots or connect another computer.", "봇을 두 개 이상 추가하거나 다른 컴퓨터를 연결하세요.", "ボットを2つ以上追加するか、別のコンピューターに接続してください。", "请添加至少两个机器人或连接另一台电脑。"],
+  "swarm.result": ["Result", "결과", "結果", "结果"],
+  "swarm.details": ["Details", "상세 내용", "詳細", "详情"],
   "swarm.objective": ["Goal", "목표", "目標", "目标"],
   "swarm.choose": ["Choose a lead and a reviewer", "리드와 검토자를 선택하세요", "リードとレビュー担当を選択", "选择负责人和审核人"],
   "swarm.teamFull": ["Team full · 8 bots", "팀 정원 8명에 도달했어요", "チームは上限の8体です", "已达团队上限 8 个机器人"],
