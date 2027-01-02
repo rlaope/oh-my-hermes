@@ -24,16 +24,13 @@ test("configured intro shows detected route and escapes profile text", () => {
   assert.match(view, /claude-color.svg/)
   assert.doesNotMatch(view, /<img onerror/)
 })
-test("populated automations and plugins render details", () => {
+test("populated automations render details", () => {
   const s = state()
   s.page = "automations"
   s.items = [{ name: "Night job", schedule: { cron: "0 3 * * *" }, enabled: true, job_id: "1" }]
   assert.match(body(s), /Night job/)
   assert.match(body(s), /0 3 \* \* \*/)
   assert.match(body(s), /Pause/)
-  s.page = "plugins"
-  s.items = [{ name: "Run tools", version: "1234", enabled: true }]
-  assert.match(body(s), /1234/)
 })
 test("fresh conversation and model menu do not invent task controls", () => {
   const s = state()

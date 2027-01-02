@@ -230,8 +230,8 @@ Desktop opens a private web preview by default. Each preview shows the origin
 in its title and has no Desktop command access. ⌘W closes the focused preview.
 Right-click a chat link to copy its address or open it elsewhere. **General →
 Web links** can also route links to the system browser, Aside on macOS, or a
-chooser. A failed launch returns to the chooser. The plugin marketplace keeps
-its separate Aside action. Previews support public HTTP and HTTPS addresses
+chooser. A failed launch returns to the chooser. **Browse on the web** under
+**Apps & plugins** keeps its separate Aside action. Previews support public HTTP and HTTPS addresses
 and explicit localhost development addresses. Pop-ups, downloads and permission
 requests are disabled in previews. Use an external browser for those workflows.
 
@@ -438,6 +438,35 @@ Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
 idle between inputs and respects reduced motion.
 
+## Apps and plugins
+
+Open **Apps & plugins** in the sidebar. **Apps** lists the outside services Hermes can
+connect, such as Gmail, Slack and Notion, by category. **Plugins** shows official and
+verified Hermes plugins first; search or **Show all** reaches the community ones.
+**Installed** holds the apps and plugins of the active profile. The screen follows the
+system language in English and Korean.
+
+Press **Connect** and finish in your browser. Press the same button again to cancel.
+App connections go through Nous. The first time, Desktop asks once: sign in to Nous, or
+connect without signing in. The second choice creates a Nous guest ID for this profile,
+still connects through Nous, and hands its apps over when you sign in later. Nothing is
+created before you choose. Select a connected app to see its accounts, add another one,
+disconnect one, or turn the app off for this profile. An account you began to add but
+never signed in to is not listed. An example question goes into your draft and is never
+sent for you.
+
+A plugin runs code on this computer with your access and may install Python packages.
+Official and verified plugins install with one press. Desktop stops and lists what a
+plugin asks for when Hermes needs your consent, and always before a community plugin.
+It installs only the commit Hermes inspected, and never accepts a request or overrides
+a security scan for you. Before it accepts an update that asks for more, it checks that
+the update is still the one you read. Select an installed plugin to update it, turn it
+off or remove it. Removing asks once and deletes the plugin's folder.
+
+Both lists come from Hermes. Desktop keeps the last good copy on this computer, shows
+it at once and refreshes it behind the screen. The adapter downloads pictures from the
+app logo host and GitHub only, checks their type, file size and dimensions, and caches them.
+
 ## Appearance
 
 Open **Settings → Appearance** to change this device across all Hermes profiles.
@@ -589,7 +618,7 @@ reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
 The overview is a card beside the conversation. It opens by itself when the conversation has changes, pull requests, subagents, background tasks or artifacts and the window has room. Closing it holds for that conversation. Turn this off under **Settings → General → Show the overview automatically** or in the card's ⋮ menu. The same menu opens the resizable **Workbench** panel (drag its left divider to adjust width) with five tabs:
-- **Overview** groups session tool output, observed Pull Requests (with state icons and hover detail cards strictly from session records), subagents, background jobs, and artifact shortcuts alongside Review (`+added -removed` diff stats), Files, Terminal, Browser, and Plugins.
+- **Overview** groups session tool output, observed Pull Requests (with state icons and hover detail cards strictly from session records), subagents, background jobs, and artifact shortcuts alongside Review (`+added -removed` diff stats), Files, Terminal, Browser, and Apps & plugins.
 - **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
 - **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
 - **Preview** runs an on-demand loopback-only HTTP proxy (`127.0.0.1` ephemeral port) for a user-selected local development server (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or `http://[::1]:<port>`), with responsive viewport presets (`Fit`, `1280`, `768`, `390`), WebSocket HMR tunneling, a **Pick** Design Mode DOM element inspector, live **Console** and **Network** error capture, and structured DOM controls (**Snapshot**, **Highlight**, **Click**, **Fill**, **Query**, **Scroll**). Captured element citations, DOM snapshots, and errors can be inserted into the composer draft for review before sending.
@@ -633,6 +662,10 @@ Chat replies strip internal private-use model citation markers (`\uE200…\uE201
   restricts session operations to the connected profile and live handles. Approval
   and clarification choices must match a live request. Secret requests are declined.
   Execution still uses the person's actual Hermes tool permissions.
+- App connections and plugin changes use Hermes' own gateway methods with a fixed list
+  of actions and fields, and only for names the catalog or the profile already lists.
+  Desktop opens a sign-in page over HTTPS only and does not log or save its address. The
+  Nous sign-in runs Hermes' own sign-in in a short-lived helper; Desktop never sees a token.
 - Todo and DAG have separate identities. The desktop displays model attribution only
   when the run supplies it. Foreground Persistent checks session ownership, admission
   and budget before another turn. It pauses on decisions and connection changes.

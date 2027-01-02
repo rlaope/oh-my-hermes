@@ -2,6 +2,7 @@ import { wallLayer } from "./appearance-view.js"
 import { distinctModelLabels } from "./modelLabel.js"
 import { familyKey } from "./modelContext.js"
 import { shopPage } from "./shop.js"
+import { text } from "./shopText.js"
 import { catalogFor, suggestionMenu } from "./invocations.js"
 import { modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
 import { filePrompt } from "./uploads.js"
@@ -66,8 +67,7 @@ export const commands = [
   ["accountUsage", "usage", "Usage and limits"],
   ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
-  ["plugins", "puzzle", "Plugins"],
-  ["shop", "puzzle", "Plugin shop"],
+  ["shop", "puzzle", "Apps & plugins"],
   ["appearance", "palette", "Appearance"],
   ["versions", "refresh", "Versions and updates"],
   ["routing", "route", "Model routing"],
@@ -129,8 +129,8 @@ export function projectMenu(s) {
 function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
-  const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", providerUsage: "Settings", shop: "Plugin shop" }
+  const pages = { automations: "Automations", routing: "Model routing",
+    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", providerUsage: "Settings", shop: text("title") }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : c.id ? title(c) : "")
   return (
     '<div class="top ' +
@@ -312,21 +312,15 @@ function composer(s, home) {
   )
 }
 
-function integrations(s) {
-  const cron = s.page === "automations"
+function automations(s) {
   const list = s.items
   return (
-    '<div class="newpanel scroll"><div class="row"><h2>' +
-    (cron ? "Automations" : "Plugins") +
-    "</h2>" +
-    (cron ? btn("addJob", icon("plus") + "New automation", "soft end") : "") +
-    (cron ? "" : btn("shop", icon("puzzle") + "Plugin shop", "soft end")) +
-    ic(s.page, "refresh", "Refresh") +
+    '<div class="newpanel scroll"><div class="row"><h2>Automations</h2>' +
+    btn("addJob", icon("plus") + "New automation", "soft end") +
+    ic("automations", "refresh", "Refresh") +
     "</div><p>" +
     esc(s.profile) +
-    " · " +
-    (cron ? "Hermes scheduled jobs" : "Installed Hermes plugins") +
-    "</p>" +
+    " · Hermes scheduled jobs</p>" +
     (!list
       ? '<div class="waiting">' + spin + "Loading</div>"
       : list.length
@@ -336,14 +330,14 @@ function integrations(s) {
                 '<div class="row integration">' +
                 item(
                   "item:" + i,
-                  cron ? "clock" : "puzzle",
+                  "clock",
                   t.name || t.key || t.job_id,
-                  textOf(cron ? t.schedule : t.version),
+                  textOf(t.schedule),
                   "<small>" +
                     (t.enabled === false ? "Disabled" : t.enabled === true ? "Enabled" : "") +
                     "</small>",
                 ) +
-                (cron && t.job_id && typeof t.enabled === "boolean"
+                (t.job_id && typeof t.enabled === "boolean"
                   ? btn("cron:" + i, t.enabled ? "Pause" : "Resume", "soft")
                   : "") +
                 "</div>",
@@ -375,7 +369,7 @@ export function body(s, includeSidebar = true) {
       : s.page
         ? s.page === "shop" ? shopPage(s) :
             s.page === "places" ? placesPage(s) :
-            ["memory", "general", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : integrations(s)
+            ["memory", "general", "appearance", "agentWork", "routing", "versions", "providerUsage"].includes(s.page) ? settingsPage(s) : automations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : chatSearchBar(s.chatSearch) +

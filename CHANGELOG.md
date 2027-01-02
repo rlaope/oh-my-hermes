@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH Desktop connects your apps and installs plugins.** The new **Apps & plugins**
+  screen lists services such as Gmail, Slack and Notion by category, with their logos.
+  Press Connect, finish in the browser, and it is ready to use. Official and verified
+  plugins install with one press, and community plugins first show what they ask for.
+  The screen is in English and Korean. It also fixes the plugin list that stayed empty
+  with the packaged Hermes.
+
 - **omher 1.5.1.** OMH Swarm splits a goal into tickets for local and connected SSH bots.
   Follow the work in the sidebar, steer a ticket from the board, and have a separate bot
   check the results. Retrying a rejected ticket keeps unrelated results intact.

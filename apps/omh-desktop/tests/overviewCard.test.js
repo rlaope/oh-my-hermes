@@ -62,7 +62,7 @@ test("the card lists each file once, hides empty groups and keeps every panel in
   assert.match(html, /data-action="agents:0"[^]*Scout/)
   assert.match(html, /Artifacts<\/span><small class="tag">2</)
   assert.match(html, /Release plan/)
-  assert.match(html, /data-action="plugins"[^>]*><svg/)
+  assert.match(html, /data-action="shop"[^>]*><svg/)
   s.menu = "overview"
   html = overview(s)
   for (const key of ["wbTab:files", "wbTab:artifacts", "wbTab:preview", "wbTab:rules", "commandHistory", "agentWork", "wbPopout", "autoOverview"])
@@ -78,7 +78,7 @@ test("a separate window leaves out what opens in the main view, and an automatic
   try {
     const html = overview(Object.assign(s, { workbench: {}, catalog: [] }))
     assert.match(html, /data-action="commandHistory"/)
-    assert.doesNotMatch(html, /data-action="(agentWork|plugins)"/)
+    assert.doesNotMatch(html, /data-action="(agentWork|shop)"/)
   } finally { delete globalThis.document }
   syncOverview(s, ROOM)
   s.menu = "overview"

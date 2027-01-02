@@ -6,6 +6,7 @@ import base64
 from collections import Counter
 from dataclasses import asdict
 import json
+import re
 import unicodedata
 
 from attachments import IMAGES, file_reference, preflight
@@ -23,12 +24,88 @@ SESSION_READS = frozenset({
 EXTRA = {
     "usage.bars": set(), "session.account_usage": {"session_id"},
     **{method: {"session_id"} for method in SESSION_READS},
-    "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
+    "session.stats": {"session_id"}, "plugins.list": set(),
+    "plugins.manage": {"action", "catalog_name", "enable", "inspected_sha", "capability_consent", "key", "name",
+                       "accept_capabilities"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
+    "connectors.catalog": set(), "connectors.list": {"owner"}, "connectors.accounts": {"connector"},
+    "connectors.connect": {"owner", "connectors", "reconnect", "connection_id", "alias"},
+    "connectors.operation.status": {"owner", "op_id"}, "connectors.operation.wake": {"owner", "op_id"},
+    "connection.respond": {"owner", "op_id", "result"}, "connectors.accounts.remove": {"connection_id"},
+    "connectors.policy.get": set(), "connectors.policy.set": {"change", "expected_revision"},
+    "free_tier.status": set(),
     "prompt.btw": {"session_id", "text"},
     "file.attach": {"session_id", "path"},
     "message.react": {"session_id", "row_id", "emoji", "author"},
 }
+
+
+_ALIAS = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+_COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_CATALOG_NAME = re.compile(r"[a-z0-9_][a-z0-9_-]{0,63}")
+# Required fields, then the optional one. Nothing here can name an address,
+# another profile or a way past Hermes' checks. An install has to name the
+# commit that was inspected: Hermes refuses it when the catalog has moved on.
+_PLUGIN_ACTIONS = {
+    "list": (set(), None), "inspect": ({"catalog_name"}, None),
+    "install": ({"catalog_name", "enable", "inspected_sha"}, "capability_consent"), "toggle": ({"key", "enable"}, None),
+    "update": ({"name"}, "accept_capabilities"), "remove": ({"name"}, None),
+}
+
+
+def _plugin_change(params):
+    required, optional = _PLUGIN_ACTIONS.get(params.get("action"), (None, None))
+    given = set(params) - {"action"}
+    if required is None or given - {optional} != required:
+        return False
+    consent = params.get("capability_consent", {"sha": "-", "hash": "-"})
+    return (
+        ("catalog_name" not in params or _CATALOG_NAME.fullmatch(str(params["catalog_name"])) is not None)
+        and all(isinstance(params[key], str) and 0 < len(params[key]) <= 200 and "\x00" not in params[key]
+                for key in ("key", "name") if key in params)
+        and ("inspected_sha" not in params or _COMMIT.fullmatch(str(params["inspected_sha"])) is not None)
+        and type(params.get("enable", True)) is bool and params.get("accept_capabilities", True) is True
+        and isinstance(consent, dict) and set(consent) == {"sha", "hash"}
+        and all(isinstance(value, str) and 0 < len(value) <= 128 for value in consent.values())
+    )
+
+
+CONNECTOR = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}")
+_REVISION = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+
+
+def _connector_change(method, params):
+    """Only this person's own app connections, one app at a time, and skipping as the only answer."""
+    def handle(value):
+        return isinstance(value, str) and 0 < len(value) <= 200 and "\x00" not in value
+
+    def app(value):
+        return isinstance(value, str) and CONNECTOR.fullmatch(value) is not None
+
+    if "owner" in EXTRA[method] and params.get("owner") != {"type": "account"}:
+        return False
+    if method == "connectors.connect":
+        slugs = params.get("connectors")
+        repair = {"reconnect", "connection_id"} & set(params)
+        # A new account has a name of its own; a repair names the account it is for.
+        extra = (params.get("reconnect") is True and handle(params.get("connection_id")) if repair
+                 else "alias" not in params or _ALIAS.fullmatch(str(params["alias"])) is not None)
+        return (isinstance(slugs, list) and len(slugs) == 1 and app(slugs[0]) and extra
+                and not (repair and "alias" in params))
+    if method == "connection.respond":
+        targets = params["result"].get("targets") if isinstance(params.get("result"), dict) else None
+        return (handle(params.get("op_id")) and isinstance(targets, list) and len(targets) == 1
+                and isinstance(targets[0], dict) and app(targets[0].get("name"))
+                and params["result"] == {"targets": [{"name": targets[0]["name"], "status": "skipped"}]})
+    if method == "connectors.policy.set":
+        change = params.get("change")
+        return (isinstance(change, dict) and set(change) == {"type", "connector", "enabled"}
+                and change["type"] == "connector" and app(change["connector"]) and type(change["enabled"]) is bool
+                and isinstance(params.get("expected_revision"), str)
+                and _REVISION.fullmatch(params["expected_revision"]) is not None)
+    if method == "connectors.accounts":
+        return app(params.get("connector"))
+    return all(handle(params.get(key)) for key in EXTRA[method] - {"owner"})
 
 
 def _row_id(value):
@@ -74,8 +151,10 @@ class DesktopClient(GatewayClient):
             raise ValueError("A live session is required.")
         if method == "session.account_usage":
             text(params.get("session_id"), 512)
-        if method == "plugins.manage" and params.get("action") != "list":
-            raise ValueError("Plugin management is read-only.")
+        if method == "plugins.manage" and not _plugin_change(params):
+            raise ValueError("Unsupported plugin action.")
+        if method.startswith(("connectors.", "connection.")) and not _connector_change(method, params):
+            raise ValueError("Unsupported app connection action.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
             raise ValueError("Unsupported automation action.")
         if method == "message.react" and (params.get("author") != "user" or not _thumb(params)
@@ -488,14 +567,20 @@ def catalog(call, sid, allowed):
 
 
 def plugins(call):
+    """Installed plugins. Older gateways answer with a name and an on/off flag only."""
     try:
-        answer = call("plugins.list", {})
+        answer = call("plugins.manage", {"action": "list"})
     except GatewayCallError as exc:
         if not exc.drift:
             raise
-        answer = call("plugins.manage", {"action": "list"})
-    return {"plugins": [pick(row, "name key enabled description version tools hooks commands error")
-                        for row in rows(answer.get("plugins"))]}
+        answer = call("plugins.list", {})
+    found = []
+    for row in rows(answer.get("plugins")):
+        plugin = pick(row, "name key enabled description version source catalog_name update_available")
+        if "enabled" not in plugin and "status" in row:
+            plugin["enabled"] = row["status"] == "enabled"
+        found.append(plugin)
+    return {"plugins": found}
 
 
 def automations(call):

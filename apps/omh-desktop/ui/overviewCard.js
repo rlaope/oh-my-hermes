@@ -82,7 +82,7 @@ function content(s, popout) {
   const listHead = (key, text, count) => btn(key, label(text, count) + mini("right"), "wide ovSecBtn")
   return '<div class="ovPrimary">' +
     row("review", "review", "Review", delta) + row("files", "file", "Files") + row("terminal", "term", "Terminal") +
-    row("browser", "globe", "Browser") + (popout ? "" : row("plugins", "puzzle", "Plugins", '<i class="space"></i>' + mini("right"))) + "</div>" +
+    row("browser", "globe", "Browser") + (popout ? "" : row("shop", "grid", "Apps &amp; plugins", '<i class="space"></i>' + mini("right"))) + "</div>" +
     (prs.length ? section(head("Pull Requests", prs.length), prs.slice(0, 4).map(prRow).join("") +
       (prs.length > 4 ? btn("prListAll", "See all", "ovSeeAll") : "")) : "") +
     (agents.length ? section(listHead("agents", "Subagents", agents.length), live.map(([agent, i]) =>
