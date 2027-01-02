@@ -479,7 +479,7 @@ class AnswerTests(HandOverCase):
         self.asked.start()
 
     def test_no_answer_is_none(self) -> None:
-        for name, more in {"no Hermes": {}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():
+        for name, more in {"no Hermes": {"HERMES_PYTHON": ""}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():
             with self.subTest(name=name), mock.patch.dict(os.environ, {"PATH": "", "HOME": str(self.root), "USERPROFILE": str(self.root), **more}):
                 self.assertIsNone(places_with_board("", ["cli"], self.root))
 

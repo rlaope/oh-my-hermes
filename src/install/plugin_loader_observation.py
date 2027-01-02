@@ -10,7 +10,9 @@ from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, REQUIRED_HOOKS
-from ..system.hermes_install import hermes_app_at, hermes_install_dir, linked_hermes_app
+from ..system.hermes_install import (
+    PackagedHermes, hermes_app_at, hermes_install_dir, linked_hermes_app, packaged_hermes_at, packaged_hermes_for,
+)
 from ..release_smoke_core import CommandResult, Runner, subprocess_runner_exact_env
 
 _OBSERVATION_PREFIX = "OMH_PLUGIN_LOADER_OBSERVATION="
@@ -101,6 +103,8 @@ def observe_real_loader_registration(
             )
         (hermes_home / "config.yaml").write_text("\n".join(config_lines) + "\n", encoding="utf-8")
         env = _probe_env(hermes_home, hermes_code_root)
+        if python_executable is None:
+            env.update(_package_env(hermes_code_root))
         try:
             command = _loader_command(python_executable, hermes_code_root, execute, env, timeout_seconds)
         except _RuntimeUnavailable as exc:
@@ -153,7 +157,7 @@ def places_with_board(config_text: str, places: list[str], hermes_home: Path) ->
     root = resolve_hermes_code_root(hermes_home)
     with TemporaryDirectory(prefix="omh-hermes-tools-") as tmp:
         (Path(tmp) / "config.yaml").write_text(config_text, encoding="utf-8")
-        env = _probe_env(Path(tmp), root)
+        env = {**_probe_env(Path(tmp), root), **_package_env(root)}
         try:
             command = _loader_command(None, root, subprocess_runner_exact_env, env, 60, _BOARD_SCRIPT)
             payload = _parse_observation(subprocess_runner_exact_env([*command, *places], 60, env))
@@ -173,6 +177,9 @@ def resolve_hermes_code_root(hermes_home: Path) -> Path:
     A ``HERMES_PYTHON`` override names the interpreter, so its own tree
     (``<tree>/venv/bin/python``) is the code root when it holds ``hermes_cli``;
     otherwise the home decides, as without the override.
+
+    A Hermes installed as a package (Nix, pip) has no checkout at all. Only
+    then is the ``site-packages`` of the selected interpreter the code root.
     """
     override = _hermes_python_override()
     if override is not None and len(override.parents) > 2:
@@ -182,7 +189,26 @@ def resolve_hermes_code_root(hermes_home: Path) -> Path:
     own = hermes_install_dir(hermes_home)
     if (own / "hermes_cli").is_dir():
         return own
-    return hermes_install_dir(hermes_root(hermes_home))
+    shared = hermes_install_dir(hermes_root(hermes_home))
+    if not (shared / "hermes_cli").is_dir():
+        package = _selected_package()
+        if package is not None:
+            return package.site_packages
+    return shared
+
+
+def _selected_package() -> PackagedHermes | None:
+    """The packaged Hermes of the `HERMES_PYTHON` override, else of the `hermes` command on PATH."""
+    override = _hermes_python_override()
+    package = packaged_hermes_for(override) if override is not None else None
+    if override is not None and package is None:
+        return None
+    launcher = shutil.which("hermes")
+    started = packaged_hermes_at(Path(launcher)) if launcher else None
+    # With an override, the launcher counts only when it starts the same package: it also names the install root.
+    if package is None or (started is not None and started.site_packages == package.site_packages):
+        return started
+    return package
 
 
 # The OS baseline a Windows child needs to start Python at all. Without
@@ -202,6 +228,9 @@ def _probe_env(hermes_home: Path, hermes_code_root: Path | None) -> dict[str, st
         "OMH_HOME": str(hermes_home / "omh"),
         "TMPDIR": str(hermes_home),
         "PYTHONDONTWRITEBYTECODE": "1",
+        # `python -c` puts the working directory ahead of PYTHONPATH, so a
+        # `tools/` directory where doctor runs would hide Hermes' own `tools`.
+        "PYTHONSAFEPATH": "1",
         "PATH": os.environ.get("PATH", ""),
     }
     for key in _BASELINE_ENV:
@@ -211,6 +240,14 @@ def _probe_env(hermes_home: Path, hermes_code_root: Path | None) -> dict[str, st
     if hermes_code_root is not None:
         env["PYTHONPATH"] = str(hermes_code_root)
     return env
+
+
+def _package_env(hermes_code_root: Path | None) -> dict[str, str]:
+    """What a packaged Hermes' own launcher tells it, when the probe runs that package."""
+    package = _selected_package()
+    if package is None or package.install_root is None or hermes_code_root not in (None, package.site_packages):
+        return {}
+    return {"HERMES_INSTALL_ROOT": str(package.install_root)}
 
 
 class _RuntimeUnavailable(ValueError):
@@ -235,6 +272,9 @@ def _loader_command(python, root, execute, env, timeout, script=_PROBE_SCRIPT):
         direct = _python_shebang(Path(launcher))
         if direct is not None:
             return [str(direct), "-c", script]
+        package = packaged_hermes_at(Path(launcher))
+        if package is not None and root in (None, package.site_packages):
+            return [str(package.python), "-c", script]
         try:
             result = execute([launcher, "--print-runtime-command"], min(timeout, 15), env)
             argv = json.loads(result.stdout) if result.returncode == 0 else None

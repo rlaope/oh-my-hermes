@@ -304,7 +304,11 @@ dependency environment before loading PluginManager in a disposable home. It doe
 not run the state-changing PM bootstrap. The Hermes desktop app's launcher has no
 such option: when the PATH launcher (or `~/.local/bin/hermes`, which the app keeps
 linked to itself) belongs to the app, the interpreter and the code tree come from
-the app's own `manifest.json`. A present launcher that fails its printer
+the app's own `manifest.json`. A Hermes installed as a Python package (Nix, pip)
+has no checkout: when the Hermes home has none either, the observer reads the PATH
+launcher, through a shell wrapper that ends in `exec "/path/hermes"`, to find its
+interpreter, and uses the `hermes_cli` in that interpreter's `site-packages`.
+A present launcher that fails its printer
 reports `hermes_runtime_command_failed`, without falling back to another runtime;
 a missing explicit override reports `hermes_python_override_missing`. Finding an
 old `venv/bin/python` alone is not proof of the active PM runtime. Successful tool

@@ -10,7 +10,8 @@ the OMH TUI's gateway contract was declared against.
 What "bounded" means here, exactly: paths derived from a directory the caller
 named (the version module; the checkout's ``.git/HEAD``, the loose ref it
 names under ``refs/``, and ``packed-refs``; the build stamp), and the manifest
-of the Hermes app a ``hermes`` command links to, each opened only when it is a
+of the Hermes app a ``hermes`` command links to, and the launcher scripts a
+``hermes`` command runs through, each opened only when it is a
 regular file under the size cap, decoded with replacement, and matched by one
 regex. Nothing is imported, no binary is executed (git included), no
 subprocess is spawned and no socket is opened. That is what lets a caller point
@@ -21,11 +22,12 @@ report.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 
 HERMES_INSTALL_DIRNAME = "hermes-agent"
 
@@ -36,6 +38,10 @@ APP_PAYLOAD_DIRNAME = "agent-payload"
 
 # Reading cap: `tools/delegate_tool.py`, the largest file read here, is ~46KB today.
 MAX_BOUNDED_READ_BYTES = 512_000
+
+# How many launcher scripts `packaged_hermes_at` reads: the Nix package has two
+# (an environment wrapper, then the console script), an override adds one more.
+_MAX_LAUNCHER_HOPS = 4
 
 # The module Hermes keeps `__version__` in, named in `HERMES_COMPAT_MATRIX`'s
 # covered host contracts as `hermes_cli.__version__`. Public so a diagnostic can
@@ -90,6 +96,88 @@ def linked_hermes_app() -> HermesApp | None:
     """The app the person's `hermes` command links to: Hermes' desktop app keeps `~/.local/bin/hermes` on the build in use."""
     commands = (Path.home() / ".local" / "bin" / "hermes", Path("/usr/local/bin/hermes"))
     return next((app for app in map(hermes_app_at, commands) if app is not None), None)
+
+
+@dataclass(frozen=True)
+class PackagedHermes:
+    """A Hermes installed as a Python package: the directory that holds ``hermes_cli``, and its interpreter.
+
+    ``install_root`` is the ``HERMES_INSTALL_ROOT`` its launcher sets, if any.
+    Nix keeps the version stamp there, outside ``site-packages``; without it
+    that Hermes resolves its own version as unknown.
+    """
+
+    site_packages: Path
+    python: Path
+    install_root: Path | None = None
+
+
+def packaged_hermes_for(python: Path) -> PackagedHermes | None:
+    """The Hermes package in `python`'s own environment, or None when that environment has none.
+
+    The path is not resolved: an environment's ``bin/python`` is usually a link
+    to a base interpreter, whose ``site-packages`` is a different one.
+    """
+    if not python.is_absolute() or not python.is_file():
+        return None
+    sites = sorted((python.parent.parent / "lib").glob("python3*/site-packages"))
+    found = [site for site in sites if (site / "hermes_cli").is_dir()]
+    return PackagedHermes(found[0], python) if len(found) == 1 else None
+
+
+def packaged_hermes_at(command: Path) -> PackagedHermes | None:
+    """The Hermes package `command` starts, or None when it starts something else.
+
+    A package manager's ``hermes`` is a console script whose ``#!`` line names
+    the interpreter. Nix puts a shell script in front of it that sets variables
+    and ends in ``exec "/abs/path/hermes" "$@"``; that last line is followed.
+    The scripts are only read, never run.
+    """
+    script = command
+    install_root = None
+    for _ in range(_MAX_LAUNCHER_HOPS):
+        lines = (read_bounded_text(script) or "").splitlines()
+        if not lines or not lines[0].startswith("#!"):
+            return None
+        interpreter = lines[0][2:].strip()
+        if "python" in Path(interpreter).name:
+            package = packaged_hermes_for(Path(interpreter))
+            return package and replace(package, install_root=install_root)
+        target = _exec_target(lines)
+        if target is None:
+            return None
+        install_root = _exported_install_root(lines) or install_root
+        script = target
+    return None
+
+
+def _exported_install_root(lines: list[str]) -> Path | None:
+    """The absolute directory a launcher script exports as ``HERMES_INSTALL_ROOT``, or None."""
+    prefix = "export HERMES_INSTALL_ROOT="
+    for line in lines:
+        if not line.startswith(prefix):
+            continue
+        try:
+            words = shlex.split(line.removeprefix(prefix))
+        except ValueError:
+            return None
+        root = Path(words[0]) if len(words) == 1 else None
+        return root if root is not None and root.is_absolute() and root.is_dir() else None
+    return None
+
+
+def _exec_target(lines: list[str]) -> Path | None:
+    """The absolute path a shell script's last line `exec`s, or None."""
+    last = next((line for line in reversed(lines) if line.strip()), "")
+    try:
+        words = shlex.split(last)
+    except ValueError:
+        return None
+    if words[:2] == ["exec", "-a"]:
+        del words[1:3]
+    if len(words) < 2 or words[0] != "exec" or not Path(words[1]).is_absolute():
+        return None
+    return Path(words[1])
 
 
 def hermes_install_dir(hermes_home: Path) -> Path:
