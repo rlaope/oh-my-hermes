@@ -1,0 +1,56 @@
+.questionRail {
+  position: absolute;
+  z-index: 3;
+  left: 6px;
+  top: 46%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  height: max-content;
+  max-height: 64%;
+}
+.questionRail button {
+  flex: 0 1 17px;
+  height: 17px;
+  min-height: 4px;
+  width: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.questionRail button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  max-height: 100%;
+  border-radius: 50%;
+  background: var(--dim);
+  opacity: .45;
+  transition: transform 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+.questionRail button:is(:hover, :focus-visible)::before { opacity: 1; transform: scale(1.45); }
+.questionRail button[aria-current]::before { background: var(--ink); opacity: 1; transform: scale(1.25); }
+.questionCard {
+  position: fixed;
+  z-index: 45;
+  width: 310px;
+  max-width: calc(100vw - 60px);
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--pop);
+  color: var(--ink);
+  box-shadow: 0 14px 36px var(--shadow);
+  pointer-events: none;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.questionCard strong, .questionCard p { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.questionCard strong { -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 600; }
+.questionCard p { -webkit-line-clamp: 3; margin: 5px 0 0; color: var(--body); }
+.questionCard footer { display: flex; justify-content: space-between; margin-top: 8px; color: var(--dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .questionRail { display: none; } }
+@media (prefers-reduced-motion: reduce) { .questionRail button::before { transition: none; } }

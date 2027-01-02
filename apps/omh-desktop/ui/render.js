@@ -581,7 +581,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       const rewind = canRewind
         ? '<div class="userActions">' + btn("rewindTurn:" + i, icon("refresh") + "Rewind & edit", "", "Rewind conversation to this turn and edit") + "</div>"
         : ""
-      const bubble = files + (message ? (canRewind ? '<div class="userTurn">' : "") + '<div class="user">' +
+      const bubble = files + (message ? (canRewind ? '<div class="userTurn">' : "") + '<div data-question="' + i + '" class="user">' +
         userMessage(message, catalog, idFormatter(c, i)) + "</div>" + rewind + (canRewind ? "</div>" : "") : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble

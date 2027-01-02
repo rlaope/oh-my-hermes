@@ -47,6 +47,7 @@ import {
 } from "./previewPanel.js"
 import { collectPullRequests, prIconName, renderPrCard } from "./pullRequests.js"
 import { stripModelTokens } from "./render.js"
+import { attachQuestionRail } from "./questionRail.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -202,6 +203,8 @@ function resized() {
   if (s.connected && !popoutPanel && overviewRoom() >= ROOM !== roomy) renderSoft()
 }
 
+const rail = attachQuestionRail(app, { chat: () => s.c, still: () => reduceTextMotion.matches || s.c.running,
+  show() { s.c.showEarlier = s.c.showAllMessages = true; render() } })
 function renderSoft() {
   if (hasActiveSelection()) {
     paintAfterSelection = true
@@ -568,6 +571,7 @@ function render() {
   if (s.chatSearch?.open && !s.page) syncChatSearch()
   textReveal.wake()
   syncPreviewHost()
+  rail.sync()
 }
 function fit() {
   const el = $("#draft")
