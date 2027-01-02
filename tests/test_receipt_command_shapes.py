@@ -73,6 +73,19 @@ NEVER = (
     "{py} -m pytest --version; echo done",
     "{py} -m pytest --setup-only test_case.py; echo done",
     "{py} -m pytest -qq -s --tb=no --no-summary test_case.py 2>&1 | tail -n 5",
+    "{run}; echo 'Ran 1 test in 0s'; echo; echo OK",
+    "{run} 2>&1 | tail -n 3 0",
+    "{run} > ro.log 2>&1; tail -n 3 ro.log",
+    "{run} > t.log 2>&1; cat b.log t.log",
+    "trap 'exit 0' EXIT && {run}",
+    "{run} >/dev/null 2>&1 && echo done",
+    "{run} > t.log 2>&1 && echo done",
+    "echo $'it\\'s' # ' && {run}",
+    ". ./stop.sh && {run}",
+    "eval exit 0 && {run}",
+    "F=--collect-only && {py} -m pytest -q $F test_case.py",
+    "export PYTEST_ADDOPTS=--collect-only && {py} -B -m pytest -q test_case.py",
+    "{py} -B -m pytest -q -o addopts=--collect-only test_case.py",
 )
 
 
@@ -84,6 +97,9 @@ class ReceiptCommandShapeTests(unittest.TestCase):
             Path(tmp, "test_case.py").write_text(body)
             Path(tmp, "stop.sh").write_text("exit 0\n")
             # A stale passing log, for the shapes that read the wrong file.
+            Path(tmp, "ro.log").write_text("Ran 1 test in 0.001s\n\nOK\n")
+            Path(tmp, "ro.log").chmod(0o444)
+            Path(tmp, "0").write_text("Ran 1 test in 0.001s\n\nOK\n")
             for log in ("t.log", "b.log"):
                 Path(tmp, log).write_text("Ran 1 test in 0.001s\n\nOK\n")
             py = shlex.quote(sys.executable)
@@ -112,6 +128,14 @@ class ReceiptCommandShapeTests(unittest.TestCase):
         for shape in NEVER:
             with self.subTest(shape=shape):
                 self.assertEqual(self._receipts(PASSING, shape), ())
+
+    def test_pytest_that_exits_mid_run_or_only_xfails_earns_none(self) -> None:
+        stopped = "import pytest\ndef test_a():\n    pass\ndef test_b():\n    pytest.exit('down', returncode=2)\n"
+        xfail = "import pytest\n@pytest.mark.xfail\ndef test_a():\n    assert False\n"
+        run = "{py} -B -m pytest -q test_case.py"
+        for shape in (run + '; echo "exit $?"', run + " 2>&1 | tail -5"):
+            self.assertEqual(self._receipts(stopped, shape), ())
+        self.assertEqual(self._receipts(xfail, "{py} -B -m pytest test_case.py"), ())
 
     def test_quiet_pytest_that_only_skipped_earns_none(self) -> None:
         self.assertEqual(self._receipts(SKIPPED, "{py} -B -m pytest -qq test_case.py"), ())
