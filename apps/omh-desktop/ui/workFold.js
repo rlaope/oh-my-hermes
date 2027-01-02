@@ -2,7 +2,6 @@ import { esc, eyes, icon } from "./art.js"
 import { drawTools, toolFlow, toolRow } from "./activity.js"
 import { todoTime } from "./activityClock.js"
 
-const clean = text => String(text || "").replace(/\s+/g, " ").trim()
 const plural = (count, one, many = one + "s") => count + " " + (count === 1 ? one : many)
 
 function counts(tools) {
@@ -30,6 +29,18 @@ function elapsed(c, start, end) {
 
 // The eyes stay in place for the whole stretch, so they can close on the mark that replaces them.
 const mark = (mood, sign) => '<span class="workMark" data-mood="' + mood + '" aria-hidden="true">' + eyes(true) + icon(sign) + "</span>"
+
+// A tick claims the work held, so it needs an answer after the steps and a known result for each of them.
+function ending(c, start, end, tools) {
+  const next = c.messages.findIndex((row, i) => i >= end && row.role === "user")
+  const after = c.messages.slice(end, next < 0 ? undefined : next)
+  // The next step or the answer is still being written. The eyes stay open until the turn ends.
+  if (c.running && !c.gap && start >= (c.turnStart ?? 0) && next < 0 && !after.some(row => row.role === "tool")) return "wait"
+  if (["failed", "blocked", "missing"].includes(tools.at(-1).phase) || next < 0 && c.interruption) return "stopped"
+  return after.some(row => row.role === "assistant" && row.text?.trim()) &&
+    !after.some(row => row.role === "notice" && row.history !== false) &&
+    !tools.some(tool => ["live", "recorded", "missing"].includes(tool.phase)) ? "done" : "unsure"
+}
 
 /** Puts the steps and short notes of a stretch of work under one line. Answers, questions, pictures and a step the
  *  work stopped on stay outside. `rows[0]` is the message at `first`, and keeps its place. */
@@ -76,17 +87,15 @@ export function foldWork(c, rows, notes, first) {
       return count ? [count + " " + label] : []
     }).join(" · ")
     const recorded = inside.every(tool => tool.phase === "recorded")
-    const now = running && (inside.findLast(tool => tool.phase === "live")?.title || clean(c.activity) || "Thinking")
     const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, begin, end)
     const label = running ? "Working" : recorded ? "Work" : time ? "Worked for" : "Worked"
-    const stopped = !running && ["failed", "blocked", "missing"].includes(last.phase)
     const mood = running ? c.decisions?.length ? "wait" : inside.some(tool => tool.phase === "live") ? "work" : "think" :
-      recorded ? "recorded" : stopped ? "stopped" : "done"
-    const facts = running ? now : counts(inside).join(" · ")
+      ending(c, start, end, tools)
     rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + key + '"><summary>' +
-      mark(mood, recorded ? "stack" : stopped ? "x" : "tick") + '<span class="verb">' + label + "</span>" + time +
-      '<span class="workFacts clip" data-patch-key="' + esc(facts) + '">' + esc(facts) + "</span>" +
-      (troubles ? '<span class="workFailed">' + troubles + "</span>" : "") + icon("right", "disclose") +
+      mark(mood, { done: "tick", stopped: "x" }[mood] || "stack") + '<span class="verb">' + label + "</span>" + time +
+      // While it runs the eyes and the time are enough. What happened is worth a word once it is over.
+      (running ? "" : '<span class="workFacts clip">' + esc(counts(inside).join(" · ")) + "</span>" +
+        (troubles ? '<span class="workFailed">' + troubles + "</span>" : "")) + icon("right", "disclose") +
       '</summary><div class="workSteps">' + inner + "</div></details>" + after
     for (let i = start + 1; i < end; i++) rows[i - first] = ""
     live ||= running

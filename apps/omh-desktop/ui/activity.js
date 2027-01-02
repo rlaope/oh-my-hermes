@@ -234,7 +234,7 @@ export function toolRow(row, index, cwd) {
     exit, action.noun && duration].filter(Boolean).join(" · ")
   const targetClass = command && !action.group && !action.steps ? " cmd" : action.noun ? " fileTarget" : ""
   const displayGlyph = glyph === "github" && phase === "done" && action.label === "Requested PR merge" ? "prMerged" : glyph
-  const glyphClass = displayGlyph === "prMerged" ? "prGlyph merged" : ""
+  const glyphClass = displayGlyph === "prMerged" ? "prGlyph merged" : failed ? "failedGlyph" : ""
   const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +
     (waiting ? icon("clock") + waiting :
       (dots ? spin : icon(displayGlyph, glyphClass)) + '<span class="verb' + (failed ? " toolFlag" : live && !dots ? " shimmer" : "") + '">' + esc(label) + '</span>' +
@@ -246,7 +246,7 @@ export function toolRow(row, index, cwd) {
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + previewNote + detail +
     (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
       esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
-  const entry = { html, title: clean(label + " " + (subject || "")), phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+  const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
     screen: screenInfo(name, args, action),
     name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
     waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||

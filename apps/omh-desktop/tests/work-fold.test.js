@@ -30,13 +30,12 @@ test("mixed steps and short notes of one turn share a line, and the answer stays
 test("a live turn names the current step once, and is done when the answer starts", () => {
   const live = [ask, read("/a.py"), run("pwd"), { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }]
   const html = show(live, { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
-  assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running npm test/s)
+  assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running.*npm test/s)
   const idle = show(live.slice(0, 3), { running: true, turnStart: 1, activity: "Thinking" })
-  assert.match(idle, /workFacts clip"[^>]*>Thinking</)
   assert.match(idle, /class="sr" role="status">Thinking</)
   assert.doesNotMatch(idle, /row activity/)
   const steered = show([...live, { role: "user", text: "Also do x" }], { running: true, turnStart: 1 })
-  assert.match(steered, /workFold live.*Running npm test/s)
+  assert.match(steered, /workFold live.*Running.*npm test/s)
   const answering = show([...live.slice(0, 3), say("The", { streaming: true })], { running: true, turnStart: 1 })
   assert.match(answering, /class="workFold"/)
 })
@@ -71,6 +70,19 @@ test("the line has one moving mark, and a tick only when the work held", () => {
   assert.equal(mood(show([...steps, say("Done.")])), "done")
   assert.equal(mood(show([...steps, run("ls", 1), run("ls"), say("Done.")])), "done")
   assert.equal(mood(show([...steps, run("make", 2)])), "stopped")
+  assert.equal(mood(show(steps)), "unsure")
+  assert.equal(mood(show(steps, { interruption: {} })), "stopped")
+  assert.equal(mood(show([...steps, say("Partly"), { role: "notice", text: "The turn failed." }])), "unsure")
+  assert.equal(mood(show([...steps, pending], { ...live, gap: true })), "unsure")
+  assert.equal(mood(show([...steps, { role: "assistant", text: "Checking", streaming: true }], live)), "wait")
+})
+
+test("a live line is only the eyes, Working and the time; the steps say the rest when opened", () => {
+  const html = show([ask, read("/a.py"), run("ls", 1), { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }],
+    { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
+  const line = html.slice(html.indexOf("<summary>"), html.indexOf("</summary>")).replace(/<[^>]+>/g, "")
+  assert.equal(line, "Working1m 5s")
+  assert.match(html.slice(html.indexOf("workSteps")), /Running.*npm test/s)
 })
 
 test("a long chat keeps every answer, prompt and step in place when only its end is drawn", () => {
