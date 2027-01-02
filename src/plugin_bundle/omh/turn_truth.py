@@ -808,26 +808,27 @@ def _record_terminal_unlocked(
     if exit_code != 0 or truncated:
         return
 
-    # 1. Test/check receipt
+    # 1. Test/check receipt. Color changes presentation, not what the runner proved.
+    check_output = _ANSI_SGR_RE.sub("", output)
     test_info = _classify_test_or_check(command)
     mixed = test_info is None
     if mixed:
         test_info = _classify_test_or_check(command, chain_passed=True)
         # Other steps print too: a silent script says nothing here, and the last line is the runner's own count.
-        last_line = (output.strip().splitlines() or [""])[-1]
+        last_line = (check_output.strip().splitlines() or [""])[-1]
         if test_info is not None and (
-                (test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(output))
+                (test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(check_output))
                 or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
                     and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
             test_info = None
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
-        if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
+        if (test_info[0].endswith((".sh", ".py")) and not check_output.strip()) or _only_skipped(check_output):
             return
         # Node's dot reporter prints the same dot for a pass and a skip.
-        if _DOT_LINE_RE.search(output) and not _TESTS_RAN_RE.search(output):
+        if _DOT_LINE_RE.search(check_output) and not _TESTS_RAN_RE.search(check_output):
             return
-        if "--if-present" in command and not _TESTS_RAN_RE.search(output):
+        if "--if-present" in command and not _TESTS_RAN_RE.search(check_output):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
@@ -1131,9 +1132,12 @@ _SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
 _ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
 # What a project script says when it passes; its format is its own.
 _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
+_ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
 # `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(
-    r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|\bpass(?:ed)?:?\s+[1-9]|^ok\b|\bran\s+[1-9]\d*\s+tests?\b")
+    r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+[1-9]\d*[ \t]*$"
+    r"|\bran\s+[1-9]\d*\s+tests?\b")
+_GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^\s*--- PASS: \S+")
 _DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
 _TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b|^#\s*pass\s+0\s*$")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
@@ -1222,9 +1226,9 @@ def _only_skipped(output: str) -> bool:
             if event.get("Action") == "pass" and isinstance(event.get("Test"), str) and event["Test"]:
                 return False
     if go_json_seen:
-        return True
+        return not _GO_VERBOSE_PASS_RE.search(output)
     if "no tests to run" in output:  # `go test -run` that matched nothing still says ok
-        if any(line.startswith("--- PASS: ") for line in output.splitlines()):
+        if _GO_VERBOSE_PASS_RE.search(output):
             return False
         if "[no tests to run]" not in output:
             return True

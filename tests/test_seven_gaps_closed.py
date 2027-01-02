@@ -653,6 +653,9 @@ class SixthReviewTests(Case):
             ("go test -json ./... -run TestRoot", '{"Action":"pass","Test":"TestRoot"}\n'
              '{"Action":"output","Output":"testing: warning: no tests to run\\n"}\n{"Action":"pass"}\n'),
             ("go test ./... -run TestLogin", "ok  \texample.com/a\t0.1s\nok  \texample.com/b\t0.1s [no tests to run]"),
+            ("go test -json ./skiponly && go test -v ./passonly",
+             '{"Action":"skip","Test":"TestSkip"}\n{"Action":"pass","Package":"example.com/skiponly"}\n'
+             '=== RUN   TestPass\n--- PASS: TestPass (0.00s)\nPASS\nok \texample.com/passonly\t0.1s'),
             ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed\n3 skipped in 0.1s"),
         )):
             with self.subTest(command=command):
@@ -669,6 +672,10 @@ class SixthReviewTests(Case):
             ("npm run test --if-present", "TAP version 13\nok 1 skip me # SKIP\n# tests 1\n# pass 0\n"),
             ("npm run test --if-present", "> demo@1 test\n> node --test --test-reporter=dot\n\n.\n"),
             ("npm run test", "npm notice run demo@1 test\n.\n"),
+            ("FORCE_COLOR=1 npm test", "> node --test --test-reporter=dot\n\x1b[34m.\x1b[39m\n"),
+            ("npm run test --if-present", "> echo ready\nok: test environment ready\n"
+             "> node --test --test-reporter=dot\n.\n"),
+            ("npm run test --if-present", "ok: test environment ready\n"),
             ("go test -json ./...", '{"Action":"run","Test":"TestSkip"}\n'
              '{"Action":"skip","Test":"TestSkip"}\n{"Action":"pass","Package":"example.com/a"}\n'),
         )):
