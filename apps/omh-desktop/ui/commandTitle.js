@@ -6,9 +6,9 @@ const list = words => new Set(words.split(" "))
 const quiet = list("cd echo printf export unset set true false : test [ [[ sleep wait exit return break continue read shift local declare pwd date clear then do else fi done esac if elif while until for")
 const leads = list("then do else if elif while until !")
 const readers = list("cat head tail sed awk cut sort uniq wc tr grep rg jq column nl less ls stat file which du df tree diff cmp find seq basename dirname realpath uname whoami nproc mktemp")
-const wrappers = list("env time nohup exec command caffeinate nice timeout uv pnpm npx poetry xargs")
+const wrappers = list("env time nohup exec command caffeinate nice timeout uv npx poetry xargs")
 const interpreters = /^(?:python[\d.]*|node|bun|deno|ruby|perl|bash|sh|zsh)$/
-const suites = /^(?:cargo|npm|yarn|bun|brew|pip3?|go|make|swift)$/
+const suites = /^(?:cargo|npm|pnpm|yarn|bun|brew|pip3?|go|make|swift)$/
 const remote = /^(?:git|gh|docker|podman|kubectl|helm|terraform|aws|gcloud)$/
 const gitReads = /^(?:rev-parse|describe|log|ls-files|status|diff|show|merge-base|rev-list)$/
 // Found anywhere in the script, even inside quotes, these must show in its title.
@@ -18,8 +18,7 @@ const words = "rm rmdir unlink dd mv kill pkill killall chmod chown shutdown reb
 const risks = list(words)
 const risk = new RegExp("(?<![\\w./-])(?:/(?:usr/)?(?:local/)?s?bin/)?(" + words.replaceAll(" ", "|") + ")(?![\\w./=-])", "g")
 
-class Unsure extends Error {}
-const unsure = () => { throw new Unsure() }
+const unsure = () => { throw new Error("unsure") }
 
 // Reads a script once, left to right, into commands with their words and output files.
 function parse(text) {
@@ -61,6 +60,8 @@ function parse(text) {
   }
   while (at < text.length) {
     const ch = text[at], next = text[at + 1]
+    // Inside [[ ]] these compare and combine; they start and write nothing.
+    if ("<>|&()".includes(ch) && command.words.includes("[[") && !command.words.includes("]]")) { endWord(); at++; continue }
     if (ch === "\\") { if (next !== "\n") word = (word ?? "") + (next ?? ""); at += 2; continue }
     if (ch === "'") {
       const end = text.indexOf("'", at + 1)
@@ -131,17 +132,20 @@ const base = path => path.replace(/^.*\//, "")
 const plain = word => /^[\w:][\w:-]*$/.test(word || "")
 // Tools that read, unless told to write.
 const writesItself = (program, args) => args.some(arg =>
-  program === "awk" ? /system\s*\(|print[^;}]*>|\|/.test(arg.replaceAll("||", "")) :
-  program === "sed" ? /^(?:-[a-zA-Z]*i|--in-place)/.test(arg) :
-  program === "sort" ? /^(?:-o|--output)/.test(arg) : program === "find" && /^-f(?:print|ls)/.test(arg))
+  program === "awk" ? /system\s*\(|print[^;}]*>|\||^inplace$|^--include/.test(arg.replaceAll("||", "")) :
+  program === "sed" ? /^(?:-[a-zA-Z]*i|--in-place)|(?:^|[;{}\s\/|,#\dgpI$])[wW]\s+\S/.test(arg) :
+  program === "sort" || program === "tree" ? /^(?:-[a-zA-Z]*o|--output)/.test(arg) :
+  program === "find" && /^-(?:f(?:print|ls)|ok|exec|delete)/.test(arg)) ||
+  program === "uniq" && args.filter(arg => !arg.startsWith("-")).length > 1
 
 function steps({ words: all, outs }) {
   const names = []
-  let args = all
+  let args = all, wrapped = false
   for (;;) {
-    if (leads.has(args[0]) || /^[A-Za-z_]\w*\+?=/.test(args[0] || "")) { args = args.slice(1); continue }
+    if (!wrapped && leads.has(args[0]) || /^[A-Za-z_]\w*\+?=/.test(args[0] || "")) { args = args.slice(1); continue }
     const wrapper = base(args[0] || "")
     if (!wrappers.has(wrapper) || args.length < 2) break
+    wrapped = true
     args = args.slice(1)
     if (wrapper === "timeout" && /^\d+[smh]?$/.test(args[0])) args = args.slice(1)
     if (args[0] === "run" || args[0] === "exec") args = args.slice(1)
@@ -151,7 +155,8 @@ function steps({ words: all, outs }) {
   args = args.slice(1)
   const input = args.indexOf("<")
   if (input >= 0) args = [...args.slice(0, input), ...args.slice(input + 2)]
-  const reads = !program || quiet.has(program) || readers.has(program)
+  const silent = !program || !wrapped && quiet.has(program)
+  const reads = silent || readers.has(program)
   for (const out of outs) {
     if (/^\/dev\/(?:null|stdout|stderr)$/.test(out)) continue
     // Inside the folder the name is enough, and a command's own log is not worth a word. Anywhere else the place matters.
@@ -159,10 +164,20 @@ function steps({ words: all, outs }) {
     if (!/^[^\s`]+$/.test(out) || out === "$") unsure()
     if (away || reads) names.push("write " + (away ? out : base(out)))
   }
-  if (!program || quiet.has(program)) return names
-  if (readers.has(program)) return names.length ? names : [writesItself(program, args) ? program === "sed" ? "sed -i" : unsure() : program]
+  if (silent) return names
+  if (readers.has(program)) {
+    if (!writesItself(program, args)) return names.length ? names : [program]
+    return program === "sed" && args.some(arg => /^(?:-[a-zA-Z]*i|--in-place)/.test(arg)) ? ["sed -i", ...names] : unsure()
+  }
   if (program === "." || program === "source") return ["source " + base(args[0] || ""), ...names]
   return [name(program, args), ...names]
+}
+
+// gh sends a POST as soon as it is given fields, whatever the address looks like.
+function method(args) {
+  const at = args.findIndex(arg => /^(?:-X|--method)/.test(arg))
+  if (at >= 0) return args[at].replace(/^(?:-X|--method)=?/, "") || args[at + 1]
+  return args[0] === "api" && args.some(arg => /^(?:-[fF]|--(?:raw-)?field|--input)/.test(arg)) && "POST"
 }
 
 function name(program, args) {
@@ -185,13 +200,12 @@ function name(program, args) {
   if (suites.test(program)) {
     if (!plain(args[0])) unsure()
     if (/^tests?$/.test(args[0] === "run" ? args[1] : args[0])) return "tests"
-    return word(program + " " + args[0], args[0] === "run" && args[1])
+    return word(program + " " + args[0], /^(?:run|exec|dlx)$/.test(args[0]) && args[1])
   }
   if (remote.test(program)) {
     while (program === "git" && /^-[Cc]$/.test(args[0] || "")) args = args.slice(2)
     if (!plain(args[0])) unsure()
-    const method = args.indexOf("-X")
-    const force = program === "git" ? args.find(a => /^(?:-[dDf]|--(?:delete|force|hard|mirror).*)$/.test(a)) : method > 0 && args[method + 1]
+    const force = program === "git" ? args.find(a => /^(?:-[dDf]|--(?:delete|force|hard|mirror).*)$/.test(a)) : program === "gh" && method(args)
     return word(program + " " + args[0], program !== "git" && args[1]) + (force ? " " + force : "")
   }
   return /^[\w.+:-]{1,40}$/.test(program) ? word(program, args[0]) : unsure()
@@ -213,8 +227,7 @@ export function commandTitle(command) {
     const shown = [...told, ...rest].slice(0, Math.max(3, told.length))
     const more = names.length - shown.length
     return shown.join(", ") + (more ? " +" + more : "")
-  } catch (error) {
-    if (error instanceof Unsure) return ""
-    throw error
+  } catch {
+    return ""
   }
 }

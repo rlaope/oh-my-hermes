@@ -107,7 +107,11 @@ test("a title always names what deletes or reaches out, or the script is shown a
     "a; b; c; python3 x.py > ~/.zshrc": "write ~/.zshrc, a, b, c, x.py", "a; b; c; npx vercel --prod": "a, b, c, vercel", "ls; sed -i '' s/a/b/ /etc/hosts": "sed -i, ls",
     "ls; gh pr merge 3 --admin": "gh pr merge, ls", "ls; gh api -X DELETE /repos/a/b": "gh api DELETE, ls", "ls; docker compose down -v": "docker compose down, ls", "ls; git branch -D main": "git branch -D, ls",
     "ls; python3 manage.py flush": "manage.py flush, ls", "ls; rails db:drop": "rails db:drop, ls", ". ./env.sh && ls": "source env.sh, ls", "cat a > x.py > /etc/hosts; ls": "write /etc/hosts, write x.py, ls",
-    "a; b; c; d; e; f": "", "ls; awk '{print > \"/etc/x\"}' a": "", "ls; cat <<EOF\n$(rm -rf x)\nEOF": "" }
+    "a; b; c; d; e; f": "", "ls; awk '{print > \"/etc/x\"}' a": "", "ls; cat <<EOF\n$(rm -rf x)\nEOF": "",
+    "pnpm test 2>&1 | tail -20": "tests, tail", "pnpm install && pnpm test": "pnpm install, tests", "pnpm test && git push origin main": "git push, tests", "pnpm run build && ls": "pnpm run build, ls",
+    "npx test && ls": "test, ls", "sed -i '' s/a/b/ prod.conf > /tmp/log 2>&1; ls": "write /tmp/log, sed -i, ls", "ls; sed 's/a/b/w out' x": "", "ls; awk -i inplace '{print}' x": "", "ls; sort -uo f f": "",
+    "ls; find . -okdir x {} +": "", "ls; uniq a b": "", "ls; tree -o out": "", "ls; gh api /x --method DELETE": "gh api DELETE, ls", "ls; gh api -XDELETE /x": "gh api DELETE, ls", "ls; gh api /x -f body=hi": "gh api POST, ls",
+    "[[ a > b && c < d ]] && ls": "ls", "sed -n 1,5p a.py | head": "sed, head" }
   for (const [script, title] of Object.entries(scripts)) assert.equal(commandTitle(script), title, script)
 })
 
@@ -115,6 +119,7 @@ test("a title is ready at once, however the quotes fall", () => {
   const began = performance.now()
   for (const part of ["\\[\\d+\\]\\s", "\\\"", "$(", "\"", "'", "<<A ", "> ", "((", "\\"])
     for (const start of ["cd logs && awk -F\\\" '/", "ls; echo \"", "ls; "]) commandTitle(start + part.repeat(3000))
+  assert.equal(commandTitle("ls; " + "$(ls ".repeat(3900)), "")
   assert.ok(performance.now() - began < 1500)
 })
 
