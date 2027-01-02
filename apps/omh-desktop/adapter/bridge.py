@@ -32,6 +32,7 @@ from plugin_shop import plugin_shop  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
+WORKSPACE_SCANS = frozenset({"workspace.files", "workspace.grep"})
 READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read", "media.video",
@@ -893,6 +894,10 @@ def main():
 
     bridge = Bridge(emit, client=attach)
     readers = _Reads(4, 64)
+    # Keep workspace tree scans single-threaded and isolated from chat/session
+    # reads so slow or TCC-checked project folders cannot saturate macOS tccd
+    # or starve session reads into "Too many pending reads".
+    workspace_scans = _Reads(1, 8)
     archive = _Reads(1, 16)
     # Ordered non-blocking lane for mutating RPCs and fast lane for Stop/Approvals
     # so long connect/resume/memory calls never stall gateway polling or interrupts.
@@ -962,6 +967,8 @@ def main():
                     archive.pool.submit(query, bridge.monitor, request_id, method, params)
                 elif method in MONITOR_READS:
                     archive.submit(query, bridge.monitor, request_id, method, params)
+                elif method in WORKSPACE_SCANS and active_conn:
+                    workspace_scans.submit(query, active_conn, request_id, method, params)
                 elif method in READS and active_conn:
                     readers.submit(query, active_conn, request_id, method, params)
                 elif method in URGENT and active_conn:
@@ -972,6 +979,7 @@ def main():
                 write({"id": request_id, "error": failure(exc)})
     finally:
         bridge.monitor.stop()
+        workspace_scans.pool.shutdown(wait=False, cancel_futures=True)
         readers.pool.shutdown(wait=False, cancel_futures=True)
         urgent.pool.shutdown(wait=True, cancel_futures=True)
         commands.pool.shutdown(wait=True, cancel_futures=True)
