@@ -3,6 +3,7 @@ import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
 import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
 import { waitClock } from "./activityClock.js"
+import { commandTitle } from "./commandTitle.js"
 import { computerActivity, screenInfo } from "./computerActivity.js"
 import { fileActivity, fileToolName } from "./fileActivity.js"
 
@@ -90,7 +91,10 @@ function describe(name, args, result, phase, cwd) {
   const action = (glyph, running, done, subject = "") => ({
     glyph, label: phase === "live" ? running : phase === "done" ? done : toolTitle(name), subject,
   })
-  if (isTerminal(name)) return action("term", "Running", "Ran", target)
+  if (isTerminal(name)) {
+    const steps = commandTitle(target)
+    return { ...action("term", "Running", "Ran", steps || target), steps: !!steps }
+  }
   switch (name) {
     case "vision_analyze":
     case "view_image":
@@ -225,7 +229,7 @@ export function toolRow(row, index, cwd) {
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const meta = [action.noun || services[action.group] || toolTitle(name), action.path, action.range,
     exit, action.noun && duration].filter(Boolean).join(" · ")
-  const targetClass = command && !action.group ? " cmd" : action.noun ? " fileTarget" : ""
+  const targetClass = command && !action.group && !action.steps ? " cmd" : action.noun ? " fileTarget" : ""
   const displayGlyph = glyph === "github" && phase === "done" && action.label === "Requested PR merge" ? "prMerged" : glyph
   const glyphClass = displayGlyph === "prMerged" ? "prGlyph merged" : ""
   const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +
@@ -239,7 +243,7 @@ export function toolRow(row, index, cwd) {
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + previewNote + detail +
     (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
       esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
-  const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+  const entry = { html, title: clean(label + " " + (subject || "")), phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
     screen: screenInfo(name, args, action),
     name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
     waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||
@@ -285,7 +289,10 @@ function imageSteps(tools) {
 }
 
 export function toolFlow(messages, start, end, cwd) {
-  const tools = messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd))
+  return drawTools(messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd)))
+}
+
+export function drawTools(tools) {
   // Keep unconfirmed history separate from observed calls. Failures,
   // interruptions and individual service icons stay visible in mixed runs.
   const output = []
@@ -316,13 +323,16 @@ export function toolFlow(messages, start, end, cwd) {
   return '<section class="toolFlow">' + output.join("") + "</section>"
 }
 
-export function activityLine(c) {
+export function activityLine(c, folded = false) {
   if (c.gap || c.decisions?.length || c.messages.at(-1)?.streaming) return ""
   const agents = c.activeAgents?.size || 0
   const active = (c.pending || c.running) && !c.messages.some(r => r.role === "tool" && !r.finished)
-  if (!active && !agents) return ""
-  const label = active ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
-  return '<div class="row activity" role="status">' +
+  const text = active ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
+  // The fold already shows it; only a screen reader still needs to hear it.
+  const heard = folded && text ? '<span class="sr" role="status">' + esc(text) + "</span>" : ""
+  const label = folded ? "" : text
+  if (!label && !agents) return heard
+  return heard + '<div class="row activity" role="status">' +
     (label ? eyes(true) + '<span class="shimmer clip">' + esc(label) + "</span>" : "") +
     (agents ? '<span class="liveAgents">' + spin + agents + (agents === 1 ? " subagent running" :
       " subagents running") + "</span>" : "") + "</div>"

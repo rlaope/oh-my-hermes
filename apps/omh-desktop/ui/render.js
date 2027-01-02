@@ -8,6 +8,7 @@ import { gallery, imageMarkdown, sentFiles, videoGallery, videoMarkdown } from "
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { placeAgentMarks } from "./agentMarks.js"
+import { foldWork } from "./workFold.js"
 import { replyActions, reasoningBlock } from "./replyActions.js"
 import { conversationFold } from "./conversationFold.js"
 import { computerStage } from "./computerStage.js"
@@ -564,7 +565,9 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
   const win = windowedSlice(c.messages, WINDOW_MESSAGE_LIMIT, !!c.showAllMessages)
   const startIdx = Math.max(fold.start, win.start)
   const hiddenByWindow = startIdx > fold.start ? startIdx - fold.start : 0
-  const notes = compactUpdates ? progressNotes(c, startIdx) : null
+  let turn = startIdx
+  while (compactUpdates && turn > 0 && c.messages[turn]?.role !== "user") turn--
+  const notes = compactUpdates ? progressNotes(c, turn) : null
   const rows = c.messages.slice(startIdx).map((r, offset) => {
     const i = startIdx + offset
     if (r.role === "user") {
@@ -618,6 +621,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       "</div></div>"
     )
   })
+  const folded = compactUpdates && foldWork(c, rows, notes, startIdx)
   placeAgentMarks(c, rows, startIdx)
   if (fold.html && fold.cut >= startIdx) rows.splice(fold.cut - startIdx, 0, fold.html)
   if (hiddenByWindow > 0) {
@@ -633,7 +637,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
     const streaming = c.messages.at(-1)?.streaming
     rows.splice(rows.length - (streaming ? 1 : 0), 0, reasoningBlock(c.reasoningText, c.messages.length - (streaming ? 1 : 0)))
   }
-  rows.push(computerStage(c), activityLine(c))
+  rows.push(computerStage(c), activityLine(c, folded))
   return rows.join("")
 }
 

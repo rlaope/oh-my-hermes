@@ -155,7 +155,7 @@ export function settingsPage(s) {
       switchRow("toggleReasoning", "spark", "Show and remember reasoning",
         "Save display text shared by Hermes on this device for this profile. Turning this off removes saved reasoning.", !!s.showReasoning) +
       switchRow("compactUpdates", "chat", "Compact progress updates",
-        "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
+        "Put the steps and short updates of each reply under one line. Open it to see them in order.", s.compactUpdates !== false) +
       switchRow("showTabBar", "stack", "Show open conversation tabs",
         "Display a tab bar above the chat when multiple conversations are open.", s.showTabBar !== false) +
       switchRow("autoOverview", "panel", "Show the overview automatically",

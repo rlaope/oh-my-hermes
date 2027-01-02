@@ -41,6 +41,12 @@ class ActivityHistory(unittest.TestCase):
         self.assertEqual(rows[3], {"role": "function", "name": "terminal", "content": "",
                                    "args": '{"command":"pwd"}', "context": "pwd"})
 
+    def test_a_message_sent_during_work_shows_only_what_was_typed(self):
+        text = "[OUT-OF-BAND USER MESSAGE — a direct message from the user]\nStop here.\nThen test.\n[/OUT-OF-BAND USER MESSAGE]"
+        show = lambda **row: protocol.history({"messages": [{"role": "user", "content": text, **row}]})[0]["content"]
+        self.assertEqual(show(display_kind="steer"), "Stop here.\nThen test.")
+        self.assertEqual(show(), text)
+
     def test_automatic_notices_keep_the_label_that_folds_them(self):
         for kind in ("process_complete", "internal_notification", "async_delegation_complete"):
             self.assertEqual(protocol.history({"messages": [{"role": "user", "display_kind": kind, "content": "x"}]}),
