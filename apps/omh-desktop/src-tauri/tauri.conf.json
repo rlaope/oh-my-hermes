@@ -13,7 +13,7 @@
       "backgroundColor": "#0d0e11"
     }],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; media-src 'self' http://127.0.0.1:* blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src http://127.0.0.1:*; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {

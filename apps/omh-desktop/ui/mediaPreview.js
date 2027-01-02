@@ -1,14 +1,134 @@
 import { projectArgs } from "./project.js"
 import { rpc } from "./rpc.js"
 import { closeViewer, viewImages } from "./imageViewer.js"
+import { ic, icon } from "./art.js"
 
 // Scope previews to the current conversation. Keep only downsampled stills
 // between renders. Opening an original always rechecks its source.
-let owner, workspace, observer, resize
+let owner, workspace, observer, resize, videoObserver, videoDialog
 const previews = new Map()
+const videoCache = new Map()
+const videoInflight = new Map()
 let waiting = [], active = 0
 const inflight = new Map()
 const locations = new WeakMap()
+
+const VIDEO_STREAM_URL = /^http:\/\/127\.0\.0\.1:\d+\/v\/[0-9a-f]{64}$/i
+
+function formatSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ""
+  if (bytes < 1024) return bytes + " B"
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0) + " KB"
+  return (bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0) + " MB"
+}
+
+export async function readVideo(c, ref) {
+  if (!c?.id) throw Error("Open this conversation first.")
+  const res = await rpc("media.video", { session_id: c.id, ref })
+  if (typeof res?.src !== "string" || !VIDEO_STREAM_URL.test(res.src))
+    throw Error("Unsupported video.")
+  return { src: res.src, name: res.name || "", size: res.size || 0, mime: res.mime || "video/mp4" }
+}
+
+function cachedVideo(key) {
+  const value = videoCache.get(key)
+  if (typeof value !== "number") return value
+  if (Date.now() < value) return null
+  videoCache.delete(key)
+  return undefined
+}
+
+function paintVideo(card, info) {
+  const player = card.querySelector("video.chatVideo")
+  const wait = card.querySelector(".videoWait")
+  const sizeEl = card.querySelector(".videoSize")
+  if (info?.src) {
+    card.classList.remove("unavailable")
+    card.classList.add("ready")
+    if (player && player.getAttribute("src") !== info.src) player.src = info.src
+    if (player) player.hidden = false
+    if (wait) wait.hidden = true
+    if (sizeEl) sizeEl.textContent = formatSize(info.size)
+  } else {
+    card.classList.add("unavailable")
+    card.classList.remove("ready")
+    if (player) player.hidden = true
+    if (wait) {
+      wait.hidden = false
+      const status = wait.querySelector(".videoStatus")
+      if (status) status.textContent = "Video unavailable · " + (card.dataset.name || "Video")
+    }
+  }
+}
+
+function loadVideoCard(card, c) {
+  const ref = card.dataset.video
+  if (!ref || !card.isConnected) return
+  const key = "video:" + ref
+  const cached = cachedVideo(key)
+  if (cached !== undefined) {
+    paintVideo(card, cached)
+    return
+  }
+  if (videoInflight.has(key)) {
+    videoInflight.get(key).push(card)
+    return
+  }
+  const targets = [card]
+  videoInflight.set(key, targets)
+  const current = () => videoInflight.get(key) === targets
+  readVideo(c, ref).catch(() => null).then(info => {
+    if (!current()) return
+    for (const target of targets) if (target.isConnected) paintVideo(target, info)
+    videoInflight.delete(key)
+    videoCache.set(key, info || Date.now() + 5000)
+    while (videoCache.size > 32) videoCache.delete(videoCache.keys().next().value)
+  })
+}
+
+function openVideoViewer(card, src) {
+  if (videoDialog?.open) videoDialog.close()
+  const inline = card.querySelector("video.chatVideo")
+  const startTime = inline && Number.isFinite(inline.currentTime) ? inline.currentTime : 0
+  if (inline && !inline.paused) inline.pause()
+  const name = card.dataset.name || "Video"
+  const dialog = document.createElement("dialog")
+  videoDialog = dialog
+  dialog.className = "imageViewer videoViewer"
+  dialog.setAttribute("aria-label", "Video viewer")
+  dialog.innerHTML = '<header class="row">' + icon("video") + '<strong class="clip space"></strong>' +
+    ic("dismiss", "x", "Close · Esc") + '</header>' +
+    '<div class="viewArea"><div class="viewStage videoModalStage">' +
+    '<video controls autoplay playsinline preload="metadata"></video></div></div>'
+  dialog.querySelector("strong").textContent = name
+  const player = dialog.querySelector("video")
+  player.src = src
+  player.addEventListener("loadedmetadata", () => {
+    if (startTime > 0 && Number.isFinite(player.duration) && startTime < player.duration) {
+      player.currentTime = startTime
+    }
+  }, { once: true })
+  dialog.addEventListener("click", event => {
+    const target = event.target
+    if (!(target instanceof HTMLElement || target instanceof SVGElement)) return
+    if (target === dialog || target.classList.contains("videoModalStage") || target.closest('[data-action="dismiss"]')) {
+      dialog.close()
+    }
+  })
+  dialog.onclose = () => {
+    const resumeAt = Number.isFinite(player.currentTime) ? player.currentTime : 0
+    player.pause()
+    player.removeAttribute("src")
+    dialog.remove()
+    if (videoDialog === dialog) videoDialog = null
+    if (inline && inline.isConnected && resumeAt > 0) {
+      try { inline.currentTime = resumeAt } catch { /* ignore */ }
+    }
+  }
+  document.body.append(dialog)
+  dialog.showModal()
+  dialog.querySelector('[data-action="dismiss"]')?.focus({ preventScroll: true })
+}
 
 function cachedPreview(key) {
   const value = previews.get(key)
@@ -137,15 +257,20 @@ export function rememberMedia() {
 export function mountMedia(c, file = null) {
   // Every render remounts the photo tiles. Do not retain obsolete DOM trees.
   for (const targets of inflight.values()) targets.length = 0
+  for (const targets of videoInflight.values()) targets.length = 0
   if (owner !== c) {
     previews.clear()
     inflight.clear()
+    videoCache.clear()
+    videoInflight.clear()
     closeViewer()
+    if (videoDialog?.open) videoDialog.close()
     owner = c
   }
   observer?.disconnect()
+  videoObserver?.disconnect()
   resize?.disconnect()
-  observer = resize = undefined
+  observer = videoObserver = resize = undefined
   waiting = []
   // Opening the same path again can return different bytes. Drop its old
   // request too, so a late decode cannot overwrite the newer thumbnail.
@@ -159,6 +284,23 @@ export function mountMedia(c, file = null) {
   const removed = key => key.startsWith("draft:") && !c.files.includes(key.slice(6))
   for (const key of previews.keys()) if (removed(key)) previews.delete(key)
   for (const key of inflight.keys()) if (removed(key)) inflight.delete(key)
+  const videoCards = Array.from(document.querySelectorAll("[data-video-gallery] .videoCard"))
+    .filter(el => typeof el?.dataset?.video === "string" && el.dataset.video)
+  if (videoCards.length) {
+    videoObserver = new IntersectionObserver((entries, source) => {
+      if (source !== videoObserver) return
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        source.unobserve(entry.target)
+        loadVideoCard(entry.target, c)
+      }
+    }, { rootMargin: "200px" })
+    for (const card of videoCards) {
+      const cached = cachedVideo("video:" + card.dataset.video)
+      if (cached !== undefined) paintVideo(card, cached)
+      else videoObserver.observe(card)
+    }
+  }
   const groups = document.querySelectorAll("[data-gallery]")
   if (!groups.length) return
   observer = new IntersectionObserver((entries, source) => {
@@ -188,6 +330,35 @@ export function mountMedia(c, file = null) {
       if (cached !== undefined) paint(tile, cached)
       else observer.observe(tile)
     }
+  }
+}
+
+export function videoAction(s, node, action) {
+  const card = node.closest(".videoCard")
+  if (!card || !s?.c) return
+  const ref = card.dataset.video
+  if (!ref) return
+  if (action === "videoRetry") {
+    videoCache.delete("video:" + ref)
+    card.classList.remove("unavailable")
+    const status = card.querySelector(".videoStatus")
+    if (status) status.textContent = "Loading " + (card.dataset.name || "video") + "…"
+    loadVideoCard(card, s.c)
+    return
+  }
+  if (action === "videoExpand") {
+    const cached = cachedVideo("video:" + ref)
+    if (cached?.src) {
+      openVideoViewer(card, cached.src)
+      return
+    }
+    readVideo(s.c, ref).then(info => {
+      videoCache.set("video:" + ref, info)
+      if (card.isConnected) paintVideo(card, info)
+      openVideoViewer(card, info.src)
+    }).catch(() => {
+      if (card.isConnected) paintVideo(card, null)
+    })
   }
 }
 

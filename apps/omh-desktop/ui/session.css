@@ -483,19 +483,19 @@ input {
 .todorow.blocked .todoMeta { color: var(--amber); }
 .todoSummary progress {
   appearance: none;
-  width: 56px;
-  height: 4px;
-  margin-left: 5px;
+  width: 52px;
+  height: 5px;
+  margin-left: 6px;
   border: none;
-  border-radius: 2px;
+  border-radius: 999px;
   overflow: hidden;
-  background: var(--line);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--violet);
 }
 .todoSummary progress.done { color: var(--green); }
-.todoSummary progress::-webkit-progress-bar { background: var(--line); }
-.todoSummary progress::-webkit-progress-value { background: currentColor; }
-.todoSummary progress::-moz-progress-bar { background: currentColor; }
+.todoSummary progress::-webkit-progress-bar { background: color-mix(in srgb, var(--ink) 10%, transparent); border-radius: 999px; }
+.todoSummary progress::-webkit-progress-value { background: currentColor; border-radius: 999px; }
+.todoSummary progress::-moz-progress-bar { background: currentColor; border-radius: 999px; }
 .todoicon .emptytick,
 .emptytick {
   display: inline-block;

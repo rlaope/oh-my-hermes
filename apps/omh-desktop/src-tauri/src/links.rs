@@ -67,6 +67,10 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 .app_handle()
                 .state::<crate::preview::PreviewState>()
                 .shutdown();
+            window
+                .app_handle()
+                .state::<crate::media_stream::MediaStreamState>()
+                .shutdown();
             for (label, child) in window.webview_windows() {
                 if label.starts_with(PREVIEW) || label.starts_with(POPOUT_PREFIX) {
                     let _ = child.destroy();

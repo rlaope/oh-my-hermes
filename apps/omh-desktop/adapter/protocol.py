@@ -321,11 +321,14 @@ def history(data, media=None, sid=None):
                     shown["omh_context"] = marker + body
                     content = prefix.rstrip("\n")
             images, content = media.project(sid, row, content, stored=hidden)
+            videos, content = media.project_videos(sid, row, content, stored=hidden)
             if (images and name == "vision_analyze" and isinstance(hidden, str)
                     and hidden.startswith("Image loaded into your context — you can see it natively now.")):
                 shown["image_viewed"] = True
             if images:
                 shown["images"] = images
+            if videos:
+                shown["videos"] = videos
             if row["role"] == "user" and isinstance(content, str):
                 documents, content = media.documents(content)
                 if documents:

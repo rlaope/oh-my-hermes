@@ -11,7 +11,9 @@ import sys
 
 MAX_FILE = 20 * 1024 * 1024
 MAX_TOTAL = 2 * MAX_FILE
+MAX_VIDEO = 512 * 1024 * 1024
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+VIDEOS = {".mp4", ".mov", ".webm", ".m4v"}
 _OFFICE = {".docx", ".xlsx", ".pptx"}
 _TEXT = frozenset("""
 .txt .md .markdown .mdx .rst .csv .tsv .json .jsonl .ndjson .yaml .yml .toml .ini .xml .html .htm
@@ -82,7 +84,9 @@ def _check_contents(path: Path) -> None:
             return
         if suffix in _OFFICE and head.startswith(b"PK\x03\x04"):
             return
-        if suffix in (".mp4", ".mov", ".m4a") and head[4:8] == b"ftyp":
+        if suffix in (".mp4", ".mov", ".m4v", ".m4a") and head[4:8] == b"ftyp":
+            return
+        if suffix == ".webm" and head.startswith(b"\x1a\x45\xdf\xa3"):
             return
         if suffix == ".wav" and head.startswith(b"RIFF") and head[8:12] == b"WAVE":
             return

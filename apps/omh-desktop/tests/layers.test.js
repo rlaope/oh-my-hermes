@@ -14,6 +14,8 @@ const groups = html => [...html.matchAll(/<section class="dagLayer"[^>]*>(.*?)<\
 test("Layers is scoped to nonempty DAGs and preserves the default Todo and graph views", () => {
   const c = conversation({ tasks: { todos, dag } })
   assert.match(taskView(c), /data-action="todos" class="tasktab selected" aria-pressed="true"/)
+  assert.match(taskView(c), /todoCompact/)
+  c.todoOpen = true
   assert.match(taskView(c), /Review the brief/)
   assert.doesNotMatch(taskView(c), /layerList|dagNetwork/)
   observe(c, "tasks.updated", { dag })
@@ -25,6 +27,8 @@ test("Layers is scoped to nonempty DAGs and preserves the default Todo and graph
   assert.match(taskView(c), /dagNetwork/)
   c.tab = "layers"
   observe(c, "tasks.updated", { todos })
+  assert.match(taskView(c), /todoCompact/)
+  c.todoOpen = true
   assert.match(taskView(c), /Review the brief/)
   assert.doesNotMatch(taskView(c), /data-action="layers"/)
   observe(c, "tasks.updated", { dag: { status: "starting", nodes: [] } })

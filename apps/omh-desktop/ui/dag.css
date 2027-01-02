@@ -1,12 +1,12 @@
 .graphlayer .graphScroll,
 .dagInspector .graphScroll {
-  background-image: radial-gradient(circle, var(--hover-fill) 0.75px, transparent 0.9px);
-  background-size: 14px 14px;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 6.5%, transparent) 0.75px, transparent 0.9px);
+  background-size: 16px 16px;
   background-position: center;
 }
 .diagram.dagNetwork {
   --trace: var(--faint);
-  margin: 2px auto;
+  margin: 4px auto;
 }
 .dagNetwork > div {
   width: var(--node-width);
@@ -14,11 +14,11 @@
 .dagNetwork .edges {
   pointer-events: none;
   stroke-linecap: round;
-  stroke-width: 1.8;
+  stroke-width: 1.65;
 }
 /* The renderer assigns a pastel hue to each model. Darken it on light surfaces. */
 :root[data-palette="light"] {
-  --trace-weight: 36%;
+  --trace-weight: 38%;
 }
 .dagNetwork .edges g,
 .dagNetwork > div,
@@ -34,10 +34,10 @@
   fill: var(--trace-ink);
 }
 .traceLink {
-  opacity: 0.72;
+  opacity: 0.54;
 }
 .tracePulse {
-  stroke-width: 2.6;
+  stroke-width: 2.4;
   stroke-dasharray: 10 90;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -59,28 +59,39 @@
   gap: 5px;
   width: 100%;
   height: var(--node-height);
-  padding: 6px 12px;
-  background: var(--tile);
-  border: 1px solid var(--edge);
-  border-radius: 5px;
+  padding: 8px 13px;
+  background: color-mix(in srgb, var(--raise) 82%, var(--tile));
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--line));
+  border-radius: 11px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow) 22%, transparent);
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
 }
 .dagCard.assigned {
-  border-color: color-mix(in srgb, var(--trace-ink) 28%, var(--line));
-  background: color-mix(in srgb, var(--trace-ink) 4%, var(--tile));
+  border-color: color-mix(in srgb, var(--trace-ink) 24%, var(--line));
+  background: color-mix(in srgb, var(--trace-ink) 5%, var(--raise));
 }
 .dagCard.assigned::before {
   content: "";
   position: absolute;
-  inset: 10px auto 10px 0;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
+  inset: 11px auto 11px 4px;
+  width: 2.5px;
+  border-radius: 999px;
   background: var(--trace-ink);
+  opacity: 0.85;
 }
-.dagCard.active,
+.dagCard.active {
+  background: color-mix(in srgb, var(--violet) 9%, var(--raise));
+  border-color: color-mix(in srgb, var(--violet) 56%, var(--trace-ink));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--violet) 16%, transparent),
+    0 4px 12px color-mix(in srgb, var(--shadow) 26%, transparent);
+}
 .dagCard:hover,
 .dagCard:focus-visible {
-  background: color-mix(in srgb, var(--trace-ink) 10%, var(--tile));
-  border-color: color-mix(in srgb, var(--trace-ink) 68%, var(--line));
+  background: color-mix(in srgb, var(--trace-ink) 10%, var(--raise));
+  border-color: color-mix(in srgb, var(--trace-ink) 62%, var(--line));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow) 30%, transparent);
+  transform: translateY(-1px);
 }
 .dagName,
 .dagRoute {
@@ -190,9 +201,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 32%) 84px;
   width: 100%;
-  min-height: 31px;
-  padding: 4px 7px;
-  border-radius: 4px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 9px;
   font-size: 13px;
   line-height: 17px;
 }
@@ -235,7 +246,7 @@
 
 .dialog.dagInspector {
   width: min(1360px, 100%);
-  border-radius: 11px;
+  border-radius: 16px;
   padding: 18px 20px 20px;
 }
 .dagSummary {
@@ -300,7 +311,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(330px, 31%);
   height: clamp(335px, 60vh, 620px);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 12px;
   overflow: hidden;
 }
 .dagInspector .graphScroll {
@@ -315,7 +326,7 @@
 }
 .dagCard.inspected {
   border-color: var(--trace-ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--trace-ink) 15%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--trace-ink) 18%, transparent);
 }
 .dagInfo {
   padding: 20px 22px;
@@ -412,8 +423,8 @@
 .dagTools span {
   font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   background: var(--raise);
-  padding: 2px 7px;
-  border-radius: 4px;
+  padding: 2px 8px;
+  border-radius: 7px;
 }
 .dagChecks li .end {
   display: inline-flex;
@@ -429,7 +440,7 @@
 }
 .dagActions button {
   font-size: 12px;
-  border-radius: 5px;
+  border-radius: 8px;
 }
 .dagActions .retryNode {
   color: var(--pink);
@@ -479,7 +490,7 @@
   background: var(--bg);
   padding: 7px 9px;
   margin: 5px 0;
-  border-radius: 4px;
+  border-radius: 8px;
 }
 .dagChecks .unmet {
   color: var(--red);
@@ -500,7 +511,7 @@
   padding: 8px 10px;
   width: 100%;
   font-size: 13px;
-  border-radius: 5px;
+  border-radius: 9px;
 }
 .retryChoice .dagKind + .end { margin-left: 0; }
 .retryChoice span {
@@ -517,9 +528,9 @@
 .dagContinue {
   flex: none;
   gap: 3px;
-  padding: 3px 7px 3px 4px;
+  padding: 3px 9px 3px 6px;
   color: var(--pink);
-  border-radius: 5px;
+  border-radius: 8px;
   font-size: 12px;
 }
 .dialog .dagPreview {

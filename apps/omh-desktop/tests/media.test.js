@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { draftFiles, gallery, imageList, imageMarkdown } from "../ui/media.js"
-import { readPhoto } from "../ui/mediaPreview.js"
+import { draftFiles, gallery, imageList, imageMarkdown, videoGallery, videoList, videoMarkdown } from "../ui/media.js"
+import { readPhoto, readVideo } from "../ui/mediaPreview.js"
 import { conversation, observe } from "../ui/state.js"
 import { transcript } from "../ui/render.js"
 
@@ -70,4 +70,31 @@ test("an ungranted selection and an unsupported response cannot be used as thumb
   await assert.rejects(readPhoto({}, { ref: "out.png" }, null), /conversation/)
   await assert.rejects(readPhoto(conversation(), { ref: "out.png", workspace: true },
     { path: "out.png", src: "https://example.org/a.png" }), /Unsupported/)
+})
+
+test("assistant videos render inline video cards and reject unsafe video refs or streams", async () => {
+  const clip = { name: "Dark-Sanctuary-쇼츠-v1.mp4", ref: "video-abc123" }
+  const c = conversation({ history: [
+    { role: "assistant", content: "`/Users/me/Downloads/shorts/Dark-Sanctuary-쇼츠-v1.mp4`", videos: [clip] },
+  ] })
+  const html = transcript(c)
+  assert.match(html, /class="videoGroup"/)
+  assert.match(html, /data-video="video-abc123"/)
+  assert.match(html, /<video class="chatVideo" controls playsinline preload="metadata" hidden><\/video>/)
+  assert.match(html, /Dark-Sanctuary-쇼츠-v1\.mp4/)
+  assert.match(html, /data-action="videoExpand"/)
+
+  const live = conversation()
+  observe(live, "message.start", { turn_id: "v1" })
+  observe(live, "message.complete", { text: "Done", videos: [clip] })
+  assert.match(transcript(live), /data-video="video-abc123"/)
+
+  const md = videoMarkdown("Watch ![Demo](out/demo%20clip.mp4) and ![Web](https://example.org/v.mp4) and `![Code](a.mp4)`")
+  assert.equal(md.videos.length, 1)
+  assert.equal(md.videos[0].ref, "out/demo clip.mp4")
+  assert.match(md.text, /\[Web\]\(https:\/\/example\.org\/v\.mp4\)/)
+  assert.match(md.text, /`!\[Code\]\(a\.mp4\)`/)
+
+  assert.equal(videoList(["https://example.org/a.mp4", "file:///a.mp4", "javascript:x"].map(ref => ({ ref }))).length, 0)
+  await assert.rejects(readVideo({}, "video-abc123"), /conversation/)
 })

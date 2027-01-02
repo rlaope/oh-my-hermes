@@ -405,3 +405,58 @@ class ChatMediaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "10 images"):
             protocol.send(gateway, "live", "review", False, images)
         gateway.assert_not_called()
+
+    def test_assistant_videos_and_deliverable_media_project_safely_and_enforce_boundaries(self):
+        mp4_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2"
+        webm_bytes = b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01"
+        downloads = self.root / "Downloads/shorts"
+        downloads.mkdir(parents=True)
+        clip = downloads / "Dark-Sanctuary-쇼츠-v1.mp4"
+        clip.write_bytes(mp4_bytes)
+        desktop = self.root / "Desktop/preview"
+        desktop.mkdir(parents=True)
+        still = desktop / "reel-review.jpg"
+        still.write_bytes(PNG)
+        ws_clip = self.folder / "out/render.webm"
+        ws_clip.parent.mkdir(parents=True)
+        ws_clip.write_bytes(webm_bytes)
+        fake_clip = downloads / "fake.mp4"
+        fake_clip.write_bytes(b"not a real video file")
+
+        with patch("chat_media._user_media_roots", return_value=(self.root / "Downloads", self.root / "Desktop")):
+            rows = self.history([
+                {"role": "assistant", "text": (
+                    f"영상 파일\n\n`{clip}`\n\nMEDIA:{ws_clip}\n\n`{still}`\n\n`{fake_clip}`"
+                )},
+            ])
+            row = rows[0]
+            self.assertEqual([v["name"] for v in row["videos"]], ["Dark-Sanctuary-쇼츠-v1.mp4", "render.webm", "fake.mp4"])
+            self.assertEqual([i["name"] for i in row["images"]], ["reel-review.jpg"])
+            self.assertIn(f"`{clip}`", row["content"])
+            self.assertNotIn("MEDIA:", row["content"])
+
+            grant_mp4 = self.conn.handle("media.video", {"session_id": "live", "ref": row["videos"][0]["ref"]})
+            self.assertEqual(grant_mp4["mime"], "video/mp4")
+            self.assertEqual(grant_mp4["_video_grant"]["path"], str(clip))
+            self.assertEqual(grant_mp4["_video_grant"]["size"], len(mp4_bytes))
+
+            grant_webm = self.conn.handle("media.video", {"session_id": "live", "ref": row["videos"][1]["ref"]})
+            self.assertEqual(grant_webm["mime"], "video/webm")
+
+            self.assertEqual(self.preview(row["images"][0]["ref"])["src"], URI)
+
+            with self.assertRaisesRegex(ValueError, "MP4, MOV, M4V or WebM"):
+                self.conn.handle("media.video", {"session_id": "live", "ref": row["videos"][2]["ref"]})
+            with self.assertRaises(ValueError):
+                self.conn.handle("media.video", {"session_id": "live", "ref": str(clip)})
+            self.conn.listed["remote"] = {"source": "telegram"}
+            with self.assertRaises(ValueError):
+                self.conn.handle("media.video", {"session_id": "remote", "ref": row["videos"][0]["ref"]})
+
+            # Live message.complete also projects videos cleanly.
+            self.peer.poll.return_value = [Event("message.complete", "live", {"text": f"Done\n\n`{clip}`"})]
+            self.conn.poll()
+            _, live_payload = self.events[-1]
+            self.assertEqual(len(live_payload["videos"]), 1)
+            live_grant = self.conn.handle("media.video", {"session_id": "live", "ref": live_payload["videos"][0]["ref"]})
+            self.assertEqual(live_grant["mime"], "video/mp4")

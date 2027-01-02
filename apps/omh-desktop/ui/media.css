@@ -231,3 +231,82 @@
   .stage:has(.attachments) textarea { max-height: 15vh; }
   .imageViewer[open] { grid-template-rows: 48px minmax(0, 1fr) 48px; }
 }
+
+/* Inline local video cards and modal player */
+.videoGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 6px;
+  max-width: min(100%, 540px);
+}
+.videoCard {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--line));
+  background: var(--side);
+  overflow: hidden;
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--shadow) 24%, transparent);
+}
+.videoStage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #07080b;
+  min-height: 180px;
+}
+.videoCard.ready .videoStage {
+  min-height: 0;
+}
+.chatVideo {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: min(460px, 58vh);
+  background: #07080b;
+  outline: none;
+}
+.videoWait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 26px 16px;
+  color: var(--dim);
+  font-size: 12.5px;
+  text-align: center;
+}
+.videoWait[hidden] { display: none; }
+.videoWait .i { width: 22px; height: 22px; opacity: 0.7; }
+.videoWait .videoRetry { display: none; font-size: 12px; padding: 4px 12px; border-radius: 8px; }
+.videoCard.unavailable .videoWait .videoRetry { display: inline-flex; }
+.videoBar {
+  gap: 8px;
+  padding: 7px 10px 7px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 6%, var(--line));
+  background: color-mix(in srgb, var(--side) 92%, var(--raise));
+  font-size: 12px;
+  color: var(--dim);
+}
+.videoBar > .i { flex: none; width: 14px; height: 14px; color: var(--violet); }
+.videoName { color: var(--body); font-weight: 500; }
+.videoSize { flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.videoBar .icon { padding: 4px; border-radius: 7px; }
+.videoBar .icon svg { width: 14px; height: 14px; }
+.videoViewer[open] { grid-template-rows: 60px minmax(0, 1fr); }
+.videoViewer header { gap: 10px; }
+.videoViewer header > .i { color: var(--violet); flex: none; }
+.videoModalStage {
+  inset: 0 24px 24px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.videoModalStage video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+  background: #000;
+  box-shadow: 0 18px 56px rgba(0, 0, 0, 0.55);
+}

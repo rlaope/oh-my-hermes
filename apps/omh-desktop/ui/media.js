@@ -1,5 +1,5 @@
 import { btn, esc, ic, icon } from "./art.js"
-import { imagePath } from "./uploads.js"
+import { imagePath, videoPath } from "./uploads.js"
 
 export const fileName = path => String(path).split(/[\\/]/).pop() || "Image"
 
@@ -10,6 +10,36 @@ export function imageList(images) {
     image.ref.length > 0 && image.ref.length <= 4096 &&
     !/^(?:https?|data|file|blob|javascript):|^[/\\]{2}|[\0-\x1f]/i.test(image.ref))
     .map(({ ref, name }) => ({ ref, name: typeof name === "string" && name.trim() ? name : fileName(ref) })) : []
+}
+
+export function videoList(videos) {
+  return Array.isArray(videos) ? videos.filter(video => typeof video?.ref === "string" &&
+    video.ref.length > 0 && video.ref.length <= 4096 &&
+    !/^(?:https?|data|file|blob|javascript):|^[/\\]{2}|[\0-\x1f]/i.test(video.ref))
+    .map(({ ref, name }) => ({ ref, name: typeof name === "string" && name.trim() ? name : fileName(ref) })) : []
+}
+
+function videoCard({ ref, name }, index) {
+  return '<div class="videoCard" data-video="' + esc(ref) + '" data-name="' + esc(name) +
+    '" data-index="' + index + '">' +
+    '<div class="videoStage">' +
+    '<video class="chatVideo" controls playsinline preload="metadata" hidden></video>' +
+    '<div class="videoWait">' + icon("video") +
+    '<span class="videoStatus clip">Loading ' + esc(name) + '…</span>' +
+    btn("videoRetry", "Retry", "soft videoRetry", "Retry loading " + name) +
+    '</div></div>' +
+    '<div class="videoBar row">' + icon("video") +
+    '<span class="videoName clip space" title="' + esc(name) + '">' + esc(name) + '</span>' +
+    '<span class="videoSize"></span>' +
+    ic("videoExpand", "expand", "Open video viewer") +
+    '</div></div>'
+}
+
+export function videoGallery(videos, key) {
+  const items = videoList(videos)
+  if (!items.length) return ""
+  return '<section class="videoGroup" data-video-gallery="' + esc(key) + '" aria-label="Videos">' +
+    items.map((item, i) => videoCard(item, i)).join("") + '</section>'
 }
 
 function tile({ ref, name }, index, selected = false) {
@@ -53,6 +83,23 @@ export function sentFiles(row, index) {
     '<span class="draftFile" title="' + esc(name) + '">' + icon("file") +
     '<span class="clip">' + esc(name) + '</span></span>').join("")
   return photos || files ? '<div class="sentFiles">' + photos + files + '</div>' : ""
+}
+
+export function videoMarkdown(block) {
+  const videos = []
+  const seen = new Set()
+  const text = block.replace(/`[^`\n]*`|!\[([^\]\n]*)\]\((<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*)\)/g, (token, alt, raw) => {
+    if (!raw) return token
+    let ref = raw.trim().replace(/^<(.+)>$/, "$1")
+    if (/^https?:\/\//i.test(ref)) return "[" + (alt || "Open video") + "](" + ref + ")"
+    if (/^data:/i.test(ref)) return token
+    try { ref = decodeURIComponent(ref) } catch { return token }
+    if (!videoPath(ref) || !videoList([{ ref }]).length) return token
+    if (!seen.has(ref)) videos.push({ ref, name: alt.trim() || fileName(ref) })
+    seen.add(ref)
+    return ""
+  })
+  return { text, videos }
 }
 
 // Consume only real Markdown image tokens outside code. Do not turn random

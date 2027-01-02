@@ -2024,15 +2024,25 @@ aside {
   gap: 8px;
 }
 .graphlayer {
-  border-radius: 6px;
-  --divider: var(--line);
-  --panelbase: var(--side);
+  border-radius: 16px;
+  --divider: color-mix(in srgb, var(--ink) 7%, var(--line));
+  --panelbase: color-mix(in srgb, var(--side) 92%, var(--raise));
   background: var(--panelbase);
-  border-color: var(--line);
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--line));
+  box-shadow:
+    0 6px 24px color-mix(in srgb, var(--shadow) 26%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--ink) 4%, transparent);
   overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.graphlayer.todoCompact {
+  border-radius: 14px;
+}
+.graphlayer.todoCompact .taskheader {
+  border-bottom-color: transparent;
 }
 .graphlayer .node {
-  border-radius: 4px;
+  border-radius: 10px;
   background: var(--tile);
   border-color: var(--line);
   padding: 9px 12px;
@@ -2069,51 +2079,101 @@ aside {
 .taskheader {
   gap: 7px;
   height: 40px;
-  padding: 0 9px 0 12px;
+  padding: 0 9px 0 10px;
   border-bottom: 1px solid var(--divider);
 }
 .taskheader .icon {
-  border-radius: 4px;
+  border-radius: 8px;
   padding: 4px;
 }
 .taskheader svg {
   width: 15px;
   height: 15px;
 }
+.taskTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.graphlayer.singleTab .taskTabs {
+  padding: 0;
+  background: transparent;
+}
 .tasktab {
   font-size: 12.5px;
-  gap: 7px;
-  padding: 0 7px;
-  align-self: stretch;
-  border-radius: 0;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7.5px;
   position: relative;
   color: var(--dim);
-  font-weight: 500;
+  font-weight: 520;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.tasktab:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 .tasktab.selected {
   color: var(--ink);
 }
-.tasktab.selected:after {
-  position: absolute;
-  inset: auto 3px -1px;
-  content: "";
-  height: 2px;
-  background: var(--violet);
+.graphlayer.multiTab .tasktab.selected {
+  background: var(--raise);
+  box-shadow:
+    0 1px 3px color-mix(in srgb, var(--shadow) 32%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.graphlayer.singleTab .tasktab.selected {
+  padding: 0 6px;
+  background: transparent;
+}
+.graphlayer.singleTab .tasktab.selected:hover {
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 .tasktab.selected svg {
   color: var(--violet);
 }
+.tasktab.selected svg.green {
+  color: var(--green);
+}
 .tcount {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6.5%, transparent);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 530;
+}
+.tcount.done {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+}
+.taskSummaryBtn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--dim);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.taskSummaryBtn:hover {
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  color: var(--ink);
+}
+.taskFoldBtn svg {
+  transition: transform 0.16s ease;
 }
 .tcount,
 .counts {
   white-space: nowrap;
 }
 .todorow {
-  border-radius: 3px;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -2121,8 +2181,12 @@ aside {
   font-size: 13px;
   gap: 10px;
   min-height: 32px;
-  padding: 5px 11px;
+  padding: 6px 10px;
   color: var(--body);
+  transition: background 0.12s ease;
+}
+.todorow:hover {
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
 }
 .todotext {
   min-width: 0;
@@ -2130,28 +2194,41 @@ aside {
   word-break: keep-all;
 }
 .todoitems {
-  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 8px;
   max-height: 28vh;
   overflow: auto;
 }
 /* This palette token also adjusts for window transparency. Keep the text opaque. */
 .todorow.completed,
 .todorow.completed .todoMeta {
-  color: var(--faint);
+  color: var(--dim);
 }
 .todorow.completed .todoicon {
-  opacity: .85;
+  color: var(--green);
+  opacity: 0.9;
+}
+.todorow.completed .todoicon svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
 }
 .todorow.in_progress {
-  background: color-mix(in srgb, var(--violet) 5%, transparent);
+  background: color-mix(in srgb, var(--violet) 9%, var(--tile));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet) 22%, transparent);
   color: var(--ink);
 }
 .todorow.in_progress .todotext {
-  font-weight: 530;
+  font-weight: 540;
+}
+.todorow.blocked {
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
 }
 .todoicon {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   display: inline-grid;
   place-items: center;
   flex: none;

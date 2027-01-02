@@ -34,7 +34,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
-    "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read",
+    "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read", "media.video",
     "model.context", "session.window", "providers.usage", "providers.spend",
     "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot",
 }
@@ -248,7 +248,7 @@ class Connection:
                 raise ValueError("Select a conversation from this profile.")
             answer = self.call(method, {"session_id": sid, "order": "latest", "limit": 200})
             return {"history": rpc.history(answer, self.media, sid), "read_only": True}
-        if method == "media.read":
+        if method in ("media.read", "media.video"):
             sid = rpc.text(p.get("session_id"), 512)
             with self._lock:
                 in_sessions = sid in self.sessions
@@ -256,7 +256,10 @@ class Connection:
                 cwd = self.sessions[sid]["info"].get("cwd") if in_sessions else None
             if not in_sessions and not in_listed:
                 raise ValueError("Open this conversation in the connected profile first.")
-            return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=in_sessions)
+            ref = rpc.text(p.get("ref"), 4096)
+            if method == "media.video":
+                return self.media.read_video(sid, ref, cwd, cache=in_sessions)
+            return self.media.read(sid, ref, cwd, cache=in_sessions)
         if method in ("workspace.files", "workspace.preview", "workspace.grep", "workspace.rules"):
             root = None
             if p.get("session_id"):
