@@ -41,6 +41,13 @@ class ActivityHistory(unittest.TestCase):
         self.assertEqual(rows[3], {"role": "function", "name": "terminal", "content": "",
                                    "args": '{"command":"pwd"}', "context": "pwd"})
 
+    def test_automatic_notices_keep_the_label_that_folds_them(self):
+        for kind in ("process_complete", "internal_notification", "async_delegation_complete"):
+            self.assertEqual(protocol.history({"messages": [{"role": "user", "display_kind": kind, "content": "x"}]}),
+                             [{"role": "user", "display_kind": kind, "content": "x"}])
+        self.assertEqual(protocol.history({"messages": [{"role": "user", "display_kind": "unknown", "content": "x"}]}),
+                         [{"role": "user", "content": "x"}])
+
     def test_synthetic_history_uses_only_display_flags_and_retains_command_identity(self):
         prompt = "[System note: Your previous turn was interrupted mid-run]"
         args = {"command": "printf '%s' " + "x" * 200}

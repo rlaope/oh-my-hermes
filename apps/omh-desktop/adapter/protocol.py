@@ -368,7 +368,9 @@ def history(data, media=None, sid=None):
         shown = pick(row, "role name tool_name tool_call_id tool_id timestamp model provider status "
                      "tool_calls duration_s")
         if row["role"] in ("user", "assistant") and kind in ("auto_continue", "failed_turn", "steer",
-                                                             "skill_invocation", "content_refused"):
+                                                             "skill_invocation", "content_refused",
+                                                             "process_complete", "internal_notification",
+                                                             "async_delegation_complete"):
             shown["display_kind"] = kind
         if (row_id := _address(row)) is not None:
             shown["row_id"] = row_id

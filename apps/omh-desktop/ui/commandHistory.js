@@ -67,7 +67,7 @@ export function historyEntries(c) {
     } else if (row?.role === "user" && typeof row.text === "string" && row.text.length <= budget) {
       if (row.display_kind === "auto_continue" || row.display_kind === "failed_turn") continue
       budget -= row.text.length
-      const entry = prompt(row.text, row.documents?.length || row.images?.length || row.attachments?.length)
+      const entry = historyWorkflow(row.text, row.display_kind)?.prompt !== "" && prompt(row.text, row.documents?.length || row.images?.length || row.attachments?.length)
       if (!entry) continue
       const key = promptKey(entry.text)
       if (prompts.has(key)) continue
