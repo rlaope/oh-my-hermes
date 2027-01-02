@@ -827,15 +827,11 @@ def _record_terminal_unlocked(
             if _NPM_SILENT_RE.search(command) and not _NPM_LIFECYCLE_RE.search(check_output):
                 return  # No phase boundaries: pretest and test output cannot be distinguished.
             check_output = _npm_test_output(check_output)
-            if not check_output.strip():
-                return
+        # npm can run any script; exit 0, lifecycle chatter and dots alone do not prove tests ran.
+        if (npm_test or "--if-present" in command or _DOT_LINE_RE.search(check_output)) and not _TESTS_RAN_RE.search(check_output):
+            return
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not check_output.strip()) or _only_skipped(check_output):
-            return
-        # Dots alone do not distinguish pass from skip. Unittest emits its count alongside them.
-        if _DOT_LINE_RE.search(check_output) and (npm_test or not _TESTS_RAN_RE.search(check_output)):
-            return
-        if "--if-present" in command and not _TESTS_RAN_RE.search(check_output):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))

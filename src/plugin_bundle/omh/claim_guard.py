@@ -216,6 +216,7 @@ _CLAIM_TESTED_RE: Final = re.compile(
     r"|\btested\s+and\s+(?:passing|passed|working|verified|green)\b"
     r"|\b(?:todos\s+os\s+)?testes?\s+(?:passaram|passando|est[aã]o\s+verdes|foram\s+aprovados|rodaram\s+com\s+sucesso)\b"
     r"|\b(?:eu\s+)?(?:rodei|executei)\s+os?\s+testes?\s+e\s+(?:todos\s+)?(?:passaram|funcionou)\b"
+    r"|\b(?:j[aá]\s+)?(?:(?:foi\s+|est[aá]\s+)?testad[oa]|testei)\s+(?:com\s+sucesso|sem\s+falhas)\b"
     r"|(?P<attempt_pt_passive>\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b)"
     r"|\b(?:rodei|executei)\s+(?:os?\s+)?testes?\s+e\s+(?:todos\s+|tudo\s+)?(?:passaram|passou|deu\s+certo)\b"
     r"|\btestei\s+(?:e\s+)?(?:funcionou|passou|deu\s+certo)\b"

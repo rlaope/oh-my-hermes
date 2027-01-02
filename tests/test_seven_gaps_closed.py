@@ -740,6 +740,29 @@ class SixthReviewTests(Case):
             with self.subTest(text=text):
                 self.assertFalse(main_session._routine(text))
 
+    def test_npm_chatter_is_not_a_test_receipt(self) -> None:
+        npm = '> demo@1.0.0 test\n> node -e ""\n'
+        for i, (command, output) in enumerate((
+            ("npm test --loglevel=info", npm + "npm info ok\n"),
+            ("npm test && echo Done", npm + "Done\n"),
+        )):
+            with self.subTest(command=command):
+                self.assertEqual(self._claim(i, command, output), ["tested"])
+
+    def test_unittest_progress_in_a_passing_npm_chain(self) -> None:
+        npm = "> demo@1.0.0 test\n> node --test\nℹ pass 1\n"
+        unittest_run = ".\nRan 1 test in 0.01s\n\nOK\n"
+        self.assertEqual(self._claim(0, "npm test && python3 -m unittest test_ok", npm + unittest_run), [])
+        self.assertEqual(self._claim(1, "python3 -m unittest test_ok && npm test", unittest_run + npm), [])
+
+    def test_lint_failure_does_not_erase_explicit_portuguese_pass(self) -> None:
+        terminal("ruff check", exit_code=1, output="1 error")
+        self.assertEqual(verbs("Foi testado com sucesso, mas o lint falhou."), ["tested"])
+
+    def test_portuguese_refactoring_topic_is_not_an_edit_request(self) -> None:
+        self.assertTrue(main_session._routine("Escreva um resumo sobre testes e refatoração."))
+        self.assertFalse(main_session._routine("Escreva um resumo sobre testes e refatore o login."))
+
     def test_resolve_as_a_request_is_a_change(self) -> None:
         for text in ("Can you resolve the merge conflicts?", "Explique os conflitos de merge e resolva-os."):
             with self.subTest(text=text):
