@@ -1170,7 +1170,7 @@ def _extract_completed_merge(command: str, output: str) -> tuple[str, str, str] 
             # Only the state field counts: a body can quote another merge.
             try:
                 answer = json.loads(output)
-            except ValueError:
+            except (ValueError, RecursionError):
                 return None
             if not isinstance(answer, dict) or answer.get("state") != "MERGED":
                 return None
