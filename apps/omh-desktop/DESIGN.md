@@ -21,6 +21,8 @@ The project and conversation name stay above the chat. A new conversation leads 
 
 Use the 14px native system stack with CJK fallbacks in desktop.css. Reserve the bundled Oswald font for the wordmark. Use monospace for commands and decorative ASCII. The status line sits on the conversation baseline. Keep subdued, single-line work summaries and show the details on demand. Body text uses the normal ink color, activity uses secondary text, and pink and lilac mark current selections. Avoid raw serialized events in the reading path.
 
+One line stands for a whole stretch of work: "Working", the time and the current step while it runs, then "Worked for", the time and what was done. Open it for the steps and short notes in order. Keep answers, questions, decisions, pictures it made and the step that stopped the work outside. Count a failure inside the line in amber. Show a time only when Hermes gave one. Name a long script by its steps and keep the script in the details. What Hermes writes to itself is one quiet line, never a message from the person.
+
 ## Appearance
 
 The values above describe the default Dark theme. Define each palette once

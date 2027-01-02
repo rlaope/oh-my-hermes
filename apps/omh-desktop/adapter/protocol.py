@@ -342,6 +342,10 @@ def _split_name(content, shown):
     return caption + remainder
 
 
+# Hermes wraps a message sent while the bot works in a marker written for the model.
+STEER = re.compile(r"\A\[OUT-OF-BAND USER MESSAGE — [^\]\n]*\]\n(.*)\n\[/OUT-OF-BAND USER MESSAGE\]\Z", re.S)
+
+
 def history(data, media=None, sid=None):
     result = []
     # A compact tool row frequently lacks the result. Only take image metadata
@@ -388,6 +392,8 @@ def history(data, media=None, sid=None):
             content = row.get("content")
         if content is None:
             content = ""
+        if kind == "steer" and isinstance(content, str) and (typed := STEER.match(content)):
+            content = typed[1]
         if media:
             key = row.get("tool_call_id")
             receipt = stored.get(key) if isinstance(key, str) and counts[key] == 1 else None

@@ -511,8 +511,8 @@ function render() {
     if (!detail) continue
     detail.open = true
     // A second call can wrap an already expanded single step in a new batch.
-    const group = visibleTool && detail.closest(".previousSteps")
-    if (group) group.open = true
+    for (let group = visibleTool && detail.parentElement?.closest(".previousSteps, .workFold"); group;
+      group = group.parentElement?.closest(".previousSteps, .workFold")) group.open = true
   }
   if (toolFocus) {
     const detail = $('.toolFlow details[data-row="' + toolFocus + '"]')

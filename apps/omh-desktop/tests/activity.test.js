@@ -152,7 +152,7 @@ test("Image calls stay together and visible before a long terminal run, with all
     observe(c, "tool.complete", { name: "terminal", tool_id: "term-" + i,
       args: { command: "echo " + i }, result: { exit_code: 0 } })
   observe(c, "tool.start", { name: "terminal", tool_id: "live", args: { command: "pwd" } })
-  const html = transcript(c)
+  const html = transcript(c, undefined, false)
   assert.match(html, /Viewed 6 images.*Tool details.*result 5.*Running 40 commands.*39 done.*echo 38.*>Running<.*>pwd</s)
   assert.equal((html.match(/class="toolStep done"/g) || []).length, 45)
   assert.equal((html.match(/class="photoTile"/g) || []).length, 6)
@@ -200,7 +200,7 @@ test("Only successful tool images get a completion label, even through a history
     { role: "tool", name: "vision_analyze", args: { image_url: "hidden.png" }, content: { success: false } },
     { role: "tool", name: "vision_analyze", args: { image_url: "denied.png" }, content: { status: "blocked" } },
   ]
-  const html = transcript(conversation({ history }))
+  const html = transcript(conversation({ history }), undefined, false)
   assert.match(html, /Viewed 1 image.*Generated 1 image.*Captured 1 image.*1 image reference.*Failed.*Blocked/s)
   assert.equal((html.match(/Tool details/g) || []).length, 4)
 })
@@ -229,7 +229,7 @@ test("Projected image tokens work without paths and consecutive terminal summari
   for (let i = 0; i < 7; i++)
     observe(c, "tool.complete", { name: "terminal", tool_id: "cmd-" + i, args: { command: "printf '<bar>'" },
       result: { exit_code: i === 3 ? 64 : 0, output: "out <tag>" } })
-  const html = transcript(c)
+  const html = transcript(c, undefined, false)
   assert.match(html, /Generated 2 images.*Ran 3 commands.*Failed.*Exit 64.*Ran 3 commands/s)
   assert.match(html, /aria-label="Copy command".*&lt;bar&gt;.*aria-label="Copy output".*out &lt;tag&gt;/s)
   assert.match(html, /data-photo="token-01".*data-photo="token-02"/s)
@@ -246,7 +246,7 @@ test("Mixed successes still fold without swallowing later galleries, command gro
   for (let i = 0; i < 3; i++)
     observe(c, "tool.complete", { name: "shell", tool_id: "shell-" + i, args: { cmd: "pwd" }, result: { exit_code: 0 } })
   observe(c, "tool.start", { name: "vision_analyze", tool_id: "latest", args: { image_url: "latest.png" } })
-  assert.match(transcript(c), /8 earlier steps.*Viewed 1 image.*Ran 3 commands.*>Viewing<.*latest.png/s)
+  assert.match(transcript(c, undefined, false), /8 earlier steps.*Viewed 1 image.*Ran 3 commands.*>Viewing<.*latest.png/s)
 })
 
 test("one summary tracks a burst through duplicate and out-of-order completions", () => {

@@ -3,6 +3,7 @@ import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
 import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
 import { waitClock } from "./activityClock.js"
+import { commandTitle } from "./commandTitle.js"
 import { computerActivity, screenInfo } from "./computerActivity.js"
 import { fileActivity, fileToolName } from "./fileActivity.js"
 
@@ -90,7 +91,10 @@ function describe(name, args, result, phase, cwd) {
   const action = (glyph, running, done, subject = "") => ({
     glyph, label: phase === "live" ? running : phase === "done" ? done : toolTitle(name), subject,
   })
-  if (isTerminal(name)) return action("term", "Running", "Ran", target)
+  if (isTerminal(name)) {
+    const steps = commandTitle(target)
+    return { ...action("term", "Running", "Ran", steps || target), steps: !!steps }
+  }
   switch (name) {
     case "vision_analyze":
     case "view_image":
@@ -225,7 +229,7 @@ export function toolRow(row, index, cwd) {
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const meta = [action.noun || services[action.group] || toolTitle(name), action.path, action.range,
     exit, action.noun && duration].filter(Boolean).join(" · ")
-  const targetClass = command && !action.group ? " cmd" : action.noun ? " fileTarget" : ""
+  const targetClass = command && !action.group && !action.steps ? " cmd" : action.noun ? " fileTarget" : ""
   const displayGlyph = glyph === "github" && phase === "done" && action.label === "Requested PR merge" ? "prMerged" : glyph
   const glyphClass = displayGlyph === "prMerged" ? "prGlyph merged" : ""
   const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +
@@ -239,7 +243,7 @@ export function toolRow(row, index, cwd) {
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + previewNote + detail +
     (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
       esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
-  const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+  const entry = { html, title: clean(label + " " + (subject || "")), phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
     screen: screenInfo(name, args, action),
     name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
     waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||
@@ -316,12 +320,12 @@ export function toolFlow(messages, start, end, cwd) {
   return '<section class="toolFlow">' + output.join("") + "</section>"
 }
 
-export function activityLine(c) {
+export function activityLine(c, folded = false) {
   if (c.gap || c.decisions?.length || c.messages.at(-1)?.streaming) return ""
   const agents = c.activeAgents?.size || 0
   const active = (c.pending || c.running) && !c.messages.some(r => r.role === "tool" && !r.finished)
-  if (!active && !agents) return ""
-  const label = active ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
+  if ((!active || folded) && !agents) return ""
+  const label = active && !folded ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
   return '<div class="row activity" role="status">' +
     (label ? eyes(true) + '<span class="shimmer clip">' + esc(label) + "</span>" : "") +
     (agents ? '<span class="liveAgents">' + spin + agents + (agents === 1 ? " subagent running" :

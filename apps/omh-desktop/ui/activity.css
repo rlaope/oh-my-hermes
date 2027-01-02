@@ -142,3 +142,25 @@
 }
 .reviewDiff .diffHeader { color: var(--dim); }
 .reviewrow .clip, .reviewDiff { unicode-bidi: isolate; }
+
+/* One line for a whole stretch of work. Opened, its steps and notes follow in order under a quiet rule. */
+.workFold { color: var(--dim); font-size: 13px; line-height: 1.55; margin-block: -2px; }
+.workFold > summary {
+  display: flex; align-items: center; gap: 8px; min-height: 30px; width: fit-content; max-width: 100%;
+  cursor: pointer; list-style: none; border-radius: 4px;
+}
+.workFold > summary::-webkit-details-marker { display: none; }
+.workFold > summary:is(:hover, :focus-visible), .workFold[open] > summary { color: var(--ink); }
+.workFold > summary:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.workFold > summary > .i { width: 15px; height: 15px; flex: none; }
+.workFold > summary > .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
+.workFold[open] > summary > .disclose { transform: rotate(90deg); }
+.workFold > summary > .verb { flex: none; color: var(--body); font-weight: 500; }
+.workFold > summary > time { flex: none; margin-inline-start: -4px; color: var(--body); font-variant-numeric: tabular-nums; }
+.workFold .workFacts { min-width: 0; }
+.workFold .workFailed { flex: none; color: var(--amber); }
+.workSteps {
+  display: flex; flex-direction: column; gap: 14px;
+  margin: 6px 0 4px 7px; padding-inline-start: 15px; border-inline-start: 1px solid var(--line);
+}
+@media (prefers-reduced-motion: reduce) { .workFold > summary > .disclose { transition: none; } }
