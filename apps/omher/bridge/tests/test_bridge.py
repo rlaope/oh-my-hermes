@@ -2382,7 +2382,7 @@ class ReadOnlyRule(BridgeCase):
         self.assertEqual(len(re.findall(r"prompt\.submit", src)), 1)
         sites = re.findall(r"self\._submit\(([^)]*)\)", src)
         self.assertEqual(sites, [
-            "conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts",
+            "conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts, inherit=inherit",
             "conn, main, relay.PREFIX + ticket, ticket, queued=True",
         ])
 
