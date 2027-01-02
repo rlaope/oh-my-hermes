@@ -158,6 +158,8 @@ export function settingsPage(s) {
         "Keep short updates close to their tools and give the final reply more space.", s.compactUpdates !== false) +
       switchRow("showTabBar", "stack", "Show open conversation tabs",
         "Display a tab bar above the chat when multiple conversations are open.", s.showTabBar !== false) +
+      switchRow("autoOverview", "panel", "Show the overview automatically",
+        "Open it when a conversation has changes, pull requests, subagents or artifacts and the window has room.", s.autoOverview !== false) +
       browserSettings(s) +
       '<h3>Connection</h3>' +
       details({ profile: s.profile, project: c.info.project === "none" ? "No project" : c.info.project || (c.id ? "Session" : "Not selected"),

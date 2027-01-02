@@ -52,6 +52,8 @@ import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from 
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
+import { syncOverview, toggleOverview } from "./overviewCard.js"
+import { undoBar } from "./undoBar.js"
 import { LEAVE, dockOpen, showTasks, syncDock, toggleTasks } from "./taskDock.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
@@ -234,9 +236,22 @@ function report(e) {
   }
   notify(message, 8500)
 }
-function notify(text, delay = 4200) {
+let activeUndo = null
+function clearNotice() {
   clearTimeout(timer)
+  activeUndo?.stop()
+  activeUndo = null
   $("#toast")?.remove()
+}
+function undoable(text, undo) {
+  clearNotice()
+  const bar = activeUndo = undoBar(text, undo, () => {
+    if (activeUndo === bar) activeUndo = null
+  })
+  document.body.append(bar.el)
+}
+function notify(text, delay = 4200) {
+  clearNotice()
   const el = document.createElement("div")
   el.id = "toast"
   el.className = "notice"
@@ -266,7 +281,7 @@ function close() {
   const returnToUsage = s.modal?.accountPanel
   const returnToNotes = s.modal?.releaseNotes && s.page === "versions"
   const returnToReview = s.modal?.tools === "review" && s.modal.reviewOrigin
-  const focus = { grouping: "grouping", models: "models", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
+  const focus = { grouping: "grouping", models: "models", overview: "overviewMenu", projects: $(".draftLocation") ? "project" : "add" }[s.menu]
   s.menu = ""
   s.pick = null
   s.mentionPick = null
@@ -425,6 +440,10 @@ function render() {
   const wall = $(".stage > .wall-layer")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   scheduleDock()
+  // At 1000 px and below the card covers the chat, so it only opens by hand.
+  const room = window.innerWidth > 1000 ? window.innerWidth - (navigation ? $("#conversationSidebar")?.offsetWidth || 254 : 0) : 0
+  if (!popoutPanel && syncOverview(s, room))
+    action(() => activity(s.c))
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
   // Reconcile #mainView incrementally so text selection, focus, open disclosures,
@@ -1432,7 +1451,7 @@ function deleteSession(selected) {
 }
 
 const rowMenu = conversationMenu(s, {
-  title, ref, render, notify, action, blocked: sidebarBlocked,
+  title, ref, render, notify, undoable, action, blocked: sidebarBlocked,
   share: (session, copyOnly) => shareConversation(s, session, { modal, render, rpc, notify, copyOnly }),
   fork: forkConversation,
   renameSession,
@@ -2653,7 +2672,7 @@ async function act(element, shiftKey = false) {
   }
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
-  if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
+  if (!["models", "add", "project", "grouping", "model", "overviewMenu"].includes(key)) s.menu = ""
   if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx, element)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
@@ -2762,6 +2781,7 @@ async function act(element, shiftKey = false) {
     case "compactUpdates":
     case "queueFollowups":
     case "showTabBar":
+    case "autoOverview":
     case "followAgents":
       setPreference(s, key === "toggleSnow" ? "snow" : key, idx, notify)
       render()
@@ -3272,8 +3292,12 @@ async function act(element, shiftKey = false) {
       return palette()
     case "commands":
       return palette(true)
+    case "overviewMenu":
+      s.menu = s.menu === "overview" ? "" : "overview"
+      render()
+      return $('[data-action="overviewMenu"]')?.focus({ preventScroll: true })
     case "overview":
-      s.drawer = !s.drawer
+      toggleOverview(s)
       if (s.drawer) {
         activity(c)
         if (s.workbenchTab === "files") loadWorkbenchFiles()
@@ -3995,7 +4019,7 @@ document.addEventListener("keydown", (e) => {
       action(() => memoryAction(s, "memoryClose", "", { rpc, render, notify }))
     else if (s.page) action(backToChat)
     else if (s.drawer) {
-      s.drawer = false
+      toggleOverview(s)
       render()
     }
     return

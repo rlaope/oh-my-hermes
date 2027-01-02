@@ -1,0 +1,89 @@
+/* A card beside the chat column. It is as tall as its content. */
+.deck > aside.overviewCard {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  bottom: auto;
+  width: 308px;
+  max-height: calc(100% - 20px);
+  padding: 0;
+  display: flex;
+  overflow: visible;
+  z-index: 12;
+}
+.ovCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--side) 94%, var(--raise));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--shadow) 42%, transparent);
+}
+/* The chat keeps its full column: reserve only what the free side lacks. */
+.deck > .stage { transition: padding-right .2s cubic-bezier(.2, 0, 0, 1); }
+.deck:has(> .overviewCard) > .stage { padding-right: clamp(0px, calc(1428px - 100%), 329px); }
+.ovTitle {
+  flex: none;
+  gap: 2px;
+  padding: 7px 8px 3px 16px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.ovTitle .icon { width: 27px; height: 27px; padding: 5px; }
+.ovBody { min-height: 0; overflow: hidden auto; padding-bottom: 7px; }
+.ovPrimary { padding: 0 7px 7px; }
+.ovCard .ovRow, .workbenchInner .ovRow { padding: 7px 9px; gap: 10px; font-size: 13.5px; color: var(--ink); }
+.ovCard .ovRow svg { width: 16px; height: 16px; flex: none; }
+.ovCard .ovSection, .workbenchInner .ovSection { margin: 0; padding: 7px; border-top: 1px solid var(--line); }
+.ovCard .ovSection:last-child { padding-bottom: 0; }
+.ovCard .ovSecHead, .ovCard .ovSecBtn { min-height: 28px; padding: 3px 9px; gap: 8px; font-size: 12.5px; color: var(--dim); }
+.ovCard .ovSecBtn:hover { color: var(--ink); }
+.ovCard .ovSecBtn .i:last-child { margin-left: auto; }
+.ovCard .tag { font-variant-numeric: tabular-nums; }
+.ovPrRow .ovPrMain { justify-content: flex-start; }
+.ovCard .ovPrMain { padding: 6px 9px; gap: 9px; font-size: 13px; }
+.ovTitle [data-action="overviewMenu"] svg { stroke-width: 3; }
+.ovItem { padding: 6px 9px; gap: 9px; border-radius: 8px; font-size: 13px; color: var(--body); min-width: 0; }
+.ovItem:hover { color: var(--ink); background: var(--raise); }
+.ovItem svg { width: 15px; height: 15px; flex: none; color: var(--dim); }
+.ovCard .ovSeeAll { padding: 4px 9px; }
+.pop.ovMenu { position: absolute; top: 36px; right: 8px; bottom: auto; left: auto; width: 224px; padding: 5px; z-index: 3; }
+.ovMenu .wide { gap: 9px; padding: 7px 9px; font-size: 13px; }
+.ovMenu hr { margin: 4px 6px; }
+
+/* The wide panel: long tab names must never add a scroll bar to it. */
+aside.workbenchAside { overflow: visible; }
+.wbTabs { overflow-x: auto; scrollbar-width: none; }
+.wbTabs::-webkit-scrollbar { display: none; }
+.wbTab { flex: 1 0 auto; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .overviewCard { animation: overviewIn .2s cubic-bezier(.2, 0, 0, 1); }
+  .undoBar { animation: undoIn .18s cubic-bezier(.2, 0, 0, 1); }
+}
+@keyframes overviewIn { from { opacity: 0; transform: translateX(10px); } }
+@keyframes undoIn { from { opacity: 0; transform: translate(-50%, 8px); } }
+@media (prefers-reduced-motion: reduce) { .deck > .stage { transition: none; } }
+@media (max-width: 1000px) { .deck:has(> .overviewCard) > .stage { padding-right: 0; } }
+
+/* One line above the composer after archiving. */
+.notice.undoBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: min(480px, calc(100vw - 32px));
+  padding: 6px 6px 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--ink) 10%, var(--line));
+  border-radius: 12px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.undoBar button { flex: none; min-height: 28px; padding: 4px 11px; border-radius: 999px; font-size: 12.5px; color: var(--dim); }
+.undoBar button.undo { gap: 6px; color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.undoBar button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 15%, transparent); }
+.undoBar svg { width: 14px; height: 14px; }

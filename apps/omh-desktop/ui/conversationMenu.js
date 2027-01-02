@@ -151,15 +151,21 @@ export function requestFork(s, session, { title, ref, confirmAction, activate, c
   })
 }
 
-export function conversationMenu(s, { title, ref, render, notify, action, share, fork, renameSession, deleteSession, blocked }) {
+export function conversationMenu(s, { title, ref, render, notify, undoable, action, share, fork, renameSession, deleteSession, blocked }) {
   let dialog, dismiss, sync
 
   function changeArchive(row, key) {
     const archived = key === "archive"
-    const saved = conversationShelf(s).set(row.id, { archived })
+    // Keep this shelf: Undo must reach the same profile after a switch.
+    const shelf = conversationShelf(s), id = row.id
+    const saved = shelf.set(id, { archived })
     render()
+    if (saved && archived && undoable) return undoable("Conversation archived", () => {
+      shelf.set(id, { archived: false })
+      render()
+    })
     notify(!saved ? "This sidebar change will last until you close the app." :
-      archived ? "Conversation moved to Archived" : "Conversation restored to sidebar")
+      archived ? "Conversation archived" : "Conversation restored to sidebar")
   }
 
   function quickArchive({ index, conversation, operation }, keyboard) {
