@@ -177,11 +177,11 @@ export function formatTokens(n: number): string {
   return String(Math.round(v));
 }
 
-/** Recorded USD spend, or "" when no positive cost was recorded (never fabricates "$0.00"). */
-export function formatUsd(usd: number | null | undefined): string {
-  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0) return "";
-  if (usd < 0.01) return "<$0.01";
-  return `$${usd.toFixed(2)}`;
+/** Recorded USD spend: "$0.00" for a recorded zero, "~$1.25" when an estimate is part of it, "" when none was recorded. */
+export function formatUsd(usd: number | null | undefined, estimated = false): string {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0) return "";
+  const text = usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+  return estimated ? `~${text}` : text;
 }
 
 /** Local activity rows for a CLI without percentage quota (Antigravity): 24h and 7d tokens + turns. */
@@ -209,17 +209,13 @@ export function apiSummary(providers: readonly ApiUsageProvider[]): {
   headerTotal: string;
   meterLabel: string;
 } {
-  let usd = 0;
-  let hasUsd = false;
-  let tokens = 0;
-  for (const p of providers) {
-    tokens += apiWindowTokens(p.month);
-    if (typeof p.month.cost_usd === "number" && Number.isFinite(p.month.cost_usd) && p.month.cost_usd > 0) {
-      usd += p.month.cost_usd;
-      hasUsd = true;
-    }
-  }
-  const value = hasUsd ? formatUsd(usd) : t("use.tokShort", { tokens: formatTokens(tokens) });
+  const usd = providers.reduce((sum, p) => sum + (p.month.cost_usd ?? 0), 0);
+  const tokens = providers.reduce((sum, p) => sum + apiWindowTokens(p.month), 0);
+  // A zero total needs every provider's cost on record: one with none is not free.
+  const hasUsd = usd > 0 || (providers.length > 0 && providers.every((p) => p.month.cost_usd != null));
+  const value = hasUsd
+    ? formatUsd(usd, providers.some((p) => p.month.cost_estimated))
+    : t("use.tokShort", { tokens: formatTokens(tokens) });
   return {
     totalUsd: hasUsd ? usd : null,
     totalTokens30d: tokens,
@@ -237,22 +233,23 @@ export function apiProviderRows(providers: readonly ApiUsageProvider[]): {
   barPct: number;
 }[] {
   const sorted = [...providers].sort((a, b) => {
-    const ca = typeof a.month.cost_usd === "number" && a.month.cost_usd > 0 ? a.month.cost_usd : 0;
-    const cb = typeof b.month.cost_usd === "number" && b.month.cost_usd > 0 ? b.month.cost_usd : 0;
+    const ca = a.month.cost_usd ?? 0;
+    const cb = b.month.cost_usd ?? 0;
     if (cb !== ca) return cb - ca;
     const ta = apiWindowTokens(a.month);
     const tb = apiWindowTokens(b.month);
     if (tb !== ta) return tb - ta;
     return a.provider.localeCompare(b.provider);
   });
-  const allPriced = sorted.length > 0 && sorted.every((p) => typeof p.month.cost_usd === "number" && p.month.cost_usd > 0);
+  // sorted by cost, so the first row is the dearest: with every cost zero the bars compare tokens
+  const allPriced = (sorted[0]?.month.cost_usd ?? 0) > 0 && sorted.every((p) => p.month.cost_usd != null);
   const weightOf = (p: ApiUsageProvider) => (allPriced ? p.month.cost_usd! : apiWindowTokens(p.month));
   const maxW = sorted.reduce((m, p) => Math.max(m, weightOf(p)), 0);
   return sorted.map((p) => {
     const monthTok = apiWindowTokens(p.month);
     const dayTok = apiWindowTokens(p.day);
-    const monthUsd = formatUsd(p.month.cost_usd);
-    const dayUsd = formatUsd(p.day.cost_usd);
+    const monthUsd = formatUsd(p.month.cost_usd, p.month.cost_estimated);
+    const dayUsd = formatUsd(p.day.cost_usd, p.day.cost_estimated);
     const monthTokText = t("use.tokShort", { tokens: formatTokens(monthTok) });
     const primary = monthUsd ? `${monthUsd} · ${monthTokText}` : monthTokText;
     const dayVal =

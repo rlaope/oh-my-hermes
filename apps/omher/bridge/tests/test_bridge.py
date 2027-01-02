@@ -6356,6 +6356,52 @@ class Usage(unittest.TestCase):
         self.assertEqual(api_after["anthropic"]["month"]["calls"], 7)  # 5 existing + s-api-between (2)
         self.assertAlmostEqual(api_after["anthropic"]["month"]["cost_usd"], 5.3)  # 3.5 + 1.80
 
+    def test_api_usage_keeps_actual_zero_estimate_and_unrecorded_cost_apart(self):
+        import sqlite3
+        now = 1796558400.0
+        final = lambda usd: {"cost_usd": usd}
+        estimate = lambda usd: {"cost_usd": usd, "cost_estimated": True}
+        # (mode, actual, estimate, status) per row -> the cost fields of the window the rows fall in
+        cases = {
+            "actual zero beats an older estimate": ([("api_key", 0.0, 1.25, "actual")], final(0.0)),
+            "actual zero without an estimate": ([("api_key", 0.0, 0.0, " Actual ")], final(0.0)),
+            "actual amount": ([("api_key", 0.42, 1.25, "actual")], final(0.42)),
+            "estimated row's unused actual column": ([("api_key", 0.0, 1.25, "estimated")], estimate(1.25)),
+            "estimated zero": ([("api_key", 0.0, 0.0, "estimated")], estimate(0.0)),
+            "actual status without its amount": ([("api_key", None, 1.25, "actual")], estimate(1.25)),
+            "older row without a status": ([("api_key", 0.0, 1.25, "")], estimate(1.25)),
+            "default zeros without a status": ([("api_key", 0.0, 0.0, "")], final(None)),
+            "nothing recorded": ([("api_key", None, None, "unknown")], final(None)),
+            "actual zero beside an estimate": (
+                [("api_key", 0.0, 9.0, "actual"), ("api_key", 0.0, 1.25, "estimated")], estimate(1.25)),
+            "actual zero beside unrecorded usage": (
+                [("api_key", 0.0, 9.0, "actual"), ("api_key", None, None, "unknown")], final(None)),
+            "actual zero beside included usage": (
+                [("api_key", 0.0, 9.0, "actual"), ("subscription_included", 0.0, 9.0, "included")], final(0.0)),
+        }
+        for name, (rows, want) in cases.items():
+            for age, windows in ((3600, ("day", "month")), (3 * 86400, ("month",))):
+                with self.subTest(name, age=age):
+                    db = self.home() / "state.db"
+                    con = sqlite3.connect(str(db))
+                    con.execute(
+                        """CREATE TABLE session_model_usage (
+                            session_id TEXT, model TEXT, billing_provider TEXT, billing_mode TEXT, api_call_count INTEGER,
+                            input_tokens INTEGER, output_tokens INTEGER, actual_cost_usd REAL, estimated_cost_usd REAL,
+                            cost_status TEXT, last_seen REAL
+                        )"""
+                    )
+                    con.executemany(
+                        "INSERT INTO session_model_usage VALUES (?,'alpha','custom',?,1,900,100,?,?,?,?)",
+                        [(f"s{i}", *row, now - age) for i, row in enumerate(rows)],
+                    )
+                    con.commit()
+                    con.close()
+                    (got,) = ob.read_api_usage(db.parent, now=now)
+                    for window in ("day", "month"):
+                        cost = {k: v for k, v in got[window].items() if k.startswith("cost_")}
+                        self.assertEqual(cost, want if window in windows else final(None), window)
+
     def test_agy_parse_hour_24_spellings_tiebreaker_and_huge_ints(self):
         from datetime import datetime as real_datetime, timedelta
         # Simulate Python 3.14 lenient hour-24 parsing so the post-parse guard is exercised on Python 3.11-3.13 too.

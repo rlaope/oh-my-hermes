@@ -162,7 +162,8 @@ describe("Antigravity local activity and API-key usage formatting", () => {
   });
 
   it("formats API-key usage rows honestly: USD spend when recorded, tokens only when unpriced", () => {
-    expect([formatUsd(null), formatUsd(0), formatUsd(0.002), formatUsd(12.4)]).toEqual(["", "", "<$0.01", "$12.40"]);
+    expect([formatUsd(null), formatUsd(0), formatUsd(0.002), formatUsd(12.4)]).toEqual(["", "$0.00", "<$0.01", "$12.40"]);
+    expect([formatUsd(null, true), formatUsd(0, true), formatUsd(1.25, true)]).toEqual(["", "~$0.00", "~$1.25"]);
     const api: ApiUsageProvider[] = [
       {
         provider: "og",
@@ -194,6 +195,29 @@ describe("Antigravity local activity and API-key usage formatting", () => {
       headerTotal: "700K tok · 30d",
       meterLabel: "API usage: 700K tok",
     });
+  });
+
+  it("keeps a recorded zero, an estimate and an unrecorded cost apart in every total and row", () => {
+    const provider = (name: string, cost: { cost_usd: number | null; cost_estimated?: boolean }): ApiUsageProvider => {
+      const window = { calls: 1, input_tokens: 900, output_tokens: 100, cache_read_tokens: 0, ...cost };
+      return { provider: name, day: window, month: window, models: [] };
+    };
+    const zero = provider("zero", { cost_usd: 0 });
+    const estimate = provider("estimate", { cost_usd: 1.25, cost_estimated: true });
+    const unrecorded = provider("unrecorded", { cost_usd: null });
+    expect(apiProviderRows([unrecorded, zero, estimate]).map((r) => [r.provider, r.primary, r.note])).toEqual([
+      ["estimate", "~$1.25 · 1K tok", "24h: ~$1.25 · 1K tok"],
+      ["unrecorded", "1K tok", "24h: 1K tok"],
+      ["zero", "$0.00 · 1K tok", "24h: $0.00 · 1K tok"],
+    ]);
+    expect(apiSummary([zero])).toMatchObject({ totalUsd: 0, headerTotal: "$0.00 · 30d", meterLabel: "API usage: $0.00" });
+    expect(apiSummary([zero, estimate])).toMatchObject({ totalUsd: 1.25, headerTotal: "~$1.25 · 30d" });
+    // unrecorded usage beside a zero is not free, so the total stays in tokens
+    expect(apiSummary([zero, unrecorded])).toMatchObject({ totalUsd: null, headerTotal: "2K tok · 30d" });
+    expect(apiSummary([])).toMatchObject({ totalUsd: null });
+    // bars compare cost when there is some, else tokens
+    expect(apiProviderRows([zero, estimate]).map((r) => r.barPct)).toEqual([100, 0]);
+    expect(apiProviderRows([zero]).map((r) => r.barPct)).toEqual([100]);
   });
 });
 
