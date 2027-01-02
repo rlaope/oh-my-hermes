@@ -34,10 +34,11 @@ function dictionaries(rows: Record<string, Translation>) {
 
 const messages = {
   "swarm.title": ["OMH Swarm", "OMH Swarm", "OMH Swarm", "OMH Swarm"],
+  "swarm.short": ["Swarm", "Swarm", "Swarm", "Swarm"],
   "swarm.new": ["New swarm", "새 스웜", "新しいスウォーム", "新建协作组"],
   "swarm.history": ["Swarm history", "스웜 기록", "スウォームの履歴", "协作历史"],
   "swarm.team": ["Choose your team", "팀 구성", "チームを選択", "选择团队"],
-  "swarm.teamHelp": ["Choose a lead and a separate reviewer. Add workers to run tickets in parallel.", "리드와 검토자를 따로 지정하세요. 작업자를 추가하면 티켓을 병렬로 처리할 수 있어요.", "リードとレビュー担当を別々に選びます。作業担当を追加すると並行して処理できます。", "分别选择负责人和审核人。添加执行者可并行处理工单。"],
+  "swarm.teamHelp": ["Give this swarm one goal. Choose a lead to split it into tickets and a different bot to review the results. Add workers for parallel tasks.", "스웜 하나에 목표 하나를 맡기세요. 리드가 티켓을 나누고 다른 봇이 결과를 검토해요. 동시에 처리하려면 작업자를 추가하세요.", "1つの目標をリードがチケットに分け、別のボットが結果をレビューします。並行して進めるには作業担当を追加します。", "为本次协作设定一个目标。选择负责人拆分工单，另选一个机器人审核结果。添加执行者可并行处理。"],
   "swarm.connect": ["Connect over SSH", "SSH로 연결", "SSH で接続", "通过 SSH 连接"],
   "swarm.local": ["This computer", "이 컴퓨터", "このコンピューター", "本机"],
   "swarm.disconnected": ["Reconnecting to omher…", "omher에 다시 연결 중…", "omher に再接続中…", "正在重新连接 omher…"],
@@ -53,7 +54,9 @@ const messages = {
   "swarm.choose": ["Choose a lead and a reviewer", "리드와 검토자를 선택하세요", "リードとレビュー担当を選択", "选择负责人和审核人"],
   "swarm.teamFull": ["Team full · 8 bots", "팀 정원 8명에 도달했어요", "チームは上限の8体です", "已达团队上限 8 个机器人"],
   "swarm.retryHint": ["Send any changes first, then retry.", "변경 사항이 있으면 먼저 보낸 뒤 다시 시도하세요.", "変更がある場合は送信してから再試行してください。", "请先发送修改内容，再重试。"],
-  "swarm.scope": ["All tickets", "전체 티켓", "すべてのチケット", "全部工单"],
+  "swarm.scope": ["All tickets in this swarm", "이 스웜의 전체 티켓", "このスウォームの全チケット", "本次协作的全部工单"],
+  "swarm.activeOne": ["1 active ticket", "티켓 1개 진행 중", "チケット1件進行中", "1 个工单进行中"],
+  "swarm.activeCount": ["{n} active tickets", "티켓 {n}개 진행 중", "チケット{n}件進行中", "{n} 个工单进行中"],
   "swarm.share": ["Starting shares the goal and results with the selected bots on their machines.", "시작하면 선택한 봇이 각 머신에서 목표와 결과를 공유해요.", "開始すると、選択したボットの各マシンで目標と結果が共有されます。", "开始后，所选机器上的机器人将共享目标和结果。"],
   "swarm.start": ["Start swarm", "스웜 시작", "スウォームを開始", "开始协作"],
   "swarm.goal": ["What should the team accomplish?", "팀에 맡길 목표를 입력하세요", "チームに任せる目標を入力", "输入团队目标"],

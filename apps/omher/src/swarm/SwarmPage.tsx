@@ -316,7 +316,9 @@ export function SwarmPage({target}: {target?: {run: string; ticket?: string; non
         </option>)}
       </select>}
       <div className="head-right">
-        {run && <IconButton label={t("swarm.new")} onClick={() => change("")} disabled={busy} data-testid="swarm-new"><PlusIcon /></IconButton>}
+        {run && <button type="button" className="sw-link sw-new" onClick={() => change("")} disabled={busy} data-testid="swarm-new">
+          <PlusIcon />{t("swarm.new")}
+        </button>}
         <IconButton label={t("swarm.panel")} aria-expanded={panel} onClick={() => setPanel(!panel)}><PanelIcon /></IconButton>
       </div>
     </header>

@@ -45,6 +45,8 @@
   border-radius: var(--r);
   font-size: 12px;
 }
+.sw-new { white-space: nowrap; color: var(--body); }
+.sw-page .head-right { flex: none; }
 .sw-link:hover, .sw-link[aria-pressed=true] { background: var(--active-row); color: var(--ink); }
 .sw-read { padding: 8px 20px; border-bottom: 1px solid var(--line); color: var(--warn-text); }
 .sw-space {

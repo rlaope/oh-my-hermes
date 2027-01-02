@@ -19,8 +19,13 @@ export function SidebarSearch({children, localDesktop, ...shortcut}: ShortcutPro
 export function SwarmShortcut({ items, current, open }: ShortcutProps) {
   const first = items[0];
   const label = t("swarm.title");
-  const detail = first && activityLabel(first) + (items.length > 1 && first.phase !== "blocked" ? " · " + items.length : "");
-  const title = detail ? label + " · " + detail : label;
+  // A single bot may hold tickets in multiple swarms. Count live tickets, not bots or boards.
+  const running = items.filter(item => item.status === "running").length;
+  const count = running === 1 ? t("swarm.activeOne") : t("swarm.activeCount", { n: running });
+  const blocked = first?.phase === "blocked";
+  const detail = first && (blocked || (items.length === 1 && first.role !== "work")) ? activityLabel(first) : count;
+  const title = [label, first && (blocked || items.length === 1) && activityLabel(first), running > 0 && count]
+    .filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -36,11 +41,8 @@ export function SwarmShortcut({ items, current, open }: ShortcutProps) {
         <path d="M8.5 5.5 5 11.8m6.5-6.3 3.5 6.3m-8.5 2h7"/>
         <circle cx="10" cy="3.8" r="2.4"/><circle cx="4" cy="13.8" r="2.4"/><circle cx="16" cy="13.8" r="2.4"/>
       </svg>
-      <span className="side-swarm-label">{label}</span>
-      {first && <>
-        <span className="side-swarm-count" aria-hidden="true">{first.phase === "blocked" ? "!" : items.length}</span>
-        <span className="side-swarm-state" data-phase={first.phase} role="status">{detail}</span>
-      </>}
+      <span className="side-swarm-label">{first ? t("swarm.short") : label}</span>
+      {first && <span className="side-swarm-state" data-phase={first.phase} role="status">{detail}</span>}
     </button>
   );
 }

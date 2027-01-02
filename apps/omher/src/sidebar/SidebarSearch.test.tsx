@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { t } from "../i18n";
+import { lang, setLang, t } from "../i18n";
 import { type Assignment, activityLabel } from "../swarm/activity";
 import { SidebarSearch, SwarmShortcut } from "./SidebarSearch";
 
@@ -36,4 +36,27 @@ it("keeps live and blocked status in that same button and routes attention to th
     button.props.onClick();
   }
   expect(open.mock.calls).toEqual([[], ["xyz", undefined], ["xyz", "B"]]);
+});
+
+it("counts active tickets across swarms, including when one bot owns both", () => {
+  const before = lang();
+  try {
+    for (const language of ["en", "ko", "ja", "zh"] as const) {
+      setLang(language);
+      const active = render([ticket, {...ticket, run: "another"}]);
+      expect(active).toContain('role="status">' + t("swarm.activeCount", {n: 2}) + "</span>");
+      const mixed = render([blocked, ticket]);
+      expect(mixed).toContain('role="status">' + t("swarm.blocked") + "</span>");
+      expect(mixed).toContain(t("swarm.activeOne"));
+      expect(mixed).not.toContain(t("swarm.activeCount", {n: 2}));
+      expect(render([blocked])).not.toContain(t("swarm.activeCount", {n: 0}));
+    }
+  } finally {
+    setLang(before);
+  }
+});
+
+it("keeps a single review distinct from active work", () => {
+  const review = render([{...ticket, role: "review", phase: "reviewing"}]);
+  expect(review).toContain('role="status">' + t("swarm.reviewing") + "</span>");
 });
