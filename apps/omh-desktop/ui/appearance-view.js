@@ -1,4 +1,5 @@
 import { backgrounds, DEFAULT_FONT_SIZE, FONT_SIZE_PRESETS, MAX_FONT_SIZE, MIN_FONT_SIZE, themes, icons, maxTransparency } from "./appearance.js"
+import { maxZoom, minZoom } from "./zoom.js"
 import { btn, esc, icon, wing } from "./art.js"
 
 function toggle(key, label, enabled) {
@@ -40,6 +41,20 @@ function adjust(a,key,name,max,unit,min = 0) {
     <output for="look-${key}">${a[key]}${unit}</output></label>`
 }
 
+function zoomSettings({zoom = 100}) {
+  const presets = [80, 90, 100, 110, 125].map(n =>
+    btn("look-zoom:" + n, n + "%", "soft fontPreset", "Set UI zoom to " + n + "%", false, zoom === n)
+  ).join("")
+  return `<section class="look-section look-font"><div class="look-title"><h3>UI zoom</h3>
+    <small class="dim">Cmd/Ctrl + / − / 0</small></div>
+    <div class="font-presets row" role="group" aria-label="UI zoom">
+      ${btn("look-zoom:out", "−", "soft fontPreset", "Zoom out", zoom === minZoom)}
+      <output aria-label="Current UI zoom">${zoom}%</output>
+      ${btn("look-zoom:in", "+", "soft fontPreset", "Zoom in", zoom === maxZoom)}
+      ${presets}
+    </div></section>`
+}
+
 function fontSettings(a) {
   const presets = FONT_SIZE_PRESETS.map(size =>
     btn(
@@ -51,8 +66,7 @@ function fontSettings(a) {
       a.fontSize === size,
     )
   ).join("")
-  return `<section class="look-section look-font"><div class="look-title"><h3>Text size</h3>
-    <small class="dim">Cmd/Ctrl + / - / 0</small></div>
+  return `<section class="look-section look-font"><div class="look-title"><h3>Text size</h3></div>
     ${adjust(a, "fontSize", "Chat & editor font size", MAX_FONT_SIZE, "px", MIN_FONT_SIZE)}
     <div class="font-presets row" role="group" aria-label="Text size presets">${presets}</div></section>`
 }
@@ -123,7 +137,7 @@ export function appearancePage(s) {
   return `<div class="appearancePane scroll"><div class="look-body">
     <header class="look-head"><h2>Appearance</h2>
     ${btn("look-reset",icon("refresh") + "Restore defaults","look-reset","Restore appearance defaults",a.loading)}</header>
-    ${schemeGrid(a)}${fontSettings(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
+    ${schemeGrid(a)}${zoomSettings(a)}${fontSettings(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
     ${s.setupAvailable ? dockGrid(a) : ""}
     </div></div>`
 }

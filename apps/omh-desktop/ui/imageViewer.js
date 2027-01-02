@@ -127,6 +127,7 @@ export function viewImages(group, items, index, read) {
     handle(target.closest("button")?.dataset.action)
   })
   dialog.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
     const action = { ArrowLeft: "prev", ArrowRight: "next", "+": "plus", "=": "plus", "-": "minus",
       "0": "fit", "1": "actual", Escape: "dismiss" }[event.key] ||
       { Equal: "plus", Minus: "minus", Digit1: "actual", Digit0: "fit" }[event.code]

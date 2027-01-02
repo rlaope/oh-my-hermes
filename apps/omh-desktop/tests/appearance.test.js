@@ -452,3 +452,73 @@ test("all palettes keep readable text and controls on the main and secondary sur
     }
   }
 })
+
+test("UI zoom scales the app independently of text and restores across windows", async () => {
+  const store = new Map(), handlers = {}
+  const storage = {getItem: k => store.get(k), setItem: (k,v) => store.set(k,v)}
+  const ownerDocument = {defaultView: {matchMedia: () => ({matches:true}), addEventListener(name, cb) { handlers[name] = cb }}}
+  const app = setup({storage, mac:false})
+  assert.equal(app.state.zoom, 100)
+  assert.match(app.page(), /UI zoom/)
+  for (const n of [80,90,100,110,125]) assert.ok(app.page().includes(`data-action="look-zoom:${n}"`))
+  await app.change("fontSize", 18)
+  await app.change("zoom", "110")
+  assert.deepEqual(app.calls, [["desktop_zoom", {percent:110}]])
+  assert.match(app.page(), /look-zoom:110"[^>]*aria-pressed="true"/)
+  const peer = setup({storage, ownerDocument, mac:false})
+  await settle()
+  assert.deepEqual(peer.calls, app.calls)
+  await app.change("zoom", "in")
+  handlers.storage({key:"omh.desktop.zoom", newValue:"115"})
+  await settle()
+  assert.equal(peer.state.zoom, 115)
+  assert.equal(peer.state.fontSize, 18)
+  await peer.change("zoom", "out")
+  assert.equal(peer.state.zoom, 110)
+  await peer.change("zoom", "100")
+  assert.equal(peer.state.fontSize, 18)
+  await peer.change("zoom", 125)
+  await peer.change("zoom", "in")
+  assert.equal(peer.state.zoom, 125)
+  await peer.change("zoom", 75)
+  await peer.change("zoom", "out")
+  assert.equal(peer.state.zoom, 75)
+  await peer.change("reset")
+  assert.equal(peer.state.zoom, 100)
+  assert.equal(store.get("omh.desktop.zoom"), "100")
+})
+test("UI zoom rejects invalid storage, coalesces rapid steps and recovers on native failure", async () => {
+  let resolve
+  const saved = new Map([["omh.desktop.zoom", "999"]])
+  const app = setup({mac:false, storage:{getItem:k => saved.get(k), setItem:(k,v) => saved.set(k,v)},
+    respond: (_, {percent}) => {
+      if (percent === 105) return new Promise(done => { resolve = done })
+      if (percent === 120) throw Error("native failure")
+    }})
+  assert.equal(app.state.zoom, 100)
+  const pending = app.change("zoom", "in")
+  app.change("zoom", "in")
+  app.change("zoom", "in")
+  resolve()
+  await pending
+  assert.deepEqual(app.calls.map(([,p]) => p.percent), [105,115])
+  await app.change("zoom", "in")
+  assert.equal(app.state.zoom, 115)
+  assert.equal(saved.get("omh.desktop.zoom"), "115")
+  assert.match(app.warnings[0], /Could not change UI zoom/)
+})
+test("a failed final zoom saves the last successful step, never the rejected target", async () => {
+  let finish
+  const store = new Map()
+  const storage = {getItem:k => store.get(k), setItem:(k,v) => store.set(k,v)}
+  const app = setup({storage, respond: (_, {percent}) => {
+    if (percent === 105) return new Promise(done => { finish = done })
+    throw Error("rejected")
+  }})
+  const pending = app.change("zoom", "in")
+  app.change("zoom", "in")
+  finish()
+  await pending
+  assert.equal(app.state.zoom, 105)
+  assert.equal(setup({storage}).state.zoom, 105)
+})

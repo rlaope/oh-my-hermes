@@ -1,3 +1,4 @@
+import { connectZoom } from "./zoom.js"
 import { themeMotion } from "./themeMotion.js"
 
 // Device preferences only. Never write an image, a filesystem path or a
@@ -67,6 +68,8 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   let currentTransparency = 0, windowBusy = false
   if (!mac) state.transparency = 0
   if (!mac && state.background === "photo") state.background = "plain"
+
+  const zoom = connectZoom({state, view:root?.ownerDocument?.defaultView, storage, invoke, redraw, notify})
 
   function persist() {
     clearTimeout(pendingSave)
@@ -214,6 +217,8 @@ export function createAppearance({root, system, mac, invoke, notify, redraw, sto
   }
 
   function change(key, value, origin) {
+    if (key === "zoom") return zoom(value)
+    if (key === "reset") void zoom(100)
     if (key === "preview" && ["new", "thread"].includes(value)) {
       state.preview = value
       redraw()

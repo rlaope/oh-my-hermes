@@ -115,3 +115,19 @@ test("read-only transcripts live only in open tabs and the bounded reopen list",
   assert.ok(s.open.includes(live))
   assert.equal(s.open.length, 13)
 })
+test("UI zoom is available offline and respects platform modifiers and input methods", async () => {
+  assert.match(shortcutSheet(true), /UI zoom/)
+  const { zoomShortcut } = await import("../ui/shortcuts.js")
+  for (const apple of [true, false]) {
+    const mod = apple ? {metaKey:true} : {ctrlKey:true}
+    for (const [key, action] of Object.entries({"+":"in", "=":"in", "-":"out", "0":"100"})) {
+      assert.equal(zoomShortcut({key,...mod,shiftKey:key === "+"}, apple), action)
+      assert.equal(zoomShortcut({key}, apple), "")
+      for (const extra of [{altKey:true}, {isComposing:true}, {keyCode:229}, {defaultPrevented:true},
+        {getModifierState:k => k === "AltGraph"}, {ctrlKey:true,metaKey:true}])
+        assert.equal(zoomShortcut({key,...mod,...extra}, apple), "")
+    }
+  }
+  assert.equal(zoomShortcut({key:"-", ctrlKey:true}, true), "")
+  assert.equal(zoomShortcut({key:"_", code:"Minus", ctrlKey:true, shiftKey:true}, false), "")
+})

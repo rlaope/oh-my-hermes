@@ -1,5 +1,6 @@
 import { esc, icon } from "./art.js"
 import { sessionGroup } from "./inbox.js"
+import { zoomShortcut } from "./shortcuts.js"
 
 // Only explicit sidebar choices are stored. Never snapshot previews, chat
 // content, live handles or the temporary IDs issued for offline transcripts.
@@ -209,7 +210,12 @@ export function conversationMenu(s, { title, ref, render, notify, undoable, acti
     document.body.append(el)
     let panel = "main", sections = []
     dismiss = close
-    window.addEventListener("resize", close)
+    // Webview zoom resizes the viewport. Keep unfinished names and focus.
+    function position() {
+      el.style.left = Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)) + "px"
+      el.style.top = Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)) + "px"
+    }
+    window.addEventListener("resize", position)
     sync = () => {
       if (s.page !== page || s.c !== chat || s.modal || s.collapsed || blocked() || !current() || !button()) close()
       else button()?.setAttribute("aria-expanded", "true")
@@ -217,7 +223,7 @@ export function conversationMenu(s, { title, ref, render, notify, undoable, acti
     function close() {
       if (dialog !== el) return
       dialog = dismiss = sync = null
-      window.removeEventListener("resize", close)
+      window.removeEventListener("resize", position)
       el.close()
       el.remove()
       trigger.setAttribute("aria-expanded", "false")
@@ -249,8 +255,7 @@ export function conversationMenu(s, { title, ref, render, notify, undoable, acti
         el.innerHTML = `<div role="menu" aria-label="Conversation actions">${html}</div>`
       }
       if (!el.open) el.showModal()
-      el.style.left = Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)) + "px"
-      el.style.top = Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8)) + "px"
+      position()
       el.scrollTop = 0
       const target = (focus && el.querySelector('[data-item="' + focus + '"]')) || el.querySelector("input,button")
       target?.focus()
@@ -315,6 +320,7 @@ export function conversationMenu(s, { title, ref, render, notify, undoable, acti
       if (key) choose(key)
     }
     el.onkeydown = e => {
+      if (zoomShortcut(e)) return
       e.stopPropagation()
       if (e.isComposing || e.keyCode === 229) return
       const key = e.key
