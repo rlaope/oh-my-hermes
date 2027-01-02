@@ -275,6 +275,8 @@ export function observe(c, event, p, showReasoning = false) {
       c.reasoningText = ""
       c.turnStartedAt = 0
       c.firstDeltaAt = 0
+      // The work line reads this later, when the recovery card is long gone.
+      if (failed && rows.length > (c.turnStart ?? 0)) rows.at(-1).turnFailed = true
       if (failed && recoveryReason(p) !== "interrupted") {
         const message = textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")
         if (row?.role !== "notice" || row.text !== message) rows.push({ role: "notice", text: message })

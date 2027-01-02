@@ -336,7 +336,7 @@ export function activityLine(c, folded = false) {
   const label = folded ? "" : text
   if (!label && !agents) return heard
   return heard + '<div class="row activity" role="status">' +
-    (label ? eyes(true) + '<span class="clip">' + esc(label) + "</span>" : "") +
+    (label ? eyes(true) + '<span class="sweep clip">' + esc(label) + "</span>" : "") +
     (agents ? '<span class="liveAgents">' + (label ? icon("agents") : spin) + agents + (agents === 1 ? " subagent running" :
       " subagents running") + "</span>" : "") + "</div>"
 }

@@ -156,7 +156,7 @@
 .workFold > summary > .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
 .workFold[open] > summary > .disclose { transform: rotate(90deg); }
 .workFold > summary > .verb { flex: none; font-weight: 500; }
-.workFold > summary > .verb:not(.shimmer) { color: var(--body); }
+.workFold > summary > .verb:not(.sweep) { color: var(--body); }
 .workFold > summary > time { flex: none; margin-inline-start: -4px; color: var(--body); font-variant-numeric: tabular-nums; }
 .workFold .workFacts { min-width: 0; }
 .workFold .workFailed { flex: none; color: var(--amber); }
@@ -197,6 +197,18 @@
 .toolFlow summary > .i.failedGlyph:first-child { color: var(--amber); }
 .liveAgents > .i { width: 14px; height: 14px; }
 .presencePaused .workMark .smallEyes i, .presencePaused .orbit i { animation-play-state: paused; }
+/* Light passes over the word while work goes on, left to right, and rests between passes. */
+.sweep {
+  color: transparent;
+  background: linear-gradient(100deg, var(--dim) 42%, var(--ink) 50%, var(--dim) 58%) 100% 0 / 250% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: sweep 2.2s linear infinite;
+}
+.sweep::selection { color: var(--ink); }
+@keyframes sweep { 0% { background-position: 100% 0; } 80%, 100% { background-position: 0 0; } }
+.presencePaused .sweep { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
+  .sweep { animation: none; background: none; color: var(--body); }
   .workMark, .workMark *, .orbit i { animation: none !important; transition: none !important; }
 }
