@@ -1,15 +1,23 @@
-"""Read the official catalog only when the connected user opens the Shop."""
+"""Read the official plugin catalog and keep its last good copy for a fast next visit."""
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
+# A helper starts with -I, which leaves this folder out of the search path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hermes_child  # noqa: E402
+from shop_cache import load, save  # noqa: E402
+
 _UNAVAILABLE = {"source": "unavailable", "plugins": []}
+_CACHE = "plugins.json"
+_NAME = re.compile("[a-z0-9_][a-z0-9_-]{0,63}")
+_LISTS = {"provides_tools": 60, "provides_hooks": 40, "provides_middleware": 20, "requires_env": 20}
 
 
 def _catalog(native, *, offline=False):
@@ -37,8 +45,22 @@ def _catalog(native, *, offline=False):
     for entry in entries:
         if native.match_removed(entry.name, removed) or native.match_removed(entry.repo, removed):
             continue
-        rows.append({k: getattr(entry, k, "") for k in ("name", "title", "description", "tier", "category", "repo")})
+        row = {k: getattr(entry, k, "") for k in
+               ("name", "title", "description", "tier", "category", "repo", "version", "image")}
+        declared = getattr(entry, "capabilities", None)
+        row["capabilities"] = {key: list(getattr(declared, key, None) or []) for key in _LISTS}
+        row["known_issues"] = list(getattr(entry, "known_issues", None) or [])
+        row["platforms"] = list(getattr(entry, "platforms", None) or [])
+        rows.append(row)
     return {"plugins": rows, "source": source}
+
+
+def _line(value, limit):
+    return " ".join(value[:limit].split()) if isinstance(value, str) and "\x00" not in value else ""
+
+
+def _lines(value, count, limit):
+    return [line for item in (value if isinstance(value, list) else [])[:count] if (line := _line(item, limit))]
 
 
 def _public(data):
@@ -50,60 +72,82 @@ def _public(data):
     for row in data["plugins"][:10000]:
         if not isinstance(row, dict):
             continue
-
-        def field(key, limit):
-            value = row.get(key)
-            return " ".join(value[:limit].split()) if isinstance(value, str) and "\x00" not in value else ""
-
-        name = field("name", 65)
-        if not re.fullmatch("[a-z0-9_][a-z0-9_-]{0,63}", name) or row.get("tier") not in (
-            "official", "verified", "community"
-        ):
+        name = _line(row.get("name"), 65)
+        if not _NAME.fullmatch(name) or row.get("tier") not in ("official", "verified", "community"):
             continue
-        repo = field("repo", 320)
-        plugins[name] = {
-            "name": name, "title": field("title", 150) or name, "description": field("description", 500),
-            "tier": row["tier"], "category": field("category", 40) or "general",
+        repo = _line(row.get("repo"), 320)
+        declared = row.get("capabilities") if isinstance(row.get("capabilities"), dict) else {}
+        plugin = {
+            "name": name, "title": _line(row.get("title"), 150) or name,
+            "description": _line(row.get("description"), 500),
+            "tier": row["tier"], "category": _line(row.get("category"), 40) or "general",
             "repo": repo if re.fullmatch(r"https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", repo) else "",
         }
+        # Most entries leave these out. Sending only what is there keeps a large catalog small.
+        extra = {
+            "version": _line(row.get("version"), 40), "image": _line(row.get("image"), 2000),
+            "known_issues": _lines(row.get("known_issues"), 8, 300),
+            "platforms": [p for p in _lines(row.get("platforms"), 8, 20) if p in ("macos", "linux", "windows")],
+            "capabilities": {key: found for key, count in _LISTS.items()
+                             if (found := _lines(declared.get(key), count, 80))},
+        }
+        plugins[name] = {**plugin, **{key: value for key, value in extra.items() if value}}
     return {"plugins": list(plugins.values()), "source": data["source"]} if plugins else _UNAVAILABLE
 
 
-def plugin_shop(env):
-    # Never execute search text, an arbitrary URI or an installation action.
-    # Use the connected profile's existing interpreter, outside the project.
-    try:
-        python = Path(env["HERMES_PYTHON"])
-        source = Path(env["HERMES_PYTHON_SRC_ROOT"])
-        home = Path(env["HERMES_HOME"])
-        if not all(path.is_absolute() for path in (python, source, home)):
-            return _UNAVAILABLE
-        allowed = ("HOME", "PATH", "SYSTEMROOT", "WINDIR", "TMPDIR", "TEMP", "TMP", "LANG", "LC_CTYPE",
-                   "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
-                   "HERMES_HOME", "HERMES_PYTHON_SRC_ROOT", "HERMES_DISABLE_LAZY_INSTALLS",
-                   "SSL_CERT_FILE", "SSL_CERT_DIR",
-                   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
-        child_env = {key: env[key] for key in allowed if key in env}
-        command = [str(python), "-I", "-B", str(Path(__file__).resolve())]
-        for mode in ("live", "offline"):
-            try:
-                child = subprocess.run(
-                    [*command, mode], env=child_env, cwd=source, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60 if mode == "live" else 35, check=True,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                return _public(json.loads(child.stdout))
-            except (ValueError, RecursionError, subprocess.SubprocessError):
-                continue
-    except (KeyError, OSError, ValueError):
-        pass
+def _run(env, python, mode):
+    child = subprocess.run(
+        hermes_child.command(python, "plugin_shop.py", mode), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        timeout=60 if mode == "live" else 35, check=True, **hermes_child.options(env),
+    )
+    return _public(json.loads(child.stdout))
+
+
+def _read(env, mode):
+    for python in hermes_child.interpreters(env):
+        try:
+            return _run(env, python, mode)
+        except subprocess.CalledProcessError as exc:
+            # Only an interpreter without Hermes' dependencies is worth replacing.
+            if exc.returncode != hermes_child.NO_DEPENDENCIES:
+                break
+        except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+            break
     return _UNAVAILABLE
+
+
+def plugin_shop(env, *, cached=False):
+    """The public catalog. `cached` answers from the last good copy without starting anything."""
+    try:
+        kept = _public(load(env, _CACHE))
+        if cached:
+            return kept
+        # Never execute search text, an arbitrary URI or an installation action.
+        # Use the connected profile's existing interpreter, outside the project.
+        fresh = _read(env, "live")
+        if fresh["source"] in ("live", "cache"):
+            save(env, _CACHE, fresh)
+            return fresh
+        if kept["plugins"]:
+            return kept
+        return fresh if fresh["plugins"] else _read(env, "offline")
+    except (KeyError, OSError, ValueError):
+        return _UNAVAILABLE
+
+
+def for_screen(data, known=""):
+    """Replace image addresses with a flag, and skip a catalog the screen already has."""
+    revision = hashlib.sha256(json.dumps(data["plugins"], sort_keys=True).encode()).hexdigest()[:16]
+    if data["plugins"] and revision == known:
+        return {"source": data["source"], "revision": revision, "unchanged": True, "plugins": []}
+    return {"source": data["source"], "revision": revision,
+            "plugins": [{**row, "image": True} if row.get("image") else row for row in data["plugins"]]}
 
 
 if __name__ == "__main__":
     from contextlib import redirect_stdout
     with redirect_stdout(sys.stderr):
-        sys.path.insert(0, os.environ["HERMES_PYTHON_SRC_ROOT"])
+        hermes_child.enter()
         from hermes_cli import plugin_catalog
         result = _catalog(plugin_catalog, offline=sys.argv[1:] != ["live"])
     print(json.dumps(result))

@@ -6,6 +6,7 @@ import base64
 from collections import Counter
 from dataclasses import asdict
 import json
+import re
 import unicodedata
 
 from attachments import IMAGES, file_reference, preflight
@@ -23,12 +24,39 @@ SESSION_READS = frozenset({
 EXTRA = {
     "usage.bars": set(), "session.account_usage": {"session_id"},
     **{method: {"session_id"} for method in SESSION_READS},
-    "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
+    "session.stats": {"session_id"}, "plugins.list": set(),
+    "plugins.manage": {"action", "catalog_name", "enable", "capability_consent", "key", "name", "accept_capabilities"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
     "prompt.btw": {"session_id", "text"},
     "file.attach": {"session_id", "path"},
     "message.react": {"session_id", "row_id", "emoji", "author"},
 }
+
+
+_CATALOG_NAME = re.compile(r"[a-z0-9_][a-z0-9_-]{0,63}")
+# Required fields, then the optional one. Nothing here can name an address,
+# another profile, a commit to install or a way past Hermes' checks.
+_PLUGIN_ACTIONS = {
+    "list": (set(), None), "inspect": ({"catalog_name"}, None),
+    "install": ({"catalog_name", "enable"}, "capability_consent"), "toggle": ({"key", "enable"}, None),
+    "update": ({"name"}, "accept_capabilities"), "remove": ({"name"}, None),
+}
+
+
+def _plugin_change(params):
+    required, optional = _PLUGIN_ACTIONS.get(params.get("action"), (None, None))
+    given = set(params) - {"action"}
+    if required is None or given - {optional} != required:
+        return False
+    consent = params.get("capability_consent", {"sha": "-", "hash": "-"})
+    return (
+        ("catalog_name" not in params or _CATALOG_NAME.fullmatch(str(params["catalog_name"])) is not None)
+        and all(isinstance(params[key], str) and 0 < len(params[key]) <= 200 and "\x00" not in params[key]
+                for key in ("key", "name") if key in params)
+        and type(params.get("enable", True)) is bool and params.get("accept_capabilities", True) is True
+        and isinstance(consent, dict) and set(consent) == {"sha", "hash"}
+        and all(isinstance(value, str) and 0 < len(value) <= 128 for value in consent.values())
+    )
 
 
 def _row_id(value):
@@ -74,8 +102,8 @@ class DesktopClient(GatewayClient):
             raise ValueError("A live session is required.")
         if method == "session.account_usage":
             text(params.get("session_id"), 512)
-        if method == "plugins.manage" and params.get("action") != "list":
-            raise ValueError("Plugin management is read-only.")
+        if method == "plugins.manage" and not _plugin_change(params):
+            raise ValueError("Unsupported plugin action.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
             raise ValueError("Unsupported automation action.")
         if method == "message.react" and (params.get("author") != "user" or not _thumb(params)
@@ -488,14 +516,20 @@ def catalog(call, sid, allowed):
 
 
 def plugins(call):
+    """Installed plugins. Older gateways answer with a name and an on/off flag only."""
     try:
-        answer = call("plugins.list", {})
+        answer = call("plugins.manage", {"action": "list"})
     except GatewayCallError as exc:
         if not exc.drift:
             raise
-        answer = call("plugins.manage", {"action": "list"})
-    return {"plugins": [pick(row, "name key enabled description version tools hooks commands error")
-                        for row in rows(answer.get("plugins"))]}
+        answer = call("plugins.list", {})
+    found = []
+    for row in rows(answer.get("plugins")):
+        plugin = pick(row, "name key enabled description version source catalog_name update_available")
+        if "enabled" not in plugin and "status" in row:
+            plugin["enabled"] = row["status"] == "enabled"
+        found.append(plugin)
+    return {"plugins": found}
 
 
 def automations(call):

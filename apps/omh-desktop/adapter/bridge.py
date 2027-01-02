@@ -28,13 +28,14 @@ from prompt_hints import PromptHints  # noqa: E402
 from routing import routing  # noqa: E402
 from memory import memory_request  # noqa: E402
 from context_settings import context_settings  # noqa: E402
-from plugin_shop import plugin_shop  # noqa: E402
+from shop import SHOP_READS, SHOP_WRITES, Shop  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
+SHOP = SHOP_READS | SHOP_WRITES
 WORKSPACE_SCANS = frozenset({"workspace.files", "workspace.grep"})
 READS = rpc.SESSION_READS | {
-    "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
+    "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "workspace.grep", "workspace.rules", "subagent.tail", "media.read", "media.video",
     "model.context", "session.window", "providers.usage", "providers.spend",
     "omh.doctor", "omh.local_models", "omh.skill_eval", "places.snapshot",
@@ -62,11 +63,12 @@ class Connection:
         self.routes = {}
         self.jobs = set()
         self.tasks = Tasks(self.call, emit, env)
+        self.shop = Shop(self.call, env)
 
-    def call(self, method, params):
+    def call(self, method, params, timeout=None):
         # On large profiles the first history query can take as long as a cold resume.
         cold = method in ("session.create", "session.resume", "session.list")
-        return self.client.call(method, params, timeout=120 if cold else 65)
+        return self.client.call(method, params, timeout=timeout or (120 if cold else 65))
 
     def close(self):
         try:
@@ -231,11 +233,9 @@ class Connection:
                             self.listed.pop(old, None)
             return result
         if method == "plugins.list":
-            return rpc.plugins(self.call)
-        if method == "plugins.catalog":
-            if p:
-                raise ValueError("The official catalog accepts no parameters.")
-            return plugin_shop(self.env)
+            return self.shop.installed()
+        if method in SHOP:
+            return self.shop.handle(method, p)
         if method == "cron.list":
             result = rpc.automations(self.call)
             with self._lock:
@@ -473,7 +473,7 @@ class Connection:
         return result
 
     def handle(self, method, p):
-        if method in READS:
+        if method in READS or method in SHOP:
             return self.read(method, p)
         if method == "omh.proofread":
             from omh_tools import proofread_draft
@@ -899,6 +899,11 @@ def main():
     # or starve session reads into "Too many pending reads".
     workspace_scans = _Reads(1, 8)
     archive = _Reads(1, 16)
+    # The Apps & plugins screen waits on Hermes, a package index and picture
+    # hosts for minutes. Its own lanes keep that away from chats and prompts,
+    # and plugin changes run one at a time.
+    shop_reads = _Reads(4, 32)
+    shop_writes = _Reads(1, 16)
     # Ordered non-blocking lane for mutating RPCs and fast lane for Stop/Approvals
     # so long connect/resume/memory calls never stall gateway polling or interrupts.
     commands = _Reads(1, 32)
@@ -969,6 +974,10 @@ def main():
                     archive.submit(query, bridge.monitor, request_id, method, params)
                 elif method in WORKSPACE_SCANS and active_conn:
                     workspace_scans.submit(query, active_conn, request_id, method, params)
+                elif method in SHOP_READS and active_conn:
+                    shop_reads.submit(query, active_conn, request_id, method, params)
+                elif method in SHOP_WRITES and active_conn:
+                    shop_writes.submit(query, active_conn, request_id, method, params)
                 elif method in READS and active_conn:
                     readers.submit(query, active_conn, request_id, method, params)
                 elif method in URGENT and active_conn:
@@ -981,6 +990,8 @@ def main():
         bridge.monitor.stop()
         workspace_scans.pool.shutdown(wait=False, cancel_futures=True)
         readers.pool.shutdown(wait=False, cancel_futures=True)
+        shop_reads.pool.shutdown(wait=False, cancel_futures=True)
+        shop_writes.pool.shutdown(wait=False, cancel_futures=True)
         urgent.pool.shutdown(wait=True, cancel_futures=True)
         commands.pool.shutdown(wait=True, cancel_futures=True)
         try:

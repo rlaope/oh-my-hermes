@@ -275,7 +275,7 @@ def exercise(env, model):
             shop = client.call("plugins.catalog")
             require(shop["source"] == "cache" and [row["name"] for row in shop["plugins"]] == ["shop-check"],
                     "Hermes did not apply the local catalog and its removals.")
-            require(all(set(row) == {"name", "title", "description", "category", "tier", "repo"}
+            require(all({"name", "title", "description", "category", "tier", "repo"} <= set(row)
                         for row in shop["plugins"]), "Unexpected catalog fields.")
             print("PASS  Plugin shop reads Hermes' profile cache and filters removed entries")
         commands = client.call("commands.catalog", session_id=sid)["commands"]
