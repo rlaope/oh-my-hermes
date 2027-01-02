@@ -101,7 +101,8 @@
   pointer-events: none;
   animation: dockLeave 220ms cubic-bezier(.4, 0, .2, 1) both;
 }
-.graphlayer.leaving.todoCompact { --dockHeight: 38px; }
+.graphlayer.leaving.todoCompact { --dockHeight: 42px; }
+@media (max-height: 760px) { .graphlayer.leaving.todoCompact { --dockHeight: 36px; } }
 @keyframes dockLeave {
   from { max-height: var(--dockHeight, 35vh); }
   60% { opacity: 0; }

@@ -52,7 +52,7 @@ import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from 
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
-import { showTasks, syncDock, toggleTasks } from "./taskDock.js"
+import { LEAVE, dockOpen, showTasks, syncDock, toggleTasks } from "./taskDock.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
 import { projectArgs, projectFolders, chooseProject, recentProjects, stageRoute } from "./project.js"
@@ -329,7 +329,7 @@ let dockTimer = null
 function scheduleDock() {
   clearTimeout(dockTimer)
   // Do not take the panel away from under the pointer or the keyboard focus.
-  const wait = syncDock(s.c, !!$(".graphlayer:hover, .graphlayer:focus-within"))
+  const wait = syncDock(s.c, !!$(".graphlayer:hover, .graphlayer :focus-visible"))
   if (wait) dockTimer = setTimeout(renderSoft, wait)
 }
 
@@ -419,6 +419,7 @@ function render() {
     return [key, node?.scrollTop || 0, node?.scrollLeft || 0]
   })
   const fields = ["modelQuery", "query", "draft", "routePresetName", "displayName", "chatSearchInput", "subagentSteerInput", "rewindPrompt", "wbFileQuery", "wbCommentInput", "wbPreviewUrl", "wbControlSelector", "wbControlValue"].map((k) => [k, $("#" + k)?.value])
+  const dockFocus = el?.closest?.(".graphlayer")
   const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
   const wall = $(".stage > .wall-layer")
@@ -433,7 +434,12 @@ function render() {
   else {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
     paintedNav = navigation
+    // A rebuilt panel must continue its exit, not play it again.
+    if (s.c.dock?.leave)
+      for (const motion of $(".graphlayer.leaving")?.getAnimations?.() || [])
+        motion.currentTime = Date.now() - (s.c.dock.leave - LEAVE)
   }
+  if (dockFocus && (s.c.dock?.leave || !dockOpen(s.c))) $("#draft")?.focus({ preventScroll: true })
   syncSidebarResize()
   rowMenu.sync()
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
@@ -2124,7 +2130,9 @@ async function submit(override, confirmed = false, showUser = false) {
       c.tasks = result
       if (text.startsWith("/dag")) {
         c.tab = "dag"
-        showTasks(c)
+        // A submitted task shows its own DAG. Do not reopen the previous work.
+        if (result.submitted) c.collapsed = false
+        else showTasks(c)
       }
       // The live strip owns the round count as soon as Hermes admits the goal.
       const admittedGoal = result.submitted && /^\/(persistent|ulw-loop)\b/i.test(text)

@@ -11,16 +11,18 @@ const ended = row => row.status === "completed" || row.status === "cancelled"
 
 export function tasksFinished({ todos, dag } = {}) {
   if (!todos?.length && !dag) return false
-  // A failed or blocked DAG can still need a repair, so it stays.
-  return (todos || []).every(ended) && (!dag || dag.status === "completed")
+  // The adapter keeps sending the session's latest DAG, so a stopped one must
+  // not pin later lists. "blocked" is the state that still accepts a repair.
+  return (todos || []).every(ended) && (!dag || ["completed", "cancelled", "failed"].includes(dag.status))
 }
 
 export const dockOpen = c => !c.collapsed && c.dock !== "gone"
 
 export function dismissTasks(c, now = Date.now()) {
-  if (!tasksFinished(c.tasks) || c.dock === "gone" || c.dock?.leave) return
+  if (!tasksFinished(c.tasks)) return
   // A list folded away by hand must not hide the next one.
-  c.dock = c.collapsed ? "gone" : { leave: now + LEAVE }
+  if (c.collapsed) c.dock = "gone"
+  else if (c.dock !== "gone" && !c.dock?.leave) c.dock = { leave: now + LEAVE }
   c.collapsed = false
 }
 
@@ -38,6 +40,8 @@ export function showTasks(c) {
 
 // Advance to the current step and return the delay until the next one, or 0.
 export function syncDock(c, held = false, now = Date.now()) {
+  // While disconnected the tasks can be missing. Keep the last decision.
+  if (c.gap) return 0
   if (!tasksFinished(c.tasks)) {
     c.dock = null
     return 0
@@ -52,8 +56,10 @@ export function syncDock(c, held = false, now = Date.now()) {
     c.todoOpen = undefined
     return 0
   }
-  const reading = c.todoOpen === true || !c.tasks.todos?.length || (c.tasks.dag && c.tab !== "todos")
-  if (c.running || c.pending || c.gap || c.decisions?.length || c.collapsed || reading) {
+  // An opened list, a DAG on view and a failed DAG wait for the next prompt.
+  const { todos, dag } = c.tasks
+  const reading = c.todoOpen === true || !todos?.length || (dag && (c.tab !== "todos" || dag.status === "failed"))
+  if (c.running || c.pending || c.decisions?.length || c.collapsed || reading) {
     c.dock = null
     return 0
   }

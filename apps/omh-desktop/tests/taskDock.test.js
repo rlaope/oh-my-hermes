@@ -62,7 +62,7 @@ test("unfinished work never leaves", () => {
   for (const tasks of [
     { todos: open }, { todos: [done[0], { id: "x", content: "Stuck", status: "blocked" }] },
     { todos: done, dag: { status: "running", nodes: [] } }, { todos: done, dag: { status: "blocked", nodes: [] } },
-    { dag: { status: "failed", nodes: [] } },
+    { dag: { status: "blocked", nodes: [] } },
   ]) {
     const c = conversation({ session_id: "s1", tasks })
     assert.equal(syncDock(c, false, 0), 0)
@@ -119,4 +119,42 @@ test("an unopened DAG result waits for the next prompt", () => {
   beginPrompt(c, "next", false)
   syncDock(c, false, Date.now() + LEAVE)
   assert.equal(taskView(c), "")
+})
+
+test("an ended DAG of any outcome does not pin later finished lists", () => {
+  for (const status of ["completed", "cancelled", "failed"]) {
+    const c = finished()
+    c.tasks = { todos: done, dag: { status, nodes: [] } }
+    assert.equal(syncDock(c, false, 0), status === "failed" ? 0 : REST)
+    beginPrompt(c, "next", false)
+    syncDock(c, false, Date.now() + LEAVE)
+    assert.equal(taskView(c), "", status)
+  }
+})
+
+test("a lost connection keeps the decision and never hides the next list", () => {
+  const c = finished()
+  beginPrompt(c, "next", false)
+  syncDock(c, false, Date.now() + LEAVE)
+  Object.assign(c, { gap: true, tasks: {} })
+  syncDock(c)
+  Object.assign(c, { gap: false, running: true, tasks: { todos: done } })
+  syncDock(c)
+  assert.equal(taskView(c), "")
+  Object.assign(c, { collapsed: true, dock: "gone" })
+  beginPrompt(c, "again", false)
+  observe(c, "tasks.updated", { todos: open })
+  syncDock(c)
+  assert.match(taskView(c), /Next job/)
+})
+
+test("a list that starts and ends in a background tab is shown on return", () => {
+  const c = finished()
+  c.dock = "gone"
+  observe(c, "message.start", { admission_id: "two" })
+  observe(c, "tasks.updated", { todos: open })
+  observe(c, "tasks.updated", { todos: open.map(t => ({ ...t, status: "completed" })) })
+  observe(c, "message.complete", { admission_id: "two", text: "ok" })
+  assert.equal(syncDock(c, false, 0), REST)
+  assert.match(taskView(c), /todoCompact/)
 })

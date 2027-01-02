@@ -7,7 +7,7 @@ import { fileActivityStatus } from "./fileActivity.js"
 import { failedTurn, interruptedPrompt, settlePrompt } from "./turnJournal.js"
 import { trackCompression } from "./conversationFold.js"
 import { clearTodoSpark, observeTodos, settleTodos } from "./todoSpark.js"
-import { dismissTasks } from "./taskDock.js"
+import { dismissTasks, tasksFinished } from "./taskDock.js"
 
 export function conversation(data = {}) {
   return {
@@ -164,6 +164,8 @@ export function observe(c, event, p, showReasoning = false) {
       if (doneState(c.tasks.todos) !== doneState(p.todos)) c.todoOpen = undefined
       observeTodos(c, p)
       c.tasks = p
+      // Also covers a list that starts and ends in a background tab.
+      if (!tasksFinished(p)) c.dock = null
       break
     }
     case "decision":
