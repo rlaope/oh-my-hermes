@@ -125,17 +125,42 @@ test("send waits for the last words, and only after the microphone has opened", 
   assert.deepEqual(sent, ["Existing draft 보내 줘"])
 })
 
-test("a failed or silent dictation is never sent", async (t) => {
-  for (const [state, text] of [["error", "Microphone disconnected."], ["final", ""]]) {
+test("a failed dictation is not sent, and silence sends what was typed", async (t) => {
+  for (const [state, text, typed, count] of [
+    ["error", "Microphone lost.", "Existing draft", 0], ["final", "", "Existing draft", 1], ["final", "", " ", 0],
+  ]) {
     const { s, control, event, render, chat } = setup(t)
+    chat.draft = typed
     let sent = 0
     await control()
     event("listening")
     await dictationAction(s, "micSend", render, () => {}, () => sent++)
     event(state, text)
-    assert.equal(sent, 0)
-    assert.equal(chat.draft, "Existing draft")
+    assert.equal(sent, count, state + typed)
+    assert.equal(chat.draft, typed)
   }
+})
+
+test("an error keeps the words that were still flowing in", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  globalThis.matchMedia = () => ({ matches: false })
+  t.after(() => { delete globalThis.matchMedia })
+  const { chat, control, event } = setup(t)
+  await control()
+  event("listening")
+  event("heard", "the quick brown fox jumps over the lazy dog")
+  event("error", "Dictation timed out.")
+  assert.equal(chat.draft, "Existing draft the quick brown fox jumps over the lazy dog")
+})
+
+test("a lost microphone keeps the words and says why it stopped", async (t) => {
+  const { chat, control, event, notices } = setup(t)
+  await control()
+  event("listening")
+  event("finishing", "The microphone changed.")
+  event("final", "half a sentence")
+  assert.equal(chat.draft, "Existing draft half a sentence")
+  assert.deepEqual(notices, ["The microphone changed."])
 })
 
 test("another change to the draft ends dictation instead of being overwritten", async (t) => {

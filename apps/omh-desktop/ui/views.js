@@ -7,7 +7,7 @@ import { catalogFor, suggestionMenu } from "./invocations.js"
 import { modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
 import { filePrompt } from "./uploads.js"
 import { draftFiles } from "./media.js"
-import { dictating, dictationControls } from "./dictation.js"
+import { dictating, dictationControls, openingMicrophone } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { projectArgs, projectFolders } from "./project.js"
 import { keys } from "./shortcuts.js"
@@ -301,7 +301,7 @@ function composer(s, home) {
       !c.id && !projectArgs(c)
         ? "Choose a project or select No project before sending"
         : c.running && s.queueFollowups && !c.draft.trimStart().startsWith("/") ? "Queue follow-up" : "Send message",
-      s.restoring || s.updating || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
+      s.restoring || s.updating || openingMicrophone() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     (showLocation && s.menu === "projects" ? "" : menu(s)) +

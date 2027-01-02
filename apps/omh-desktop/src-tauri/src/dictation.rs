@@ -82,7 +82,10 @@ mod mac {
         } else {
             unsafe { CStr::from_ptr(text) }.to_str().unwrap_or_default()
         };
-        tell(id, state, text);
+        // A recorder that belongs to no press must not keep the microphone open.
+        if !tell(id, state, text) && event < 4 {
+            end(id, true);
+        }
     }
 
     #[cfg(target_arch = "aarch64")]
@@ -149,27 +152,50 @@ mod mac {
 
     #[cfg(target_arch = "aarch64")]
     pub(super) fn fetch(app: &tauri::AppHandle, events: Channel<Value>) -> Result<(), String> {
+        // Every window that asks shares one download and sees all of its progress.
+        static WATCHING: Mutex<Vec<Channel<Value>>> = Mutex::new(Vec::new());
         let dir = models(app)?;
+        let mut watching = WATCHING.lock().map_err(|_| "Download unavailable.")?;
+        watching.push(events);
+        if watching.len() > 1 {
+            return Ok(());
+        }
+        drop(watching);
+        let tell_all = |value: Value, last: bool| {
+            let Ok(mut watching) = WATCHING.lock() else { return };
+            for window in watching.iter() {
+                let _ = window.send(value.clone());
+            }
+            if last {
+                watching.clear();
+            }
+        };
         std::thread::spawn(move || {
             let mut shown = 0;
             let result = speech::fetch(&dir, |percent| {
                 if percent > shown {
                     shown = percent;
-                    let _ = events.send(serde_json::json!({"state": "progress", "percent": percent}));
+                    tell_all(serde_json::json!({"state": "progress", "percent": percent}), false);
                 }
             });
             match result {
-                Ok(true) => {
-                    let _ = events.send(serde_json::json!({"state": "ready"}));
+                Ok(()) => {
+                    tell_all(serde_json::json!({"state": "ready"}), true);
                     speech::warm(&dir);
                 }
-                Ok(false) => {}
-                Err(text) => {
-                    let _ = events.send(serde_json::json!({"state": "error", "text": text}));
-                }
+                Err(text) => tell_all(serde_json::json!({"state": "error", "text": text}), true),
             }
         });
         Ok(())
+    }
+
+    /// The main queue is gone by now, so free the listening thread from here.
+    #[cfg(target_arch = "aarch64")]
+    pub(super) fn shutdown() {
+        let session = ACTIVE.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(feed) = session.and_then(|session| session.feed) {
+            feed.drop_all();
+        }
     }
 
     #[cfg(not(target_arch = "aarch64"))]
@@ -181,6 +207,11 @@ mod mac {
         // SAFETY: the native function receives only values, validated again on the main queue.
         unsafe { omh_dictation_end(id, cancel) };
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn shutdown() {
+    mac::shutdown();
 }
 
 #[tauri::command]

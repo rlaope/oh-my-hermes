@@ -33,6 +33,7 @@ static const int64_t LIMIT = 300;
 - (void)recognize;
 - (void)hear:(AVAudioPCMBuffer *)buffer;
 - (void)finish;
+- (void)finish:(NSString *)reason;
 - (void)complete:(int32_t)event text:(NSString *)text;
 @end
 
@@ -102,15 +103,20 @@ static SFSpeechRecognizer *listener(void) {
     // A device change can stop the engine on an audio thread.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.engine && !self.engine.running)
-            [self fail:@"Microphone disconnected. Check your audio input and try again."];
+            [self finish:@"The microphone changed, so dictation stopped. Press it again to go on."];
     });
 }
 
 - (void)finish {
+    [self finish:nil];
+}
+
+// Keeps what was said. The reason appears once the last words are in.
+- (void)finish:(NSString *)reason {
     if (current != self || !_engine) return;
     [self stopInput];
     [_task finish];
-    _callback(_token, Finishing, NULL);
+    _callback(_token, Finishing, reason.UTF8String);
     __weak OMHRecorder *weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (weak.words.length) [weak complete:Final text:weak.words];

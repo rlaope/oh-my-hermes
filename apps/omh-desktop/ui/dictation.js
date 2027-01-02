@@ -1,5 +1,5 @@
 import { $, btn, icon } from "./art.js"
-import { attachWave, hearWave, startWave, stopWave, waveTime } from "./dictationWave.js"
+import { attachWave, haltWave, hearWave, startWave, stopWave, waveTime } from "./dictationWave.js"
 
 // This lease belongs to the exact draft and connection that opened it.
 // Recording and recognition stay in the native process. Only text and loudness cross IPC.
@@ -8,6 +8,7 @@ let active = null
 let percent = null
 
 export const dictating = () => active !== null
+export const openingMicrophone = () => active?.phase === "opening"
 
 function available(s) {
   return s.connected && !s.offline && !s.busy && !s.page && !s.modal &&
@@ -141,6 +142,7 @@ function focusDraft() {
 async function finish(job) {
   if (job.phase !== "listening") return
   job.phase = "finishing"
+  haltWave()
   job.render()
   try {
     await job.core.invoke("end_dictation", { id: job.id, cancel: false })
@@ -162,6 +164,10 @@ function update(s, job, event) {
   if (event.state === "level") return hearWave(event.text.split(" ").map(Number))
   if (event.state === "listening" || event.state === "finishing") {
     if (event.state === "listening") startWave()
+    else {
+      haltWave()
+      job.notice = event.text
+    }
     job.phase = event.state
     job.render()
     return
@@ -173,13 +179,15 @@ function update(s, job, event) {
     return
   }
   // An error or a cancellation has no text of its own. Keep what is already there.
-  const kept = event.state !== "final" || write(job, event.text || job.goal, true)
+  const final = event.state === "final"
+  const kept = write(job, final && event.text || job.goal, true)
   release(job)
   job.render()
   focusDraft()
   if (event.state === "error") job.notify(event.text?.trim() || "Dictation is unavailable.", 8500)
-  else if (event.state === "final" && !job.words) job.notify("No speech detected. Try again.")
-  else if (event.state === "final" && kept) job.send?.()
+  else if (final && kept && job.send && job.chat.draft.trim()) job.send()
+  else if (job.notice) job.notify(job.notice, 8500)
+  else if (final && !job.words) job.notify("No speech detected. Try again.")
 }
 
 export async function dictationAction(s, key, render, notify, send) {

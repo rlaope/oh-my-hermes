@@ -47,7 +47,6 @@ const VOICE: Part = Part {
     sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
 };
 
-static FETCHING: AtomicBool = AtomicBool::new(false);
 static CLOSING: AtomicBool = AtomicBool::new(false);
 static DOWNLOAD: Mutex<Option<Child>> = Mutex::new(None);
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
@@ -65,17 +64,20 @@ pub fn ready(dir: &Path) -> bool {
 }
 
 /// Downloads what is missing and reports whole percents. A stopped download goes on
-/// where it was. Returns Ok(false) when another download is already running.
-pub fn fetch(dir: &Path, mut percent: impl FnMut(u64)) -> Result<bool, String> {
-    if FETCHING.swap(true, SeqCst) {
-        return Ok(false);
-    }
-    let result = fs::create_dir_all(dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| get(dir, &VOICE, |_| {}))
-        .and_then(|()| get(dir, &MODEL, |bytes| percent(bytes * 100 / MODEL.size)));
-    FETCHING.store(false, SeqCst);
-    result.map(|()| true)
+/// where it was. The caller runs one download at a time.
+pub fn fetch(dir: &Path, mut percent: impl FnMut(u64)) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    get(dir, &VOICE, |_| {})?;
+    get(dir, &MODEL, |bytes| percent(bytes * 100 / MODEL.size))
+}
+
+fn intact(path: &Path, part: &Part) -> Result<bool, String> {
+    let sum = Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(sum.stdout.starts_with(part.sha256.as_bytes()))
 }
 
 fn get(dir: &Path, part: &Part, mut progress: impl FnMut(u64)) -> Result<(), String> {
@@ -103,6 +105,10 @@ fn get(dir: &Path, part: &Part, mut progress: impl FnMut(u64)) -> Result<(), Str
             std::thread::sleep(Duration::from_millis(400));
             progress(size(&partial));
             let mut slot = hold(&DOWNLOAD);
+            if CLOSING.load(SeqCst) {
+                slot.as_mut().map(Child::kill);
+                return Err("The download was stopped.".into());
+            }
             let Some(child) = slot.as_mut() else {
                 return Err("The download was stopped.".into());
             };
@@ -115,12 +121,7 @@ fn get(dir: &Path, part: &Part, mut progress: impl FnMut(u64)) -> Result<(), Str
             return Err("Check your connection and free disk space.".into());
         }
     }
-    let sum = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
-        .arg(&partial)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !sum.stdout.starts_with(part.sha256.as_bytes()) {
+    if !intact(&partial, part)? {
         let _ = fs::remove_file(&partial);
         return Err("The downloaded file was damaged.".into());
     }
@@ -277,6 +278,10 @@ fn listen(engine: &mut Engine, feed: &Feed, liked: &[i32], mut heard: impl FnMut
     let mut ended = false;
     let mut more = false;
     loop {
+        // Quiet passes write nothing, so look for the end of the session here too.
+        if feed.dropped() {
+            return None;
+        }
         if !std::mem::take(&mut more) {
             let (new, last) = feed.take()?;
             audio.extend(new);
@@ -296,11 +301,13 @@ fn listen(engine: &mut Engine, feed: &Feed, liked: &[i32], mut heard: impl FnMut
             }
             audio.drain(..audio.len().saturating_sub(RATE / 2));
             last = None;
+            known = None;
             continue;
         };
-        let long = !more && audio.len() >= LONGEST;
+        let long = end - first >= LONGEST;
+        more |= long;
         let closing = more || ended || long || audio.len() - end >= PAUSE;
-        let stop = if long && !ended { cut(&audio) } else { audio.len().min(end + EDGE) };
+        let stop = if long { first + cut(&audio[first..first + LONGEST]) } else { audio.len().min(end + EDGE) };
         let range = (first.saturating_sub(EDGE), stop);
         // A first syllable alone only produces a wrong guess.
         if !closing && end - first < RATE / 2 {
@@ -362,8 +369,9 @@ pub fn warm(dir: &Path) {
 /// The model takes about a gigabyte. Give it back after a quiet while.
 fn rest(session: u32) {
     std::thread::sleep(IDLE);
+    let mut slot = hold(&ENGINE);
     if SESSIONS.load(SeqCst) == session {
-        hold(&ENGINE).take();
+        slot.take();
     }
 }
 
@@ -378,8 +386,12 @@ pub fn start(dir: PathBuf, feed: Arc<Feed>, languages: String, say: impl Fn(&str
                 match Engine::load(&dir) {
                     Ok(engine) => *slot = Some(engine),
                     Err(_) => {
-                        // The next press downloads it again.
-                        let _ = fs::remove_file(dir.join(MODEL.name));
+                        // The next press downloads a damaged file again.
+                        for part in [&MODEL, &VOICE] {
+                            if intact(&dir.join(part.name), part) == Ok(false) {
+                                let _ = fs::remove_file(dir.join(part.name));
+                            }
+                        }
                         return say("error", "The speech model could not be opened. Press the microphone to try again.");
                     }
                 }
@@ -395,6 +407,7 @@ pub fn start(dir: PathBuf, feed: Arc<Feed>, languages: String, say: impl Fn(&str
 }
 
 /// The graphics library aborts the process if a model is still open when it exits.
+/// Drop the live feed first. The listening thread keeps the model while it waits for it.
 pub fn close() {
     CLOSING.store(true, SeqCst);
     if let Some(mut child) = hold(&DOWNLOAD).take() {
@@ -456,6 +469,17 @@ mod tests {
     }
 
     #[test]
+    fn dropping_the_feed_wakes_a_listener_that_waits_in_silence() {
+        let feed = Arc::new(Feed::default());
+        let waiting = feed.clone();
+        let listener = std::thread::spawn(move || waiting.take());
+        std::thread::sleep(Duration::from_millis(50));
+        feed.drop_all();
+        assert_eq!(listener.join().unwrap(), None);
+        assert!(feed.dropped());
+    }
+
+    #[test]
     fn a_file_of_the_wrong_size_is_not_ready() {
         let dir = std::env::temp_dir().join(format!("omh-speech-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -473,6 +497,21 @@ mod tests {
         let mut seen = Vec::new();
         println!("{:?}", fetch(&dir, |percent| seen.push(percent)));
         println!("ready {} from {:?} to {:?}", ready(&dir), seen.first(), seen.last());
+    }
+
+    /// Quitting during a silent dictation must neither hang nor abort.
+    #[test]
+    #[ignore = "needs the downloaded models"]
+    fn real_quit() {
+        let dir = PathBuf::from(std::env::var("OMH_SPEECH_MODELS").unwrap());
+        let feed = Arc::new(Feed::default());
+        start(dir, feed.clone(), "ko en".into(), |state, _| panic!("{state}"));
+        feed.push(&vec![0.0; RATE * 2]);
+        std::thread::sleep(Duration::from_secs(2));
+        let begun = Instant::now();
+        feed.drop_all();
+        close();
+        println!("closed in {:.2}s", begun.elapsed().as_secs_f32());
     }
 
     /// Needs the real models: OMH_SPEECH_MODELS=<folder> OMH_SPEECH_WAV=<16 kHz mono file>
@@ -494,7 +533,10 @@ mod tests {
         let speaker = std::thread::spawn(move || {
             for piece in samples.chunks(RATE / 10) {
                 source.push(piece);
-                std::thread::sleep(Duration::from_millis(100));
+                // OMH_SPEECH_BURST hands over everything at once, like a slow first start.
+                if std::env::var_os("OMH_SPEECH_BURST").is_none() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
             source.end();
             Instant::now()

@@ -633,7 +633,10 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 window_state::flush(app);
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                speech::close();
+                {
+                    dictation::shutdown();
+                    speech::close();
+                }
                 app.state::<preview::PreviewState>().shutdown();
                 app.state::<media_stream::MediaStreamState>().shutdown();
                 app.state::<attachments::Selections>().cleanup();

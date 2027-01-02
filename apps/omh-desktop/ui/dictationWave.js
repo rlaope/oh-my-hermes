@@ -81,6 +81,11 @@ export function startWave() {
   attachWave()
 }
 
+// The microphone is closed, and only the last words are missing.
+export function haltWave() {
+  if (started && !stopped) stopped = performance.now()
+}
+
 export function hearWave(levels) {
   bars.push(...levels)
   heard += levels.length
