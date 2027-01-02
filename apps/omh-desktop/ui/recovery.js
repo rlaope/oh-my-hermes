@@ -50,7 +50,8 @@ export function toggleDrafts(s, storage) {
 // New drafts restore their text only with explicit consent, never a folder grant.
 export function rememberTabs(s, storage) {
   if (!s.connected || !s.profileKey || s.offline || s.restoring || !s.tabs.length) return
-  const start = Math.max(0, s.tabs.indexOf(s.c) - 11)
+  // Fill the whole window even when the selected tab is near the end.
+  const start = Math.max(0, Math.min(s.tabs.indexOf(s.c) - 11, s.tabs.length - 24))
   const tabs = s.tabs.slice(start, start + 24).map(c => ({
     id: c.stored || "",
     ...(s.saveDrafts && c.draft && c.draft !== c.submittedDraft && !hasSecret(c.draft) && { draft: c.draft }),
