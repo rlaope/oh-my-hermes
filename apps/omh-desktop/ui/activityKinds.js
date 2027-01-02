@@ -219,7 +219,7 @@ function commandActivity(command, cwd) {
     const op = words[words[1] === "-C" ? 3 : 1]
     if (["push", "add"].includes(op) && /\s-n(?:\s|$)/.test(line)) return null
     const verbs = git.get(op)
-    return verbs ? { glyph: "git", running: verbs[0], done: verbs[1], subject: "", group: "git" } : null
+    return verbs ? { glyph: "branch", running: verbs[0], done: verbs[1], subject: "", group: "git" } : null
   }
   let i = 1
   const next = () => {

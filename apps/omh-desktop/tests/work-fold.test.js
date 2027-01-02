@@ -32,7 +32,7 @@ test("a live turn names the current step once, and is done when the answer start
   const html = show(live, { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
   assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running npm test/s)
   const idle = show(live.slice(0, 3), { running: true, turnStart: 1, activity: "Thinking" })
-  assert.match(idle, /workFacts clip">Thinking</)
+  assert.match(idle, /workFacts clip"[^>]*>Thinking</)
   assert.match(idle, /class="sr" role="status">Thinking</)
   assert.doesNotMatch(idle, /row activity/)
   const steered = show([...live, { role: "user", text: "Also do x" }], { running: true, turnStart: 1 })
@@ -46,7 +46,7 @@ test("a question, a long reply, a picture and the step that stopped the work sta
   const html = show([ask, run("pwd"), picture, run("ls"), run("make", 2)])
   const after = html.slice(html.indexOf("</div></details>", html.indexOf("workSteps")))
   assert.match(after, /data-photo="t"/)
-  assert.match(after, /make.*Failed/s)
+  assert.match(after, /Failed.*make/s)
   const reloaded = show([ask, run("pwd"), { ...picture, text: "" }, run("ls"), say("Done.")])
   assert.ok(reloaded.indexOf('data-photo="t"') > reloaded.indexOf("</div></details>", reloaded.indexOf("workSteps")))
   const looked = { role: "tool", name: "vision_analyze", finished: true, args: "{\"image_url\":\"/f.png\"}", text: "{\"success\":true}" }
@@ -56,6 +56,21 @@ test("a question, a long reply, a picture and the step that stopped the work sta
   const talk = show([ask, run("pwd"), run("ls"), say("Shall I go on?"), run("pwd"), run("ls"), say("Done.")])
   assert.equal(folds(talk), 2)
   assert.equal(folds(show([ask, run("pwd"), say("Done.")])), 0)
+})
+
+test("the line has one moving mark, and a tick only when the work held", () => {
+  const mood = html => [...html.matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]).join()
+  const live = { running: true, turnStart: 1 }
+  const pending = { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }
+  const steps = [ask, read("/a.py"), run("pwd")]
+  const working = show([...steps, pending], live)
+  assert.equal(mood(working), "work")
+  assert.doesNotMatch(working.slice(working.indexOf("<summary>"), working.indexOf("</summary>")), /shimmer|orbit/)
+  assert.equal(mood(show(steps, { ...live, activity: "Thinking" })), "think")
+  assert.equal(mood(show([...steps, pending], { ...live, decisions: [{ request_id: 1, kind: "approval" }] })), "wait")
+  assert.equal(mood(show([...steps, say("Done.")])), "done")
+  assert.equal(mood(show([...steps, run("ls", 1), run("ls"), say("Done.")])), "done")
+  assert.equal(mood(show([...steps, run("make", 2)])), "stopped")
 })
 
 test("a long chat keeps every answer, prompt and step in place when only its end is drawn", () => {

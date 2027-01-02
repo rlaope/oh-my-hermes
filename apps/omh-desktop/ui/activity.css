@@ -165,3 +165,42 @@
   margin: 6px 0 4px 7px; padding-inline-start: 15px; border-inline-start: 1px solid var(--line);
 }
 @media (prefers-reduced-motion: reduce) { .workFold > summary > .disclose { transition: none; } }
+
+/* The eyes lead a live stretch: they read along while a step runs, drift while Hermes thinks,
+   and close on a mark when the work ends. Nothing else on the line moves. */
+.workMark { position: relative; display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; }
+.workMark > * { grid-area: 1 / 1; }
+.workMark .smallEyes { min-width: 0; height: 18px; gap: 4px; margin: 0; color: var(--pink); transition: opacity 120ms ease 130ms; }
+.workMark .smallEyes i { width: 4px; height: 11px; border-radius: 42%; animation: none; transition: transform 150ms ease-in; }
+.workMark > .i { width: 15px; height: 15px; opacity: 0; transform: scale(.6); transition: opacity 140ms ease 220ms, transform 260ms cubic-bezier(.2, 1.5, .4, 1) 220ms; }
+.workMark[data-mood="work"] .smallEyes i { animation: eyesRead 2.2s ease-in-out infinite; }
+.workMark[data-mood="think"] .smallEyes i { animation: eyesWonder 4.8s ease-in-out infinite; }
+.workMark[data-mood="wait"] .smallEyes i { animation: blink 6s infinite; }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="recorded"]) .smallEyes { opacity: 0; }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="recorded"]) .smallEyes i { transform: scaleY(.1); }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="recorded"]) > .i { opacity: 1; transform: none; }
+.workMark[data-mood="done"] > .i { color: var(--green); }
+.workMark[data-mood="stopped"] > .i { color: var(--amber); }
+@keyframes eyesRead {
+  0%, 100% { transform: translateX(-1.6px); }
+  44% { transform: translateX(1.8px); }
+  52% { transform: translateX(1.8px) scaleY(.16); }
+  60% { transform: translateX(-1.6px); }
+}
+@keyframes eyesWonder {
+  0%, 22%, 100% { transform: none; }
+  32%, 48% { transform: translate(1.2px, -1.8px) scaleY(.86); }
+  58%, 74% { transform: translate(-1.2px, -1.4px) scaleY(.86); }
+  82% { transform: scaleY(.14); }
+  88% { transform: none; }
+}
+.workFold.live .workFacts { animation: factIn 180ms ease-out; }
+@keyframes factIn { from { opacity: 0; transform: translateY(3px); } }
+.workFold[open] > .workSteps { animation: workOpen 200ms cubic-bezier(.2, .8, .3, 1); }
+@keyframes workOpen { from { opacity: 0; transform: translateY(-5px); clip-path: inset(0 0 40% 0); } to { clip-path: inset(0 0 0 0); } }
+.toolStep.failed > summary > .i:not(.disclose) { color: var(--amber); }
+.liveAgents > .i { width: 14px; height: 14px; }
+.presencePaused .workMark .smallEyes i, .presencePaused .orbit i { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .workMark, .workMark *, .workFold.live .workFacts, .workFold[open] > .workSteps, .orbit i { animation: none !important; transition: none !important; }
+}

@@ -1428,12 +1428,12 @@ aside {
   -webkit-background-clip: text;
   animation: shine 3.3s ease-in-out infinite;
 }
+/* Four dots light up in turn, clockwise, at an even pace. */
 .orbit {
   display: inline-grid;
   grid-template-columns: repeat(2, 4.4px);
   grid-template-rows: repeat(2, 4.4px);
   gap: 2.5px;
-  animation: spin 2.9s cubic-bezier(0.42, 0, 0.6, 1) infinite;
   flex: none;
   color: var(--violet);
   align-self: center;
@@ -1442,15 +1442,15 @@ aside {
 .orbit i {
   background: currentColor;
   border-radius: 50%;
+  opacity: 0.24;
+  animation: orbitLight 1.2s linear infinite;
 }
-.orbit i:nth-child(2) {
-  opacity: 0.73;
-}
-.orbit i:nth-child(3) {
-  opacity: 0.28;
-}
-.orbit i:nth-child(4) {
-  opacity: 0.5;
+.orbit i:nth-child(2) { animation-delay: -0.9s; }
+.orbit i:nth-child(4) { animation-delay: -0.6s; color: var(--accent-ink); }
+.orbit i:nth-child(3) { animation-delay: -0.3s; }
+@keyframes orbitLight {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.24; transform: scale(0.82); }
 }
 @keyframes spin {
   0% {

@@ -1,4 +1,4 @@
-import { esc, icon } from "./art.js"
+import { esc, eyes, icon } from "./art.js"
 import { drawTools, toolFlow, toolRow } from "./activity.js"
 import { todoTime } from "./activityClock.js"
 
@@ -27,6 +27,9 @@ function elapsed(c, start, end) {
   const to = c.messages[end]?.role === "assistant" && c.messages[end].timestamp
   return from && to && to > from ? todoTime(from, to) : ""
 }
+
+// The eyes stay in place for the whole stretch, so they can close on the mark that replaces them.
+const mark = (mood, sign) => '<span class="workMark" data-mood="' + mood + '" aria-hidden="true">' + eyes(true) + icon(sign) + "</span>"
 
 /** Puts the steps and short notes of a stretch of work under one line. Answers, questions, pictures and a step the
  *  work stopped on stay outside. `rows[0]` is the message at `first`, and keeps its place. */
@@ -76,9 +79,13 @@ export function foldWork(c, rows, notes, first) {
     const now = running && (inside.findLast(tool => tool.phase === "live")?.title || clean(c.activity) || "Thinking")
     const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, begin, end)
     const label = running ? "Working" : recorded ? "Work" : time ? "Worked for" : "Worked"
+    const stopped = !running && ["failed", "blocked", "missing"].includes(last.phase)
+    const mood = running ? c.decisions?.length ? "wait" : inside.some(tool => tool.phase === "live") ? "work" : "think" :
+      recorded ? "recorded" : stopped ? "stopped" : "done"
+    const facts = running ? now : counts(inside).join(" · ")
     rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + key + '"><summary>' +
-      icon("stack") + '<span class="verb' + (running ? " shimmer" : "") + '">' + label + "</span>" + time +
-      '<span class="workFacts clip">' + esc(running ? now : counts(inside).join(" · ")) + "</span>" +
+      mark(mood, recorded ? "stack" : stopped ? "x" : "tick") + '<span class="verb">' + label + "</span>" + time +
+      '<span class="workFacts clip" data-patch-key="' + esc(facts) + '">' + esc(facts) + "</span>" +
       (troubles ? '<span class="workFailed">' + troubles + "</span>" : "") + icon("right", "disclose") +
       '</summary><div class="workSteps">' + inner + "</div></details>" + after
     for (let i = start + 1; i < end; i++) rows[i - first] = ""
