@@ -53,7 +53,7 @@ export function snapshot(title, rows) {
     if (row.streaming || row.display_kind === "failed_turn" || typeof row.text !== "string") continue
     let text = stripModelTokens(row.text)
     if (row.role === "user" && row.history) {
-      const workflow = historyWorkflow(text)
+      const workflow = historyWorkflow(text, row.display_kind)
       if (!workflow && text.startsWith("[IMPORTANT: The user has invoked the ")) continue
       text = workflow?.prompt ?? text
     }
