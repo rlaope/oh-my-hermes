@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
 from bridge import Connection
 from offline import LocalHistory
+import search
 from test_bridge import Peer
 
 
@@ -112,6 +116,48 @@ class TestWorkbenchAdapter(unittest.TestCase):
         ):
             res = self.conn.read("session.search", {"query": forbidden})
             self.assertEqual(res["results"], [], f"should not match {forbidden}")
+
+    def test_session_search_matches_composed_and_decomposed_hangul(self):
+        composed, decomposed = (unicodedata.normalize(form, "결제 모듈") for form in ("NFC", "NFD"))
+        # One word in each form, and a syllable whose final consonant alone is separate.
+        mixed = composed[:3] + unicodedata.normalize("NFD", composed[3:])
+        partial = composed[:4] + "\ub4c0" + "\u11af"
+        self.assertEqual({unicodedata.normalize("NFC", form) for form in (decomposed, mixed, partial)}, {composed})
+        forms = {"nfc": composed, "nfd": decomposed, "mixed": mixed, "partial": partial}
+        with closing(sqlite3.connect(self.root / "state.db")) as db, db:
+            db.execute("INSERT INTO messages (session_id, role, content, _compressed_summary, active) "
+                       "VALUES ('local-2', 'user', CAST(x'ff' AS TEXT), 0, 1)")
+            for sid, title, body in [("title-" + key, form, "one") for key, form in forms.items()] + [
+                    ("body-" + key, "Notes", form + " done") for key, form in forms.items()]:
+                db.execute("INSERT INTO sessions VALUES (?, ?, 'tui', 'tui', 1.0, 2.0, 1, 0, ?)", (sid, title, str(self.root)))
+                db.execute("INSERT INTO messages (session_id, role, content, _compressed_summary, active) VALUES (?, 'user', ?, 0, 1)", (sid, body))
+        for query in forms.values():
+            rows = {row["session_id"]: row for row in self.conn.read("session.search", {"query": query})["results"]}
+            self.assertEqual(set(rows), {place + key for place in ("title-", "body-") for key in forms})
+            for key, form in forms.items():
+                self.assertEqual(rows["title-" + key]["title"], form)
+        self.assertEqual(self.conn.read("session.search", {"query": "결재 모듈"})["results"], [])
+
+    def test_text_that_cannot_be_decomposed_runs_one_plain_like_per_table(self):
+        for query, found in (("release checks", 1), ("发布检查", 0)):
+            with self.subTest(query=query):
+                self.check_plain_like(query, found)
+
+    def check_plain_like(self, query, found):
+        statements = []
+        store = search.stores._store
+
+        @contextmanager
+        def traced(*args, **kwargs):
+            with store(*args, **kwargs) as (db, identity):
+                db.set_trace_callback(statements.append)
+                yield db, identity
+
+        with patch.object(search.stores, "_store", traced):
+            self.assertEqual(len(self.conn.read("session.search", {"query": query})["results"]), found)
+        searches = [sql for sql in statements if " LIKE " in sql]
+        self.assertEqual([sql.count(" LIKE ") for sql in searches], [1, 1])
+        self.assertNotIn("omh_composed", "".join(searches))
 
     def test_offline_search_returns_opaque_handles(self):
         env_stub = type("Env", (), {

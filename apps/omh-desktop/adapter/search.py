@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
+import unicodedata
 
 from omh.tui import profile_sessions as stores
 
@@ -20,6 +21,16 @@ _SNIPPET_LEN = 180
 
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _fold(value: str) -> str:
+    """Match composed and decomposed Hangul alike."""
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _composed(raw: bytes | None) -> str:
+    """NFC text for LIKE. Takes bytes, since an invalid UTF-8 text argument would fail the whole query."""
+    return unicodedata.normalize("NFC", (raw or b"").decode("utf-8", "replace"))
 
 
 def _clean_searchable(role: str, raw: object) -> str:
@@ -44,7 +55,7 @@ def _clean_searchable(role: str, raw: object) -> str:
 
 
 def _snippet(body: str, query: str) -> str:
-    compact = " ".join(body.split())
+    compact = " ".join(unicodedata.normalize("NFC", body).split())
     if not compact:
         return ""
     pos = compact.casefold().find(query.casefold())
@@ -68,13 +79,26 @@ def search_sessions(
     handle_for=None,
 ) -> dict:
     """Search eligible local sessions' titles and visible user/assistant messages."""
-    query = text(raw_query, _MAX_QUERY).strip()
+    query = unicodedata.normalize("NFC", text(raw_query, _MAX_QUERY).strip())
     if len(query) < 2 and query.isascii():
         return {"query": query, "results": [], "truncated": False}
     cap = max(1, min(int(limit) if isinstance(limit, int) else 30, _MAX_RESULTS))
-    pattern = f"%{_escape_like(query)}%"
+    # Only a row holding a separate mark or jamo can match in another form. Its first UTF-8 byte finds
+    # those rows cheaply, so ASCII and other text without one keeps a single plain LIKE.
+    marks = {mark.encode()[:1].hex() for char in query for mark in unicodedata.normalize("NFD", char)[1:]}
+    patterns = [f"%{_escape_like(query)}%"] * (2 if marks else 1)
+
+    def matches(column: str) -> str:
+        like = f"{column} LIKE ? ESCAPE '\\'"
+        if not marks:
+            return like
+        found = " OR ".join(f"instr(CAST({column} AS BLOB), x'{mark}')" for mark in sorted(marks))
+        composed = f"omh_composed(CAST(substr({column}, 1, 16384) AS BLOB))"
+        return f"({like} OR ({found}) AND {composed} LIKE ? ESCAPE '\\')"
+
     try:
         with stores._store(home) as (db, identity):
+            db.create_function("omh_composed", 1, _composed, deterministic=True)
             clause, s_cols = _local_filter(db)
             m_cols = stores._columns(db, "messages")
             if not {"session_id", "role", "content"}.issubset(m_cols):
@@ -101,21 +125,21 @@ def search_sessions(
                        m.role, substr(m.content, 1, 16384)
                 FROM messages m
                 JOIN sessions s ON s.id = m.session_id
-                WHERE {clause} AND {msg_where} AND m.content LIKE ? ESCAPE '\\'
+                WHERE {clause} AND {msg_where} AND {matches("m.content")}
                 ORDER BY 3 DESC, {order_col}
                 LIMIT 240
                 """,
-                (*stores._NOISE, pattern),
+                (*stores._NOISE, *patterns),
             ).fetchall()
             title_rows = db.execute(
                 f"""
                 SELECT s.id, substr(s.title, 1, 240), {activity}, {directory}
                 FROM sessions s
-                WHERE {clause} AND s.title LIKE ? ESCAPE '\\'
+                WHERE {clause} AND {matches("s.title")}
                 ORDER BY 3 DESC, s.id DESC
                 LIMIT 80
                 """,
-                (*stores._NOISE, pattern),
+                (*stores._NOISE, *patterns),
             ).fetchall()
     except FileNotFoundError:
         return {"query": query, "results": [], "truncated": False}
@@ -124,7 +148,7 @@ def search_sessions(
 
     results = []
     seen = set()
-    q_fold = query.casefold()
+    q_fold = _fold(query)
     truncated = False
 
     def add(sid, raw_title, updated, cwd, role, snippet_text):
@@ -152,16 +176,16 @@ def search_sessions(
         if sid in seen:
             continue
         cleaned = _clean_searchable(role, raw_content)
-        if not cleaned or q_fold not in cleaned.casefold():
+        if not cleaned or q_fold not in _fold(cleaned):
             continue
         # Ensure we didn't only match the private preferred-name note.
-        if _NAME_PREFIX in str(raw_content) and q_fold not in cleaned.casefold():
+        if _NAME_PREFIX in str(raw_content) and q_fold not in _fold(cleaned):
             continue
         add(sid, raw_title, updated, cwd, role, _snippet(cleaned, query))
 
     for sid, raw_title, updated, cwd in title_rows:
         clean_title = session_label(raw_title or "")
-        if not clean_title or q_fold not in clean_title.casefold():
+        if not clean_title or q_fold not in _fold(clean_title):
             continue
         add(sid, clean_title, updated, cwd, "title", _snippet(clean_title, query))
 
