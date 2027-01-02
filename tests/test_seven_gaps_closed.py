@@ -720,6 +720,26 @@ class SixthReviewTests(Case):
                 self.assertTrue(main_session._routine(text))
         self.assertFalse(main_session._routine("Why did the build fail? Please fix it."))
 
+    def test_npm_notice_output_and_node_suite_totals(self) -> None:
+        for i, prefix in enumerate(("npm notice run demo@1.0.0 ", "npm notice run ")):
+            pre = f"{prefix}pretest\nnpm notice run node --test\nℹ pass 1\n"
+            test = f"{prefix}test\n"
+            self.assertEqual(self._claim(i, "npm test --if-present", pre + test + 'npm notice run node -e ""\n'),
+                             ["tested"])
+            self.assertEqual(self._claim(i + 2, "npm test --if-present", pre + test + "ℹ pass 1\n"), [])
+        self.assertEqual(self._claim(4, "npm test", "✔ group (0.5ms)\nℹ pass 0\nℹ skipped 1\n"), ["tested"])
+        self.assertEqual(self._claim(5, "python -m unittest test_ok", ".\nRan 1 test in 0.01s\n\nOK\n"), [])
+
+    def test_negated_pass_and_summary_with_a_followup_edit(self) -> None:
+        terminal("pytest -q", exit_code=1, output="1 failed")
+        for text in ("Not all tests passed; pytest failed.", "Nem todos os testes passaram; o pytest falhou."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+        for text in ("Can you write a summary of the auth flow and refactor the login handler?",
+                     "Escreva um resumo do fluxo e refatore o login."):
+            with self.subTest(text=text):
+                self.assertFalse(main_session._routine(text))
+
     def test_resolve_as_a_request_is_a_change(self) -> None:
         for text in ("Can you resolve the merge conflicts?", "Explique os conflitos de merge e resolva-os."):
             with self.subTest(text=text):

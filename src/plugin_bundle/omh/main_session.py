@@ -1438,8 +1438,8 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
 # A second thing is asked for, or the text goes into the codebase.
 _DOCUMENT_FOLLOWUP = re.compile(
     r"(?:\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b|[.;:,!?\n])\s+"
-    r"(?:please\s+|por favor\s+)?(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
-    r"wire|embed|rewrite|revert|patch|repair|resolve|send|publish|adicion\w+|atualiz\w+|alter\w+|corri\w+|"
+    r"(?:(?:please|por favor|can you|could you|voc[eê] pode|pode)\s+)?(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
+    r"wire|embed|rewrite|revert|patch|repair|resolve|refactor|send|publish|adicion\w+|atualiz\w+|alter\w+|corri\w+|refator\w+|"
     r"escrev\w+|remov\w+|resolv\w+|envi\w+|public\w+)\b", re.IGNORECASE)
 # A product destination or recurring action is not a standalone document.
 _MORE_THAN_A_DOCUMENT = re.compile(

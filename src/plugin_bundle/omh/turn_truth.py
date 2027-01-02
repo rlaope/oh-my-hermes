@@ -822,16 +822,18 @@ def _record_terminal_unlocked(
                     and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
             test_info = None
     if test_info is not None:
-        if test_info[0] == "npm test":
-            npm_output = _npm_test_output(check_output)
-            if check_output.strip() and not npm_output.strip():
+        npm_test = "npm test" in test_info[0].split("+")
+        if npm_test:
+            if _NPM_SILENT_RE.search(command) and not _NPM_LIFECYCLE_RE.search(check_output):
+                return  # No phase boundaries: pretest and test output cannot be distinguished.
+            check_output = _npm_test_output(check_output)
+            if not check_output.strip():
                 return
-            check_output = npm_output
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not check_output.strip()) or _only_skipped(check_output):
             return
-        # A Node dot cannot distinguish pass from skip. Output from npm pretest does not resolve it.
-        if _DOT_LINE_RE.search(check_output):
+        # Dots alone do not distinguish pass from skip. Unittest emits its count alongside them.
+        if _DOT_LINE_RE.search(check_output) and (npm_test or not _TESTS_RAN_RE.search(check_output)):
             return
         if "--if-present" in command and not _TESTS_RAN_RE.search(check_output):
             return
@@ -1144,8 +1146,11 @@ _TESTS_RAN_RE: Final = re.compile(
     r"|\bran\s+[1-9]\d*\s+tests?\b")
 _GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^\s*--- PASS: \S+")
 _DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
-_TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b|^\s*(?:#|ℹ)\s*pass\s+0\s*$")
-_NPM_LIFECYCLE_RE: Final = re.compile(r"(?m)^> \S+@\S* (pretest|test|posttest)[ \t]*$")
+_PASS_TOTAL_RE: Final = re.compile(r"(?im)^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+(\d+)[ \t]*$")
+_TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b")
+_NPM_LIFECYCLE_RE: Final = re.compile(
+    r"(?m)^(?:(?:> |npm notice run )\S+@\S* ([\w:.-]+)|npm notice run (pretest|test|posttest))[ \t]*$")
+_NPM_SILENT_RE: Final = re.compile(r"(?:^|\s)(?:--silent|-s|--loglevel[=\s]silent)(?:\s|$)")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
@@ -1217,8 +1222,11 @@ def _npm_test_output(output: str) -> str:
     headers = list(_NPM_LIFECYCLE_RE.finditer(output))
     if not headers:
         return output
-    return "\n".join(output[match.end():headers[i + 1].start() if i + 1 < len(headers) else len(output)]
-                     for i, match in enumerate(headers) if match[1] == "test")
+    test_phases = (output[match.end():headers[i + 1].start() if i + 1 < len(headers) else len(output)]
+                   for i, match in enumerate(headers) if (match[1] or match[2]) == "test")
+    # npm echoes the script on the first line after its heading. That isn't runner output.
+    return "\n".join(re.sub(r"(?m)\A[ \t\n]*(?:> |npm notice run )[^\n]*(?:\n|$)", "", phase)
+                     for phase in test_phases)
 
 
 def _only_skipped(output: str) -> bool:
@@ -1227,6 +1235,10 @@ def _only_skipped(output: str) -> bool:
         return False
     if _ZERO_TESTS_RE.search(output):
         return True
+    # TAP/spec counts outrank individual labels: a green Node suite can contain only skipped tests.
+    pass_totals = _PASS_TOTAL_RE.findall(output)
+    if pass_totals and not any(total.lstrip("0") for total in pass_totals):
+        return not (_TESTS_RAN_RE.search(output) or _GO_VERBOSE_PASS_RE.search(output))
     # Go JSON emits a package-level pass even when every test was skipped.
     go_json_seen = False
     for line in output.splitlines():

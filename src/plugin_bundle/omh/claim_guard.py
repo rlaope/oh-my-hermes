@@ -216,7 +216,7 @@ _CLAIM_TESTED_RE: Final = re.compile(
     r"|\btested\s+and\s+(?:passing|passed|working|verified|green)\b"
     r"|\b(?:todos\s+os\s+)?testes?\s+(?:passaram|passando|est[aã]o\s+verdes|foram\s+aprovados|rodaram\s+com\s+sucesso)\b"
     r"|\b(?:eu\s+)?(?:rodei|executei)\s+os?\s+testes?\s+e\s+(?:todos\s+)?(?:passaram|funcionou)\b"
-    r"|\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b"
+    r"|(?P<attempt_pt_passive>\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b)"
     r"|\b(?:rodei|executei)\s+(?:os?\s+)?testes?\s+e\s+(?:todos\s+|tudo\s+)?(?:passaram|passou|deu\s+certo)\b"
     r"|\btestei\s+(?:e\s+)?(?:funcionou|passou|deu\s+certo)\b"
     r"|(?P<attempt_pt>\bj[aá]\s+testei\b)"
@@ -508,8 +508,11 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             _REPORTED_FAILURE_RE.search(part) and (_TEST_WORD_RE.search(part) or not _DELIVERY_RE.search(part))
             for part in _CONTRAST_RE.split(whole))
 
-        test_claims = tuple(_CLAIM_TESTED_RE.finditer(sentence))
-        if not has_passing_test and any(not claim.lastgroup or not no_pass_claimed for claim in test_claims):
+        test_claims = _CLAIM_TESTED_RE.finditer(sentence)
+        if not has_passing_test and any(
+            not re.search(r"(?i)\b(?:not|nem|n[aã]o)\s*$", sentence[:claim.start()])
+            and (not claim.lastgroup or not no_pass_claimed) for claim in test_claims
+        ):
             _add("tested")
 
         if not no_pass_claimed and _CLAIM_FIXED_RE.search(sentence):
