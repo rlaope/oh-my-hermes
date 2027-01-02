@@ -135,13 +135,14 @@ def plugin_shop(env, *, cached=False):
         return _UNAVAILABLE
 
 
-def for_screen(data, known=""):
-    """Replace image addresses with a flag, and skip a catalog the screen already has."""
-    revision = hashlib.sha256(json.dumps(data["plugins"], sort_keys=True).encode()).hexdigest()[:16]
-    if data["plugins"] and revision == known:
-        return {"source": data["source"], "revision": revision, "unchanged": True, "plugins": []}
-    return {"source": data["source"], "revision": revision,
-            "plugins": [{**row, "image": True} if row.get("image") else row for row in data["plugins"]]}
+def for_screen(data, known="", rows="plugins", picture="image"):
+    """Replace picture addresses with a flag, and skip a catalog the screen already has."""
+    revision = hashlib.sha256(json.dumps(data[rows], sort_keys=True).encode()).hexdigest()[:16]
+    if data[rows] and revision == known:
+        return {"source": data["source"], "revision": revision, "unchanged": True, rows: []}
+    shown = [{**{key: value for key, value in row.items() if key != picture}, "image": True} if row.get(picture) else row
+             for row in data[rows]]
+    return {"source": data["source"], "revision": revision, rows: shown}
 
 
 if __name__ == "__main__":

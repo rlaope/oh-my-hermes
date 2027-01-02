@@ -27,6 +27,12 @@ EXTRA = {
     "session.stats": {"session_id"}, "plugins.list": set(),
     "plugins.manage": {"action", "catalog_name", "enable", "capability_consent", "key", "name", "accept_capabilities"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
+    "connectors.catalog": set(), "connectors.list": {"owner"}, "connectors.accounts": {"connector"},
+    "connectors.connect": {"owner", "connectors", "reconnect", "connection_id"},
+    "connectors.operation.status": {"owner", "op_id"}, "connectors.operation.wake": {"owner", "op_id"},
+    "connection.respond": {"owner", "op_id", "result"}, "connectors.accounts.remove": {"connection_id"},
+    "connectors.policy.get": set(), "connectors.policy.set": {"change", "expected_revision"},
+    "free_tier.status": set(),
     "prompt.btw": {"session_id", "text"},
     "file.attach": {"session_id", "path"},
     "message.react": {"session_id", "row_id", "emoji", "author"},
@@ -57,6 +63,41 @@ def _plugin_change(params):
         and isinstance(consent, dict) and set(consent) == {"sha", "hash"}
         and all(isinstance(value, str) and 0 < len(value) <= 128 for value in consent.values())
     )
+
+
+CONNECTOR = re.compile(r"[a-z0-9][a-z0-9_-]{0,79}")
+_REVISION = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+
+
+def _connector_change(method, params):
+    """Only this person's own app connections, one app at a time, and skipping as the only answer."""
+    def handle(value):
+        return isinstance(value, str) and 0 < len(value) <= 200 and "\x00" not in value
+
+    def app(value):
+        return isinstance(value, str) and CONNECTOR.fullmatch(value) is not None
+
+    if "owner" in EXTRA[method] and params.get("owner") != {"type": "account"}:
+        return False
+    if method == "connectors.connect":
+        slugs = params.get("connectors")
+        repair = {"reconnect", "connection_id"} & set(params)
+        return (isinstance(slugs, list) and len(slugs) == 1 and app(slugs[0]) and (
+            not repair or (params.get("reconnect") is True and handle(params.get("connection_id")))))
+    if method == "connection.respond":
+        targets = params["result"].get("targets") if isinstance(params.get("result"), dict) else None
+        return (handle(params.get("op_id")) and isinstance(targets, list) and len(targets) == 1
+                and isinstance(targets[0], dict) and app(targets[0].get("name"))
+                and params["result"] == {"targets": [{"name": targets[0]["name"], "status": "skipped"}]})
+    if method == "connectors.policy.set":
+        change = params.get("change")
+        return (isinstance(change, dict) and set(change) == {"type", "connector", "enabled"}
+                and change["type"] == "connector" and app(change["connector"]) and type(change["enabled"]) is bool
+                and isinstance(params.get("expected_revision"), str)
+                and _REVISION.fullmatch(params["expected_revision"]) is not None)
+    if method == "connectors.accounts":
+        return app(params.get("connector"))
+    return all(handle(params.get(key)) for key in EXTRA[method] - {"owner"})
 
 
 def _row_id(value):
@@ -104,6 +145,8 @@ class DesktopClient(GatewayClient):
             text(params.get("session_id"), 512)
         if method == "plugins.manage" and not _plugin_change(params):
             raise ValueError("Unsupported plugin action.")
+        if method.startswith(("connectors.", "connection.")) and not _connector_change(method, params):
+            raise ValueError("Unsupported app connection action.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
             raise ValueError("Unsupported automation action.")
         if method == "message.react" and (params.get("author") != "user" or not _thumb(params)

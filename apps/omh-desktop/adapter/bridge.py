@@ -29,10 +29,12 @@ from routing import routing  # noqa: E402
 from memory import memory_request  # noqa: E402
 from context_settings import context_settings  # noqa: E402
 from shop import SHOP_READS, SHOP_WRITES, Shop  # noqa: E402
+from app_connections import APP_ACTIONS, APP_READS, Apps  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 SHOP = SHOP_READS | SHOP_WRITES
+APPS = APP_READS | APP_ACTIONS
 WORKSPACE_SCANS = frozenset({"workspace.files", "workspace.grep"})
 READS = rpc.SESSION_READS | {
     "session.list", "session.search", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
@@ -64,6 +66,7 @@ class Connection:
         self.jobs = set()
         self.tasks = Tasks(self.call, emit, env)
         self.shop = Shop(self.call, env)
+        self.apps = Apps(self.call, env)
 
     def call(self, method, params, timeout=None):
         # On large profiles the first history query can take as long as a cold resume.
@@ -72,6 +75,7 @@ class Connection:
 
     def close(self):
         try:
+            self.apps.close()
             self.tasks.close()
         finally:
             self.client.close()
@@ -236,6 +240,8 @@ class Connection:
             return self.shop.installed()
         if method in SHOP:
             return self.shop.handle(method, p)
+        if method in APPS:
+            return self.apps.handle(method, p)
         if method == "cron.list":
             result = rpc.automations(self.call)
             with self._lock:
@@ -473,7 +479,7 @@ class Connection:
         return result
 
     def handle(self, method, p):
-        if method in READS or method in SHOP:
+        if method in READS or method in SHOP or method in APPS:
             return self.read(method, p)
         if method == "omh.proofread":
             from omh_tools import proofread_draft
@@ -904,6 +910,7 @@ def main():
     # and plugin changes run one at a time.
     shop_reads = _Reads(4, 32)
     shop_writes = _Reads(1, 16)
+    app_actions = _Reads(4, 32)
     # Ordered non-blocking lane for mutating RPCs and fast lane for Stop/Approvals
     # so long connect/resume/memory calls never stall gateway polling or interrupts.
     commands = _Reads(1, 32)
@@ -974,8 +981,10 @@ def main():
                     archive.submit(query, bridge.monitor, request_id, method, params)
                 elif method in WORKSPACE_SCANS and active_conn:
                     workspace_scans.submit(query, active_conn, request_id, method, params)
-                elif method in SHOP_READS and active_conn:
+                elif (method in SHOP_READS or method in APP_READS) and active_conn:
                     shop_reads.submit(query, active_conn, request_id, method, params)
+                elif method in APP_ACTIONS and active_conn:
+                    app_actions.submit(query, active_conn, request_id, method, params)
                 elif method in SHOP_WRITES and active_conn:
                     shop_writes.submit(query, active_conn, request_id, method, params)
                 elif method in READS and active_conn:
@@ -992,6 +1001,7 @@ def main():
         readers.pool.shutdown(wait=False, cancel_futures=True)
         shop_reads.pool.shutdown(wait=False, cancel_futures=True)
         shop_writes.pool.shutdown(wait=False, cancel_futures=True)
+        app_actions.pool.shutdown(wait=False, cancel_futures=True)
         urgent.pool.shutdown(wait=True, cancel_futures=True)
         commands.pool.shutdown(wait=True, cancel_futures=True)
         try:
