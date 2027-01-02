@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { AttachCard } from "../peers/AttachCard";
 import { modelName } from "../runs/format";
-import { Avatar, ChevronDown, markFor, ModelIcon, PlusIcon, Popover } from "../ui";
+import { AV, Avatar, ChevronDown, markFor, ModelIcon, PlusIcon, Popover } from "../ui";
 import { MAX_TEAM, members, nextRole, setRole, teamRole, type Team, type TeamRole } from "./model";
 import { machine } from "./people";
 import "./Roster.css";
@@ -110,7 +110,7 @@ export function Roster({ bots, listed = [], team, missing, change }: {
           title={[b.name, host, b.model].filter(Boolean).join(" · ")}
           aria-pressed={picked} disabled={stale || (!picked && full)}
           onClick={() => change(setRole(team, b.name, picked ? "none" : next))}>
-          <Avatar bot={b.name} size={32}/>
+          <Avatar bot={b.name} size={AV.list}/>
           <span className="sw-person">
             <strong>{name}</strong>
             <small>

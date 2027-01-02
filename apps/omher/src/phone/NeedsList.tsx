@@ -1,6 +1,6 @@
 import { askText, chatTarget, selectAsks, useStore, type Ask } from "../state/store";
 import { plain } from "../sidebar/BotRow";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
 import { ConnectionLine } from "./Connection";
@@ -30,12 +30,12 @@ export function NeedsList() {
               {to.session && !thread ? (
                 // a chat in a folder on the computer: a phone answers what it asks and does not open it (rule 113)
                 <div className="ph-need-who">
-                  <Avatar bot={to.bot} size={26} />
+                  <Avatar bot={to.bot} size={AV.md} />
                   <span className="ph-name">{who}</span>
                 </div>
               ) : (
                 <button type="button" className="ph-need-who" onClick={() => openChat(to.bot, to.session)} aria-label={`${who}: ${askLine(a.item)}`}>
-                  <Avatar bot={to.bot} size={26} />
+                  <Avatar bot={to.bot} size={AV.md} />
                   <span className="ph-name">{who}</span>
                   {thread && <span className="ph-time">{thread.title || t("thread.untitled")}</span>}
                   <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">

@@ -2,7 +2,7 @@
 import type { Bot } from "../../lib/protocol";
 import { SshMarker } from "../../peers/SshMarker";
 import { useStore } from "../../state/store";
-import { Avatar } from "../../ui";
+import { AV, Avatar } from "../../ui";
 import { t } from "../../i18n";
 import { openThreads } from "../nav";
 import { threadsUnread } from "../reports";
@@ -14,7 +14,7 @@ export function Header({ bot }: { bot: Bot }) {
   return (
     <header className="head" data-testid="header">
       <div className="who-btn" data-testid="who">
-        <Avatar bot={bot.name} size={26} />
+        <Avatar bot={bot.name} size={AV.md} />
         <h1 className="head-title">{bot.display_name}</h1>
       </div>
       {bot.host && <SshMarker bot={bot} full testId="head-ssh" />}

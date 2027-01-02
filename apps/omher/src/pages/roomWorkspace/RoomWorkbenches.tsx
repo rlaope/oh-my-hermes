@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Bot, OpMap } from "../../lib/protocol";
 import { getStore } from "../../state/store";
 import { t } from "../../i18n";
-import { Avatar, ChevronDown, ModelIcon } from "../../ui";
+import { AV, Avatar, ChevronDown, ModelIcon } from "../../ui";
 import { PoseAvatar } from "../../ui/LiveAvatar";
 import { poseForTool } from "../../state/avatarScene";
 import { resolveRoomBot } from "../../sidebar/RoomsSection";
@@ -213,7 +213,7 @@ export function RoomWorkbenches({
                 <div className="rmw-screen">
                   {!item.awake && !item.waiting ? (
                     <div className="rmw-asleep">
-                      <Avatar bot={item.profile} size={20} />
+                      <Avatar bot={item.profile} size={AV.sm} />
                       <span>{t("rmw.asleep")}</span>
                     </div>
                   ) : hasThumb ? (
@@ -250,7 +250,7 @@ export function RoomWorkbenches({
                 <div className="rmw-tile-foot">
                   <PoseAvatar
                     bot={item.profile}
-                    size={20}
+                    size={AV.sm}
                     pose={item.awake ? poseForTool(item.act?.tool, item.card?.column === "checking" ? "search" : "write") : undefined}
                   />
                   <span className="rmw-tile-name">{item.meta.display_name || item.profile}</span>

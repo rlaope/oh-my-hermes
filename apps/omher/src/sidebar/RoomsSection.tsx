@@ -6,7 +6,7 @@ import { getStore, pickRoomHost, useStore, type Actions, type AppState } from ".
 import { matchesSearch } from "../lib/textMatch";
 import { isTopDialog } from "../lib/topDialog";
 import { t, type Key } from "../i18n";
-import { Avatar, PlusIcon } from "../ui";
+import { AV, Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { quietDaysOf, quietRoomIds } from "./roomCleanup";
 import { shortTime } from "../app/time";
@@ -688,7 +688,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
     const avatars = (
       <span className="side-room-avatars" aria-hidden="true">
         {r.members.slice(0, 2).map((m, idx) => (
-          <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={18} />
+          <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={AV.sm} />
         ))}
       </span>
     );

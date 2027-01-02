@@ -2,7 +2,7 @@ import type { Bot } from "../lib/protocol";
 import { describe, expect, it } from "vitest";
 import { swarmDraftKey } from "../app/drafts";
 import { initialState, reduce } from "../state/store";
-import { attention, emptyTeam, goalTitle, members, missingMembers, nextRole, pinTeam, progress, rememberRun, setRole, shouldPoll, stages, teamRole, validTeam } from "./model";
+import { attention, emptyTeam, goalTitle, members, missingMembers, nextRole, pinTeam, poseOf, progress, rememberRun, setRole, shouldPoll, stages, teamRole, validTeam } from "./model";
 import type { SwarmRun, SwarmTicket } from "./types";
 
 describe("Swarm destinations", () => {
@@ -151,4 +151,17 @@ describe("Swarm board", () => {
     expect(goalTitle("UI\nDetails")).toBe("UI");
     expect(Array.from(goalTitle("⚡".repeat(80)))).toHaveLength(76);
   });
+});
+
+describe("the face a ticket's bot shows", () => {
+  const face = (status: SwarmTicket["status"], role: SwarmTicket["role"] = "work", run: Partial<SwarmRun> = {}) => {
+    const ticket = { id: "A", status, role, bot: "kami", title: "A", needs: [] } as unknown as SwarmTicket;
+    return poseOf({ id: "r", status: "active", paused: false, tickets: [ticket], ...run } as unknown as SwarmRun, ticket);
+  };
+  it("works by role, and says stopped and done", () => {
+    expect((["plan", "work", "review", "synthesis"] as const).map((role) => face("running", role))).toEqual(["focus", "run", "read", "write"]);
+    expect(face("blocked")).toBe("stuck");
+    expect(face("done")).toBe("done");
+  });
+  it("rests while the ticket waits", () => expect(face("pending")).toBeUndefined());
 });

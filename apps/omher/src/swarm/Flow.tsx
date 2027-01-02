@@ -4,8 +4,9 @@ import { elapsed } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
-import { Avatar, ChevronRight, LiveRing } from "../ui";
-import { answerOf, attention, goalTitle, isFinished, progress, stages, stateOf, type Stage, type TicketState } from "./model";
+import { AV, Avatar, ChevronRight, LiveRing } from "../ui";
+import { PoseAvatar } from "../ui/LiveAvatar";
+import { answerOf, attention, goalTitle, isFinished, poseOf, progress, stages, stateOf, type Stage, type TicketState } from "./model";
 import { caption, Faces, nameOf, Owner } from "./people";
 import { SwarmResult } from "./SwarmResult";
 import type { SwarmParams, SwarmRun, SwarmTicket } from "./types";
@@ -61,7 +62,7 @@ function Card({ run, ticket, bots, selected, pick, told }: {
   return <button type="button" className="sw-card" aria-pressed={selected} data-brief={!text} data-ticket={ticket.id}
     data-state={live ? "live" : state} data-testid={`swarm-ticket-${ticket.id}`} onClick={() => pick(ticket.id)}>
     <span className="sw-card-head">
-      <LiveRing on={live} size={34} seed={ticket.bot}><Avatar bot={ticket.bot} size={34}/></LiveRing>
+      <LiveRing on={live} size={AV.lg} seed={ticket.bot}><PoseAvatar bot={ticket.bot} size={AV.lg} pose={poseOf(run, ticket)}/></LiveRing>
       <span>
         <strong>{ticketTitle(ticket)}</strong>
         <small>{caption(bots, ticket.bot)}</small>
@@ -97,7 +98,7 @@ function StageRow({ stage, run, bots, selected, pick, told }: {
     </button> : <div className="sw-cards">
       {tickets.map(ticket => <Card key={ticket.id} {...{ run, ticket, bots, pick, told }} selected={selected === ticket.id}/>)}
       {!tickets.length && <p className="sw-ghost">
-        {stage.bot && <Avatar bot={stage.bot} size={22}/>}
+        {stage.bot && <Avatar bot={stage.bot} size={AV.sm}/>}
         <span>{stage.bot ? caption(bots, stage.bot) : t("swarm.noPlan")}</span>
       </p>}
     </div>}
@@ -194,7 +195,7 @@ export function Flow({ run, bots, selected, pick, show, mutate, busy }: {
           aria-valuetext={total ? t("swarm.completedCount", { done, total }) : label}>
           <span style={{ transform: `scaleX(${total ? done / total : 0})` }}/>
         </span>
-        <Faces bots={bots} names={run.bots} size={24}/>
+        <Faces bots={bots} names={run.bots} size={AV.md}/>
         {!isFinished(run) && <Stop key={run.id} {...{ run, mutate, busy }}/>}
       </div>
     </header>

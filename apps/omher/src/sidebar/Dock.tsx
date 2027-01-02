@@ -5,6 +5,7 @@
 // failed = a small red dot, running = a thin ring (static with reduced motion); done and idle show nothing. Click =
 // the bot click: its chat opens and its row slides to the top of BOTS (revealBotTop), and the tiles follow. Tiles
 // are one roving-tabindex group (arrow keys move, Enter opens).
+import { AV } from "../ui/Avatar";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { botNames, chatTarget, selectSidebarBots, useStore } from "../state/store";
 import { LiveAvatar } from "../ui/LiveAvatar";
@@ -126,7 +127,7 @@ export function Dock({ above, work }: { above: string[]; work: Map<string, BotWo
             onKeyDown={(e) => onKey(e, i)}
           >
             <span className="dk-f">
-              <LiveAvatar bot={tile.name} size={24} chat={work.get(tile.name)?.chat} />
+              <LiveAvatar bot={tile.name} size={AV.md} chat={work.get(tile.name)?.chat} />
             </span>
             {(tile.state === "needs" || tile.state === "failed") && <span className={`dk-dot ${tile.state}`} data-testid="dock-dot" data-dot={tile.state} aria-hidden="true" />}
           </button>

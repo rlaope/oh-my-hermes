@@ -7,7 +7,7 @@ import type { Away, Bot, Routine } from "../lib/protocol";
 import { replyChipFor, useStore } from "../state/store";
 import { openExternal } from "../lib/openExternal";
 import { shortTime } from "../app/time";
-import { Avatar, CloseIcon, IconButton, OmherMark, SourceIcon } from "../ui";
+import { AV, Avatar, CloseIcon, IconButton, OmherMark, SourceIcon } from "../ui";
 import { awayTime, cadence, isFailure, nextRun, sourceList, sourceName, statusText } from "./format";
 import {
   DiffTab,
@@ -367,7 +367,7 @@ function DetailsTab({
     <div ref={panelRef} className="details-in ew-panel" data-testid="details-panel" data-tab="details" data-mode="sidebar">
       {head}
       <div className="details-id">
-        <Avatar bot={bot.name} size={40} />
+        <Avatar bot={bot.name} size={AV.lg} />
         <div>
           <b>{bot.display_name}</b>
           <span className="details-sub">{tr("pn.profile", { name: bot.name })}</span>

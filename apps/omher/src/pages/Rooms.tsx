@@ -3,7 +3,7 @@ import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { t, type Lang } from "../i18n";
-import { Avatar, GearIcon, LiveRing, PlusIcon, Popover } from "../ui";
+import { AV, Avatar, GearIcon, LiveRing, PlusIcon, Popover } from "../ui";
 import { PoseAvatar } from "../ui/LiveAvatar";
 import { poseForTool } from "../state/avatarScene";
 import { PageBack } from "../app/PageBack";
@@ -135,7 +135,7 @@ const RoomMessage = memo(function RoomMessage({
   const subThread = !!ev.thread_id && ev.thread_id !== "main";
   return (
     <div className={`rm-msg${user ? " u" : " b"}`} data-reading-id={roomRowId(ev)} data-testid={`room-msg-${ev.seq}`}>
-      {!user && <Avatar bot={botKey} size={26} />}
+      {!user && <Avatar bot={botKey} size={AV.md} />}
       <div className="rm-bubble-wrap">
         <div className={`rm-sender-row${user ? " u" : ""}`}>
           {!user && <span className="rm-sender">{ev.sender}</span>}
@@ -1474,7 +1474,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
             {opt.isAll ? (
               <span className="rm-mention-all-dot" aria-hidden="true">@</span>
             ) : (
-              <Avatar bot={resolveRoomBot(opt.profile || opt.displayName, localBots)} size={18} />
+              <Avatar bot={resolveRoomBot(opt.profile || opt.displayName, localBots)} size={AV.sm} />
             )}
             <span className="rm-mention-opt-name">{opt.displayName}</span>
             <span className="rm-mention-opt-handle">@{opt.handle}</span>
@@ -1561,7 +1561,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
             <>
               <div className="rm-row-avatars">
                 {selectedRoom.members.slice(0, 4).map((m, idx) => (
-                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={24} />
+                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={AV.md} />
                 ))}
                 {headerOverflow > 0 && <span className="rm-av-more">+{headerOverflow}</span>}
               </div>
@@ -1737,7 +1737,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                 <div className="rm-stage-avatars" aria-hidden="true">
                   {pickedMembers.map((m) => (
                     <span key={m} className="rm-stage-av">
-                      <Avatar bot={m} size={40} />
+                      <Avatar bot={m} size={AV.lg} />
                     </span>
                   ))}
                 </div>
@@ -1772,7 +1772,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                         onClick={() => toggleMember(b.name)}
                         data-testid={`room-member-${b.name}`}
                       >
-                        <Avatar bot={b.name} size={18} />
+                        <Avatar bot={b.name} size={AV.sm} />
                         <span className="rm-bot-pill-name">{b.display_name}</span>
                       </button>
                     );
@@ -1864,7 +1864,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                   <div className="rm-empty-stage">
                     <div className="rm-empty-avatars">
                       {selectedRoom!.members.slice(0, 6).map((m, idx) => (
-                        <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={36} />
+                        <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, localBots)} size={AV.lg} />
                       ))}
                     </div>
                     <div className="rm-empty-title">{selectedRoom!.name}</div>
@@ -1923,7 +1923,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                             <div key={act.member_id} className="rm-live-row" data-testid={`room-act-${act.member_id}`}>
                               <PoseAvatar
                                 bot={resolveRoomBot(act.profile || act.display_name, localBots)}
-                                size={28}
+                                size={AV.md}
                                 pose={poseForTool(act.tool)}
                               />
                               <div className="rm-live-line">
@@ -1989,7 +1989,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                   const isApproval = !!pa.request_id;
                   return (
                     <div key={`${pa.task_id}-${pa.request_id || i}`} className="rm-pending-card">
-                      <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
+                      <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={AV.sm} />
                       <div className="rm-pending-copy">
                         <div className="rm-pending-who">{pa.display_name}</div>
                         {(pa.description || !isApproval) && (

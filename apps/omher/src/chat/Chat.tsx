@@ -19,7 +19,7 @@ import { ThreadChat } from "../threads/ThreadChat";
 import { ApprovalMode } from "./parts/ApprovalMode";
 import { phonePage, useServerMode } from "../app/remote";
 import { useNarrow } from "../app/narrow";
-import { getDraft, setDraft } from "../app/drafts";
+import { getDraft, MAX_LEN, setDraft } from "../app/drafts";
 import { TurnFilesSummary } from "../elsewhere/TurnFilesSummary";
 import { buildSideAnswer, SideQuestions, type SideQuestionItem } from "./parts/SideQuestions";
 import "../sidebar/telemetry.css";
@@ -82,6 +82,17 @@ export function Chat({ botName, role, Updates }: { botName?: string; role?: "lea
     (it: MessageItem) => bot && latest === it.id && <ComputerLine bot={bot} answer={it} running={running} />,
     [bot, latest, running],
   );
+  // Stable, so a streamed answer does not re-render the transcript. The pinned Lead and the open chat are both mounted:
+  // focus the composer of this pane, never the first one in the window.
+  const pane = useRef<HTMLDivElement>(null);
+  const starterBot = bot?.name;
+  const onStarter = useCallback((text: string) => {
+    if (!starterBot) return;
+    const cur = getDraft(starterBot);
+    const next = cur.trim() === "" ? text : cur.includes(text) ? cur : `${cur}\n${text}`;
+    if (next !== cur && next.length <= MAX_LEN) setDraft(starterBot, next);
+    pane.current?.querySelector<HTMLTextAreaElement>('[data-testid="composer"]')?.focus();
+  }, [starterBot]);
   if (!bot) {
     // The bot list is still out (`bots.list`): nothing here for a moment. Every line this pane can show would be
     // wrong for the frames before the list is back: "Hermes has no bot yet" while the bots are on their way,
@@ -128,10 +139,11 @@ export function Chat({ botName, role, Updates }: { botName?: string; role?: "lea
   return (
     <>
       <Header bot={bot} />
-      <div className="pane" data-pane={bot.name}>
+      <div className="pane" data-pane={bot.name} ref={pane}>
         <Timeline
           Updates={Updates}
           bot={bot}
+          onStarter={away || (bot.status === "offline" && !bot.host) ? undefined : onStarter}
           speak={bot}
           genuiBot={!remote && !bot.host && !phonePage() ? bot.name : undefined}
           // the bot's latest answer said it needed this computer's screen: one quiet line under it (rule 52)

@@ -11,7 +11,7 @@ import type { Bot, ComputerStatus, ComputerSwitch } from "../../lib/protocol";
 import { useStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
-import { Avatar } from "../../ui";
+import { AV, Avatar } from "../../ui";
 import { errorLine, Toggle } from "../../pages/kit";
 import { checkLook, driverActions, flipFailure, grantKey, grantTone, overall, platformName, readOnReturn, switchOff } from "./computer";
 import "./computer.css";
@@ -335,7 +335,7 @@ export function ComputerPage() {
             <div key={b.name} className="cu-bot" data-testid={`computer-bot-${b.name}`}>
               <Row
                 title={b.display_name}
-                icon={<Avatar bot={b.name} size={18} />}
+                icon={<Avatar bot={b.name} size={AV.sm} />}
                 hintId={hintId}
                 hint={<span data-testid={hintId}>{hint}</span>}
               >

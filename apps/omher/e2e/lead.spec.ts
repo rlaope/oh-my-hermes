@@ -32,8 +32,9 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
 }
 
-async function start(page: Page, threadIds?: string[]) {
+async function start(page: Page, threadIds?: string[], emptyBot?: string) {
   await mock("mock.reset");
+  if (emptyBot) await mock("mock.clearHistory", { bot: emptyBot });
   const seeded = await mock("mock.threads", { bot: "default", threads: ["Web review", "Style fixes", "Lint"].map(title => ({ title, cwd: "/home/me/web" })) });
   if (threadIds) threadIds.push(...seeded.threads);
   await mock("mock.projects", { bot: "default", projects: [{ id: "web", name: "Web project", path: "/home/me/web", folders: ["/home/me/web"] }] });
@@ -151,13 +152,19 @@ test("board recap, tracking and a human-authored answer", async ({ page }) => {
 });
 
 test("mentions, sibling sends, rooms, pin and narrow back", async ({ page }) => {
-  const chat = await start(page);
+  const chat = await start(page, undefined, "friren");
   const peek = page.getByTestId("lead-peek");
   const draft = chat.getByTestId("composer");
   await draft.fill("Draft for the lead");
   await mock("mock.emit", { events: [{ event: "message", bot: "default", text: "Please check @friren", id: "mention-1" }] });
   await chat.getByTestId("mention").filter({ hasText: "@friren" }).last().click();
   await expect(peek.getByTestId("composer")).toHaveAttribute("placeholder", /@friren/);
+  // a first message goes to the bot it was offered by, never to the Lead composer mounted before it
+  const lead = await draft.inputValue();
+  await peek.getByTestId("chat-starters").getByRole("button").first().click();
+  await expect(peek.getByTestId("composer")).toBeFocused();
+  await expect(peek.getByTestId("composer")).toHaveValue("What can you help me with?");
+  await expect(draft).toHaveValue(lead);
   await peek.getByTestId("composer").fill("Sibling only");
   await peek.getByTestId("send").click();
   await expect.poll(async () => (await mock("mock.submits")).submits).toMatchObject([{ bot: "friren", text: "Sibling only" }]);

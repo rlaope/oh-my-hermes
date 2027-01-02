@@ -1,3 +1,4 @@
+import { AV } from "../ui";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { appendTextToDraft, draftRevision, getDraft, onDraftChange, setDraft, swarmDraftKey } from "../app/drafts";
 import { t } from "../i18n";
@@ -86,7 +87,7 @@ export function NewSwarm({ bots, busy, mutate }: { bots: Bot[]; busy: boolean; m
         setDraftTeam(unsentTeam);
       }}/>
       <div className="sw-launch">
-        {names.length > 0 && <Faces bots={bots} names={names} size={22}/>}
+        {names.length > 0 && <Faces bots={bots} names={names} size={AV.sm}/>}
         <p>{t("swarm.share")}</p>
         <button type="submit" form="swarm-brief" className="sw-start" disabled={!ready} data-testid="swarm-send">{t("swarm.start")}</button>
         {(!staffed || !text.trim()) && <small role="status">{t(staffed ? "swarm.needGoal" : "swarm.choose")}</small>}

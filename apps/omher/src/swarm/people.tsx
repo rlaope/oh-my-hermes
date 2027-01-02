@@ -1,6 +1,6 @@
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 
 export const machine = (bot: Bot) => bot.host ? bot.host.label || bot.host.peer : t("swarm.local");
 export const nameOf = (bots: Bot[], name: string) => bots.find(b => b.name === name)?.display_name || name;
@@ -11,7 +11,7 @@ export function caption(bots: Bot[], name: string) {
 
 export function Owner({ bots, name }: { bots: Bot[]; name: string }) {
   return <span className="sw-owner" title={name}>
-    <Avatar bot={name} size={20}/><span>{caption(bots, name)}</span>
+    <Avatar bot={name} size={AV.sm}/><span>{caption(bots, name)}</span>
   </span>;
 }
 

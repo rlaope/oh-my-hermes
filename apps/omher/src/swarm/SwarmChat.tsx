@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
 import { answerOf } from "./model";
 import { nameOf } from "./people";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import type { SwarmMessage, SwarmRun, SwarmTicket } from "./types";
 
 type Props = {
@@ -39,7 +39,7 @@ export function SwarmChat({ run, ticket, bots, pick }: Props) {
       const name = nameOf(bots, item.bot);
       return <button type="button" className="sw-reply" key={item.id} onClick={() => pick(item.id)}
         aria-label={name + " · " + item.title}>
-        <Avatar bot={item.bot} size={23}/>
+        <Avatar bot={item.bot} size={AV.sm}/>
         <span><strong>{name}<small>{item.title}</small></strong><span>{answerOf(item.result!)}</span></span>
       </button>;
     });
@@ -60,7 +60,7 @@ export function SwarmChat({ run, ticket, bots, pick }: Props) {
     })}
     {answers()}
     {review && <button type="button" className="sw-link sw-verified" onClick={() => pick(review.id)}>
-      <Avatar bot={review.bot} size={20}/>{t("swarm.passedReview")}
+      <Avatar bot={review.bot} size={AV.sm}/>{t("swarm.passedReview")}
     </button>}
     {!run.paused && active.length > 0 && <div className="sw-typing" role="status">
       <span aria-hidden="true" className="sw-spin"/>

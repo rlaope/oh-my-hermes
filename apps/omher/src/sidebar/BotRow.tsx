@@ -1,3 +1,4 @@
+import { AV } from "../ui/Avatar";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { assignmentDetail, type Assignment } from "../swarm/activity";
 import { watchMenu } from "../lib/menuDismiss";
@@ -353,8 +354,8 @@ export function BotRow({
         data-testid={`bot-${bot.name}`}
       >
         {/* answering: a thin rotating ring around the face; an open ask stops it (the amber dot takes over) */}
-        <LiveRing on={(running && !needs) || restarting} still={stalled && !restarting} size={34} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
-          <LiveAvatar bot={bot.name} size={34} chat={needs || restarting || !connected ? undefined : work?.chat} />
+        <LiveRing on={(running && !needs) || restarting} still={stalled && !restarting} size={AV.list} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
+          <LiveAvatar bot={bot.name} size={AV.list} chat={needs || restarting || !connected ? undefined : work?.chat} />
           {/* an open ask has its own amber dot, and a number beside it would read as a second question */}
           <FaceMark unread={needs ? 0 : unread} typing={live && !restarting} />
         </LiveRing>

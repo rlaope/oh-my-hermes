@@ -1826,8 +1826,8 @@ body.row-dragging .bot-w .bot-new {
 }
 .dk-f {
   position: relative;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   line-height: 0;
@@ -3363,40 +3363,33 @@ body.row-dragging .bot-w .bot-new {
   overflow-wrap: anywhere;
 }
 
-/* Share the search row's fixed height. The bot and terminal split must not
-   move when the Swarm entry appears, the board opens or its status changes. */
-.search:has(.side-swarm) { padding-inline-end: 2px; }
-.search:has(.side-swarm:focus) { box-shadow: none; }
-.side-swarm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  min-width: 24px;
-  height: 24px;
-  gap: 5px;
-  padding-inline: 6px;
-  background: var(--side);
-  color: var(--body);
-  font-size: 12px;
-  border-radius: var(--r);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.side-swarm:hover { color: var(--ink); background: var(--hover); }
-.side-swarm[aria-current] { color: var(--ink); background: var(--active-row); }
+/* Swarm sits under Tasks as a row of the same shape. */
+.side-nav { flex: none; }
+.side-swarm { width: 100%; flex: none; cursor: pointer; }
+.side-nav > .tk-bar + .side-swarm { margin-top: -6px; }
+.side-swarm-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-swarm:is(:hover, [aria-current]) { color: var(--ink); }
+.side-nav > .side-swarm[aria-current] { background: var(--raise2); }
+.side-nav .tk-bar-main > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-swarm:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.side-swarm > svg { width: 15px; }
+.side-nav > .side-swarm > svg { height: 16px; }
 .side-swarm[data-phase] > svg { color: var(--accent); }
 .side-swarm[data-phase=blocked] > svg { color: var(--warn-text); }
-@container side (max-width: 283px) {
-  .side-swarm { gap: 4px; padding-inline: 4px; }
-  .search:has(input:focus, .search-clear) :is(.side-swarm-label, .side-swarm-state) { display: none; }
+/* A short window has no height for another row: the entry folds to its icon beside Tasks. Its colour still says whether
+   the team works or waits for an answer, and the name and state stay in the label and tooltip. */
+@media (max-height: 640px) {
+  .side-nav:has(> .tk-bar + .side-swarm) { display: flex; align-items: center; gap: 2px; }
+  .side-nav > .tk-bar:not(.side-swarm) { flex: 1; min-width: 0; }
+  .side-nav > .tk-bar + .side-swarm { flex: none; width: 28px; padding-inline: 5px; margin: 6px 0 8px; }
+  .side-nav > .tk-bar + .side-swarm > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* The narrowest sidebar cannot hold the name and every source. The last ones are also tabs on the Tasks page. */
+  @container side (max-width: 219px) { .side-nav .tk-bar-src > :nth-last-child(-n + 2) { display: none; } }
 }
-@container side (max-width: 239px) {
-  .side-swarm[data-phase] .side-swarm-label { display: none; }
+/* A touch window: the label lines up with Tasks, and the folded icon keeps a finger's width. */
+.window.narrow .side-nav > .side-swarm { gap: 10px; padding-inline-end: var(--side-x); margin: 0 0 4px; }
+@media (max-height: 640px) {
+  .window.narrow .side-nav > .tk-bar + .side-swarm { width: 44px; min-width: 44px; padding-inline: 13px; }
 }
-.window.narrow .side-swarm { height: 44px; min-width: 44px; }
 .side-swarm-state {
   display: block;
   overflow: hidden;
@@ -3405,7 +3398,7 @@ body.row-dragging .bot-w .bot-new {
   font-size: 12px;
   color: var(--accent);
 }
-.side-swarm > .side-swarm-state { font-size: 11px; font-variant-numeric: tabular-nums; }
+.side-swarm > .side-swarm-state { flex: none; max-width: 60%; font-size: 11px; font-variant-numeric: tabular-nums; }
 .side-swarm-state[data-phase=blocked] { color: var(--warn-text); }
 .bot-swarm {
   position: absolute;

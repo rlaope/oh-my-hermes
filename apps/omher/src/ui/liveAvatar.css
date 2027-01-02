@@ -17,6 +17,12 @@
   .wp [data-layer="run"] .wp-body { animation-name: wp-check; }
   .wp [data-layer="read"] .wp-body { animation-name: wp-hover; }
   .wp [data-layer="read"] .wp-gaze { animation: wp-scan 3s ease-in-out infinite; }
+  /* A stopped bot sighs, a finished one hops once and then rests: nothing that is over keeps moving. */
+  .wp [data-layer="stuck"] .wp-body { animation: wp-sigh 4s ease-in-out infinite; transform-origin: 48px 92px; }
+  .wp [data-layer="done"] .wp-body { animation: wp-yes .6s cubic-bezier(.3,1.4,.5,1) both; transform-origin: 50px 92px; }
+  .wp [data-layer="hello"] .wp-wave { animation-duration: .7s; animation-iteration-count: 4; transform-origin: 78px 66px; }
+  .wp [data-layer="done"] .wp-corner { animation: wp-yes .6s cubic-bezier(.3,1.4,.5,1) both; }
+  .wp-drop { animation: wp-slide 4s ease-in infinite; }
   .wp [data-layer="focus"] .wp-gaze { animation: wp-think 3s ease-in-out infinite; }
   /* hand-overs (faceMotion.ts): transitions, not keyframes, so a pose that comes back mid-fade turns around from where
      it is. A layer mounts hidden and shows on the next frame (data-shown): a 160 ms cross-fade with a small pop; the
@@ -44,6 +50,9 @@
   .wp > .wp-out, .wp > .wp-leave, .wp > .wp-rest.wp-out { display: none; }
 }
 @keyframes wp-breathe { 50% { transform: translateY(-2px) rotate(-4deg); } }
+@keyframes wp-sigh { 50% { transform: scale(1.03, .95); } }
+@keyframes wp-yes { 35% { transform: translateY(-9px) scale(.97, 1.05); } 75% { transform: scale(1.04, .96); } }
+@keyframes wp-slide { 0%, 55% { transform: none; opacity: 1; } 90%, 100% { transform: translateY(16px); opacity: 0; } }
 @keyframes wp-check { 0%, 58%, 100% { transform: none; } 70%, 86% { transform: rotate(-6deg) scaleY(1.05); } }
 @keyframes wp-hover { 25% { transform: translate(2px, 3px) rotate(4deg); } 75% { transform: translate(-2px,-3px) rotate(-4deg); } }
 @keyframes wp-scan { 0%, 45%, 100% { transform: translateX(-5px); } 34%, 70% { transform: translateX(5px); } }

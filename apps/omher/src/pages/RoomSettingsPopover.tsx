@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { OpMap } from "../lib/protocol";
 import { t } from "../i18n";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
 import type { Bot } from "../lib/protocol";
 import { guardedButton } from "../ui/actionButton";
@@ -236,7 +236,7 @@ export function RoomSettingsPopover({
                   onClick={() => toggleMember(cm.profile)}
                   data-testid={`room-member-toggle-${cm.profile}`}
                 >
-                  <Avatar bot={resolveRoomBot(cm.profile, localBots)} size={16} />
+                  <Avatar bot={resolveRoomBot(cm.profile, localBots)} size={AV.xs} />
                   <span>{cm.display_name}</span>
                 </button>
               );
@@ -286,7 +286,7 @@ export function RoomSettingsPopover({
                   onClick={() => setLeadId(rm.member_id)}
                   data-testid={`room-lead-${rm.member_id}`}
                 >
-                  <Avatar bot={resolveRoomBot(rm.profile || rm.display_name, localBots)} size={16} />
+                  <Avatar bot={resolveRoomBot(rm.profile || rm.display_name, localBots)} size={AV.xs} />
                   <span>{rm.display_name}</span>
                 </button>
               ))}

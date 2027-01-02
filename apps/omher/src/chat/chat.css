@@ -11,6 +11,23 @@
   font-size: 12.5px;
   line-height: 1.5;
 }
+/* The first screen of a bot: its character at full size, its name, and a few first messages. */
+.chat-hi { gap: 12px; font-size: 15px; color: var(--ink); }
+.chat-hi > .wp, .chat-hi > .ui-av { margin-bottom: 4px; }
+.chat-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; margin-top: 4px; }
+.chat-starters button {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  color: var(--body);
+  font-size: 12.5px;
+  text-align: start;
+  cursor: pointer;
+}
+.chat-starters button:hover { color: var(--ink); background: var(--hover); }
+.chat-starters button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.window.narrow .chat-starters button { min-height: 44px; }
 .chat-empty b {
   font-size: 13px;
   font-weight: 600;
@@ -1211,16 +1228,29 @@
   font-size: 12px;
   cursor: pointer;
 }
-.session-yolo button {
-  color: inherit;
-  border: 1px solid currentColor;
-  border-radius: 1em;
-  padding: 3px 6px;
+/* As quiet as the model beside it while the bot asks; it only takes colour once actions run without asking. */
+.session-yolo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 3px 7px;
+  border-radius: var(--r);
+  color: var(--muted);
+  transition: color 0.12s, background-color 0.12s, opacity 0.12s;
 }
-.session-yolo [aria-pressed="true"] {
-  color: var(--danger);
+.session-yolo-btn svg { width: 14px; height: 14px; flex: none; }
+.session-yolo-btn:hover { color: var(--ink); background: var(--hover); }
+.session-yolo :is(.session-yolo-btn, .session-yolo-more):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.session-yolo-btn[data-pending] { opacity: 0.6; }
+.session-yolo-btn[data-open] { color: var(--warn-text); }
+.session-yolo-btn[data-yolo] {
+  color: var(--warn-text);
+  background: color-mix(in srgb, var(--warn-text) 14%, transparent);
   font-weight: 600;
 }
+.session-yolo-more { padding: 3px 6px; border-radius: var(--r); color: var(--quiet); }
+.session-yolo-more:hover { color: var(--ink); background: var(--hover); }
 .composer-left .mp-wrap {
   min-width: 0;
   max-width: 100%;

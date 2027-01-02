@@ -22,6 +22,9 @@ function canActivate(button: HTMLButtonElement) {
   return button.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) !== false;
 }
 
+/** How long a re-read may keep drawing the answer before it. */
+export const LAST_SHOWN_MS = 3000;
+
 // Each window's store owns its request function. Keep only the latest verified
 // scope and marker per chat, not a profile setting or permission to write.
 const skips = new WeakMap<Props["request"], Map<string, string>>();
@@ -52,6 +55,7 @@ export function ApprovalMode({ bot, session, thread, running, scope, request }: 
     if (retry.current === document.activeElement) control.current?.focus();
     setPending(true);
     setState(undefined);
+    if (change) setLast(undefined);
     // A write that outlives its composer cannot confirm a preference.
     const prior = skips.get(request)?.get(owner);
     if (change) skips.get(request)?.delete(owner);
@@ -109,11 +113,21 @@ export function ApprovalMode({ bot, session, thread, running, scope, request }: 
       window.removeEventListener("focus", read);
     };
   }, [refresh, running]);
+  // Only for drawing. Every decision reads `state`, which a pending or failed read clears.
+  // A write clears it, and so does a read that takes too long: an old answer must not pass for the present one.
+  const [last, setLast] = useState<Op["result"]>();
+  useEffect(() => {
+    if (state || !pending) { setLast(state); return; }
+    const timer = setTimeout(() => setLast(undefined), LAST_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [state, pending]);
+  const shown = state ?? (pending ? last : undefined);
   if (!local) return null;
-  const detail = `${t("sessionYolo.policy")} ${t("sessionYolo.worker")}`;
+  const detail = `${state && !state.yolo ? t("sessionYolo.hint") + " " : ""}${t("sessionYolo.policy")} ${t("sessionYolo.worker")}`;
   return <>
   <span className="session-yolo" role="status" aria-atomic="true" title={detail}>
-    <button type="button" data-testid="approval-mode" aria-pressed={state?.yolo} ref={control} aria-disabled={!state || pending}
+    <button type="button" data-testid="approval-mode" className="session-yolo-btn" aria-pressed={state?.yolo}
+      data-open={shown && !shown.yolo && shown.profile === "off" ? "" : undefined} data-yolo={shown?.yolo ? "" : undefined} data-pending={pending || undefined} ref={control} aria-disabled={!state || pending}
       aria-description={detail}
       onClick={() => {
         const button = control.current;
@@ -144,17 +158,24 @@ export function ApprovalMode({ bot, session, thread, running, scope, request }: 
           window.removeEventListener("resize", check);
         }, { once: true });
       }}>
-      {t("sessionYolo.name")} {pending ? "…" : !state ? t("sessionYolo.unknown") : t(state.yolo ? "sessionYolo.on" : "sessionYolo.off")}
+      {/* One control: the shield and the approval rule while the bot asks, the bolt and YOLO once it does not. While a
+          read is on its way the last answer stays, dimmed, so the composer does not jump on every window focus. */}
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+        {shown?.yolo ? <path d="M9 1.8 3.6 9H8l-1 5.2L12.4 7H8z" fill="currentColor" />
+          : <path d={"M8 1.8 13 3.6v4c0 3-2 5.3-5 6.6-3-1.3-5-3.6-5-6.6v-4z" + (shown?.profile === "off" ? "M8 5v3.4M8 10.7v.1" : "M5.8 8l1.6 1.6 2.9-3.1")} />}
+      </svg>
+      <span className={shown && !shown.yolo ? "vh" : undefined}>
+        {t("sessionYolo.name")} {shown ? t(shown.yolo ? "sessionYolo.on" : "sessionYolo.off") : pending ? "…" : t("sessionYolo.unknown")}
+      </span>
+      {shown && !shown.yolo && <span data-testid="approval-profile">{t(`sessionYolo.profile.${shown.profile}`)}</span>}
     </button>
-    {state && <span data-testid="approval-profile">
-      {t("sessionYolo.profile", { mode: t(`sessionYolo.profile.${state.profile}`) })}
-    </span>}
-    {state && remembered && <button type="button" onClick={() => {
+    {shown && remembered && <button type="button" className="session-yolo-more" aria-disabled={!state || undefined} onClick={() => {
+      if (!state) return;
       skips.get(request)?.delete(owner);
       setRemembered(false);
       control.current?.focus();
     }}>{t("sessionYolo.ask")}</button>}
-    {!state && !pending && <button ref={retry} type="button" aria-label={t("sessionYolo.retry")} onClick={() => {
+    {!state && !pending && <button ref={retry} type="button" className="session-yolo-more" aria-label={t("sessionYolo.retry")} onClick={() => {
       control.current?.focus();
       void refresh();
     }}>↻</button>}

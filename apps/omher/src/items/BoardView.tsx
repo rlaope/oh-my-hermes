@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
-import { Avatar, ModelIcon, Spinner } from "../ui";
+import { AV, Avatar, ModelIcon, Spinner } from "../ui";
 import { poolWaitFor } from "../settings/accounts/poolWait";
 import type { KanbanTask as BoardTask } from "../lib/kanbanBoard";
 import { BOARD_POLL_MS, boardColumns, boardWaitLine, COLUMN_KEY, doneEvidence, readBoard, sideOf, useBoard } from "./board";
@@ -172,7 +172,7 @@ function Card({ task, name, mine, on, onOpen }: { task: BoardTask; name: string;
       <span className="kv-card-who">
         {task.assignee ? (
           <>
-            <Avatar bot={task.assignee} size={14} />
+            <Avatar bot={task.assignee} size={AV.xs} />
             <span className="kv-who" data-testid="kv-who">
               {name}
             </span>

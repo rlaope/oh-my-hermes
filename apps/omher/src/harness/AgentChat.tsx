@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bubble } from "../chat/parts/Bubble";
 import { StepRow } from "../chat/activity/Activity.slot";
 import { SubagentLine } from "../chat/activity/Subagents";
-import { Avatar, ChevronRight, CloseIcon, Spinner } from "../ui";
+import { AV, Avatar, ChevronRight, CloseIcon, Spinner } from "../ui";
 import { elapsed } from "../app/time";
 import { useClock } from "../app/clock";
 import { useNarrow } from "../app/narrow";
@@ -435,7 +435,7 @@ export function AgentChat({
           <nav className="ac-crumbs" aria-label={t("harness.trail")} data-testid="agent-chat-trail">
             {!own && (
               <span className="ac-crumb root">
-                <Avatar bot={bot} size={14} />
+                <Avatar bot={bot} size={AV.xs} />
                 {botName || bot}
               </span>
             )}
@@ -711,7 +711,7 @@ export function AgentChatTimeline({
 
   const from = (
     <>
-      {parentFacts ? <HarnessFace facts={parentFacts} size={12} /> : <Avatar bot={bot} size={12} />}
+      {parentFacts ? <HarnessFace facts={parentFacts} size={12} /> : <Avatar bot={bot} size={AV.xs} />}
       <span data-testid="bubble-from-name">{parentName}</span>
     </>
   );

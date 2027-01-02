@@ -17,8 +17,9 @@ function split(svg: string) {
   if (cut <= 3 || colors.length < 3 || (!curved && points.length !== 2)) return;
   const x = curved ? 50 : (+points[0][1] + +points[1][1]) / 2;
   const y = curved ? 60 : +points[0][2];
+  const gap = curved ? 24 : Math.abs(+points[1][1] - +points[0][1]);
   return {
-    body: image(svg.slice(svg.indexOf(">") + 1, cut)), eyes: image(eyes), x, y, curved,
+    body: image(svg.slice(svg.indexOf(">") + 1, cut)), eyes: image(eyes), x, y, gap, curved,
     skin: colors[1][1], shadow: colors[2][1], adjust: Math.min(5, Math.max(-3, (y - 55) / 2)),
   };
 }

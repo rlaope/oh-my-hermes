@@ -393,7 +393,7 @@
 }
 .au-row {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) 176px 132px 30px;
+  grid-template-columns: 28px minmax(0, 1fr) 176px 132px 30px;
   gap: 12px;
   align-items: center;
   padding: 10px 14px;
@@ -1136,7 +1136,7 @@
 }
 @container aulist (max-width: 560px) {
   .au-row {
-    grid-template-columns: 26px minmax(0, 1fr) 30px;
+    grid-template-columns: 28px minmax(0, 1fr) 30px;
     row-gap: 3px;
   }
   .au-row > .ui-av {

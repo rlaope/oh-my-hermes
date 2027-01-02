@@ -15,7 +15,7 @@ import { listable } from "../addbot/list";
 import { openExternal } from "../lib/openExternal";
 import { appSounds, setSoundsEnabled, setSoundsVolume, soundsEnabled, soundsVolume } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
-import { Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
+import { AV, Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
 import { reasoningPill } from "../chat/model/levels";
 import { Appearance } from "./Appearance";
@@ -250,7 +250,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
             </NavItem>
             {s.bots.map((b) => (
               <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-                <Avatar bot={b.name} size={18} />
+                <Avatar bot={b.name} size={AV.sm} />
                 <span className="st-nav-n">{b.display_name}</span>
               </NavItem>
             ))}
@@ -536,7 +536,7 @@ function BotCard({ bot }: { bot: Bot }) {
       data-testid={`bot-card-${bot.name}`}
     >
       <span className="bc-top">
-        <Avatar bot={bot.name} size={40} />
+        <Avatar bot={bot.name} size={AV.lg} />
         <span className="bc-id">
           <b>{bot.display_name}</b>
           <span>

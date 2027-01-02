@@ -1,3 +1,4 @@
+import type { Pose } from "../state/avatarScene";
 import type { Bot } from "../lib/protocol";
 import type { SwarmRun, SwarmSummary, SwarmTicket } from "./types";
 
@@ -71,6 +72,13 @@ export const initialRun = (runs: SwarmSummary[], draft: string) =>
 
 export const shouldPoll = (run: SwarmRun) => !isFinished(run) && !run.paused &&
   (run.status !== "blocked" || run.tickets.some(ticket => ticket.status === "running"));
+
+/** What the ticket's bot is seen doing. A paused or waiting bot keeps its resting face. */
+export const poseOf = (run: SwarmRun, ticket: SwarmTicket): Pose | undefined => {
+  const state = stateOf(run, ticket);
+  if (state === "running" && !isFinished(run)) return ({ plan: "focus", work: "run", review: "read", synthesis: "write" } as const)[ticket.role];
+  return state === "blocked" ? "stuck" : state === "done" ? "done" : undefined;
+};
 
 export type TicketState = SwarmTicket["status"] | "paused";
 export const stateOf = (run: SwarmRun, ticket: SwarmTicket): TicketState =>

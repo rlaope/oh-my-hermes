@@ -3,7 +3,7 @@ import { useNarrow } from "../../app/narrow";
 import type { MessageItem } from "../../state/store";
 import type { Bot } from "../../lib/protocol";
 import { useReadAloud } from "../voice/ReadAloud";
-import { Avatar, LiveRing, SourceIcon } from "../../ui";
+import { AV, Avatar, LiveRing, SourceIcon } from "../../ui";
 import { Markdown } from "./Markdown";
 import { MediaList } from "./Media";
 import { splitMedia } from "./mediaLines";
@@ -376,12 +376,12 @@ export const Bubble = memo(function Bubble({
     (faceEl ? (
       <span className={`msg-face${face === false ? " blank" : ""}`}>{faceEl}</span>
     ) : (
-      <Avatar bot={bot} size={28} className={`msg-face${face === false ? " blank" : ""}`} />
+      <Avatar bot={bot} size={AV.md} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   const body = (
     <div className={`msg a${streaming ? " streaming" : ""}${progress ? " progress" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
       {bot && live && face !== false ? (
-        <LiveRing on size={28} gap={3} testId="face-ring" seed={bot}>
+        <LiveRing on size={AV.md} gap={3} testId="face-ring" seed={bot}>
           {faceNode}
         </LiveRing>
       ) : (

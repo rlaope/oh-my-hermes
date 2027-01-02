@@ -18,7 +18,7 @@ import { TermAskActs } from "../sidebar/Needs";
 import { selectSidebarBots, useStore } from "../state/store";
 import { RemoveThreadButton } from "../threads/ThreadTree";
 import { StatusGlyph } from "../threads/StatusGlyph";
-import { Avatar, PlusIcon } from "../ui";
+import { AV, Avatar, PlusIcon } from "../ui";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
 import { buildSpaces, canMoveThread, defaultSpaceBot, newThreadBots, spaceThreadOptions, type SpaceThreadEntry } from "./spaceModel";
 import "../pages/pages.css";
@@ -144,7 +144,7 @@ export function SpacePage({ spaceId, onOpenThread }: {
           className="sp-card-open"
           onClick={() => void (onOpenThread ?? s.openThread)(entry.bot.name, entry.row.thread)}
         >
-          <Avatar bot={entry.bot.name} size={18} />
+          <Avatar bot={entry.bot.name} size={AV.sm} />
           <StatusGlyph status={entry.status} />
           <span className="sp-card-title">{title}</span>
           {detail && <span className="sp-card-detail">{detail}</span>}
@@ -229,7 +229,7 @@ export function SpacePage({ spaceId, onOpenThread }: {
                         className="sp-wait-link"
                         onClick={() => void (onOpenThread ?? s.openThread)(entry.bot.name, entry.row.thread)}
                       >
-                        <Avatar bot={entry.bot.name} size={18} />
+                        <Avatar bot={entry.bot.name} size={AV.sm} />
                         <span className="sp-wait-title">{title}</span>
                       </button>
                       <RemoveThreadButton bot={entry.bot.name} row={entry.row} status={entry.status} />

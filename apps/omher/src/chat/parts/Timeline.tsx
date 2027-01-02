@@ -19,9 +19,9 @@ import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { lang, t } from "../../i18n";
 import { timelineRows } from "./timelineRows";
-import { ConversationAvatar } from "../../ui/LiveAvatar";
+import { ConversationAvatar, PoseAvatar } from "../../ui/LiveAvatar";
 import { SETTLE_MS } from "../../ui/faceMotion";
-import { Avatar } from "../../ui";
+import { AV } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
@@ -73,6 +73,8 @@ type TimelineProps = {
   connectionNotice?: boolean;
   /** what an empty chat says instead of "Say hi to <bot>" (a new thread asks what it is about): one line, not two */
   emptyHint?: ReactNode;
+  /** An empty main chat offers a few first messages; choosing one writes it in the composer and never sends it. */
+  onStarter?: (text: string) => void;
   /** what goes under a bot answer (a thread's pull request cards) */
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
@@ -114,6 +116,7 @@ const Transcript = memo(function Transcript({
   onEditLast,
   connectionNotice = true,
   emptyHint,
+  onStarter,
   afterAnswer,
   speak,
   messageReply,
@@ -403,7 +406,7 @@ const Transcript = memo(function Transcript({
         return (
           <>
             <Bubble item={it} bot={bot.name} face={it.id === midFace || !botSpoke(prev)} faceEl={it.id === midFace && speak
-              ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" /> : face}
+              ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={AV.md} className="msg-face" /> : face}
               onReplyTarget={onReplyTarget}
               quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} genuiBot={genuiBot} passive={it.previewOnly} />
             {!it.previewOnly && afterAnswer?.(it)}
@@ -488,7 +491,7 @@ const Transcript = memo(function Transcript({
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
   // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
   const workingFace = speak && chat?.turn && !asking
-    ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" />
+    ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={AV.md} className="msg-face" />
     : face;
   const writingRow = writing ? (
     <div key="live-writing" ref={watchRow} className="row row-assistant" data-kind="streaming">
@@ -619,9 +622,14 @@ const Transcript = memo(function Transcript({
         (emptyHint ?? (
           // a chat with nothing in it yet: the bot's face and one line, in the middle of the empty column (as a date
           // divider at the top it left the rest of the column blank)
-          <div className="chat-empty" data-testid="chat-hello">
-            {face ?? <Avatar bot={bot.name} size={40} />}
+          <div className="chat-empty chat-hi" data-testid="chat-hello">
+            {face ?? <PoseAvatar bot={bot.name} size={AV.hero} pose={bot.status === "offline" ? undefined : "hello"} />}
             <span>{t("tl.sayHi", { bot: bot.display_name })}</span>
+            {onStarter && <div className="chat-starters" role="group" aria-label={t("tl.starters")} data-testid="chat-starters">
+              {(["tl.start.can", "tl.start.folder", "tl.start.plan"] as const).map((key) => (
+                <button key={key} type="button" onClick={() => onStarter(t(key))}>{t(key)}</button>
+              ))}
+            </div>}
           </div>
         ))}
       {rows(items, (it, i) => {

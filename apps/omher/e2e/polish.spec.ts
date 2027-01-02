@@ -68,7 +68,7 @@ test("a chat with no messages says hi in the middle of the column, with the bot'
   await open(page);
   await page.getByTestId("bot-omh-tui").click();
   const hello = page.getByTestId("chat-hello");
-  await expect(hello).toHaveText("Say hi to OMH TUI");
+  await expect(hello.locator(":scope > span").last()).toHaveText("Say hi to OMH TUI");
   await expect(hello.locator(".ui-av")).toBeVisible();
   // centred in the timeline's height: the gaps above and below it differ by little, no 600px band under a top line
   const [tl, box] = await Promise.all([page.getByTestId("timeline").boundingBox(), hello.boundingBox()]);
@@ -76,6 +76,12 @@ test("a chat with no messages says hi in the middle of the column, with the bot'
   const below = tl!.y + tl!.height - (box!.y + box!.height);
   expect(Math.abs(above - below)).toBeLessThan(60);
   await expect(page.getByTestId("timeline").locator(".day", { hasText: "Say hi" })).toHaveCount(0);
+  // a first message goes into the composer beside what was typed, and is not sent
+  await page.getByTestId("composer").fill("mine");
+  await page.getByTestId("chat-starters").getByRole("button").first().click();
+  await expect(page.getByTestId("composer")).toHaveValue("mine\nWhat can you help me with?");
+  await expect(page.getByTestId("composer")).toBeFocused();
+  await expect(hello).toBeVisible();
 });
 
 test("a link lost for a moment moves nothing; a bot that is offline says so beside the words already typed", async ({ page }) => {
