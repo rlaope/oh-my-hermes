@@ -18,13 +18,14 @@ class QuietReadTests(NotesCase):
 
     def test_a_turn_that_only_asks_to_see_something_gets_no_footer(self) -> None:
         for at, words in enumerate(("show me the config", "what does this module do?", "Is the cron on?", "please summarize the README",
-                                    "what do you remember about the trip", "mostre o arquivo de rotas", "onde fica isso?")):
+                                    "what do you remember about the trip", "mostre o arquivo de rotas", "onde fica isso?",
+                                    "why does the export fail?", "Can you write a summary of the authentication flow and token refresh?")):
             for tool in ("read_file", "search_files"):
                 with self.subTest(words=words, tool=tool):
                     self.assertIsNone(self.after(words, tool, turn_id=f"t{at}"))
 
     def test_a_project_change_is_pointed_at_the_card_once(self) -> None:
-        for at, words in enumerate(("people stay logged in too long", "why does the export fail?", "can you fix the header",
+        for at, words in enumerate(("people stay logged in too long", "fix the export failure", "can you fix the header",
                                     "o login está lento", "the bundle must stay under 300 KB")):
             with self.subTest(words=words):
                 self.assertIn("kanban_create", json.loads(self.after(words, turn_id=f"t{at}"))["omh_next"])

@@ -212,14 +212,14 @@ _CLAIM_TESTED_RE: Final = re.compile(
     r"\b(?:all\s+)?(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+)?(?:tests?|test\s+suite|checks?)\s+"
     r"(?:pass(?:ed|ing)?|are\s+passing|are\s+green|succeeded|ran\s+cleanly)\b"
     r"|\b(?:i\s+(?:have\s+)?)?(?:ran|executed)\s+(?:the\s+)?(?:unit\s+|integration\s+|targeted\s+|full\s+)?(?:tests?|test\s+suite|pytest|unittest)\s+and\s+(?:(?:they|it|everything)\s+)?(?:all\s+)?(?:pass(?:ed)?|succeeded|(?:are|were)\s+green)\b"
-    r"|\b(?:i\s+(?:have\s+)?)?tested\s+(?:it|this|that|the\s+(?:fix|change|changes|code|patch|module|endpoint|feature))\b"
+    r"|(?P<attempt_en>\b(?:i\s+(?:have\s+)?)?tested\s+(?:it|this|that|the\s+(?:fix|change|changes|code|patch|module|endpoint|feature))\b)"
     r"|\btested\s+and\s+(?:passing|passed|working|verified|green)\b"
     r"|\b(?:todos\s+os\s+)?testes?\s+(?:passaram|passando|est[aã]o\s+verdes|foram\s+aprovados|rodaram\s+com\s+sucesso)\b"
     r"|\b(?:eu\s+)?(?:rodei|executei)\s+os?\s+testes?\s+e\s+(?:todos\s+)?(?:passaram|funcionou)\b"
     r"|\b(?:j[aá]\s+)?(?:foi\s+|est[aá]\s+)?testad[oa]\b"
     r"|\b(?:rodei|executei)\s+(?:os?\s+)?testes?\s+e\s+(?:todos\s+|tudo\s+)?(?:passaram|passou|deu\s+certo)\b"
     r"|\btestei\s+(?:e\s+)?(?:funcionou|passou|deu\s+certo)\b"
-    r"|\bj[aá]\s+testei\b"
+    r"|(?P<attempt_pt>\bj[aá]\s+testei\b)"
     r")"
 )
 
@@ -508,9 +508,9 @@ def detect_receipt_gaps(reply_text: str, truth: turn_truth.TurnTruth) -> tuple[R
             _REPORTED_FAILURE_RE.search(part) and (_TEST_WORD_RE.search(part) or not _DELIVERY_RE.search(part))
             for part in _CONTRAST_RE.split(whole))
 
-        if not no_pass_claimed and _CLAIM_TESTED_RE.search(sentence):
-            if not has_passing_test:
-                _add("tested")
+        test_claims = tuple(_CLAIM_TESTED_RE.finditer(sentence))
+        if not has_passing_test and any(not claim.lastgroup or not no_pass_claimed for claim in test_claims):
+            _add("tested")
 
         if not no_pass_claimed and _CLAIM_FIXED_RE.search(sentence):
             if not (has_file_edit and (has_passing_test or has_passing_verify)):

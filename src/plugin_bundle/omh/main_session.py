@@ -101,7 +101,7 @@ _ASKS_TO_SEE = re.compile(
     re.IGNORECASE)
 # Asking why something went wrong is not asking to mend it.
 _ASKS_TO_EXPLAIN = re.compile(
-    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:tell\s+me\s+why|diga\s+por\s*que|explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
+    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:tell\s+me\s+why|diga\s+por\s*que|why|por\s*que|explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
     re.IGNORECASE)
 _SYMPTOM = re.compile(r"\b(?:wrong|broken|bug|errors?|fail\w*|crash\w*|slow|erro|falh\w+|lent[oa])\b", re.IGNORECASE)
 # A second request after the explanation, whatever its verb: "explain why it failed and patch it".
@@ -1436,10 +1436,14 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
     r"showing|summari[sz]ing|that (?:explains|shows|describes)|sobre|explicando|mostrando|descrevendo|resumindo|"
     r"disso|disto|desse|dessa|do|da|dos|das)\b)))", re.IGNORECASE)
 # A second thing is asked for, or the text goes into the codebase.
+_DOCUMENT_FOLLOWUP = re.compile(
+    r"(?:\b(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)\b|[.;:,!?\n])\s+"
+    r"(?:please\s+|por favor\s+)?(?:add|change|update|edit|fix|implement|rename|remove|delete|write|"
+    r"wire|embed|rewrite|revert|patch|repair|resolve|send|publish|adicion\w+|atualiz\w+|alter\w+|corri\w+|"
+    r"escrev\w+|remov\w+|resolv\w+|envi\w+|public\w+)\b", re.IGNORECASE)
+# A product destination or recurring action is not a standalone document.
 _MORE_THAN_A_DOCUMENT = re.compile(
-    r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;:,!?\n]\s*\S"
-    # it names a place in a product, or a thing that has to happen on its own
-    r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
+    r"(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
     r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer|home\s?page)s?(?![\w-])"
     r"|\b(?:when(?:ever)?|every time|each time|(?:after|on) (?:each|every)|automatically|quando|sempre que|(?:ap[oó]s|depois de) cada|a cada|automaticamente)\b", re.IGNORECASE)
 # A screen named as what the text is about ("a diagram of the checkout page") is not a place to put it.
@@ -1465,7 +1469,7 @@ _DOCUMENT_SOURCE = re.compile(r"\b(?:what (?:is|'s|you (?:find|see))|o que (?:es
 def _only_a_document(words: str) -> bool:
     """A document is asked for and nothing else. When in doubt the project note stays."""
     asked = _ASKS_FOR_A_DOCUMENT.search(words)
-    if not asked or any(
+    if not asked or _DOCUMENT_FOLLOWUP.search(words, asked.end()) or any(
         not _DOCUMENT_SOURCE.search(words, asked.end(), destination.start())
         for destination in _PROJECT_DOCUMENT.finditer(words, asked.end())
     ):

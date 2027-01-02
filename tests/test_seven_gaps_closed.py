@@ -689,6 +689,37 @@ class SixthReviewTests(Case):
             with self.subTest(text=text):
                 self.assertEqual(verbs(text), [])
 
+    def test_unrelated_failures_do_not_excuse_an_explicit_test_pass(self) -> None:
+        for text in ("All tests passed, but lint failed.", "All tests passed and lint failed.",
+                     "Os testes passaram, mas o lint falhou."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), ["tested"])
+        self.assertEqual(verbs("I tested it, but pytest failed."), [])
+
+    def test_unreached_inspection_is_not_a_verification(self) -> None:
+        terminal("exit 0 && git status --short")
+        self.assertEqual(verbs("I verified it."), ["verified"])
+        terminal("git status --short && exit 0")
+        self.assertEqual(verbs("I verified it."), [])
+
+    def test_npm_only_credits_its_test_phase(self) -> None:
+        for n, output in enumerate((
+            "> demo@1.0.0 test\n> node --test\nℹ tests 1\nℹ pass 0\nℹ skipped 1\n",
+            "> demo@1.0.0 pretest\n8 tests passed\n> demo@1.0.0 test\n> node --test\n.\n",
+            "> demo@1.0.0 pretest\n8 tests passed\n",
+        )):
+            with self.subTest(output=output):
+                self.assertEqual(self._claim(n, "npm test --if-present", output), ["tested"])
+        self.assertEqual(self._claim(3, "npm test --if-present", "> demo@1.0.0 test\nℹ pass 1\n"), [])
+        self.assertEqual(self._claim(4, "npm test", "> demo@1.0.0 test\nℹ pass 0\nℹ skipped 1\n"), ["tested"])
+
+    def test_a_question_or_document_can_mention_multiple_subjects(self) -> None:
+        for text in ("Why did the build fail?", "Por que o build falhou?",
+                     "Can you write a summary of the authentication flow and token refresh?"):
+            with self.subTest(text=text):
+                self.assertTrue(main_session._routine(text))
+        self.assertFalse(main_session._routine("Why did the build fail? Please fix it."))
+
     def test_resolve_as_a_request_is_a_change(self) -> None:
         for text in ("Can you resolve the merge conflicts?", "Explique os conflitos de merge e resolva-os."):
             with self.subTest(text=text):
