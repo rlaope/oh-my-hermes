@@ -26,11 +26,11 @@ for line in sys.stdin:
         log.write(line)
     if request.get('method') in ('initialize', 'session/new', 'session/load'):
         print(next(frames), flush=True)
-    elif request.get('method') == 'session/set_config_option' and request['params']['configId'] == 'thought_level':
+    elif request.get('method') == 'session/set_config_option' and request['params']['configId'] in ('thought_level', 'mode'):
         options = json.loads((root / 'recording').read_text(encoding='utf-8').splitlines()[1])['result']['configOptions']
-        effort = next(row for row in options if row['id'] == 'thought_level')
-        assert request['params']['value'] in [choice['value'] for choice in effort['options']]
-        effort['currentValue'] = request['params']['value']
+        setting = next(row for row in options if row['id'] == request['params']['configId'])
+        assert request['params']['value'] in [choice['value'] for choice in setting['options']]
+        setting['currentValue'] = request['params']['value']
         print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'configOptions': options}}), flush=True)
     else:
         for frame in frames:
@@ -167,9 +167,116 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.see('Tab commands')
             self.send(b'\x04')
             self.see('nothing to resume')
-            init, opened, changed = self.requests()
+            init, opened, changed, closed = self.requests()
+            self.assertEqual(closed['method'], 'session/close')
+            self.assertEqual(closed['params'], {'sessionId': changed['params']['sessionId']})
             self.assertEqual(changed['method'], 'session/set_config_option')
             self.assertEqual(changed['params']['value'], 'gemini-4-carbon')
+
+    def test_session_mode_needs_fresh_keys_after_both_transitions(self):
+        with self.launch('1-plain'):
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'/permissions accept-edits\r\x1b[C\r')
+            self.see('› Cancel')
+            self.send(b'\x1b[C\r')
+            self.see('› Apply')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertEqual(len(self.requests()), 2)
+            self.send(b'\r')
+            self.see('Ready  ·  accept-edits')
+            init, opened, change = self.requests()
+            self.assertEqual(change['method'], 'session/set_config_option')
+            self.assertEqual(change['params']['configId'], 'mode')
+            self.assertEqual(change['params']['value'], 'accept-edits')
+            self.send(b'/exit\r')
+
+    def test_inline_hint_local_controls_and_mouse_do_not_submit(self):
+        with self.launch('1-plain'):
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'/cap')
+            self.see('/capabilities')
+            self.send(b'abilities\r')
+            self.see('Session options:')
+            self.send(b'\x1b')
+            self.see('Tab commands')
+            self.send(b'\t')
+            self.see('Commands')
+            self.send(b'\x1b[<65;2;3M\r')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertIn('Filter:', self.screen())
+            self.send(b'\x1b')
+            self.see('Tab commands')
+            self.assertEqual([r['method'] for r in self.requests()], ['initialize', 'session/new'])
+            self.send(b'\x04')
+
+    def test_history_rewind_and_visit_stats_never_replay_a_prompt(self):
+        with self.launch('1-plain'):
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'check these changes\r')
+            self.see('check these changes')
+            self.see('Ready')
+            self.send(b'/usage\r')
+            self.see('This visit: 1 turn')
+            self.send(b'\x12')
+            self.see('Enter read')
+            self.see('You: check these changes')
+            self.send(b'\x1b')
+            self.see('Tab commands')
+            self.send(b'/rewind\r')
+            self.see('Enter edit text')
+            self.send(b'\x1b[13u\r')
+            self.see('❯ check these changes')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertEqual([r['method'] for r in self.requests()], ['initialize', 'session/new', 'session/prompt'])
+            self.send(b'\x03')
+            self.see('Tab commands')
+            self.send(b'\x04')
+
+    def test_file_menu_stages_a_snapshot_and_needs_another_enter(self):
+        with self.launch('1-plain'):
+            path = self.log.parent / 'manual.txt'
+            path.write_text('snapshot')
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'read @man\t')
+            self.see('Workspace files')
+            self.send(b'\x1b[13u\r')
+            self.see('[File 1: manual.txt]')
+            self.terminal.pump(0.2, full_window=True)
+            self.assertEqual(len(self.requests()), 2)
+            path.write_text('changed')
+            self.send(b'\r')
+            self.terminal.pump(5, until=lambda: len(self.requests()) == 3 and 'Ready' in self.screen())
+            self.see('Ready')
+            self.send(b'\x04')
+            self.see('Resume: omh --antigravity --resume ')
+            requests = self.requests()
+            self.assertEqual([r['method'] for r in requests],
+                             ['initialize', 'session/new', 'session/prompt', 'session/close'])
+            self.assertEqual(requests[2]['params']['prompt'][1]['resource']['text'], 'snapshot')
+            self.assertEqual(requests[3]['params'], {'sessionId': requests[2]['params']['sessionId']})
+
+    def test_file_filter_keeps_batched_edits_but_discards_their_enter(self):
+        with self.launch('1-plain'):
+            (self.log.parent / 'manual.txt').write_text('manual')
+            (self.log.parent / 'main.txt').write_text('main')
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'/file\r')
+            self.see('Workspace files')
+            self.send(b'man\r')
+            self.terminal.pump(0.5, full_window=True)
+            self.assertIn('Filter: man', self.screen())
+            self.assertNotIn('[File 1:', self.screen())
+            self.send(b'\r')
+            self.see('[File 1: manual.txt]')
+            self.assertEqual(len(self.requests()), 2)
+            self.send(b'\x03')
+            self.see('Tab commands')
+            self.send(b'\x04')
 
     def test_resume_without_extra_tools_or_replay(self):
         sid = recording('2-resume')[1]['result']['sessionId']
@@ -182,4 +289,5 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertEqual(opened['params']['mcpServers'], [])
             self.send(b'\x04')
             self.see('Resume: omh --antigravity --resume ' + sid)
-            self.assertEqual(self.requests(), [init, opened])
+            self.assertEqual(self.requests(), [init, opened, {'jsonrpc': '2.0', 'id': 3, 'method': 'session/close',
+                                                            'params': {'sessionId': sid}}])

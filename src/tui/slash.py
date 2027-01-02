@@ -97,7 +97,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("whats-new", LOCAL, "Show what changed in this version of OMH (also said once after an update)",
                  ("whatsnew",)),
     SlashCommand("quit", LOCAL, "Leave the OMH TUI", ("exit",)),
-    SlashCommand("antigravity", LOCAL, "Switch to Google's agent [name]; /antigravity accounts lists names; context quotes messages"),
+    SlashCommand("antigravity", LOCAL, "Switch to Google's agent [name]; Alt+G keeps the draft; accounts lists names; context quotes messages"),
     SlashCommand("new", LOCAL, "Start a new session", ("clear", "reset")),
     SlashCommand("sessions", LOCAL, "Browse local profiles' sessions (an id or exact title asks the gateway to switch)",
                  ("switch", "session", "resume"), echo_bare=False, menu_aliases=("resume",)),
@@ -149,6 +149,10 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("topup", LOCAL, "Nous credit balance and the top-up link (Hermes' /topup)"),
     SlashCommand("reload-skills", LOCAL, "Re-scan Hermes' skills, so one installed since the start runs as /<name>",
                  ("reload_skills",)),
+    # Keep /sessions and /details first on their existing short prefixes.
+    SlashCommand("workspace", LOCAL, "Paired work · live, skills, hooks, memory or todos"),
+    SlashCommand("sync", LOCAL, "Inspect paired sharing · preview, refresh, pause, resume or off"),
+    SlashCommand("defaults", LOCAL, "Per-agent preferences and the bare omh launch choice"),
     # Claude Code's names for Hermes' commands.
     SlashCommand("cost", RENAMED, "Token usage and rate limits (Hermes' /usage)", target="usage"),
     SlashCommand("permissions", RENAMED, "Show or set the persistent approval mode (Hermes' /approvals)", target="approvals"),
@@ -236,6 +240,15 @@ class SlashInvocation:
         return self.command is not None and self.command.name == "persistent"
 
     @property
+    def workspace_view(self) -> bool:
+        """Looking at the paired dashboard is not a new objective or a pause request."""
+        if not self.command or self.command.name != 'workspace':
+            return False
+        from .agent_runtime import LIVE_PAGES
+
+        return not self.arg or self.arg.partition(' ')[0] in (*LIVE_PAGES, 'live', 'hooks', 'skills') or self.arg in ('todos', 'memory')
+
+    @property
     def text(self) -> str:
         """The command as `slash.exec` takes it: no leading slash."""
         return f"{self.name} {self.arg}".rstrip()
@@ -288,6 +301,7 @@ def parse_slash(text: str) -> SlashInvocation | None:
 # Closed: each name is here for the reason beside it, measured from what the command does.
 RUNS_DURING_TURN = frozenset({
     "antigravity",  # refuse immediately while busy; a change of input owner must never be queued
+    "sync",  # pausing or retiring a grant must not wait for a model response
     "persistent",  # pause, stop or inspect immediately, even during a turn
     "stop",  # Hermes' /stop: interrupts the running turn, which is what it is for
     "steer",  # puts text into the running turn (Ctrl+Enter's command)

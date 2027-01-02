@@ -398,6 +398,11 @@ class GatewayClient:
         with self._inbox_ready:
             self._signal_wake()
 
+    def pending_count(self) -> int:
+        """Activity indicator for a borrowed terminal. Don't consume events or touch the wake pipe."""
+        with self._inbox_ready:
+            return len(self._inbox)
+
     def poll(self, timeout: float = 0.0) -> list[Inbound]:
         """Every queued inbound item, waiting up to `timeout` for the first one."""
         deadline = self._clock() + timeout

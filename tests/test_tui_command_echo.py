@@ -13,7 +13,7 @@ import unittest
 from test_tui_modes import answer, make_app, notices
 from test_tui_muscle_memory import commands, send
 from omh.tui.app import REWIND_BUSY_NOTICE
-from omh.tui.slash import COMMANDS, LOCAL
+from omh.tui.slash import COMMANDS, LOCAL, completions
 from omh.tui.transcript import AssistantBlock
 
 # The bare commands with nothing to attribute, and the ones that print and keep their echo.
@@ -21,7 +21,7 @@ QUIET = ("keys", "history", "rewind", "sessions", "logs", "dag", "diff", "bots",
          "theme")
 ECHOED = ("help", "todos", "persistent", "queue", "copy", "details", "export", "effort", "omh-model", "reload-skills", "image",
           "paste", "new", "quit", "steer", "topup", "wallpaper", "whats-new", "gateway", "reasoning", "yolo",
-          "timestamps", "antigravity")
+          "timestamps", "antigravity", "workspace", "sync", "defaults")
 
 
 class EchoTests(unittest.TestCase):
@@ -30,6 +30,20 @@ class EchoTests(unittest.TestCase):
         self.assertEqual(local, set(QUIET) | set(ECHOED))
         quiet = {command.name for command in COMMANDS if command.route == LOCAL and not command.echo_bare}
         self.assertEqual(quiet, set(QUIET))
+
+    def test_local_workspace_reports_keep_their_echo_without_sending(self) -> None:
+        for name in ("workspace", "sync", "defaults"):
+            with self.subTest(name=name):
+                app, client = make_app()
+                send(app, f"/{name}")
+                self.assertEqual(commands(app), [f"/{name}"])
+                self.assertFalse(client.named("prompt.submit") or client.named("slash.exec"))
+
+    def test_workspace_reports_keep_existing_first_choices_for_short_prefixes(self) -> None:
+        for prefix, name in (("s", "sessions"), ("d", "details"), ("de", "details"),
+                             ("sy", "sync"), ("def", "defaults"), ("wo", "workspace")):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(completions(prefix, [])[0].name, name)
 
     def test_a_bare_picker_or_pager_command_leaves_no_echo(self) -> None:
         for name in ("keys", "history", "rewind", "sessions", "logs", "redraw", "theme"):

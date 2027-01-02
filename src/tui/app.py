@@ -233,6 +233,7 @@ from .motion import ENTER_TICK_SECONDS, Arrival
 from .modes import (
     COMPACT_MODEL_CELLS,
     BADGE_GAP,
+    EFFORT_DEFAULT,
     HERMES_OWN_CYCLE,
     INFO_GAP,
     INFO_SEPARATOR,
@@ -416,14 +417,13 @@ from .theme import (
     without_colour,
 )
 from .transcript import (
+    OUTPUT_INDENT, OUTPUT_MARK,
     NOTICE_ERROR,
     NOTICE_INFO,
     NOTICE_OK,
     NOTICE_WARN,
     OUTPUT_FAILED,
     is_recovery_status,
-    OUTPUT_INDENT,
-    OUTPUT_MARK,
     OUTPUT_MARKED,
     RAIL,
     STEER_QUEUED,
@@ -438,12 +438,12 @@ from .transcript import (
     UserBlock,
     as_text,
     block_rows,
-    queued_prompt_rows,
     compact_count,
     may_become_interrupt_sentinel,
     review_line,
 )
 from . import proofread
+from .terminal_shell import QUEUE_EDIT_HINT, QUEUE_HELD_HINT, live_tail, queue_lines
 from .ui_chart import ChartPager, ChartView
 from .update_notice import UpdateCheck, fetch_latest
 from .update_notice_switch import update_check_off
@@ -898,9 +898,6 @@ WAITING_ANSWER = "waiting for your answer"
 # says what the person can do with it: the key that sends it into the turn now (`session.redirect`, or a cut-in for
 # one with images), Ctrl+Enter where the terminal tells it from Enter, else Ctrl+J; and Up, which takes it back.
 QUEUE_GLYPH = "⧗ "  # only the width the rows under the composer line up with (`_image_wait_line`)
-QUEUE_ROWS = 3
-QUEUE_EDIT_HINT = "Queued · ↑ to edit"
-QUEUE_HELD_HINT = "Held · ↑ to edit"
 PAUSED_QUEUE_NOTICE = "Hermes paused this session after a lost turn. Run /queue to see how to recover it."
 QUEUE_CONTROLS_SHARED_ONLY = (
     "/queue cancel and /queue discard act on inputs a shared Hermes gateway holds. This session has none: "
@@ -2034,34 +2031,6 @@ def first_line(text: str) -> str:
     return text.strip().split("\n", 1)[0]
 
 
-def queue_lines(
-    prompts: Sequence[tuple[str, tuple[str, ...], tuple[Preview | None, ...]]], width: int, theme: Theme,
-    hint: str = QUEUE_EDIT_HINT,
-) -> list[Line]:
-    """The queued prompts, oldest first, as the chat draws them above the working row: a blank row, then each as a
-    prompt on its band, dim (`transcript.queued_prompt_rows`), with its images' labels and previews under it (each
-    entry is its text, image captions and previews). `hint` goes under the oldest, `  ⎿  Queued · …`. At most
-    `QUEUE_ROWS` are drawn and a dim `+N more` row counts the rest.
-    """
-    if not prompts:
-        return []
-    rows: list[Line] = []
-    for index, (text, images, previews) in enumerate(prompts[:QUEUE_ROWS]):
-        rows.append(())
-        rows.extend(queued_prompt_rows(first_lines(text), width, theme, images, previews))
-        if index == 0 and hint:
-            rows.append(truncate_line((Span(OUTPUT_INDENT), Span(OUTPUT_MARK, theme.dim), Span(hint, theme.hint)), width))
-    if len(prompts) > QUEUE_ROWS:
-        rows.append(truncate_line((Span(OUTPUT_INDENT), Span(f"+{len(prompts) - QUEUE_ROWS} more", theme.muted)), width))
-    return rows
-
-
-def first_lines(text: str, keep: int = 3) -> str:
-    """A queued prompt as the chat shows it while it waits: its first `keep` lines, `…` after them when it has more."""
-    lines = text.strip().split("\n")
-    return "\n".join(lines[:keep]) + ("\n…" if len(lines) > keep else "")
-
-
 def collision_notes(warning: str) -> tuple[str, ...]:
     """Hermes' built-in-name notes in a catalog `warning`, each as Hermes wrote it; () unless the warning is nothing
     but them (a discovery failure, or anything else, is not one)."""
@@ -2712,6 +2681,62 @@ def run_model_chain_picker(
     )
 
 
+class ManualDraftCheck:
+    """One explicit Alt+P in a guest main composer. No preference or dictionary writes.
+
+    Keep the local client here with the main editor. The guest supplies only
+    its visible composer and ownership key, never a URL or prebuilt request.
+    """
+
+    def __init__(self) -> None:
+        self.worker = proofread.Worker()
+        self.job: proofread.Job | None = None
+        self.review: proofread.Review | None = None
+
+    def request(self, composer: Composer, owner: tuple) -> str:
+        if composer.pending or composer.visual:
+            return "Finish the current edit before checking the draft."
+        if self.job is None:
+            job = proofread.prepare(composer, owner, os.environ)
+            if isinstance(job, str):
+                return job
+            if self.worker.start(job):
+                self.job = job
+        return "Checking this draft locally…"
+
+    def poll(self, composer: Composer, owner: tuple, *, foreground: bool) -> str | None:
+        if not self.job or not (outcome := self.worker.take()):
+            return None
+        job, self.job = self.job, None
+        if (outcome.job is not job or not foreground or composer.pending or composer.visual
+                or not job.snapshot.matches(composer, owner)):
+            return None
+        corrections = proofread.corrections(outcome.issues)
+        if not corrections:
+            return outcome.error or "No suggested corrections."
+        self.review = proofread.Review(job.snapshot, corrections, armed_until=time.monotonic() + proofread.ARM_SECONDS)
+        return ""
+
+    def key(self, event: Key | Paste, composer: Composer, owner: tuple, *, visible: bool) -> bool:
+        """Return whether an explicitly reviewed correction changed the draft."""
+        review = self.review
+        if not review or not review.snapshot.matches(composer, owner):
+            self.review = None
+            return False
+        if not visible and isinstance(event, Key) and event.name == ENTER:
+            return False
+        if not (choice := review.handle_key(event)):
+            return False
+        self.review = None
+        if choice[0] != "accept":
+            return False
+        issue = review.issue
+        composer.replace(issue.start, issue.end, choice[1])
+        if review.accepted(len(choice[1]) - len(issue.original), proofread.Snapshot.capture(composer, owner)):
+            self.review = review
+        return True
+
+
 # ── the loop ──────────────────────────────────────────────────────────────
 
 
@@ -2900,6 +2925,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.sid = ""
         self.stored_id = ""
         self.agent_context = ""
+        self.agent_drafts: dict[tuple[str, str, str], Composer] = {}
+        self.agent_capabilities: dict[str, tuple[str, ...]] = {}
         self.agent_sync: Sync | None = None
         self.agent_arrived = False
         self.agent_input_changed = False
@@ -3975,6 +4002,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._hold_persistent("Stored session changed")
         left, self.stored_id = self.stored_id, stored
         self._close_agent_sync()
+        self.agent_drafts.clear()
         self.agent_context = ""
         self._restore_persistent()
         self._stop_dag_history_reader()
@@ -4120,7 +4148,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
-                if typed and not self.agent_arrived:  # else the keys were meant for the agent just left
+                if typed:
+                    if self.agent_arrived:
+                        # Discard the old keys, not the start of a paste whose tail may arrive after paint.
+                        self.agent_input_changed = True
                     self._take_input(typed)
                 self._render_when_due()  # the first frame does not wait for a first read
                 while self.exit_code is None:
@@ -4231,14 +4262,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         else:
             events = []
         pending, self.held_input = [*self.held_input, *events], []
+        if self.agent_input_changed:
+            # The new editor has not painted yet. Decode, but never act on old input.
+            self.dirty = True
+            return
         while pending:
             for event in pending:
                 self.dirty = True
                 self._on_input(event)
                 if self.agent_input_changed:
-                    self.agent_input_changed = False
                     self.held_input.clear()
-                    self.decoder.clear_pending()
                     return  # no trailing Enter from the previous editor may send a handoff
                 if self.exit_code is not None:
                     return
@@ -4257,7 +4290,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         due = [now + IDLE_READ_SECONDS]
         if self.skills_due is not None:
             due.append(self.skills_due)
-        if self.decoder.holding:
+        if self.decoder.holding or self.agent_input_changed:
             due.append(now + READ_TIMEOUT_SECONDS)
         if self.redraw_at is not None:
             due.append(self.redraw_at)
@@ -5115,7 +5148,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         left = sorted(task for task, sid in self.side_tasks.items() if self.sid and sid == self.sid)
         return RELAUNCH_LOSES_SIDE_ANSWERS.format(tasks=", ".join(left)) if left else ""
 
-    def _relaunch_hold(self) -> str | None:
+    def _relaunch_hold(self, *, keep_draft: bool = False) -> str | None:
         """Why a restart waits, as a notice to say once ("" to wait without one: another question is open, a session
         switch that may move the id the restart resumes is out, or the person reads a pager or picks from a list);
         None when it can go now.
@@ -5138,7 +5171,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return ""
         if self._pending_wait() is not None or any(call.command is not None for call in self.pending.values()):
             return RELAUNCH_AFTER_WAIT
-        if self._auto_continue_held():  # a draft, a steer or a rewind open, a queued line, a held submit
+        if self._auto_continue_held(keep_draft=keep_draft):  # queued work, a rewind or a held submit
             return RELAUNCH_AFTER_DRAFT
         return None
 
@@ -6652,6 +6685,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.slot is None and self.list_selected is None and self.tree_selected is None and self._leader_key(event):
             return
         if self.slot is None and (self._agent_list_key(event) or self._kanban_key(event)):
+            return
+        if self.slot is None and event == Key(CHAR, 'g', alt=True):
+            # A shortcut leaves the live editor intact, including its paste tokens and undo history.
+            self._antigravity('', keep_draft=True)
             return
         if self.slot is None and (
             self._mode_key(event) or self._effort_key(event) or self._guide_key(event) or self._search_open_key(event)
@@ -9188,7 +9225,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     ) -> None:
         """Shared slash-only admission helper for both `_submit` and `:` command-line dispatch."""
         seen = echo or f"/{invocation.text}"
-        if not invocation.persistent:
+        if not invocation.persistent and not invocation.workspace_view:
             self._hold_persistent("Another command was entered")
         self.auto_continues = 0
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)
@@ -9542,6 +9579,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if submission is None:
             return
         if submission.rejected():
+            if self.agent_sync:
+                self.agent_sync.discard()
             self.turn_ours = self.persistent_admitted = False
             self._hold_persistent("Hermes did not admit this prompt")
             self._drop_dag_followup()
@@ -9776,6 +9815,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         prompt that goes waits for that check before its turn starts (`_start_turn`).
         """
         self.persistent_turn = None
+        if self.agent_sync:
+            self.agent_sync.discard()
         self.submission = None
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
@@ -9934,10 +9975,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.auto_continue = (self.stored_id or self.sid, self.clock() + AUTO_CONTINUE_SECONDS)
         return AUTO_CONTINUE_SECONDS
 
-    def _auto_continue_held(self) -> str:
+    def _auto_continue_held(self, *, keep_draft: bool = False) -> str:
         """Why the person's own state holds a `continue` the TUI would send itself; "" when nothing does."""
         # Main's own state only: a view's draft, `s` or held submit is that subagent's.
-        if self._draft().text.strip() or (self.agent_steer is not None and self.viewing is None) \
+        if (not keep_draft and self._draft().text.strip()) or (self.agent_steer is not None and self.viewing is None) \
                 or self.rewind is not None:
             return AUTO_CONTINUE_DRAFTED
         if self.pending_queue.rows or self.queued or self.starting is not None or any(
@@ -10526,6 +10567,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
             return
         sid, turn = self.sid, self.turns_ended  # `turn`: which turn it was meant for, by the turns ended before it
+        # A redirect or steer can change the answer before its acknowledgement arrives.
+        # A later fallback must not disqualify a different turn.
+        if self.submission and self.submission.paired:
+            self.submission.paired = False
+            if self.agent_sync:
+                self.agent_sync.discard()
         colon = from_colon or (queued is not None and queued.from_colon)
         block = self.transcript.add_steer(text, from_colon=colon)  # `↪ steer · <text>` under the live blocks, until Hermes answers
         self._send_steer(method, sid, block, queued, turn)
@@ -10556,20 +10603,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._send_steer("session.steer", sid, block, queued, turn)
         elif status == contract.STEER_REJECTED:
             self._steer_refused(block, STEER_REJECTED_REASON, queued, turn)
+        elif turn != self.turns_ended or not self._busy():
+            # A late acknowledgement belongs to the original turn. Settle its
+            # row without cutting the current stream or holding its queue.
+            self.transcript.steer_answered(block, STEER_TAKEN)
         elif status == contract.STEER_REDIRECTED:
             self.transcript.steer_redirected(block)
-        elif redirect and (not self._busy() or turn != self.turns_ended):
-            # Answered after the turn it was meant for ended (the TUI may already run its next one): Hermes runs it
-            # as a next prompt, and the turn running now does not wait for it.
-            self.transcript.steer_answered(block, STEER_TAKEN)
         elif redirect:
             self.transcript.steer_answered(block, STEER_QUEUED)
             self.hermes_queued.append((block, queued))
         else:
             self.transcript.steer_answered(block, STEER_QUEUED)  # held under the live blocks until read
             self.unread_steers.append(block)
-            if not self._busy():  # answered after its turn ended: Hermes sends it as the next prompt
-                self._settle_unread_steers(STEER_TAKEN)
             if queued is not None:  # Hermes holds it until a tool batch ends (`_track_sent_now`)
                 self.sent_now.append(SentNow(queued, block))
 
@@ -10578,11 +10623,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         method: str = "session.steer",
     ) -> bool:
         """Hermes could not steer (an agent still starting, or one that takes no steer): the text is the next prompt.
-        A redirect the agent does not support goes again as a steer, its row and turn kept."""
+        An unsupported redirect goes again as a steer only while its original turn is running."""
         if sid != self.sid:
             self._steer_back(block.text, from_colon=block.from_colon)
             return True
-        if method == "session.redirect" and error.get("code") == contract.REDIRECT_UNSUPPORTED:
+        if (method == "session.redirect" and error.get("code") == contract.REDIRECT_UNSUPPORTED
+                and self._busy() and turn == self.turns_ended):
             self._send_steer("session.steer", sid, block, queued, turn)
             return True
         self._steer_refused(block, as_text(error.get("message")) or "refused", queued, turn)  # Hermes' words
@@ -10703,13 +10749,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """
         # A prompt held for the default-model check (`starting`) is the next turn already: as good as running.
         later = self._busy() or self.starting is not None
-        if queued is not None and turn != self.turns_ended and later:
+        if turn != self.turns_ended and later:
             self.transcript.steer_answered(
                 block, STEER_REFUSED, STEER_REFUSED_OUTCOME.format(fallback=STEER_FALLBACK_COMPOSER, reason=reason)
             )
-            if not (queued.from_colon or block.from_colon or (queued.command is not None and queued.command.from_colon)):
+            if queued is None:
+                if not block.from_colon:
+                    self._give_back(block.text)
+            elif not (queued.from_colon or block.from_colon or (queued.command is not None and queued.command.from_colon)):
                 self._give_back(queued.text)
-            self.transcript.add_notice(SENT_NOW_LATE_NOTICE, NOTICE_WARN)
+            self.transcript.add_aside(NoticeBlock(SENT_NOW_LATE_NOTICE, NOTICE_WARN))
             return
         if queued is not None:
             self.queued.appendleft(queued)
@@ -10731,7 +10780,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """A steer settled after its session was left: the text returns to the person, never to the live session."""
         if not from_colon:
             self._give_back_from(owner, text)
-        self.transcript.add_notice(notice, NOTICE_WARN)
+        self.transcript.add_aside(NoticeBlock(notice, NOTICE_WARN))
 
     def _draft(self) -> Composer:
         """The person's draft: the composer, or the one set aside while a question has a composer of its own.
@@ -11216,7 +11265,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         if link.account != "main":
             said += f" · /antigravity {link.account} to return"
-        self.transcript.add_notice(said + (f" · linked to Antigravity {link.agy}" if link.agy else ""))
+        if link.detached:
+            said += " · original pairing unchanged"
+        elif link.agy:
+            said += f" · linked to Antigravity {link.agy}"
+        self.transcript.add_notice(said)
         if problem:
             self.transcript.add_notice(problem, NOTICE_WARN)
         self.agent_context = link.context
@@ -11227,14 +11280,60 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.agent_sync = Sync(link, 'hermes')
             try:
                 self.agent_sync.open()
-                self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
+                if self.agent_sync.paused:
+                    self.transcript.add_notice('Sync paused for this pair. Use /sync resume or /sync off.')
+                else:
+                    self.agent_sync.current()
+                    self.transcript.add_notice('Sync active · changes join your next message. /antigravity sync off to stop.')
+                    from .agent_runtime import AgentRuntime
+
+                    if handoff := AgentRuntime('hermes', link.paths, link.cwd).prepare(self.agent_sync):
+                        self.transcript.add_notice(handoff[0] + ' · /sync handoff to review')
+                    if self.agent_context:
+                        self.transcript.add_notice(offer('Antigravity'))
             except ERRORS:
                 self._close_agent_sync()
                 self.transcript.add_notice(NOTICE, NOTICE_WARN)
         elif self.agent_context:
             self.transcript.add_notice(offer("Antigravity"))
+        if link.workflow:
+            from .antigravity_work import workflow
 
-    def _antigravity(self, arg: str) -> None:
+            if (not workflow(link.workflow) or problem or self._agent_location() != (link.paths, link.cwd)
+                    or (link.hermes and link.hermes != self.stored_id) or self._relaunch_hold() is not None
+                    or self._draft().images or self._draft().text or self.viewing is not None):
+                self.transcript.add_notice("Hermes destination busy or changed. No workflow staged.", NOTICE_WARN)
+            else:
+                self._give_back(link.workflow)
+                self.agent_input_changed = True
+                self.transcript.add_notice("Workflow draft only. Review and press Enter in Hermes to run it.")
+
+    def _runtime_command(self, name: str, arg: str) -> None:
+        from .agent_runtime import AgentRuntime
+
+        location = self._agent_location()
+        if not location or self.viewing is not None:
+            self.transcript.add_notice('Use this control in the main chat with a local workspace.', NOTICE_WARN)
+            return
+        runtime = AgentRuntime('hermes', *location)
+        if name == '/defaults':
+            def apply(key: str, value: str) -> None:
+                if key == 'model':
+                    self._switch_model(value)
+                else:
+                    self._effort_command(value)
+
+            effort = self.effort_shown
+            lines = runtime.defaults(arg, {'model': self.model, 'thought_level': '' if effort == EFFORT_DEFAULT else effort}, apply)
+        elif name == '/sync' and arg == 'off':
+            self._close_agent_sync()
+            lines = ['Sync off. Stored checkpoints remain private to this pair.']
+        else:
+            lines = runtime.report(self.agent_sync if self._sync_here() else None, name, arg)
+        if lines:
+            self._show_output(name, '\n'.join(lines), whole=True)
+
+    def _antigravity(self, arg: str, *, keep_draft: bool = False) -> None:
         from .antigravity_accounts import MAIN, names, valid_name
         from .antigravity_session import AgentError
 
@@ -11253,7 +11352,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if arg not in ("", "context") and not valid_name(arg):
             self.transcript.add_notice("Use /antigravity [name], /antigravity accounts or /antigravity context. Nothing sent.")
             return
-        if self.viewing is not None or self._relaunch_hold() is not None or self._draft().images:
+        if (self.viewing is not None or self._relaunch_hold(keep_draft=keep_draft) is not None
+                or (self._draft().images and not keep_draft) or (keep_draft and self._pending_setting_block())):
             self.transcript.add_notice("Use /antigravity at an idle main prompt with no queued work or draft.", NOTICE_WARN)
             return
         if arg == "context":
@@ -11272,12 +11372,25 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.transcript.add_notice("This session's folder is not on this machine, so agy cannot open it.", NOTICE_WARN)
             return
         self.agent_input_changed = True
+        if self.decoder.holding or self.decoder.paste_pending:
+            # Keep a partial paste with its original decoder, not the tool offer.
+            self.transcript.add_notice("Input still arriving. Try /antigravity again after the paste.", NOTICE_WARN)
+            return
         self._set_mouse(False)
         self.selection.forget()
         self.region.clear(self.size[1])
         try:
             link = for_hermes(*location, self.stored_id, self.transcript, account=arg or MAIN)
             link.effort = self.effort_shown
+            link.drafts = self.agent_drafts
+            draft = self._draft()
+            link.vim = draft.vim
+            link.capabilities = self.agent_capabilities
+            link.pending_count = getattr(self.client, 'pending_count', None)
+            link.hermes_draft = bool(draft.text or draft.images or draft.history_index is not None)
+            link.timestamps = self._timestamps_shown()
+            link.wallpaper = self._wallpaper_shown()
+            link.look, link.light, link.motion = self._shown_look(), self._ground_light(), self.motion
             self._close_agent_sync()
             if visit(self.terminal, link):
                 self._agent_left("Back in Hermes", link)
@@ -11291,6 +11404,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _local_handlers(self) -> dict[str, Callable[[str], None]]:
         return {
             "antigravity": self._antigravity,
+            "workspace": lambda arg: self._runtime_command('/workspace', arg),
+            "sync": lambda arg: self._runtime_command('/sync', arg),
+            "defaults": lambda arg: self._runtime_command('/defaults', arg),
             "help": self._help,
             "keys": self._keys,
             "whats-new": self._whats_new_command,
@@ -15701,6 +15817,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         cursor = None if watch_strip or kanban_owns_keys else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        if self.agent_input_changed:
+            # Also cover a separate read queued during the switch or first paint.
+            # Keep a partial paste in the decoder until its tail has been discarded.
+            self.held_input.clear()
+            try:
+                while data := self.terminal.read(0):
+                    self.decoder.feed(data)
+            except EOFError:
+                self.exit_code = 0
+            self.agent_input_changed = self.decoder.holding or self.decoder.paste_pending
         if self.slot is not None and self.slot.method == "approval":
             if (self.slot.approval_readable and self.redraw_at is None
                     and frame.budget.slot == len(slot_lines) and slot_lines):
@@ -16091,13 +16217,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 else self.size[1] - (budget.total - budget.tail - budget.pad) - budget.floor - 1)
         if self.decoder.unfocused_at is not None:
             self.transcript.end_arrivals()
-        lines = self.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None,
-                                           glint=self._aura_moves(), room=room)
-        if not lines and self.transcript.taken_any:
-            lines = [()]  # the spacer a block opens with, here between the transcript and the region under it
-        queued = self._queued_rows(cols)
-        if queued:
-            lines = [*(lines[:-1] if lines and not lines[-1] else lines), *queued]
+        lines = live_tail(self.transcript, cols, self.size[1], self.theme, self._queued_rows(cols),
+                          now=now if self.motion else None, glint=self._aura_moves(), room=room)
         compressing = self._compressing_since()
         alert = self._pending_wait() if compressing is None else None
         ended = self._wait_end_shown() if compressing is None and alert is None else None

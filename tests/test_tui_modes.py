@@ -1306,7 +1306,7 @@ class BusyQueueTests(unittest.TestCase):
 
     def test_every_command_on_the_allow_list_runs_at_once_during_a_turn(self) -> None:
         self.assertEqual(RUNS_DURING_TURN, frozenset({
-            "antigravity", "stop", "steer", "queue", "persistent", "btw", "bg", "help", "keys", "whats-new", "redraw", "history", "todos",
+            "antigravity", "sync", "stop", "steer", "queue", "persistent", "btw", "bg", "help", "keys", "whats-new", "redraw", "history", "todos",
             "details", "logs", "dag", "diff", "bots", "places", "inbox", "signals", "artifacts", "watches", "kanban", "copy", "theme", "wallpaper", "image", "paste",
             "gateway", "quit",
             "yolo", "effort", "timestamps", "usage", "status",

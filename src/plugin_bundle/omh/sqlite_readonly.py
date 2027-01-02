@@ -38,3 +38,44 @@ def connect_readonly(path: str | Path, *, timeout: float, immutable: bool = Fals
     if immutable:
         return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro&immutable=1", uri=True, timeout=timeout)
     return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro", uri=True, timeout=timeout)
+
+
+def _has_journal(path: Path) -> bool:
+    return any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
+
+
+def connect_history(path: Path, *, timeout: float) -> sqlite3.Connection:
+    """Read live history with SQLite locking, without waking an idle WAL store."""
+    if _has_journal(path):
+        return connect_readonly(path, timeout=timeout)
+
+    # A rollback writer can hold BEGIN EXCLUSIVE before it creates a journal.
+    # On Windows locks belong to handles, so we can check the WAL format bytes
+    # directly. On POSIX closing *any* descriptor can drop a sibling's locks.
+    if os.name == "nt":
+        try:
+            with path.open("rb", buffering=0) as stream:
+                wal = stream.read(20)[18:20] == b"\x02\x02"
+        except OSError as error:
+            raise sqlite3.OperationalError("cannot read history header") from error
+        return connect_readonly(path, timeout=timeout, immutable=wal and not _has_journal(path))
+
+    # Let SQLite do the first read. In exclusive locking mode a rollback
+    # reader only needs a shared lock, but WAL startup must upgrade it before
+    # opening sidecars. The Unix VFS cannot take that write lock on a read-only
+    # descriptor. Never retry BUSY, LOCKED or an ordinary read error unlocked.
+    db = connect_readonly(path, timeout=timeout)
+    try:
+        db.execute("PRAGMA locking_mode=EXCLUSIVE")
+        db.execute("PRAGMA schema_version").fetchone()
+    except sqlite3.Error as error:
+        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_IOERR_LOCK:
+            raise
+        wal = True
+    else:
+        wal = False
+    finally:
+        # Switching back to NORMAL still holds the probe's lock until the
+        # next access. Never pass that connection to a history reader.
+        db.close()
+    return connect_readonly(path, timeout=timeout, immutable=wal and not _has_journal(path))

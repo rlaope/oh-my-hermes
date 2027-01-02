@@ -50,11 +50,11 @@ class ViewTests(unittest.TestCase):
         view = self.view()
         self.chat.receive(recording("1-plain")[2])
         view.key(Key(TAB))
-        screen = self.screen(view, 98, 38)
+        screen = self.screen(view, 98, 54)
         self.assertIn("Commands", screen)
         self.assertIn("/hermes context", screen)
         self.assertIn("/compact", screen)
-        self.assertNotIn("/sessions", screen)
+        self.assertIn("/sessions", screen)
         for char in "compacx":
             view.key(Key(CHAR, char))
         self.assertIn("No matches", self.screen(view))
@@ -190,7 +190,7 @@ class ViewTests(unittest.TestCase):
         view = self.view()
         self.chat.commands = ["compact", "compact", "bad name", "hermes", "bad/part", "exit"]
         view.key(Key(TAB))
-        page = self.screen(view, 90, 35)
+        page = self.screen(view, 90, 5 + len(view.menu.rows))
         self.assertNotIn("bad", page)
         self.assertEqual(page.count("/compact"), 1)
         self.assertNotIn("/hermes   agy", page)
@@ -270,6 +270,159 @@ class ViewTests(unittest.TestCase):
                 antigravity_view.interact(terminal, wire, Link(self.paths, Path(self.temp.name)), False)
                 prompts = [f["params"]["prompt"][0]["text"] for f in sent if f.get("method") == "session/prompt"]
                 self.assertEqual(prompts, ["draft!"])
+
+    def drive(self, read, write, sent, clock):
+        from omh.tui import antigravity_view
+        from omh.tui.agent_switch import Link
+
+        wire = SimpleNamespace(incoming=Queue(), send=sent.append)
+        for frame in recording('1-plain')[:2]:
+            wire.incoming.put(frame)
+        terminal = SimpleNamespace(write=write, size=lambda: (108, 45), resized=lambda: False,
+                                   read=lambda timeout: read(timeout, wire.incoming))
+        with (patch.object(antigravity_view, 'KeyDecoder', return_value=KeyDecoder(clock)),
+              patch.object(antigravity_view, 'time', SimpleNamespace(monotonic=clock))):
+            antigravity_view.interact(terminal, wire, Link(self.paths, Path(self.temp.name)), False)
+
+    def test_enter_received_while_busy_cannot_submit_when_it_settles_after_ready(self):
+        for tail in (b'ft\r', b'ft\x1b[200~'):
+            with self.subTest(tail=tail):
+                sent, shown, now = [], [], [50.0]
+                keys = iter([b'first\x1b[13u', b'dra', tail, b'' if tail.endswith(b'\r') else b'!\x1b[201~',
+                             b'?', b'\x1b[13u', b'\x04'])
+
+                def read(timeout, incoming):
+                    if not timeout:
+                        return b''
+                    data = next(keys)
+                    now[0] += 0.001 if data == tail else 0.1
+                    if data == tail:
+                        self.assertIn('Working', ''.join(shown))
+                        shown.clear()
+                        incoming.put({'jsonrpc': '2.0', 'id': 3, 'result': {'stopReason': 'end_turn'}})
+                    if data == b'?':
+                        self.assertIn('Ready', ''.join(shown))
+                        self.assertEqual(len(sent), 3)
+                    return data
+
+                self.drive(read, shown.append, sent, lambda: now[0])
+                prompts = [m['params']['prompt'][0]['text'] for m in sent if m.get('method') == 'session/prompt']
+                self.assertEqual(prompts, ['first', 'draft?' if tail.endswith(b'\r') else 'draft!?'])
+
+    def test_enter_waiting_in_terminal_during_ready_paint_keeps_edits_without_sending(self):
+        for enter in (b'\r', b'\x1b[13u', b'\x1b[13;5u'):
+            with self.subTest(enter=enter):
+                sent, queued, now = [], [], [5.0]
+                keys = iter([b'first\x1b[13u', b'draft', b'?', b'\x1b[13u', b'\x04'])
+                finishing = False
+
+                def write(data):
+                    nonlocal finishing
+                    if finishing and 'Ready' in data:
+                        finishing = False
+                        queued.extend([b'!', enter])
+
+                def read(timeout, incoming):
+                    nonlocal finishing
+                    now[0] += 0.1
+                    if queued:
+                        return queued.pop(0)
+                    if not timeout:
+                        return b''
+                    data = next(keys)
+                    if data == b'draft':
+                        finishing = True
+                        incoming.put({'jsonrpc': '2.0', 'id': 3, 'result': {'stopReason': 'end_turn'}})
+                    if data == b'?':
+                        self.assertFalse(finishing)
+                        self.assertEqual(len(sent), 3)
+                    return data
+
+                self.drive(read, write, sent, lambda: now[0])
+                self.assertEqual([m['method'] for m in sent[2:]],
+                                 ['session/prompt', 'session/prompt', 'session/cancel', 'session/close'])
+                self.assertEqual([m['params']['prompt'][0]['text'] for m in sent[2:4]], ['first', 'draft!?'])
+
+    def test_cancelling_session_listing_requires_enter_after_ready(self):
+        enter, esc = b'\x1b[13u', b'\x1b[27u'
+        for held, waiting, rest in ((enter, b'', b''), (enter[:3], b'', enter[3:]), (b'', b'!\r', b'')):
+            with self.subTest(held=held, waiting=waiting):
+                sent, queued, now = [], [], [10.0]
+                keys = iter([b'/sessions' + enter, b'draft', esc + held, rest, b'?', enter, b'\x04'])
+                states = []
+
+                def write(data):
+                    if not states and 'Listing sessions' in data:
+                        states.append('busy')
+                    elif states == ['busy'] and 'Ready' in data:
+                        states.append('ready')
+                        if waiting:
+                            queued.append(waiting)
+
+                def read(timeout, incoming):
+                    now[0] += 0.1
+                    if queued:
+                        return queued.pop(0)
+                    if not timeout:
+                        return b''
+                    data = next(keys)
+                    if data == b'?':
+                        self.assertEqual([m['method'] for m in sent[2:]], ['session/list'])
+                        self.assertEqual(states, ['busy', 'ready'])
+                    return data
+
+                self.drive(read, write, sent, lambda: now[0])
+                prompts = [m['params']['prompt'][0]['text'] for m in sent if m.get('method') == 'session/prompt']
+                self.assertEqual(prompts, ['draft!?' if waiting else 'draft?'])
+
+    def test_coarse_monotonic_tick_accepts_fresh_enter_and_still_drops_pre_ready_split_enter(self):
+        enter, esc = b'\x1b[13u', b'\x1b[27u'
+        sent = []
+        keys = iter([b'/sessions' + enter, b'draft', esc + enter[:3], enter[3:], b'?', enter, b'\x04'])
+
+        def read(timeout, incoming):
+            return next(keys) if timeout else b''
+
+        # A constant monotonic clock mirrors Windows GetTickCount64 ticks where Ready and the
+        # next key read share one timestamp: fresh Enter must still submit, pre-Ready split Enter must not.
+        self.drive(read, lambda _data: None, sent, lambda: 1000.0)
+        prompts = [m['params']['prompt'][0]['text'] for m in sent if m.get('method') == 'session/prompt']
+        self.assertEqual(prompts, ['draft?'])
+
+    def test_confirmation_queued_during_paint_is_not_a_fresh_decision(self):
+        for mode in (True, False):
+            with self.subTest(mode=mode):
+                sent, buffered, now = [], [], [50.0]
+                enter = b'\x1b[13u'
+                keys = iter([(b'/permissions auto' if mode else b'edit') + enter, b'', b'\x1b[C', enter, b'\x04'])
+                injected = []
+
+                def write(data):
+                    if ('› Apply' if mode else '› Allow once') in data and not injected:
+                        injected.append(True)
+                        buffered.append(b'\r')
+
+                def read(timeout, incoming):
+                    if buffered:
+                        return buffered.pop(0)
+                    if not timeout:
+                        return b''
+                    data = next(keys)
+                    now[0] += 1
+                    if data == b'' and not mode:
+                        ask = next(f for f in recording('3-allow-once') if f.get('method') == 'session/request_permission')
+                        ask['params']['sessionId'] = self.chat.session_id
+                        incoming.put(ask)
+                    if data == enter:
+                        self.assertTrue(injected)
+                        self.assertEqual(len(sent), 2 if mode else 3)
+                    return data
+
+                self.drive(read, write, sent, lambda: now[0])
+                if mode:
+                    self.assertEqual([m['params']['value'] for m in sent if m.get('method') == 'session/set_config_option'], ['auto'])
+                else:
+                    self.assertEqual([m['result']['outcome']['optionId'] for m in sent if 'result' in m], ['allow'])
 
     def test_workflow_picker_stages_not_sends_and_dag_is_local(self):
         view = self.view()
@@ -371,6 +524,8 @@ class ViewTests(unittest.TestCase):
             self.assertIn(label, notice)
         self.assertNotIn(self.chat.session_id, notice)
         self.assertEqual(len(self.sent), 2)
+        self.assertIn("session mode", self.screen(view))
+        view.key(Key(ESCAPE))
         view.key(Paste("/effort max"))
         view.key(Key(ENTER))
         self.assertEqual(self.sent[-1]["params"]["value"], "xhigh")
@@ -505,6 +660,25 @@ class ViewTests(unittest.TestCase):
             self.assertEqual(seen[name.upper() if os.name == "nt" else name], env[name])
         self.assertFalse({"GEMINI_API_KEY", "ANTHROPIC_API_KEY", "HERMES_HOME", "OMH_HOME", "TELEGRAM_BOT_TOKEN"} & seen.keys())
 
+    def test_another_sessions_offer_drops_old_input_before_accepting_a_new_choice(self):
+        from omh.tui.agent_switch import Link
+        from omh.tui.antigravity_view import choose_bridge
+
+        for previous in ([b'y'], [b'\x1b[200~', b'y\x1b[201~'], [b's', b'\r']):
+            with self.subTest(previous=previous):
+                shown, queued = [], list(previous)
+
+                def read(timeout):
+                    if queued:
+                        return queued.pop(0)
+                    return b'n' if timeout else b''
+
+                terminal = SimpleNamespace(write=shown.append, size=lambda: (108, 40), read=read)
+                link = Link(self.paths, Path(self.temp.name), 'owner', 'other-session')
+                self.assertIs(choose_bridge(terminal, link, '/usr/bin/agy'), False)
+                self.assertIn('Resume other-session', ''.join(shown))
+                self.assertFalse(link.sync)
+
     def test_opening_screen_can_start_a_new_chat_instead_of_the_paired_one(self):
         from omh.tui.agent_switch import Link
         from omh.tui.antigravity_view import choose_bridge
@@ -516,8 +690,8 @@ class ViewTests(unittest.TestCase):
             write = staticmethod(shown.append)
             size = staticmethod(lambda: (100, 30))
 
-            def read(self, _timeout):
-                return next(self.keys)
+            def read(self, timeout):
+                return next(self.keys) if timeout else b''
 
         link = Link(self.paths, Path(self.temp.name), "regular-1", "google-2")
         self.assertIs(choose_bridge(Terminal(), link, "/usr/bin/agy"), False)

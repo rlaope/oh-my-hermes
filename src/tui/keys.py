@@ -302,6 +302,12 @@ class Key:
     that (an ESC waits for a report's `[`), so a deadline about when the person
     pressed it reads this. None on a key the decoder did not make.
 
+    `arrived_seq` is the monotonic read sequence number (`KeyDecoder.read_seq`)
+    when the key's first byte arrived, also excluded from identity. Order checks
+    between a state transition and a later key read this instead of comparing
+    raw clock timestamps, which tie within a coarse OS tick (e.g. Windows
+    `time.monotonic()`). None on a key the decoder did not make.
+
     `reported_shift` retains a protocol report's Shift bit even when Ctrl
     normalization removes it from key identity. Navigation uses it to exclude
     shifted aliases without changing legacy equality, hashing or shortcuts.
@@ -314,6 +320,7 @@ class Key:
     shift: bool = False
     protocol: bool = field(default=False, compare=False, repr=False)
     arrived_at: float | None = field(default=None, compare=False, repr=False)
+    arrived_seq: int | None = field(default=None, compare=False, repr=False)
     reported_shift: bool = field(default=False, compare=False, repr=False)
 
 
@@ -734,7 +741,9 @@ class KeyDecoder:
         self._clock = clock
         self._pending = bytearray()
         self._paste: bytearray | None = None
+        self._seq = 0
         self._fed_at = 0.0  # when the last byte arrived
+        self._fed_seq = 0
         self._read_at = float("-inf")  # when the last read arrived
         # Plain bytes held for `burst_seconds` (`BURST_SECONDS`): an unmarked paste (`_burst_pasted`), or the line break
         # that ended a read of text, a key unless the next read joins it. `_burst_at` is when that line break arrived.
@@ -742,9 +751,11 @@ class KeyDecoder:
         self._burst: bytearray | None = None
         self._burst_pasted = False
         self._burst_at = 0.0
+        self._burst_seq = 0
         # Until when a carriage return is a newline of a paste `flush` settled without its end marker.
         self._late_paste_until = float("-inf")
         self._held_at = 0.0  # when the first byte of what is held arrived
+        self._held_seq = 0
         # The start of a report `flush` settled, and until when the bytes that would finish it are dropped.
         self._settled_start = b""
         self._drop_until = 0.0
@@ -760,10 +771,32 @@ class KeyDecoder:
         self.focus_seen = False
 
     @property
+    def read_seq(self) -> int:
+        """Monotonic count of non-empty reads fed into this decoder, independent of clock resolution."""
+        return self._seq
+
+    @property
     def holding(self) -> bool:
         """Whether bytes wait to be decided (part of a key, an open paste, a settled report's rest): `flush` has work."""
-        held = bool(self._pending) or self._paste is not None or bool(self._settled_start)
-        return held or self._burst is not None
+        return self.unsettled_input or bool(self._settled_start)
+
+    @property
+    def unsettled_input(self) -> bool:
+        """Actual undecoded input, excluding a guard for a mouse suffix that might never arrive.
+
+        An owner retaining this decoder can accept fresh typing after Esc. The decoder still
+        discards any delayed mouse suffix. Disposing of the decoder requires `holding` instead.
+        """
+        return bool(self._pending) or self._paste is not None or self._burst is not None
+
+    @property
+    def paste_pending(self) -> bool:
+        """The terminal may still send paste bytes, even after flush released the text.
+
+        An editor can use that text now. A different input owner must wait for
+        the marker or for the same late-paste window that protects Enter.
+        """
+        return self._paste is not None or self._clock() < self._late_paste_until
 
     def clear_pending(self) -> None:
         """Discard any buffered incomplete sequence, burst, or paste (e.g. when cancelling masked secret entry)."""
@@ -783,8 +816,9 @@ class KeyDecoder:
         if not data:  # only focus reports: no input, but a lone ESC held from before is Esc, as at any other read
             if self._pending == bytes((ESC_BYTE,)):
                 self._pending.clear()
-                return [Key(ESCAPE, arrived_at=self._held_at)]
+                return [Key(ESCAPE, arrived_at=self._held_at, arrived_seq=self._held_seq)]
             return []
+        self._seq += 1
         gap, self._read_at = now - self._read_at, now
         events: list[Key | Paste | Mouse] = []
         if self._burst is not None:
@@ -795,6 +829,7 @@ class KeyDecoder:
                 self._burst.extend(data)
                 self._burst_pasted = self._burst_pasted or bool(bytes(self._burst).translate(None, b"\r\n"))
                 self._fed_at = now
+                self._fed_seq = self._seq
                 return events
             events = self._settle_burst()
         if self._settled_start and now >= self._drop_until:
@@ -803,11 +838,13 @@ class KeyDecoder:
         # on with a sequence ends the wait. It was Esc, and this read's keys are keys of their own.
         escape = self._pending == bytes((ESC_BYTE,)) and not _continues_escape(data)
         if escape:
-            events.append(Key(ESCAPE, arrived_at=self._held_at))
+            events.append(Key(ESCAPE, arrived_at=self._held_at, arrived_seq=self._held_seq))
             self._pending.clear()
         if not self._pending:
             self._held_at = now
+            self._held_seq = self._seq
         self._fed_at = now
+        self._fed_seq = self._seq
         earlier = len(self._pending)  # bytes held from earlier reads, in front of this one's
         self._pending.extend(data)
         if self._settled_start:
@@ -819,6 +856,7 @@ class KeyDecoder:
                 # Every byte held from earlier reads belonged to that rest (it stayed held because the report
                 # was not complete yet), so deleting the rest used them all up and what is left came in this read.
                 self._held_at = now
+                self._held_seq = self._seq
                 earlier = max(earlier - rest, 0)
                 self._settled_start = b""
             elif _report_started(held):
@@ -835,6 +873,7 @@ class KeyDecoder:
         events += decoded
         if self._pending and len(self._pending) < held:
             self._held_at = now  # what is still held came in this read
+            self._held_seq = self._seq
         return events
 
     def flush(self, reporting: bool = False, reporting_off_at: float | None = None) -> list[Key | Paste | Mouse]:
@@ -890,6 +929,7 @@ class KeyDecoder:
         text = held.rstrip(b"\r\n")
         if text and gap < self._burst_seconds:
             self._burst, self._burst_pasted, self._burst_at = bytearray(held[len(text) :]), False, self._read_at
+            self._burst_seq = self._seq
             del self._pending[len(text) :]
         return False
 
@@ -904,7 +944,7 @@ class KeyDecoder:
         while index < len(body):
             key, index = _decode_one(body, index, final=True)
             if isinstance(key, Key):
-                keys.append(replace(key, arrived_at=self._burst_at))
+                keys.append(replace(key, arrived_at=self._burst_at, arrived_seq=self._burst_seq))
         return keys
 
     def _settle_paste(self) -> list[Key | Paste | Mouse]:
@@ -918,7 +958,7 @@ class KeyDecoder:
         """`key` for the start of a report held too long, and the window in which the rest of it is dropped."""
         self._pending.clear()
         self._settled_start, self._drop_until = held, now + MOUSE_REPORT_SECONDS
-        return [replace(key, arrived_at=self._held_at)]
+        return [replace(key, arrived_at=self._held_at, arrived_seq=self._held_seq)]
 
     def _close_drop_window(self) -> None:
         """Drop what is held of a settled report's rest once it reached `<`; before that it is still a key's."""
@@ -948,6 +988,7 @@ class KeyDecoder:
                 if key is None:
                     break
                 arrived_at = self._held_at if index < earlier else self._fed_at
+                arrived_seq = self._held_seq if index < earlier else self._fed_seq
                 start, index = index, end
                 if key is _PASTE_START:
                     self._paste = bytearray()
@@ -956,7 +997,7 @@ class KeyDecoder:
                         self._late_paste_until = float("-inf")
                         late = False
                     else:
-                        events.append(Key(UNKNOWN, arrived_at=arrived_at))
+                        events.append(Key(UNKNOWN, arrived_at=arrived_at, arrived_seq=arrived_seq))
                 elif key is _KEYBOARD_FLAGS_ON or key is _KEYBOARD_FLAGS_OFF:
                     self.protocol_reported = self.protocol_reported or key is _KEYBOARD_FLAGS_ON
                 elif key is _FOCUS_IN or key is _FOCUS_OUT:
@@ -968,7 +1009,7 @@ class KeyDecoder:
                     events.append(Paste("\n"))
                 elif isinstance(key, Key):
                     self.protocol_reported = self.protocol_reported or key.protocol
-                    events.append(replace(key, arrived_at=arrived_at))
+                    events.append(replace(key, arrived_at=arrived_at, arrived_seq=arrived_seq))
                 else:
                     events.append(key)
             del self._pending[:index]

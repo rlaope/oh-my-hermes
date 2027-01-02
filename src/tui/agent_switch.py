@@ -1,9 +1,9 @@
 """Link two native chats, not their tools, permissions, histories or model settings."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import os
@@ -16,6 +16,8 @@ from typing import NamedTuple
 from ..paths import OmhPaths
 from .antigravity_accounts import MAIN, root, valid_name
 from .antigravity_session import AgentError, valid_session_id
+from .antigravity_work import workflow
+from .composer import Composer
 from .live_sessions import _locked, _read_regular, _write_private
 from .markdown import clean_text
 from .transcript import AssistantBlock, Transcript, UserBlock
@@ -84,29 +86,40 @@ class _Chat(NamedTuple):
     folder: str
     draft: str
 
+    def latest(self, pairs: dict[str, str]) -> str | None:
+        return next((agy for sid, agy in reversed(pairs.items()) if sid in self.ids), None)
+
+
+def _saved_metadata(db: sqlite3.Connection, sid: str, columns: set[str]) -> _Chat | None:
+    """Resolve the same visible destination for resume and inventory, without reading any dialogue."""
+    from ..plugin_bundle.omh.live_session import conversation_segments
+    from .profile_sessions import _NOISE, visible_session
+
+    ids = conversation_segments(db, sid)
+    last, sid = max((db.execute('SELECT max(id) FROM messages WHERE session_id = ?', (each,)).fetchone()[0] or 0, each)
+                    for each in ids)
+    chat = f"SELECT s.source, {'s.cwd' if 'cwd' in columns else 'NULL'} FROM sessions s WHERE s.id = ?"
+    if not last or not db.execute(chat, (sid,)).fetchone():
+        return None
+    row = db.execute(chat + visible_session(columns), (sid,)).fetchone()
+    if not row or str(row[0]).strip().lower() in _NOISE:
+        raise _Hidden('Not a visible Hermes conversation. No session opened.')
+    return _Chat(sid, ids, str(row[1] or ''), '')
+
 
 def _saved(home: Path, sid: str) -> _Chat | None:
     """The Hermes chat with this exact local ID, never a title, prefix or other profile.
 
     None when the store has no such chat, or nothing was said in it: Hermes keeps no such chat to reopen."""
-    from ..plugin_bundle.omh.live_session import conversation_segments
     from .bot_board import _columns
-    from .profile_sessions import _NOISE, _store, visible_session
+    from .profile_sessions import _store
     from .stock_session_projection import project_stock_row
 
     try:
         with _store(Path(os.path.realpath(home))) as (db, _):
-            ids = conversation_segments(db, sid)
-            said = [(db.execute('SELECT max(id) FROM messages WHERE session_id = ?', (each,)).fetchone()[0] or 0, each)
-                    for each in ids]
-            last, sid = max(said)
-            columns = _columns(db, 'sessions')
-            chat = f"SELECT s.source, {'s.cwd' if 'cwd' in columns else 'NULL'} FROM sessions s WHERE s.id = ?"
-            if not last or not db.execute(chat, (sid,)).fetchone():
+            chat = _saved_metadata(db, sid, _columns(db, 'sessions'))
+            if chat is None:
                 return None
-            row = db.execute(chat + visible_session(columns), (sid,)).fetchone()
-            if not row or str(row[0]).strip().lower() in _NOISE:
-                raise _Hidden('Not a visible Hermes conversation. No session opened.')
             columns = _columns(db, 'messages')
             # Some older Hermes stores predate the display and compression flags.
             optional = {'display_kind': 'NULL', 'display_metadata': 'NULL', '_compressed_summary': '0',
@@ -114,10 +127,10 @@ def _saved(home: Path, sid: str) -> _Chat | None:
             projection = ', '.join(name if name in columns else fallback for name, fallback in optional.items())
             rows = db.execute('SELECT id, role, content, ' + projection + ' FROM messages WHERE session_id = ? '
                               "AND role IN ('user', 'assistant') AND length(CAST(content AS BLOB)) <= 65536 "
-                              'ORDER BY id DESC LIMIT 48', (sid,))
+                              'ORDER BY id DESC LIMIT 48', (chat.id,))
             draft = _draft('Hermes', ((msg.role, msg.text) for record in rows
                                       if (msg := project_stock_row(*record)) and not msg.display_kind))
-            return _Chat(sid, ids, str(row[1] or ''), draft)
+            return chat._replace(draft=draft)
     except FileNotFoundError:
         return None
     except (sqlite3.Error, OSError, ValueError, RecursionError) as error:
@@ -138,7 +151,55 @@ class Link:
 
     account: str = MAIN
     sync: bool = False  # fresh confirmation, never read from the saved links
+    hooks: bool = False  # separate from Sync, never written to a handoff
     effort: str = ''  # live Hermes setting, never saved with the pair
+    next_session: str = ''  # local browser selection, requires a fresh visit
+    pending_pair: str = ''  # reopening the same, not-yet-used inline chat, not a browser selection
+    detached: bool = False  # don't replace the inline Hermes pairing when browsing
+    workflow: str = ''  # user-selected, one-time prefill; never submit on arrival
+    # Opening intent lasts only to the next offer. None of this is serialized in the pair or handoff.
+    open_new: bool = False
+    fast_resume: bool = False
+    fork_from: str = ''
+    fork_point: str = ''
+    extra_dirs: tuple[str, ...] = ()
+    recovery: tuple[Composer, list[str]] | None = field(default=None, repr=False)
+    drafts: dict[tuple[str, str, str], Composer] = field(default_factory=dict, repr=False)
+    hermes_draft: bool = False  # the suspended editor cannot accept a workflow
+    timestamps: bool = False
+    wallpaper: bool = False
+    look: str = ''
+    light: bool = False
+    motion: bool = False
+    vim: bool = False
+    pending_count: Callable[[], int] | None = field(default=None, repr=False)
+    capabilities: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    side_draft: str = field(default='', repr=False)
+    # These local labels belong to this visit, not even to a copy of the link.
+    _events: tuple[tuple[tuple[str, str, str], str], ...] = field(default=(), init=False, repr=False, compare=False)
+
+    @property
+    def draft_key(self) -> tuple[str, str, str]:
+        return self.scope, self.hermes or '', '' if self.pending_pair else self.agy or ''
+
+    def reopen_current(self, sid: str, *, fast: bool) -> None:
+        self.next_session, self.fast_resume = sid, fast
+        if self.hermes and not (self.shell or self.detached or self.agy or self.unlinked):
+            self.pending_pair = sid
+
+    def keeps_owner(self, target: Link) -> bool:
+        """Only an unchanged inline pair or its still-unused replacement may keep the live editor."""
+        if not self.hermes or not target.agy or self.detached:
+            return False
+        pairs = self.pairs()
+        current = pairs.get(self.hermes)
+        if self.pending_pair:
+            # An owner may have no saved messages yet. Check the index even when partner() found none.
+            if target.agy != self.pending_pair or target.hermes or target.agy in pairs.values():
+                return False
+            return current == self.replaces or bool(self.replaces and self.partner(self.replaces) == self.hermes)
+        # resolve() can verify a link saved under the Hermes ID from before compression.
+        return target.agy == self.agy and (current == self.agy or target.hermes == self.hermes)
 
     def __post_init__(self) -> None:
         if not valid_name(self.account):
@@ -147,11 +208,11 @@ class Link:
     @property
     def way_back(self) -> str:
         """The Hermes ID when there is one: it finds the folder and the paired agy chat too."""
-        if not self.shell and not self.unlinked:
+        if not self.shell and not self.unlinked and not self.detached:
             choice = '' if self.account == MAIN else ' ' + self.account
             return f'/antigravity{choice} in this Hermes chat'
         account = [] if self.account == MAIN else ['--agy-account', self.account]
-        sid = f'agy:{self.unlinked}' if self.unlinked else self.hermes or self.agy or ''
+        sid = f'agy:{self.unlinked or self.agy}' if self.unlinked or self.detached else self.hermes or self.agy or ''
         return shlex.join([*(self.shell or ('omh', '--antigravity')), *account, '--resume', sid])
 
     def swap(self) -> None:
@@ -195,7 +256,7 @@ class Link:
 
     def linked(self, chat: _Chat) -> str | None:
         """The agy chat a Hermes chat is linked to under any ID it has had, the latest link first."""
-        return next((agy for sid, agy in reversed(self.pairs().items()) if sid in chat.ids), None)
+        return chat.latest(self.pairs())
 
     def partner(self, agy: str) -> str | None:
         """The Hermes chat an agy chat is linked to, while Hermes can still open it."""
@@ -246,7 +307,7 @@ class Link:
     def stage(self, session_file: Path) -> None:
         """One private launch directory, not a command argument, environment payload or saved transcript."""
         data = {'scope': self.scope, 'account': self.account, 'hermes': self.hermes, 'agy': self.agy,
-                'draft': self.context, 'sync': self.sync}
+                'draft': self.context, 'sync': self.sync, 'workflow': self.workflow if workflow(self.workflow) else ''}
         _write_private(session_file.with_name('agent-handoff'), json.dumps(data).encode())
 
 
@@ -269,6 +330,8 @@ def arrival(session_file: Path, paths: OmhPaths, cwd: Path, stored: str) -> Link
             or not isinstance(data.get('draft'), str) or len(data['draft']) > MAX_CONTEXT):
         return None
     link.agy, link.context = data.get('agy'), data['draft']
+    if workflow(data.get('workflow')):
+        link.workflow = data['workflow']
     link.sync = data.get('sync') is True and data.get('hermes') == stored and bool(link.agy)
     return link
 

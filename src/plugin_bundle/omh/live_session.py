@@ -29,6 +29,7 @@ without this surface rather than acting on the silence.
 from __future__ import annotations
 
 from . import runtime_paths
+from .sqlite_readonly import connect_history
 
 from pathlib import Path
 from typing import Any
@@ -57,17 +58,9 @@ def live_tui_session_rows(hermes_home: str = "") -> list[dict[str, Any]]:
     """
     import json
     import sqlite3
-    from urllib.parse import quote
 
-    home = Path(hermes_home).expanduser() if hermes_home else runtime_paths.default_hermes_home()
-    path = home / "state.db"
-    if not path.exists():
-        return []
-    try:
-        connection = sqlite3.connect(
-            f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.2
-        )
-    except sqlite3.Error:
+    connection = _session_connection(hermes_home)
+    if connection is None:
         return []
     rows: list[dict[str, Any]] = []
     try:
@@ -148,20 +141,12 @@ def session_row(hermes_home: str, session_id: str) -> dict[str, Any] | None:
     row, which ``compaction_continuations`` follows.
     """
     import sqlite3
-    from urllib.parse import quote
 
     reference = str(session_id or "")
     if not reference:
         return None
-    home = Path(hermes_home).expanduser() if hermes_home else runtime_paths.default_hermes_home()
-    path = home / "state.db"
-    if not path.exists():
-        return None
-    try:
-        connection = sqlite3.connect(
-            f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.2
-        )
-    except sqlite3.Error:
+    connection = _session_connection(hermes_home)
+    if connection is None:
         return None
     try:
         columns = {row[1] for row in connection.execute('PRAGMA table_info("sessions")')}
@@ -255,7 +240,7 @@ def compaction_continuations(hermes_home: str, session_id: str) -> dict[str, Any
     """
     import sqlite3
 
-    connection = _lineage_connection(hermes_home)
+    connection = _session_connection(hermes_home)
     if connection is None:
         return _unverified("state_db_unavailable")
     try:
@@ -317,7 +302,7 @@ def compaction_ancestors(hermes_home: str, session_id: str) -> dict[str, Any]:
 
     if not _state_db_path(hermes_home).exists():
         return {"status": "resolved", "ancestors": []}
-    connection = _lineage_connection(hermes_home)
+    connection = _session_connection(hermes_home)
     if connection is None:
         return _unverified("state_db_unavailable", ancestors=[])
     ancestors: list[str] = []
@@ -468,15 +453,14 @@ def _state_db_path(hermes_home: str) -> Path:
     return home / "state.db"
 
 
-def _lineage_connection(hermes_home: str):
+def _session_connection(hermes_home: str):
     import sqlite3
-    from urllib.parse import quote
 
     path = _state_db_path(hermes_home)
     if not path.exists():
         return None
     try:
-        return sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=0.2)
+        return connect_history(path, timeout=0.2)
     except sqlite3.Error:
         return None
 

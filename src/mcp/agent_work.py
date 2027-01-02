@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from graphlib import TopologicalSorter
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ SCHEMA = 'agent_work/v1'
 ACTORS = ('hermes', 'antigravity')
 LIMIT = 128 * 1024
 STATES = ('pending', 'active', 'blocked', 'done')
+OBJECTIVES = ('goal', 'subgoal', 'criterion', 'milestone')
 FIELDS = ('plan', 'tasks', 'handoff', *ACTORS)
 Record = dict[str, Any]
 GUIDANCE = (
@@ -119,6 +121,34 @@ def read_private(path: Path) -> Record:
     return data
 
 
+class StaleRevision(ValueError):
+    """Only a valid request against an older board can offer a conflict preview."""
+
+
+def check_tasks(tasks: list[Record]) -> None:
+    """The append-only task ID is also the reference used by old MCP and Kanban clients."""
+    if not isinstance(tasks, list) or len(tasks) > 64:
+        raise ValueError('Invalid task list')
+    graph = TopologicalSorter()
+    for index, task in enumerate(tasks, 1):
+        if (not isinstance(task, dict) or type(task.get('id')) is not int or task['id'] != index
+                or task.get('status') not in STATES or task.get('owner') not in ('', *ACTORS)
+                or ('kind' in task and task['kind'] not in OBJECTIVES)):
+            raise ValueError('Invalid task')
+        if task.get('kind') in ('subgoal', 'criterion', 'milestone'):
+            parent = task.get('parent')
+            if type(parent) is not int or not 1 <= parent < index or tasks[parent - 1].get('kind') != 'goal':
+                raise ValueError('Invalid parent goal')
+        elif 'parent' in task:
+            raise ValueError('Unexpected parent goal')
+        deps = task.get('depends_on', [])
+        if (not isinstance(deps, list) or len(deps) >= len(tasks)
+                or any(type(i) is not int or not 1 <= i <= len(tasks) for i in deps) or len(set(deps)) != len(deps)):
+            raise ValueError('Invalid prerequisites')
+        graph.add(index, *deps)
+    graph.prepare()  # raises CycleError (a ValueError), including for a self-edge
+
+
 def _mutate(data: Record, name: str, args: Record, actor: str) -> str:
     if name == 'omh_handoff_write':
         data['handoff'] = {**args, 'by': actor}
@@ -142,8 +172,10 @@ def _mutate(data: Record, name: str, args: Record, actor: str) -> str:
             raise ValueError('Unknown task')
         task = tasks[args['task'] - 1]
         if name == 'omh_task_claim':
-            if task['status'] not in ('pending', 'blocked'):
+            if task['status'] not in ('pending', 'blocked') or task['owner']:
                 raise ValueError('Task is not available')
+            if any(tasks[i - 1]['status'] != 'done' for i in task.get('depends_on', [])):
+                raise ValueError('Finish the prerequisites first')
             task.update(owner=actor, status='active')
         else:
             if task['owner'] != actor or task['status'] != 'active':
@@ -198,6 +230,8 @@ class Board:
                 or any(type(v) is not int or not 0 <= v <= row['revision']
                        for v in (*row['versions'].values(), *row['seen'].values()))):
             raise ValueError('Invalid sync state')
+        if 'tasks' in row['data']:
+            check_tasks(row['data']['tasks'])
         return row
 
     @contextmanager
@@ -214,13 +248,20 @@ class Board:
             if before != raw:
                 if len(raw) > LIMIT:
                     raise ValueError('Sync state full')
+                if self.guard:
+                    self.guard()
                 _write_private(self.path, raw.encode())
 
-    def checkpoint(self, snapshot: Record, *, delivered: int = 0, plan: Record | None = None) -> None:
-        """Refresh only the sending side. Never replace work edited by a participant."""
+    def checkpoint(self, snapshot: Record, *, delivered: int = 0, plan: Record | None = None,
+                   metadata_only: bool = False) -> bool:
+        """Return whether this initialized the board. Only completed turns can replace dialogue."""
         with self.edit() as row:
+            initial = row['revision'] == 0
             changed = {}
             data = row['data']
+            if metadata_only:
+                previous = data.get(self.actor, {})
+                snapshot = {**snapshot, **{k: previous[k] for k in ('recent', 'goal') if k in previous}}
             if data.get(self.actor) != snapshot:
                 changed[self.actor] = snapshot
             if plan and 'plan' not in data:
@@ -231,6 +272,7 @@ class Board:
                 row['seen'][self.actor] = max(row['seen'].get(self.actor, 0), delivered)
             if changed:
                 _change(row, self.actor, changed)
+        return initial
 
     def delta(self) -> Record:
         row = self._load()
@@ -238,14 +280,48 @@ class Board:
         result.pop(self.actor, None)
         return result
 
+    @contextmanager
+    def _at(self, revision: int):
+        with self.edit() as row:
+            if type(revision) is not int or not 0 <= revision <= row['revision']:
+                raise ValueError('Unknown revision')
+            if revision != row['revision']:
+                raise StaleRevision('Stale revision; reread shared work')
+            yield row
+
+    def objective(self, revision: int, kind: str, title: str) -> None:
+        """Local editor only. A goal is a new task, never a replacement for someone's plan."""
+        if kind not in OBJECTIVES or not safe(title, 200):
+            raise ValueError('Invalid objective')
+        with self._at(revision) as row:
+            tasks = row['data'].setdefault('tasks', [])
+            parent = next((t for t in reversed(tasks) if t.get('kind') == 'goal'), None)
+            if kind != 'goal' and (not parent or parent['status'] == 'done'):
+                raise ValueError('Start a shared goal first')
+            _mutate(row['data'], 'omh_task_create', {'title': title}, self.actor)
+            tasks[-1]['kind'] = kind
+            if kind != 'goal':
+                tasks[-1]['parent'] = parent['id']
+            _change(row, self.actor, {'tasks': tasks})
+
+    def dependencies(self, revision: int, task: int, prerequisites: list[int]) -> None:
+        with self._at(revision) as row:
+            tasks = row['data'].get('tasks', [])
+            if type(task) is not int or not 1 <= task <= len(tasks):
+                raise ValueError('Unknown task')
+            target = tasks[task - 1]
+            if target['owner'] or target['status'] not in ('pending', 'blocked'):
+                raise ValueError('Only unclaimed work can change prerequisites')
+            target['depends_on'] = prerequisites
+            check_tasks(tasks)
+            _change(row, self.actor, {'tasks': tasks})
+
     def call(self, name: str, arguments: Record) -> Record:
         args = _arguments(name, arguments)
         if 'revision' not in args:
             section = {'omh_plan_get': 'plan', 'omh_task_list': 'tasks'}.get(name, '')
             return _view(self._load(), args.get('since', 0), section)
-        with self.edit() as row:
-            if args.pop('revision') != row['revision']:
-                raise ValueError('Stale revision; reread shared work')
+        with self._at(args.pop('revision')) as row:
             section = _mutate(row['data'], name, args, self.actor)
             _change(row, self.actor, {section: row['data'][section]})
             return _view(row, section=section)
