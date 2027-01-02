@@ -29,6 +29,7 @@ const sampleInput = (overrides: Partial<GotoBuildInput> = {}): GotoBuildInput =>
     { name: "kami", displayName: "Kami", online: true, working: true },
     { name: "atlas", displayName: "Atlas", online: false },
   ],
+  threads: [],
   sessions: [
     { id: "s1", title: "Claude Code", cwd: "/work/oh-my-hermes", displayCwd: "~/work/oh-my-hermes", agent: "claude", status: "running", busy: true },
     { id: "s2", title: "Shell", cwd: "/work/프로젝트".normalize("NFD"), agent: "shell", status: "running", needs: true },
@@ -118,6 +119,43 @@ describe("filterGotoItems", () => {
     const hits = filterGotoItems(items, "claude hermes");
     expect(hits.length).toBeGreaterThan(0);
     expect(hits.every((i) => i.target.kind === "session" && i.target.session === "s1")).toBe(true);
+  });
+
+  it("finds a recent thread by its title, folder, bot or id once its row is loaded", () => {
+    const thread = { bot: "kami", thread: "release", title: "결제 모듈 점검".normalize("NFD"), cwd: "/home/me/pay", displayCwd: "~/pay" };
+    const recent = (query: string, threads: GotoBuildInput["threads"]) =>
+      filterGotoItems(buildGotoItems(sampleInput({ threads })), query).filter((i) => i.id === "recent:bot:kami:release");
+    for (const query of ["결제 모듈 점검", "~/pay", "/home/me/pay", "kami 결제", "release"]) {
+      expect(recent(query, [thread]), query).toMatchObject([
+        { title: thread.title, subtitle: "Kami · ~/pay", target: { kind: "bot", bot: "kami", thread: "release" } },
+      ]);
+    }
+    // another bot's thread with the same id lends it nothing, and a row not loaded yet is still found by id
+    for (const threads of [[], [{ ...thread, bot: "atlas" }]]) {
+      expect(recent("결제", threads)).toEqual([]);
+      expect(recent("release", threads)).toMatchObject([{ title: "Kami", subtitle: "release" }]);
+    }
+    expect(recent("release", [{ ...thread, cwd: "", displayCwd: "" }])).toMatchObject([{ subtitle: "Kami" }]);
+  });
+
+  it("finds a thread's approval, like its recent row, by its full and its shortened folder", () => {
+    const thread = { bot: "kami", thread: "release", title: "결제 모듈 점검", cwd: "/home/me/pay", displayCwd: "~/pay" };
+    const ask = { bot: "fold:kami:release", id: "a1", title: thread.title, subtitle: "Kami · ~/pay", ts: 1 };
+    const ids = (query: string, cwd?: string) =>
+      filterGotoItems(buildGotoItems(sampleInput({ asks: [{ ...ask, cwd }], threads: [thread] })), query).map((i) => i.id);
+    for (const query of ["/home/me/pay", "~/pay", "결제 모듈 점검", "kami 결제", "release"]) {
+      expect(ids(query, thread.cwd), query).toEqual(["needs:ask:fold:kami:release:a1", "recent:bot:kami:release"]);
+    }
+    // an approval whose thread is not loaded has no folder to match, and is still found by id
+    expect(ids("/home/me/pay")).toEqual(["recent:bot:kami:release"]);
+    expect(ids("release")).toContain("needs:ask:fold:kami:release:a1");
+  });
+
+  it("names a recent thread with an empty or blank title by its bot", () => {
+    for (const title of ["", " \t "]) {
+      const items = buildGotoItems(sampleInput({ threads: [{ bot: "kami", thread: "release", title, cwd: "/home/me/pay", displayCwd: "~/pay" }] }));
+      expect(items.find((i) => i.id === "recent:bot:kami:release")).toMatchObject({ title: "Kami", subtitle: "Kami · ~/pay" });
+    }
   });
 
   it("returns all items when query is empty or whitespace", () => {

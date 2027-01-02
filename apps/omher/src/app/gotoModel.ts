@@ -3,6 +3,7 @@
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { folderName } from "../sessions/agents";
 import { spaceBadge } from "../sessions/folders";
+import { threadKey } from "../threads/types";
 import type { MruEntry } from "./mru";
 
 export type GotoSection = "needs" | "recent" | "spaces" | "agents" | "actions";
@@ -43,6 +44,8 @@ export interface GotoAskInput {
   id: string;
   title: string;
   subtitle?: string;
+  /** The loaded thread's full folder: searched, never shown (`subtitle` has the short one). */
+  cwd?: string;
   ts: number;
 }
 
@@ -52,6 +55,15 @@ export interface GotoBotInput {
   online?: boolean;
   working?: boolean;
   subtitle?: string;
+}
+
+/** A bot's thread the app has loaded. */
+export interface GotoThreadInput {
+  bot: string;
+  thread: string;
+  title: string;
+  cwd: string;
+  displayCwd?: string;
 }
 
 export interface GotoSessionInput {
@@ -92,6 +104,7 @@ export interface GotoBuildInput {
   mru: readonly MruEntry[];
   spaces: readonly GotoSpaceInput[];
   bots: readonly GotoBotInput[];
+  threads: readonly GotoThreadInput[];
   sessions: readonly GotoSessionInput[];
   actionLabels: GotoActionLabels;
   mac?: boolean;
@@ -101,11 +114,15 @@ export interface GotoBuildInput {
 
 const MAX_RECENT = 6;
 
+/** Whose thread it is and where it works: "Kami · ~/work" (no folder: the bot alone). */
+export const threadSubtitle = (bot: string, folder: string) => [bot, folder].filter(Boolean).join(" · ");
+
 /** Build the ranked Goto switcher item list in section order: needs -> recent -> spaces -> agents -> actions. */
 export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
   const mac = input.mac ?? true;
   const out: GotoItem[] = [];
   const botsByName = new Map(input.bots.map((b) => [b.name, b]));
+  const threadsByKey = new Map(input.threads.map((th) => [threadKey(th.bot, th.thread), th]));
   const sessionsById = new Map(input.sessions.map((s) => [s.id, s]));
 
   // 1. Needs you: open asks (oldest first) + blocked terminals not already listed
@@ -118,7 +135,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
       section: "needs",
       title: a.title,
       subtitle: a.subtitle,
-      keywords: [a.bot, a.id],
+      keywords: [a.bot, a.id, a.cwd ?? ""],
       status: "needs",
       target: { kind: "ask", bot: a.bot, askId: a.id },
     });
@@ -145,12 +162,14 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
       const bot = botsByName.get(entry.bot);
       if (!bot) continue;
       recentCount++;
+      const botTitle = bot.displayName || bot.name;
+      const thread = entry.thread ? threadsByKey.get(threadKey(bot.name, entry.thread)) : undefined;
       out.push({
         id: `recent:bot:${entry.bot}:${entry.thread ?? ""}`,
         section: "recent",
-        title: bot.displayName || bot.name,
-        subtitle: entry.thread ?? bot.subtitle,
-        keywords: [bot.name, bot.displayName ?? "", entry.thread ?? ""],
+        title: thread?.title.trim() || botTitle,
+        subtitle: thread ? threadSubtitle(botTitle, thread.displayCwd ?? thread.cwd) : (entry.thread ?? bot.subtitle),
+        keywords: [bot.name, bot.displayName ?? "", entry.thread ?? "", thread?.cwd ?? ""],
         status: bot.working ? "busy" : bot.online ? "ok" : "idle",
         target: { kind: "bot", bot: bot.name, thread: entry.thread ?? null },
       });
