@@ -71,6 +71,8 @@ class ContractEffortOptionTests(unittest.TestCase):
             ("claude-fable-5-2", ("low", "medium", "high", "xhigh", "max")),
             ("anthropic/claude-fable-5.2", ("low", "medium", "high", "xhigh", "max")),
             ("grok-4.7", ("low", "medium", "high", "xhigh")),
+            ("grok-5-beta", ("low", "medium", "high", "max")),
+            ("x-ai/grok-5-beta", ("low", "medium", "high", "max")),
         ):
             with self.subTest(model_id=model_id):
                 self.assertEqual(contract_effort_option(model_id), {"efforts": efforts, "source": "contract"})

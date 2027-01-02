@@ -151,10 +151,10 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
         "categories:architect", "categories:deep-work", "categories:forensics", "categories:ultrabrain",
         "categories:visual-engineering", "role_suggestions:main",
     ),
-    # Grok 4.7 heads x-search (owner recipe, 2026-10-28), editorial and
-    # unmeasured; the x_platform_data affinity stays on Grok Build 0.1.
-    "grok-4.7": ("categories:x-search",),
-    "grok-build-0.1": ("domain_affinities:x_platform_data",),
+    # Grok 4.7 heads x-search (owner recipe, 2026-10-28) and, since
+    # 2027-01-02, the x_platform_data affinity Grok Build 0.1 held until xAI
+    # ended it. Editorial and unmeasured.
+    "grok-4.7": ("categories:x-search", "domain_affinities:x_platform_data"),
     "kimi-k3.1-pro": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
         "categories:forensics", "categories:unspecified-high", "categories:writing", "categories:x-search",
@@ -207,6 +207,8 @@ RETIREMENT_DECISIONS: Final[dict[str, dict[str, object]]] = {
         ("gpt-6.2-astra", "gpt-6.3-astra", "all_shipped_chains", "2026-12-12"),
         ("claude-opus-5-5", "claude-opus-5-6", "all_shipped_chains", "2026-12-22"),
         ("claude-sonnet-5-5", "claude-sonnet-5-6", "all_shipped_chains", "2026-12-22"),
+        # xAI ended Grok Build 0.1 on 2026-11-19 (no longer served on its API).
+        ("grok-build-0.1", "grok-4.7", "all_shipped_chains", "2027-01-02"),
     )
 } | {
     # Qwen3-Coder (2025) left its only slot on 2026-10-13 and no Qwen-line

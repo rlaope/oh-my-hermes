@@ -177,8 +177,8 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gpt-6.2-sol", "medium"),
         ("claude-opus-5-6", "medium"),
     ),
-    # Grok 4.7 is a separate entry from the x_platform_data affinity, which
-    # keeps Grok Build 0.1. Gemini 4 Hydrogen replaced Argon (owner decision,
+    # Grok 4.7 also heads the x_platform_data affinity since 2027-01-02, as a
+    # separate entry. Gemini 4 Hydrogen replaced Argon (owner decision,
     # 2026-12-10), ahead of Kimi so a non-Google entry closes the chain.
     "x-search": (
         ("grok-4.7", "high"),
@@ -728,6 +728,9 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # pricing page lists the legal-domain sibling. A third party reports an
     # OpenRouter listing from 2026-11-02; not checked, so no relay family.
     "glm-5.3-flashx-legal": ("zai",),
+    # Retired on 2027-01-02 behind grok-4.7: xAI stopped serving it on
+    # 2026-11-19 and OpenRouter no longer lists it (read 2027-01-02). The row
+    # stays so an operator override still gets a provider verdict.
     "grok-build-0.1": ("xai", "openrouter"),
     # Retired on 2026-10-01: xAI lists it as an alias of grok-build-0.1.
     "grok-code-fast": ("xai", "openrouter"),
@@ -738,6 +741,18 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "grok-4.6": ("xai", "openrouter"),
     "grok-4.5": ("xai", "openrouter"),
     "grok-4.3": ("xai", "openrouter"),
+    # Recognition-only, in no shipped chain (onboarded 2027-01-02): xAI limits
+    # the beta to selected enterprise teams, and OpenRouter did not list it
+    # that day, so no relay family.
+    "grok-5-beta": ("xai",),
+    # Recognition-only (catalog sync, 2027-01-02). docs.x.ai lists the three
+    # dated ids and names `grok-4.20` and `grok-4.20-multi-agent` as aliases;
+    # OpenRouter lists only those two aliases.
+    "grok-4.20": ("xai", "openrouter"),
+    "grok-4.20-multi-agent": ("xai", "openrouter"),
+    "grok-4.20-0309-reasoning": ("xai",),
+    "grok-4.20-0309-non-reasoning": ("xai",),
+    "grok-4.20-multi-agent-0309": ("xai",),
     # Retired on 2026-10-01 under the same rule (superseded by gpt-6.1-sol).
     "gpt-6-sol": ("openai-codex", "openai"),
     # Gemini 4 Argon holds every former Gemini 3.1 Pro slot since 2026-10-28.
@@ -788,7 +803,7 @@ EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
         "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5",
         "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
-        "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7",
+        "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7", "grok-5-beta",
         "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite", "gemini-helium",
         "qwen4-max", "qwen4-35b-a3b",
         "jev-1.13.0",
@@ -2334,6 +2349,20 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     "grok-4.6": (2.0, 6.0),
     "grok-4.5": (2.0, 6.0),
     "grok-4.3": (1.25, 2.50),
+    # xAI list price (docs.x.ai/developers/models/grok-5-beta, read
+    # 2027-01-02), below 256K prompt tokens; 4/12 for the whole request at or
+    # above. The beta bills half of this, so a beta run is over-reported
+    # twofold; the list card is the row, as for every promotion. Cached input
+    # 0.20 is the default tenth and needs no ratio row.
+    "grok-5-beta": (2.0, 6.0),
+    # xAI list price for Grok 4.20 (docs.x.ai/developers/models/<dated id>,
+    # read 2027-01-02): Grok 4.3's card, doubled from 200K prompt tokens,
+    # cached input 0.20. The undated spellings are xAI's own aliases.
+    "grok-4.20": (1.25, 2.50),
+    "grok-4.20-multi-agent": (1.25, 2.50),
+    "grok-4.20-0309-reasoning": (1.25, 2.50),
+    "grok-4.20-0309-non-reasoning": (1.25, 2.50),
+    "grok-4.20-multi-agent-0309": (1.25, 2.50),
     # TypeSafe list price (docs.typesafe.ai/models, 2026-09): input $0.042
     # per Mtok, output free. The zero is the published rate, not a missing
     # one -- this model is never a chain member, but a machine-level override
@@ -2403,6 +2432,12 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     "grok-4.6": 0.25,
     "grok-4.5": 0.15,
     "grok-4.3": 0.16,
+    # Grok 4.20 cached input 0.20 against 1.25 (docs.x.ai, read 2027-01-02).
+    "grok-4.20": 0.16,
+    "grok-4.20-multi-agent": 0.16,
+    "grok-4.20-0309-reasoning": 0.16,
+    "grok-4.20-0309-non-reasoning": 0.16,
+    "grok-4.20-multi-agent-0309": 0.16,
     # Z.ai lists GLM-5.3 cached input at $0.26 against $1.4 input, and
     # GLM-5.3-Flash cached input at $0.03 against $0.15 input (docs.z.ai
     # pricing, read 2026-09-24). The Ultrafast serving of GLM-5.3 carries the

@@ -2391,9 +2391,58 @@ class FableGrokContractTests(unittest.TestCase):
                 self.assertIsNone(model_contract(model_id))
 
 
+class GrokFiveBetaTests(unittest.TestCase):
+    """Grok 5 Beta (2026-12-31) got its own contract on 2027-01-02. xAI limits
+    the beta to selected teams, so no shipped chain names it."""
+
+    def test_contract_fields_come_from_the_grok_5_pages(self) -> None:
+        contract = model_contract("grok-5-beta")
+        assert contract is not None
+        assert_fields(self, contract, model_id="grok-5-beta", family="grok", released="2026-12-31")
+        self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "max"))
+        self.assertEqual((contract["effort_floor"], contract["effort_default"]), ("low", "medium"))
+        _assert_token_limits(self, contract, context=576_000, input_limit=576_000, output_limit=128_000)
+        self.assertIn("selected enterprise teams", contract["rollout"])
+        pricing = contract["pricing_usd_per_mtok"]
+        # The list card, never the 50% beta promotion.
+        self.assertEqual((pricing["input"], pricing["cached_input"], pricing["output"]), (2.0, 0.20, 6.0))
+        self.assertEqual(APPROX_PRICE_PER_MTOK["grok-5-beta"], (pricing["input"], pricing["output"]))
+
+    def test_no_reasoning_rises_to_low_and_every_other_rung_passes(self) -> None:
+        for spelling in ("grok-5-beta", "x-ai/grok-5-beta"):
+            for asked, sent in (
+                ("none", "low"), ("minimal", "low"), ("low", "low"), ("medium", "medium"),
+                # `xhigh` is undocumented but observed accepted, so it is not
+                # raised to the costlier `max`.
+                ("high", "high"), ("xhigh", "xhigh"), ("max", "max"),
+            ):
+                with self.subTest(spelling=spelling, asked=asked):
+                    route = resolve_model_route("hermes", requested_model=spelling, requested_effort=asked)
+                    self.assertEqual(route["model_family"], "grok")
+                    self.assertEqual(route["selected_reasoning_effort"], sent)
+
+    def test_the_contract_is_exact_and_lends_nothing_to_other_grok_ids(self) -> None:
+        for model_id in ("grok-5", "grok-5-beta-fast", "grok-4.20", "grok-4.6"):
+            with self.subTest(model_id=model_id):
+                self.assertIsNone(model_contract(model_id))
+
+    def test_no_shipped_chain_names_a_gated_or_ended_grok(self) -> None:
+        from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
+
+        shipped = {
+            entry["model_alias"]
+            for section in ("categories", "role_suggestions", "domain_affinities", "last_resort")
+            for chain in SHIPPED_MODEL_RECOMMENDATIONS[section].values()
+            for entry in chain
+        }
+        self.assertIn("grok-4.7", shipped)
+        self.assertFalse(shipped & {"grok-5-beta", "grok-build-0.1", "grok-code-fast"})
+
+
 class GrokBuildPriceTests(unittest.TestCase):
-    """Grok Build 0.1 took the X-platform slot on 2026-10-01; xAI lists the
-    retired Grok Code Fast ids as its aliases, so both spellings price alike."""
+    """Grok Build 0.1 held the X-platform slot until 2027-01-02; xAI ended it on
+    2026-11-19. Both it and its Grok Code Fast alias keep their last price, so
+    an older run still costs out."""
 
     def test_both_spellings_carry_the_build_rate_and_its_cache_ratio(self) -> None:
         for model_id in ("grok-build-0.1", "grok-code-fast"):

@@ -7,6 +7,13 @@ All notable changes will be documented here.
 - **Double-click the OMH Desktop header to enlarge the window.** It works on the top of the
   sidebar, the title and the free space beside it. Double-click again to go back.
 
+- **Grok 5 Beta is supported, and a Grok model xAI switched off is no longer
+  recommended.** `grok-5-beta` now has its own effort steps (`low`, `medium`,
+  `high`, `max`), limits and list price. It is in no default chain, because xAI
+  limits the beta to selected teams. Work on X data now goes to Grok 4.7 first:
+  it went to Grok Build 0.1, which xAI stopped serving on 2026-11-19. Grok 4.20
+  runs now show a cost estimate.
+
 - **OMH Desktop connects your apps and installs plugins.** The new **Apps & plugins**
   screen lists services such as Gmail, Slack and Notion by category, with their logos.
   Press Connect, finish in the browser, and it is ready to use. Official and verified
