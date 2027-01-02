@@ -174,7 +174,7 @@ export function buildGotoItems(input: GotoBuildInput): GotoItem[] {
   for (const sp of input.spaces) {
     const shortcut = sp.index < 9 ? (mac ? `⌘⌥${sp.index + 1}` : `Ctrl+Alt+${sp.index + 1}`) : undefined;
     out.push({
-      id: `space:${sp.index}:${sp.cwd}`,
+      id: `space:${sp.cwd}`,
       section: "spaces",
       title: folderName(sp.displayCwd ?? sp.cwd),
       subtitle: sp.displayCwd ?? sp.cwd,
