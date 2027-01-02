@@ -1,4 +1,5 @@
 import { recoveryReason } from "./turnRecovery.js"
+import { dismissTasks } from "./taskDock.js"
 
 // The only durable text this module can produce is one explicitly opted-in
 // composer submission. Never serialize a turn, a tool, or a transport receipt.
@@ -20,6 +21,7 @@ export function beginPrompt(c, text, attachments) {
   // Register before the RPC. A terminal event can arrive before its receipt.
   const checkpoint = { text, attachments }
   c.checkpoint = checkpoint
+  dismissTasks(c)
   return checkpoint
 }
 

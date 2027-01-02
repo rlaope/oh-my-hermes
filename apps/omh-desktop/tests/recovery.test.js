@@ -62,6 +62,17 @@ test("reconnect verifies inventory, restores pending state from Hermes and never
   assert.equal(s.c.nextYolo,false)
 })
 
+test("reconnect keeps a dismissed task panel dismissed", async () => {
+  const { s } = fixture()
+  s.c.dock = "gone"
+  const tasks = { todos: [{ id: "a", content: "Old work", status: "completed" }] }
+  await restoreSessions(s, async method => method === "session.list" ?
+    { sessions: [{ id: "saved", resumable: true }] } :
+    { session_id: "new", info: { running: true }, tasks }, () => {}, () => true)
+  assert.equal(s.c.id, "new")
+  assert.equal(s.c.dock, "gone")
+})
+
 test("missing IDs stay blocked without creating sessions, granting permissions or retrying writes", async () => {
   const { s } = fixture()
   const list = async method => { assert.equal(method,"session.list"); return { sessions:[] } }
