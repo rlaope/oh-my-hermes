@@ -225,7 +225,7 @@ class Jobs:
         self.paused.append(job_id)
         for item in self.jobs:
             if item["id"] == job_id:
-                item.update(enabled=False, state="paused")
+                item.update(enabled=False, state="paused", paused_reason=reason)
         return {"id": job_id}
 
 
@@ -260,8 +260,9 @@ class SharedHomeSweepTests(unittest.TestCase):
             home, one, two = Path(tmp), Path(tmp) / "one", Path(tmp) / "two"
             (home / "cron-allowlist.json").write_text('{"jobs": []}', "utf-8")
             self.assertEqual(cron_sweep.sweep(home, Jobs([job("a")]), one), ["a"])
-            self.assertEqual(cron_sweep.sweep(home, Jobs([]), two), [])
             self.assertEqual(cron_sweep.report(home, "cli", two), "")
+            self.assertEqual(cron_sweep.sweep(home, Jobs([job("a", name="copy")]), two), ["a"])
+            self.assertIn("copy (a)", cron_sweep.report(home, "cli", two))
             self.assertIn("job a (a)", cron_sweep.report(home, "cli", one))
 
     def test_a_resume_wins_when_the_ledger_could_not_confirm_the_pause(self) -> None:
@@ -287,7 +288,8 @@ class SharedHomeSweepTests(unittest.TestCase):
 
 class QuietNudgeTests(unittest.TestCase):
     def test_a_document_request_is_not_a_project_change(self) -> None:
-        for words in ("Make a diagram explaining this work", "write me an email about the delay", "cria um resumo disso"):
+        for words in ("Make a diagram explaining this work", "write me an email about the delay", "cria um resumo disso",
+                      "Write me a summary of what is in the README"):
             with self.subTest(words=words):
                 self.assertTrue(main_session._routine(words))
         for words in ("create a diagram component in the app", "fix the header",
@@ -479,15 +481,13 @@ class SecondReviewTests(Case):
                     cron_sweep.sweep(home, store, home)
             self.assertEqual(j1["state"], "scheduled")
             self.assertEqual(cron_sweep.report(home, "cli"), "")
-            self.assertEqual(cron_sweep.sweep(home, store, home), ["j1"])
-            self.assertEqual(j1["state"], "paused")
-            self.assertIn("integration refresh (j1)", cron_sweep.report(home, "cli"))
+            self.assertEqual(cron_sweep.sweep(home, store, home), [])  # ambiguous after failed rollback: operator wins
+            self.assertEqual(j1["state"], "scheduled")
             self.assertEqual(cron_sweep.report(home, "cli"), "")
 
             # Crash after pause landed but before Phase 2 ledger confirmation: promotes to paused and reports once.
             j2 = job("j2", name="crash after pause")
-            j2["state"] = "paused"
-            j2["enabled"] = False
+            j2.update(state="paused", enabled=False, paused_reason=cron_sweep.REASON)
             (home / cron_sweep.STATE_FILE).write_text(
                 json.dumps({"j2": {"name": "crash after pause", "state": "pausing", "told": False}}),
                 encoding="utf-8",
@@ -649,6 +649,9 @@ class SixthReviewTests(Case):
             ("python3 -m unittest -q test_login # focused smoke test", "Ran 1 test in 0.1s\n\nOK"),
             ("python3 -m unittest -q test_login && exit 0", "Ran 1 test in 0.1s\n\nOK"),
             ("npm run test --if-present", "Tests:       5 passed, 5 total"),
+            ("npm run test --if-present", "> demo@1 test\n> node --test --test-reporter=dot\n\n.\n"),
+            ("go test -json ./... -run TestRoot", '{"Action":"pass","Test":"TestRoot"}\n'
+             '{"Action":"output","Output":"testing: warning: no tests to run\\n"}\n{"Action":"pass"}\n'),
             ("go test ./... -run TestLogin", "ok  \texample.com/a\t0.1s\nok  \texample.com/b\t0.1s [no tests to run]"),
             ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed\n3 skipped in 0.1s"),
         )):
@@ -662,6 +665,8 @@ class SixthReviewTests(Case):
             ("npm run build && npm test --if-present", "\u2713 built in 1.2s"),
             ("go test ./... -run TestTypo", "ok  \texample.com/a\t0.1s [no tests to run]"),
             ("go test -run TestTypo", "testing: warning: no tests to run\nPASS\nok  \texample.com/a\t0.1s [no tests to run]"),
+            ("go test -run TestTypo", "testing: warning: no tests to run\nPASS\nok  \texample.com/a\t0.1s"),
+            ("npm run test --if-present", "TAP version 13\nok 1 skip me # SKIP\n# tests 1\n# pass 0\n"),
         )):
             with self.subTest(command=command):
                 self.assertEqual(self._claim(number, command, output), ["tested"])

@@ -1438,7 +1438,6 @@ _ASKS_FOR_A_DOCUMENT = re.compile(
 # A second thing is asked for, or the text goes into the codebase.
 _MORE_THAN_A_DOCUMENT = re.compile(
     r"(?<![\w-])(?:and|then|also|but|e|depois|tamb[eé]m|mas|por[eé]m)(?![\w-])|[.;:,!?\n]\s*\S"
-    r"|\b(?:in|into|to|no|na)\s+(?:the\s+|o\s+|a\s+)?(?:repo\w*|code(?:base)?|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b"
     # it names a place in a product, or a thing that has to happen on its own
     r"|(?<![\w-])(?:component(?:e)?|page|screen|field|button|form|modal|dashboard|p[aá]gina|tela|campo|bot[aã]o|"
     r"formul[aá]rio|painel|tab|aba|section|se[cç][aã]o|menu|sidebar|header|footer|home\s?page)s?(?![\w-])"
@@ -1455,10 +1454,23 @@ _ASKS_TO_MAKE = re.compile(
     r"(?:make|create|write|draw|draft|generate|faz|faça|cria|crie|escreve|escreva|desenha|monta)(?![\w-])", re.IGNORECASE)
 
 
+_PROJECT_DOCUMENT = re.compile(
+    r"\b(?:in|into|to|no|na)\s+(?:(?:the|our|your|o|a|nosso|nossa)\s+)?"
+    r"(?:repo\w*|code(?:base)?|c[oó]digo|readme|changelog|docs|[\w/-]+\.(?:md|mdx|rst|py|js|ts|tsx|json|ya?ml|toml))\b",
+    re.IGNORECASE,
+)
+_DOCUMENT_SOURCE = re.compile(r"\b(?:what (?:is|'s|you (?:find|see))|o que (?:est[aá]|tem|h[aá]))\s*$", re.IGNORECASE)
+
+
 def _only_a_document(words: str) -> bool:
     """A document is asked for and nothing else. When in doubt the project note stays."""
     asked = _ASKS_FOR_A_DOCUMENT.search(words)
-    return bool(asked) and bool(_ITS_SUBJECT.fullmatch(words, asked.end()) or not _MORE_THAN_A_DOCUMENT.search(words))
+    if not asked or any(
+        not _DOCUMENT_SOURCE.search(words, asked.end(), destination.start())
+        for destination in _PROJECT_DOCUMENT.finditer(words, asked.end())
+    ):
+        return False
+    return bool(_ITS_SUBJECT.fullmatch(words, asked.end()) or not _MORE_THAN_A_DOCUMENT.search(words))
 
 
 def _routine(words: str) -> bool:

@@ -824,7 +824,8 @@ def _record_terminal_unlocked(
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
             return
-        if "--if-present" in command and not _TESTS_RAN_RE.search(output):
+        if "--if-present" in command and not (
+                _TESTS_RAN_RE.search(output) or (not mixed and _NODE_DOT_RE.search(output))):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
@@ -1128,10 +1129,12 @@ _SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
 _ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
 # What a project script says when it passes; its format is its own.
 _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
-# An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
-# `--if-present` may find no test script at all: only a count of tests that ran shows it did.
+# `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(
     r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|\bpass(?:ed)?:?\s+[1-9]|^ok\b|\bran\s+[1-9]\d*\s+tests?\b")
+_NODE_DOT_RE: Final = re.compile(r"(?m)^> node\s+[^\n]*--test-reporter(?:=|\s+)dot\b[^\n]*\n(?:\s*\n)?[.]+[ \t]*$")
+_TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b|^#\s*pass\s+0\s*$")
+# An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
@@ -1204,13 +1207,26 @@ def _only_skipped(output: str) -> bool:
     if _ZERO_TESTS_RE.search(output):
         return True
     if "no tests to run" in output:  # `go test -run` that matched nothing still says ok
+        # In Go JSON a passing package does not prove that any test matched.
+        for line in output.splitlines():
+            if line.startswith("{"):
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(event, dict) and event.get("Action") == "pass" and event.get("Test"):
+                    return False
+            elif line.startswith("--- PASS: "):
+                return False
+        if "[no tests to run]" not in output:
+            return True
         return not any(
-            line.startswith("ok") and "no tests to run" not in line and "[no test files]" not in line
+            re.match(r"^ok\s+\S+", line) and "[no tests to run]" not in line and "[no test files]" not in line
             for line in output.splitlines())
     has_skip = False
     has_pass = False
     for line in output.splitlines():
-        if _SKIP_PREFIX_RE.search(line) or "[no test files]" in line:
+        if _SKIP_PREFIX_RE.search(line) or _TAP_SKIP_RE.search(line) or "[no test files]" in line:
             has_skip = True
             continue
         if _SKIP_COUNT_RE.search(line):
