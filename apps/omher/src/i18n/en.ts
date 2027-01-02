@@ -7270,6 +7270,18 @@ const messages = {
     "{host} に Hermes がインストールされていません。",
     "{host} 上没有安装 Hermes。",
   ],
+  "peer.fail.hermes_path": [
+    "SSH could not use the Hermes installation on {host}. Check its location and Python path.",
+    "{host}에서 SSH로 Hermes를 시작할 수 없어요. 설치 위치와 Python 경로를 확인해 주세요.",
+    "SSH で {host} の Hermes を起動できません。インストール先と Python のパスを確認してください。",
+    "SSH 无法使用 {host} 上的 Hermes。请检查安装位置和 Python 路径。",
+  ],
+  "peer.fail.no_sh": [
+    "No sh command on {host}. For a Windows computer, select PowerShell and check again.",
+    "{host}에서 sh를 찾지 못했어요. Windows 컴퓨터라면 PowerShell을 선택하고 다시 확인해 주세요.",
+    "{host} で sh が見つかりません。Windows の場合は PowerShell を選択して再確認してください。",
+    "在 {host} 上找不到 sh。如果是 Windows 电脑，请选择 PowerShell 后重试。",
+  ],
   "peer.fail.bad_copy": [
     "omher's bridge did not arrive whole on {host}.",
     "omher 브리지가 {host}에 온전히 전달되지 않았어요.",
