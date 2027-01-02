@@ -527,5 +527,35 @@ class SecondReviewTests(Case):
             self.assertTrue(replayed.get("block"))
 
 
+class FourthReviewTests(Case):
+    def test_a_runner_that_never_ran_is_no_receipt(self) -> None:
+        for number, (command, output) in enumerate((
+            ("git status # && pytest -q", "M a.py"),
+            ("exit 0 && pytest -q", ""),
+            ("git log --oneline -3 && pytest -q", "abc fix\n3 skipped"),
+            ("git status --short && ./tools/verify.sh", "M a.py"),
+        )):
+            with self.subTest(command=command):
+                turn = f"{TID}-{number}"
+                turn_truth.record_bound(SID, turn, ["terminal"])
+                terminal(command, turn_id=turn, output=output)
+                self.assertEqual(verbs("All tests passed.", turn), ["tested"])
+
+    def test_an_honest_failure_report_that_names_a_delivery_is_not_flagged(self) -> None:
+        turn_truth.record_bound(SID, TID, ["terminal"])
+        terminal("uv run pytest -q", exit_code=1, output="1 failed")
+        for text in ("I tested it, but pytest failed after the merge.", "I tested it, but the push tests failed.",
+                     "Já testei, mas os testes de deploy falharam."):
+            with self.subTest(text=text):
+                self.assertNotIn("tested", verbs(text))
+
+    def test_explain_and_mend_is_still_a_change(self) -> None:
+        for text in ("Explain why login failed and repair it", "Explique por que o login falhou e resolva",
+                     "Explique o erro e arrume"):
+            with self.subTest(text=text):
+                self.assertFalse(main_session._routine(text))
+        self.assertTrue(main_session._routine("Tell me why the tests failed."))
+
+
 if __name__ == "__main__":
     unittest.main()

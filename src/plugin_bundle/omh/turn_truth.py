@@ -811,7 +811,10 @@ def _record_terminal_unlocked(
         return
 
     # 1. Test/check receipt
-    test_info = _classify_test_or_check(command, chain_passed=True)
+    test_info = _classify_test_or_check(command)
+    mixed = test_info is None
+    if mixed and _RUNNER_PASS_RE.search(output):
+        test_info = _classify_test_or_check(command, chain_passed=True)
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
@@ -822,7 +825,7 @@ def _record_terminal_unlocked(
             state.verifications,
             VerificationReceipt(tool=tool_name, target=targets[0] if targets else head, exit_code=0, ok=True),
         )
-        if _classify_test_or_check(command) is not None:
+        if not mixed:
             return  # nothing but checks in it; a mixed chain may also hold a delivery
 
     # 2. Exact single `gh pr create` delivery receipt (grant-free, never mutates unattended PR cap)
@@ -1110,6 +1113,10 @@ _SKIP_PREFIX_RE: Final = re.compile(r"(?i)^\W*skip(?:ped|ping)?\b")
 _ZERO_TESTS_RE: Final = re.compile(r"(?i)\b(?:no tests ran|ran\s+0\s+tests)\b")
 _SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
 _ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
+# What a runner itself prints on success. A mixed `&&` chain needs it: exit 0 alone can come from
+# a comment, `exit 0` or `exec` that never reached the runner.
+_RUNNER_PASS_RE: Final = re.compile(
+    r"(?m)(?:\b[1-9]\d*(?:/\d+)?\s+(?:tests?\s+)?passed\b|^OK\b|^ok\s+\S|test result: ok|All checks passed)")
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
 
