@@ -74,6 +74,7 @@ MODEL_DISPLAY_LABELS: Final[dict[str, str]] = {
     "gpt-5.6-cyber": "GPT-5.6 Cyber",
     "gpt-6-rosalind": "GPT-6 Rosalind",
     "grok-4.7": "Grok 4.7",
+    "grok-5-beta": "Grok 5 Beta",
     "grok-build-0.1": "Grok Build 0.1",
     "grok-code-fast": "Grok Code Fast",
     "kimi-k3": "Kimi K3",

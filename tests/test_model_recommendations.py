@@ -51,7 +51,7 @@ _ALL_ACTIVE = (
     _active("gpt-5.6-terra", provider="openai-codex", family="gpt"),
     _active("glm-5.2", provider="zai", family="glm"),
     _active("glm-5.2-ultrafast", provider="zai", family="glm"),
-    _active("grok-build-0.1", provider="xai", family="grok"),
+    _active("grok-4.7", provider="xai", family="grok"),
     _active("gemini-4-argon", provider="google", family="gemini"),
 )
 
@@ -375,7 +375,7 @@ class RecommendationCatalogTests(unittest.TestCase):
                 expected_efforts = effort if isinstance(effort, list) else [effort] * len(chain)
                 self.assertEqual(efforts("categories", name), expected_efforts)
         self.assertEqual(aliases("domain_affinities", "x_platform_data"), [
-            "grok-build-0.1", "kimi-k3.1-pro", "gemini-4-argon",
+            "grok-4.7", "kimi-k3.1-pro", "gemini-4-argon",
         ])
         for section in ("categories", "role_suggestions", "domain_affinities"):
             for chain in catalog[section].values():
@@ -510,17 +510,17 @@ class RecommendationResolverTests(unittest.TestCase):
         self.assertEqual(only_next["inactive_candidates"], ["gpt-6.2-sol", "gemini-4-hydrogen", "claude-opus-5-6"])
 
     def test_explicit_unavailable_freezes_as_choice_required_without_substitution(self) -> None:
-        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE[:-2])
-        assert_fields(self, route, status="choice_required", requested_model="grok-build-0.1")
+        route = _maestro_high_recommendation(explicit_model="grok-4.7", active_models=_ALL_ACTIVE[:-2])
+        assert_fields(self, route, status="choice_required", requested_model="grok-4.7")
         assert_each_field(self.assertIsNone, route, "selected", "projection")
         self.assertEqual(route["available_chain"], ["claude-opus-5-6", "kimi-k3.1-pro"])
 
     def test_explicit_active_model_wins_over_editorial_chain(self) -> None:
-        route = _maestro_high_recommendation(explicit_model="grok-build-0.1", active_models=_ALL_ACTIVE)
+        route = _maestro_high_recommendation(explicit_model="grok-4.7", active_models=_ALL_ACTIVE)
         self.assertEqual(route["status"], "resolved")
-        self.assertEqual(route["selected"]["model_alias"], "grok-build-0.1")
+        self.assertEqual(route["selected"]["model_alias"], "grok-4.7")
         self.assertEqual(route["source"], "explicit_model")
-        self.assertEqual([entry["model_alias"] for entry in route["projection"]["chain"]], ["grok-build-0.1"])
+        self.assertEqual([entry["model_alias"] for entry in route["projection"]["chain"]], ["grok-4.7"])
 
     def test_no_active_candidate_uses_each_owner_default_for_every_selector(self) -> None:
         selectors = (
@@ -568,7 +568,7 @@ class RecommendationResolverTests(unittest.TestCase):
 
     def test_maestro_projection_keeps_ordered_external_chain_and_owner_compatibility(self) -> None:
         active = (
-            _active("grok-build-0.1", provider="xai", family="grok", owners=("hermes",)),
+            _active("grok-4.7", provider="xai", family="grok", owners=("hermes",)),
             _active("kimi-k3.1-pro", provider="apitopia", family="kimi"),
             _active("gemini-4-argon", provider="google", family="gemini"),
         )
@@ -581,7 +581,7 @@ class RecommendationResolverTests(unittest.TestCase):
             [entry["model_alias"] for entry in route["projection"]["chain"]],
             ["kimi-k3.1-pro", "gemini-4-argon"],
         )
-        self.assertEqual(route["inactive_candidates"], ["grok-build-0.1"])
+        self.assertEqual(route["inactive_candidates"], ["grok-4.7"])
 
     def test_selector_surfaces_are_mutually_exclusive_and_closed(self) -> None:
         invalid = (
@@ -736,7 +736,7 @@ class LastResortFallbackTests(unittest.TestCase):
         self.assertEqual(route["selected"]["model_alias"], "gpt-6.2-sol")
         self.assertEqual(
             route["inactive_candidates"],
-            ["grok-build-0.1", "kimi-k3.1-pro", "gemini-4-argon", "claude-opus-5-6"],
+            ["grok-4.7", "kimi-k3.1-pro", "gemini-4-argon", "claude-opus-5-6"],
         )
 
     def test_unavailable_explicit_model_stays_fail_closed_against_last_resort(self) -> None:

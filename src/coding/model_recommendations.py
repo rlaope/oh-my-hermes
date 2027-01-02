@@ -191,22 +191,20 @@ _GEMINI_HELIUM = _candidate(
     ("google", "gemini"),
     reasoning="Quick fallback on a Gemini API key.",
 )
-# Grok Build 0.1 holds the X-platform slot Grok Code Fast held (owner
-# decision, 2026-10-01). xAI retired Grok Code Fast on 2026-05-15 and lists
-# `grok-code-fast-1`, the bare `grok-code-fast`, and `grok-code-fast-1-0825`
-# as aliases of `grok-build-0.1` (docs.x.ai model page and may-15-retirement
-# guide, read 2026-10-01), so on xAI's API the old slot already ran this
-# model; the chain now names the id xAI serves.
-_GROK = _candidate(
-    "grok-build-0.1",
+# Grok 4.7 holds the X-platform slot since 2027-01-02. Grok Build 0.1 held it
+# from 2026-10-01 and reached end of life on 2026-11-19: "no longer served on
+# the API" (docs.x.ai/developers/release-notes, read 2027-01-02). Grok 5 Beta
+# is not placed: its API access is limited to selected enterprise teams.
+_GROK_X_PLATFORM = _candidate(
+    "grok-4.7",
     "grok",
     ("xai", "openrouter"),
     reasoning="Editorial X-platform domain affinity; not a benchmark claim.",
 )
 # Grok 4.7 heads `x-search` (owner recipe, 2026-10-28): live search on X is
 # the one category whose head is chosen for a platform rather than a tier.
-# It is a separate candidate from `_GROK` above: the `x_platform_data`
-# domain affinity keeps Grok Build 0.1 and is not touched by this category.
+# It is a separate candidate from `_GROK_X_PLATFORM` above, which names the
+# same model for the `x_platform_data` domain affinity with its own reason.
 # Families match the provider-families row hermes_delegation.py already
 # carried for this id. Editorial and unmeasured.
 _GROK_47 = _candidate(
@@ -465,7 +463,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         ],
     },
     "domain_affinities": {
-        "x_platform_data": [deepcopy(_GROK), deepcopy(_KIMI_K31_PRO), deepcopy(_GEMINI)],
+        "x_platform_data": [deepcopy(_GROK_X_PLATFORM), deepcopy(_KIMI_K31_PRO), deepcopy(_GEMINI)],
     },
     # One shared final attempt, consulted only after every candidate of the
     # selected chain is unavailable. A profile whose chains concentrate in one

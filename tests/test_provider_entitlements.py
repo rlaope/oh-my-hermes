@@ -103,7 +103,9 @@ class ParityTests(unittest.TestCase):
         # Retired 2026-09-23 when GPT-6 Sol took both GPT-5.6 tiers' slots.
         "gpt-5.6-sol": ("openai-codex", "openai"),
         "gpt-5.6-terra": ("openai-codex", "openai"),
-        # Retired 2026-10-01: xAI serves the alias as Grok Build 0.1.
+        # Retired 2027-01-02: xAI stopped serving it on 2026-11-19.
+        "grok-build-0.1": ("xai", "openrouter"),
+        # Retired 2026-10-01: xAI served the alias as Grok Build 0.1.
         "grok-code-fast": ("xai", "openrouter"),
         # Retired 2026-10-01 when GPT-6.1 Sol took every GPT-6 Sol slot.
         "gpt-6-sol": ("openai-codex", "openai"),
@@ -124,6 +126,14 @@ class ParityTests(unittest.TestCase):
         "grok-4.6": ("xai", "openrouter"),
         "grok-4.5": ("xai", "openrouter"),
         "grok-4.3": ("xai", "openrouter"),
+        # Onboarded 2027-01-02: an access-gated beta, in no shipped chain.
+        "grok-5-beta": ("xai",),
+        # Catalog sync 2027-01-02.
+        "grok-4.20": ("xai", "openrouter"),
+        "grok-4.20-multi-agent": ("xai", "openrouter"),
+        "grok-4.20-0309-reasoning": ("xai",),
+        "grok-4.20-0309-non-reasoning": ("xai",),
+        "grok-4.20-multi-agent-0309": ("xai",),
         "gemini-3.8-flash": ("google", "gemini", "openrouter"),
         "gemini-3.6-flash": ("google", "gemini", "openrouter"),
         # gemini-3.5-flash-lite, gemini-4-carbon, gemini-4-hydrogen, and

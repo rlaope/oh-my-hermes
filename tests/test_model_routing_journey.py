@@ -21,7 +21,7 @@ class ModelRoutingJourneyTests(unittest.TestCase):
             models.parent.mkdir(parents=True)
             write_json_fixture(models, {
                 "models": [
-                    {"provider": "xai", "model_id": "grok-build-0.1"},
+                    {"provider": "xai", "model_id": "grok-4.7"},
                     {"provider": "apitopia", "model_id": "kimi-k3.1-pro"},
                     {"provider": "google", "model_id": "gemini-4-argon"},
                 ]
@@ -53,9 +53,9 @@ class ModelRoutingJourneyTests(unittest.TestCase):
             )
 
         self.assertEqual(hermes["projection"]["kind"], "hermes_native_binding")
-        self.assertEqual(hermes["projection"]["binding"], "xai/grok-build-0.1")
+        self.assertEqual(hermes["projection"]["binding"], "xai/grok-4.7")
         self.assertEqual(external["projection"]["kind"], "maestro_ordered_chain")
-        self.assertEqual(external["available_chain"][:3], ["grok-build-0.1", "kimi-k3.1-pro", "gemini-4-argon"])
+        self.assertEqual(external["available_chain"][:3], ["grok-4.7", "kimi-k3.1-pro", "gemini-4-argon"])
         self.assertEqual(handoff.capability.profile, "claude-code")
         self.assertEqual(handoff.capability.observation_boundary, "prepared_not_observed")
         self.assertFalse(handoff.capability.executes_work)

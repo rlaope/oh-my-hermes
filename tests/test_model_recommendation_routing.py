@@ -30,7 +30,7 @@ def _active(alias: str, provider: str, family: str) -> dict[str, object]:
 
 _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
 _OPUS = _active("claude-opus-5-6", "ccapi", "claude")
-_GROK = _active("grok-build-0.1", "xai", "grok")
+_GROK = _active("grok-4.7", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
 _GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
 _DEEPSEEK_FLASH = _active("deepseek-flash", "deepseek", "deepseek")
@@ -292,9 +292,9 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             active_models=[_OPUS, _GROK],
         )
 
-        self.assertEqual(route["selected_model"], "xai/grok-build-0.1")
+        self.assertEqual(route["selected_model"], "xai/grok-4.7")
         self.assertEqual(route["recommendation"]["source"], "recommendation_chain")
-        self.assertEqual(route["recommendation"]["projection"]["binding"], "xai/grok-build-0.1")
+        self.assertEqual(route["recommendation"]["projection"]["binding"], "xai/grok-4.7")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         assert_fields(self, outcomes, domain_affinity="reordered", recommendation_chain="selected")
 
@@ -329,13 +329,13 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         self.assertEqual(
             chain,
             [
-                "xai/grok-build-0.1",
+                "xai/grok-4.7",
                 "apitopia/kimi-k3.1-pro",
                 "google/gemini-4-argon",
                 "ccapi/claude-opus-5-6",
             ],
         )
-        self.assertEqual(route["selected_model"], "xai/grok-build-0.1")
+        self.assertEqual(route["selected_model"], "xai/grok-4.7")
         affinity = next(
             entry for entry in route["attempted"] if entry["stage"] == "domain_affinity"
         )
@@ -550,7 +550,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         inventory = {
             "model_discovery": {
                 "observations": [
-                    _active_runtime_model("xai", "grok-build-0.1"),
+                    _active_runtime_model("xai", "grok-4.7"),
                     _active_runtime_model("apitopia", "kimi-k3.1-pro"),
                     _active_runtime_model("google", "gemini-4-argon"),
                 ]
@@ -587,7 +587,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertEqual(missing_code, 0)
-        self.assertEqual(json.loads(stdout)["selected_model"], "xai/grok-build-0.1")
+        self.assertEqual(json.loads(stdout)["selected_model"], "xai/grok-4.7")
         self.assertEqual(json.loads(missing_stdout)["status"], "choice_required")
 
 
