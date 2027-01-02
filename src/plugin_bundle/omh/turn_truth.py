@@ -1139,10 +1139,12 @@ _ANSI_SGR_RE: Final = re.compile(r"\x1b\[[\d;:]*m")
 # `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(
     r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+[1-9]\d*[ \t]*$"
-    r"|\bran\s+[1-9]\d*\s+tests?\b")
+    r"|^[ \t]*<!--[ \t]+pass[ \t]+[1-9]\d*[ \t]+-->[ \t]*$|\bran\s+[1-9]\d*\s+tests?\b")
 _GO_VERBOSE_PASS_RE: Final = re.compile(r"(?m)^\s*--- PASS: \S+")
 _DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
-_PASS_TOTAL_RE: Final = re.compile(r"(?im)^[ \t]*(?:#|ℹ)[ \t]*pass[ \t]+(\d+)[ \t]*$")
+# Node's TAP, spec and JUnit reporters emit explicit pass totals.
+_PASS_TOTAL_RE: Final = re.compile(
+    r"(?im)^[ \t]*(?:(?:#|ℹ)[ \t]*pass[ \t]+(\d+)|<!--[ \t]+pass[ \t]+(\d+)[ \t]+-->)[ \t]*$")
 _TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b")
 _NPM_LIFECYCLE_RE: Final = re.compile(
     r"(?m)^(?:(?:> |npm notice run )\S+@\S* ([\w:.-]+)|npm notice run (pretest|test|posttest))[ \t]*$")
@@ -1231,9 +1233,9 @@ def _only_skipped(output: str) -> bool:
         return False
     if _ZERO_TESTS_RE.search(output):
         return True
-    # TAP/spec counts outrank individual labels: a green Node suite can contain only skipped tests.
+    # Explicit counts outrank individual labels: a green Node suite can contain only skipped tests.
     pass_totals = _PASS_TOTAL_RE.findall(output)
-    if pass_totals and not any(total.lstrip("0") for total in pass_totals):
+    if pass_totals and not any((tap_or_spec or junit).lstrip("0") for tap_or_spec, junit in pass_totals):
         return not (_TESTS_RAN_RE.search(output) or _GO_VERBOSE_PASS_RE.search(output))
     # Go JSON emits a package-level pass even when every test was skipped.
     go_json_seen = False

@@ -755,6 +755,22 @@ class SixthReviewTests(Case):
         self.assertEqual(self._claim(0, "npm test && python3 -m unittest test_ok", npm + unittest_run), [])
         self.assertEqual(self._claim(1, "python3 -m unittest test_ok && npm test", unittest_run + npm), [])
 
+    def test_npm_node_junit_report_counts_passing_tests_not_skips(self) -> None:
+        command = "npm test -- --test-reporter=junit"
+        junit = '<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n\t<!-- pass {} -->\n</testsuites>\n'
+        phase = "> demo@1.0.0 test\n> node --test --test-reporter=junit\n"
+        unittest_run = ".\nRan 1 test in 0.01s\n\nOK\n"
+        for i, (cmd, output, expected) in enumerate((
+            (command, phase + junit.format(1), []),
+            (command + " && python3 -m unittest test_ok", phase + junit.format(1) + unittest_run, []),
+            ("python3 -m unittest test_ok && " + command, unittest_run + phase + junit.format(1), []),
+            (command, phase + junit.format(0), ["tested"]),
+            (command, "> demo@1.0.0 pretest\n" + junit.format(1) + phase + junit.format(0), ["tested"]),
+            ("node --test --test-reporter=junit", junit.format(0), ["tested"]),
+        )):
+            with self.subTest(command=cmd, output=output):
+                self.assertEqual(self._claim(i, cmd, output), expected)
+
     def test_lint_failure_does_not_erase_explicit_portuguese_pass(self) -> None:
         terminal("ruff check", exit_code=1, output="1 error")
         self.assertEqual(verbs("Foi testado com sucesso, mas o lint falhou."), ["tested"])
