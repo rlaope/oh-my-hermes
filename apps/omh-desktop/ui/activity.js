@@ -289,7 +289,10 @@ function imageSteps(tools) {
 }
 
 export function toolFlow(messages, start, end, cwd) {
-  const tools = messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd))
+  return drawTools(messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd)))
+}
+
+export function drawTools(tools) {
   // Keep unconfirmed history separate from observed calls. Failures,
   // interruptions and individual service icons stay visible in mixed runs.
   const output = []
@@ -324,9 +327,12 @@ export function activityLine(c, folded = false) {
   if (c.gap || c.decisions?.length || c.messages.at(-1)?.streaming) return ""
   const agents = c.activeAgents?.size || 0
   const active = (c.pending || c.running) && !c.messages.some(r => r.role === "tool" && !r.finished)
-  if ((!active || folded) && !agents) return ""
-  const label = active && !folded ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
-  return '<div class="row activity" role="status">' +
+  const text = active ? c.activity || (agents ? "" : c.running ? "Thinking" : "Sending") : ""
+  // The fold already shows it; only a screen reader still needs to hear it.
+  const heard = folded && text ? '<span class="sr" role="status">' + esc(text) + "</span>" : ""
+  const label = folded ? "" : text
+  if (!label && !agents) return heard
+  return heard + '<div class="row activity" role="status">' +
     (label ? eyes(true) + '<span class="shimmer clip">' + esc(label) + "</span>" : "") +
     (agents ? '<span class="liveAgents">' + spin + agents + (agents === 1 ? " subagent running" :
       " subagents running") + "</span>" : "") + "</div>"

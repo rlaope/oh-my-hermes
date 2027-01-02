@@ -1,5 +1,5 @@
 import { esc, icon } from "./art.js"
-import { toolFlow, toolRow } from "./activity.js"
+import { drawTools, toolFlow, toolRow } from "./activity.js"
 import { todoTime } from "./activityClock.js"
 
 const clean = text => String(text || "").replace(/\s+/g, " ").trim()
@@ -7,10 +7,9 @@ const plural = (count, one, many = one + "s") => count + " " + (count === 1 ? on
 
 function counts(tools) {
   const files = new Set()
-  const n = { image: 0, read: 0, command: 0, edit: 0, search: 0, other: 0 }
-  for (const { family, fileKey, media } of tools) {
-    if (media) n.image += media.images.length
-    else if (family === "read" && fileKey) files.add(fileKey)
+  const n = { read: 0, command: 0, edit: 0, search: 0, other: 0 }
+  for (const { family, fileKey } of tools) {
+    if (family === "read" && fileKey) files.add(fileKey)
     else if (family === "read") n.read++
     else if (family === "command" || family === "git") n.command++
     else if (family === "edit" || family === "write") n.edit++
@@ -19,19 +18,20 @@ function counts(tools) {
   }
   const read = files.size + n.read
   return [read && plural(read, "file") + " read", n.edit && plural(n.edit, "edit"), n.command && plural(n.command, "command"),
-    n.search && plural(n.search, "search", "searches"),
-    n.image && plural(n.image, "image") + " viewed", n.other && plural(n.other, "other step")].filter(Boolean)
+    n.search && plural(n.search, "search", "searches"), n.other && plural(n.other, "other step")].filter(Boolean)
 }
 
 // Only times Hermes gave. A turn without them says nothing about how long it took.
-function elapsed(c, start, end) {
+function elapsed(c, start, end, first) {
+  // A window that opens in the middle of the work does not show when it began.
+  if (start === first && start > 0 && c.messages[start - 1].role !== "user") return ""
   const from = c.messages[start - 1]?.timestamp
-  const to = c.messages[end]?.timestamp
+  const to = c.messages[end]?.role === "assistant" && c.messages[end].timestamp
   return from && to && to > from ? todoTime(from, to) : ""
 }
 
-/** Puts the steps and short notes of a stretch of work under one line. Answers, questions, pictures it made and a
- *  step the work stopped on stay outside. A picture it only looked at is a step like any other. `rows` keeps its length, so callers can still address a message by its index. */
+/** Puts the steps and short notes of a stretch of work under one line. Answers, questions, pictures and a step the
+ *  work stopped on stay outside. `rows[0]` is the message at `first`, and keeps its place. */
 export function foldWork(c, rows, notes, first) {
   const all = c.messages
   let live = false
@@ -41,35 +41,40 @@ export function foldWork(c, rows, notes, first) {
     while (end < all.length && (all[end].role === "tool" || notes.has(end))) end++
     const tools = []
     for (let i = start; i < end; i++) if (all[i].role === "tool") tools.push(toolRow(all[i], i, c.info?.cwd))
-    const running = !!c.running && !c.gap && start >= (c.turnStart ?? 0) && end === all.length
+    const running = !!c.running && !c.gap && start >= (c.turnStart ?? 0) &&
+      (end === all.length || tools.some(tool => tool.phase === "live"))
     const last = tools.at(-1)
-    const outside = tools.filter(tool => tool.media?.kind === "Generated" ||
-      tool === last && !running && ["failed", "blocked"].includes(tool.phase))
+    const outside = tools.filter(tool => tool.media ||
+      tool === last && !running && ["failed", "blocked", "missing"].includes(tool.phase))
     const kept = new Set(outside.map(tool => tool.index))
     const inside = tools.filter(tool => !kept.has(tool.index))
     if (inside.length < 2) { start = end; continue }
-    let inner = "", after = ""
+    let inner = ""
     for (let i = start; i < end;) {
-      if (all[i].role !== "tool") { inner += rows[i++]; continue }
+      if (all[i].role !== "tool") { inner += rows[i++ - first]; continue }
       let stop = i
-      const out = kept.has(i)
-      while (stop < end && all[stop].role === "tool" && kept.has(stop) === out) stop++
-      const html = toolFlow(all, i, stop, c.info?.cwd)
-      if (out) after += html
-      else inner += html
+      if (kept.has(i)) { i++; continue }
+      while (stop < end && all[stop].role === "tool" && !kept.has(stop)) stop++
+      inner += toolFlow(all, i, stop, c.info?.cwd)
       i = stop
     }
-    const failed = inside.filter(tool => tool.phase === "failed").length
+    // Pictures from the whole stretch share one gallery per kind, whatever ran between them.
+    const kinds = [...new Set(outside.map(tool => tool.media?.kind))].sort((a, b) => !a - !b)
+    const after = outside.length ? drawTools(kinds.flatMap(kind => outside.filter(tool => tool.media?.kind === kind))) : ""
+    const troubles = [["failed", "failed"], ["blocked", "blocked"], ["missing", "no result"]].flatMap(([phase, label]) => {
+      const count = inside.filter(tool => tool.phase === phase).length
+      return count ? [count + " " + label] : []
+    }).join(" · ")
     const recorded = inside.every(tool => tool.phase === "recorded")
     const now = running && (inside.findLast(tool => tool.phase === "live")?.title || clean(c.activity) || "Thinking")
-    const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, start, end)
+    const time = running ? c.turnStartedAt > 0 ? todoTime(c.turnStartedAt / 1000, 0, true) : "" : elapsed(c, start, end, first)
     const label = running ? "Working" : recorded ? "Work" : time ? "Worked for" : "Worked"
-    rows[start] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + start + '"><summary>' +
+    rows[start - first] = '<details class="workFold' + (running ? " live" : "") + '" data-row="work-' + tools[0].index + '"><summary>' +
       icon("stack") + '<span class="verb' + (running ? " shimmer" : "") + '">' + label + "</span>" + time +
       '<span class="workFacts clip">' + esc(running ? now : counts(inside).join(" · ")) + "</span>" +
-      (failed ? '<span class="workFailed">' + failed + " failed</span>" : "") + icon("right", "disclose") +
+      (troubles ? '<span class="workFailed">' + troubles + "</span>" : "") + icon("right", "disclose") +
       '</summary><div class="workSteps">' + inner + "</div></details>" + after
-    for (let i = start + 1; i < end; i++) rows[i] = ""
+    for (let i = start + 1; i < end; i++) rows[i - first] = ""
     live ||= running
     start = end
   }

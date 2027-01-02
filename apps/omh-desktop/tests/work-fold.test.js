@@ -32,7 +32,11 @@ test("a live turn names the current step once, and is done when the answer start
   const html = show(live, { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
   assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running npm test/s)
   const idle = show(live.slice(0, 3), { running: true, turnStart: 1, activity: "Thinking" })
-  assert.equal((idle.match(/Thinking/g) || []).length, 1)
+  assert.match(idle, /workFacts clip">Thinking</)
+  assert.match(idle, /class="sr" role="status">Thinking</)
+  assert.doesNotMatch(idle, /row activity/)
+  const steered = show([...live, { role: "user", text: "Also do x" }], { running: true, turnStart: 1 })
+  assert.match(steered, /workFold live.*Running npm test/s)
   const answering = show([...live.slice(0, 3), say("The", { streaming: true })], { running: true, turnStart: 1 })
   assert.match(answering, /class="workFold"/)
 })
@@ -43,22 +47,60 @@ test("a question, a long reply, a picture and the step that stopped the work sta
   const after = html.slice(html.indexOf("</div></details>", html.indexOf("workSteps")))
   assert.match(after, /data-photo="t"/)
   assert.match(after, /make.*Failed/s)
+  const reloaded = show([ask, run("pwd"), { ...picture, text: "" }, run("ls"), say("Done.")])
+  assert.ok(reloaded.indexOf('data-photo="t"') > reloaded.indexOf("</div></details>", reloaded.indexOf("workSteps")))
   const looked = { role: "tool", name: "vision_analyze", finished: true, args: "{\"image_url\":\"/f.png\"}", text: "{\"success\":true}" }
-  const checked = show([ask, looked, run("pwd"), looked, say("Done.")])
-  assert.match(checked, /1 command · 2 images viewed/)
-  assert.ok(checked.lastIndexOf("Viewed 1 image") < checked.indexOf("</div></details>", checked.lastIndexOf("workSteps")))
+  const checked = show([ask, looked, run("pwd"), looked, run("ls"), looked, say("Done.")])
+  assert.equal((checked.match(/Viewed 3 images/g) || []).length, 1)
+  assert.ok(checked.indexOf("Viewed 3 images") > checked.indexOf("</div></details>", checked.indexOf("workSteps")))
   const talk = show([ask, run("pwd"), run("ls"), say("Shall I go on?"), run("pwd"), run("ls"), say("Done.")])
   assert.equal(folds(talk), 2)
   assert.equal(folds(show([ask, run("pwd"), say("Done.")])), 0)
 })
 
+test("a long chat keeps every answer, prompt and step in place when only its end is drawn", () => {
+  const talk = (turns, commands) => Array.from({ length: turns }, (_, t) => [{ role: "user", text: "ask " + t + "." },
+    say("note " + t + "."), ...Array.from({ length: commands }, (_, i) => run("echo t" + t + "c" + i + ".")), say("answer " + t + ".")]).flat()
+  const marks = html => [...html.matchAll(/(?:ask|answer) \d+\.|&quot;t\d+c\d+\.|t\d+c\d+\.(?=<\/pre>|<\/code>)/g)].map(m => m[0])
+  for (const messages of [talk(5, 20), talk(14, 2), talk(40, 3)]) {
+    const html = show(messages), plain = show(messages, {}, false)
+    assert.doesNotMatch(html, /undefined/)
+    // Steps cut in half by the window's edge are drawn here, and left out of the full view.
+    assert.deepEqual(marks(html).slice(-marks(plain).length), marks(plain))
+    const steps = html.match(/data-row="(?:tool-)?\d+"/g) || []
+    assert.equal(new Set(steps).size, steps.length)
+    assert.ok(folds(html) > 2)
+  }
+})
+
+test("the line never invents a time and reports steps that did not work out", () => {
+  const late = show([ask, run("pwd"), run("ls"), { role: "user", text: "Hello?", timestamp: 90000 }])
+  assert.doesNotMatch(late, /Worked for/)
+  const denied = { role: "tool", name: "terminal", finished: true, args: "{\"command\":\"rm x\"}", text: "{\"status\":\"blocked\"}" }
+  assert.match(show([ask, run("pwd"), denied, run("ls"), run("date"), say("Done.")]), /workFailed">1 blocked</)
+  const cut = show([ask, run("pwd"), run("ls"), { role: "tool", name: "terminal", args: "{\"command\":\"make\"}", text: "", finished: true, missing: true }])
+  assert.match(cut.slice(cut.indexOf("</div></details>", cut.indexOf("workSteps"))), /make.*No result/s)
+})
+
 test("a long script is named by its steps, and a short command stays as written", () => {
-  for (const command of ["npm test", "git status", "rm -rf build"]) assert.equal(commandTitle(command), "")
-  assert.equal(commandTitle("cd \"$HOME/x\" && PY=../.venv/bin/python; $PY -m unittest -v test_v6 > a.log 2>&1; echo \"done; rm -rf /\"; cat a.log"), "tests, cat")
-  assert.equal(commandTitle("cd x && rm -f out/*.png && python3 render6.py sunset && python3 render6.py seven"), "rm, render6.py")
-  assert.equal(commandTitle("python3 - <<'EOF'\nimport os; os.remove('a')\nEOF\ngit push origin main"), "git push, python script")
-  assert.equal(commandTitle("a=1; ffprobe a.mp4 | head; ffmpeg -i a b; cmp a b; sox a b; echo ok"), "ffprobe, ffmpeg, cmp +2")
-  assert.equal(commandTitle("for f in *.py; do\n  echo $f\ndone"), "script")
+  const same = (command, title) => assert.equal(commandTitle(command), title, command)
+  for (const command of ["npm test", "git status", "rm -rf build"]) same(command, "")
+  same("cd \"$HOME/x\" && PY=../.venv/bin/python; $PY -m unittest -v test_v6 > a.log 2>&1; echo \"done; ok\"; cat a.log", "tests, cat")
+  same("cd x && rm -f out/*.png && python3 render6.py sunset && python3 render6.py seven", "rm, render6.py")
+  same("python3 - <<'EOF'\nimport os\nEOF\ngit push origin main", "git push, python script")
+  same("a=1; ffprobe a.mp4 | head; ffmpeg -i a b; cmp a b; sox a b; echo ok", "ffprobe, ffmpeg, sox +2")
+  same("for i in $(seq 1 20); do [ -f a.py ] && break; sleep 2; done; python3 a.py", "a.py")
+  same("cat > look/beat3.py <<'EOF'\nprint(1)\nEOF\n$PY look/beat3.py", "write beat3.py, beat3.py")
   const html = show([ask, run("cd /x && python3 render6.py <b> && ls"), say("ok")])
   assert.match(html, />render6\.py, ls<.*python3 render6\.py &lt;b&gt;/s)
+})
+
+test("a title always names what deletes or reaches out, or the script is shown as written", () => {
+  const scripts = { "ls # don't worry\nrm -rf build": "rm, ls", "a; b; c; npm publish": "npm publish, a, b +1", "timeout 300 rm -rf build && ls": "rm, ls",
+    "git -C /srv/app push --force origin main && ls": "git push, ls", "ls && \\rm -rf build": "rm, ls", "ls | xargs rm": "rm, ls",
+    "make a; make b; make c; npm run deploy": "npm run deploy, make a, make b +1", "ls; bash deploy.sh --test": "deploy.sh, ls",
+    "grep a <<< input\nrm -rf build\nls": "", "nice -n 10 rm -rf build && ls": "", "env -u FOO rm -rf build && ls": "", "(rm -rf build; ls)": "",
+    "echo $(curl -X POST https://x.test -d @secret) && ls": "", "echo hi > /etc/hosts; ls": "write /etc/hosts, ls", "ls; echo \"a > b\" > \"$X y\"": "", "ls; $TOOL -rf build": "", "ls | xargs -0 rm": "", "ls; find . -name '*.py' -delete": "",
+    "ls; bash <<EOF\nrm -rf build\nEOF": "", "ls; ssh host 'rm -rf build'": "", "echo `rm -rf build`; ls": "", "ls; echo \"<<EOF\"\nrm -rf build": "", "ls; $(./wipe.sh)": "" }
+  for (const [script, title] of Object.entries(scripts)) assert.equal(commandTitle(script), title, script)
 })

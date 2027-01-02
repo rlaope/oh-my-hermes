@@ -403,7 +403,7 @@ function render() {
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
   const old = $(".content")
   const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
-  const toolFocus = painted === s.c && el?.matches?.(".toolFlow summary") ? el.parentElement.dataset.row : ""
+  const toolFocus = painted === s.c && el?.matches?.(".toolFlow summary, .workFold > summary") ? el.parentElement.dataset.row : ""
   const replyFocus = painted === s.c && el?.matches?.(".copyrow button") ? el.dataset.action : ""
   const opened =
     painted === s.c
@@ -515,8 +515,10 @@ function render() {
       group = group.parentElement?.closest(".previousSteps, .workFold")) group.open = true
   }
   if (toolFocus) {
-    const detail = $('.toolFlow details[data-row="' + toolFocus + '"]')
-    const closed = detail?.parentElement.closest("details:not([open])")
+    const detail = $('.toolFlow details[data-row="' + toolFocus + '"], .workFold[data-row="' + toolFocus + '"]')
+    let closed = null
+    for (let outer = detail?.parentElement.closest("details"); outer; outer = outer.parentElement.closest("details"))
+      if (!outer.open) closed = outer
     const target = closed || detail || $('.toolFlow details[data-row="' + toolFocus.replace(/^group-/, "") + '"]')
     target?.querySelector("summary")?.focus({ preventScroll: true })
   }

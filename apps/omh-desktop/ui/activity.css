@@ -155,7 +155,8 @@
 .workFold > summary > .i { width: 15px; height: 15px; flex: none; }
 .workFold > summary > .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
 .workFold[open] > summary > .disclose { transform: rotate(90deg); }
-.workFold > summary > .verb { flex: none; color: var(--body); font-weight: 500; }
+.workFold > summary > .verb { flex: none; font-weight: 500; }
+.workFold > summary > .verb:not(.shimmer) { color: var(--body); }
 .workFold > summary > time { flex: none; margin-inline-start: -4px; color: var(--body); font-variant-numeric: tabular-nums; }
 .workFold .workFacts { min-width: 0; }
 .workFold .workFailed { flex: none; color: var(--amber); }
