@@ -61,7 +61,7 @@ function parse(text) {
   while (at < text.length) {
     const ch = text[at], next = text[at + 1]
     // Inside [[ ]] these compare and combine; they start and write nothing.
-    if ("<>|&()".includes(ch) && command.words.includes("[[") && !command.words.includes("]]")) { endWord(); at++; continue }
+    if ("<>|&()".includes(ch) && command.words.find(w => !leads.has(w)) === "[[" && !command.words.includes("]]")) { endWord(); at++; continue }
     if (ch === "\\") { if (next !== "\n") word = (word ?? "") + (next ?? ""); at += 2; continue }
     if (ch === "'") {
       const end = text.indexOf("'", at + 1)

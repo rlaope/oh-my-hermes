@@ -111,7 +111,8 @@ test("a title always names what deletes or reaches out, or the script is shown a
     "pnpm test 2>&1 | tail -20": "tests, tail", "pnpm install && pnpm test": "pnpm install, tests", "pnpm test && git push origin main": "git push, tests", "pnpm run build && ls": "pnpm run build, ls",
     "npx test && ls": "test, ls", "sed -i '' s/a/b/ prod.conf > /tmp/log 2>&1; ls": "write /tmp/log, sed -i, ls", "ls; sed 's/a/b/w out' x": "", "ls; awk -i inplace '{print}' x": "", "ls; sort -uo f f": "",
     "ls; find . -okdir x {} +": "", "ls; uniq a b": "", "ls; tree -o out": "", "ls; gh api /x --method DELETE": "gh api DELETE, ls", "ls; gh api -XDELETE /x": "gh api DELETE, ls", "ls; gh api /x -f body=hi": "gh api POST, ls",
-    "[[ a > b && c < d ]] && ls": "ls", "sed -n 1,5p a.py | head": "sed, head" }
+    "[[ a > b && c < d ]] && ls": "ls", "if [[ a > b ]]; then rm x; fi; ls": "rm x, ls",
+    "ls; grep -rlF '[[' notes | xargs cp -t out": "cp, ls, grep", "rg -F '[[' notes > ~/links.txt; ls": "write ~/links.txt, ls", "sed -n 1,5p a.py | head": "sed, head" }
   for (const [script, title] of Object.entries(scripts)) assert.equal(commandTitle(script), title, script)
 })
 
