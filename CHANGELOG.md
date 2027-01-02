@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Double-click the OMH Desktop header to enlarge the window.** It works on the top of the
+  sidebar, the title and the free space beside it. Double-click again to go back.
+
 - **Grok 5 Beta is supported, and a Grok model xAI switched off is no longer
   recommended.** `grok-5-beta` now has its own effort steps (`low`, `medium`,
   `high`, `max`), limits and list price. It is in no default chain, because xAI

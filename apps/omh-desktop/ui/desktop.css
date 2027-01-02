@@ -280,6 +280,9 @@ nav {
 .navtop {
   height: 53px;
   flex-shrink: 0;
+  /* Reach both edges, so the whole top moves and enlarges the window. */
+  margin: 0 -10px;
+  padding: 0 10px;
   gap: 2px;
 }
 nav button.wide {

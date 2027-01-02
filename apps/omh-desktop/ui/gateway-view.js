@@ -63,9 +63,9 @@ function sourceButton(t, wide = false) {
 export function gatewayFrame() {
   return `<header class="gw-top" data-tauri-drag-region>
     <button data-gw="close" aria-label="Back to Desktop" title="Back to Desktop (Esc)">${icon("left")}<strong>Gateway</strong></button>
-    <nav aria-label="Gateway views">${Object.entries(tabs).map(([key, symbol]) =>
+    <nav data-tauri-drag-region aria-label="Gateway views">${Object.entries(tabs).map(([key, symbol]) =>
       `<button data-gw="tab" data-key="${key}">${icon(symbol)}${cap(key)}</button>`).join("")}</nav>
-    <div class="gw-tools"><div class="gw-host"></div><span class="gw-live"></span><button data-gw="refresh" title="Refresh machine" aria-label="Refresh machine">${icon("refresh")}</button></div>
+    <div class="gw-tools" data-tauri-drag-region><div class="gw-host"></div><span class="gw-live"></span><button data-gw="refresh" title="Refresh machine" aria-label="Refresh machine">${icon("refresh")}</button></div>
     </header><div class="gw-notices" role="status"></div><div class="gw-panel"></div>`
 }
 
