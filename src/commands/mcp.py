@@ -56,7 +56,31 @@ def cmd_mcp_install(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
+    if getattr(args, 'agent_visit', None) is not None:
+        import re
+
+        if not re.fullmatch('[0-9a-f]{48}', args.agent_visit):
+            raise OmhError('Invalid visit')
+        return run_stdio_mcp_server(_paths(args), visit=args.agent_visit)
     return run_stdio_mcp_server(_paths(args))
+
+
+def cmd_mcp_work(args: argparse.Namespace) -> int:
+    """The Hermes terminal tool runs in the current session, unlike a process-wide MCP client."""
+    import json
+    import sys
+
+    from ..mcp.agent_work import definitions, for_command
+    from .common import _command_hermes_session_id
+
+    with command_errors(ValueError, OSError, RecursionError):
+        board = for_command(_paths(args), _command_hermes_session_id())
+        if args.tool == 'list':
+            return _json_ok(definitions())
+        raw = sys.stdin.read(16385) if args.arguments == '-' else args.arguments
+        if len(raw) > 16384:
+            raise ValueError('Shared work request too large')
+        return _json_ok(board.call(args.tool, json.loads(raw)))
 
 
 def cmd_mcp_observe_host(args: argparse.Namespace) -> int:
@@ -158,7 +182,12 @@ def _add_mcp_commands(sub) -> None:
     )
     add_flag(install, "--dry-run", "Preview the install result without writing the target config file.")
 
-    add_command(mcp_sub, "serve", cmd_mcp_serve, "Run the stdio MCP bridge. This writes only JSON-RPC messages to stdout.")
+    serve = add_command(mcp_sub, "serve", cmd_mcp_serve, "Run the stdio MCP bridge. This writes only JSON-RPC messages to stdout.")
+    serve.add_argument('--agent-visit', help=argparse.SUPPRESS)
+
+    work = add_command(mcp_sub, 'work', cmd_mcp_work, 'Read or update work in the current paired Hermes session.')
+    work.add_argument('tool', help='Shared tool name, or list to show schemas.')
+    work.add_argument('arguments', nargs='?', default='{}', help='JSON object or - for stdin.')
 
     observe_host = add_command(
         mcp_sub, "observe-host", cmd_mcp_observe_host,

@@ -847,3 +847,13 @@
 .cg-foot-hint {
   color: var(--quiet);
 }
+
+.cg-foot-warn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--raise);
+  border: 1px solid var(--line-soft);
+  color: var(--warn);
+  font-size: 10px;
+  white-space: nowrap;
+}

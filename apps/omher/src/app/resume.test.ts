@@ -1,7 +1,7 @@
 import { quietBridge } from "../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildResume, continuesItself, forBots, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
-import { allDrafts, cancelRoomDraftRestore, clearDrafts, getDraft, loadDrafts, roomDraftKey, setDraft } from "./drafts";
+import { allDrafts, cancelRoomDraftRestore, clearDrafts, getDraft, loadDrafts, roomDraftKey, swarmDraftKey, setDraft } from "./drafts";
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
 import { createStore, type BridgeLike } from "../state/store";
@@ -28,6 +28,15 @@ const input = (over: Partial<ResumeInput> = {}): ResumeInput => ({
 });
 
 describe("resume snapshot", () => {
+  it("preserves separate Swarm drafts across restart without restoring any execution", () => {
+    const id = "d6".repeat(16);
+    const drafts = { [swarmDraftKey()]: "goal", [swarmDraftKey(id)]: "instructions", [swarmDraftKey(id, "t1")]: "one ticket" };
+    const snap = buildResume(input({view: "swarm", drafts: {...drafts, "swarm/invalid/t1": "drop", "swarm:peer": "drop"}}), T);
+    const restored = forBots(parseResume(JSON.stringify(snap))!, []);
+    expect(restored.view).toBe("chat");
+    expect(restored.drafts).toEqual(drafts);
+  });
+
   it("round-trips the bot, panel, Plans view, drafts and sessions", () => {
     const snap = buildResume(input(), T);
     const back = parseResume(JSON.stringify(snap))!;

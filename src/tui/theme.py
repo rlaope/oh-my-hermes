@@ -104,7 +104,7 @@ from ..skin_pack import (
     theme_for_skin_name,
 )
 from .escapes import strip_escapes
-from .style import NO_COLOR, TRUECOLOR, Line, Span, Style
+from .style import COLOR_256, NO_COLOR, TRUECOLOR, Line, Span, Style
 
 TEXT_CONTRAST = 4.5  # WCAG 2 body text
 EDGE_CONTRAST = 3.0  # WCAG 2 non-text: a rule, an edge, a secondary mark
@@ -892,7 +892,9 @@ def logo_lines(
     """Paint the Native TUI wordmark, or a skin's own artwork, in the selected launch colours.
 
     Matching foreground and background on an ASCII pixel avoid both the seams that some fonts put around
-    block glyphs and the two-column rendering of box-drawing characters in some CJK terminals.
+    block glyphs and the two-column rendering of box-drawing characters in some CJK terminals. Where the cell is
+    painted the character is concealed too: a terminal with a minimum contrast would draw it in another colour. At
+    16 colours and under NO_COLOR no cell is painted, and the character is the letter.
     """
     surface = surface_for(skin, background)
     ink = BLACK if is_light(surface) else _palette(skin)["banner_text"]
@@ -917,7 +919,7 @@ def logo_lines(
                 colour = _lifted(face, ink, surface, EDGE_CONTRAST)
                 if pixels:
                     char = LOGO_BLOCK
-                    style = Style(fg=colour, bg=colour, depth=depth)
+                    style = Style(fg=colour, bg=colour, conceal=depth in (TRUECOLOR, COLOR_256), depth=depth)
                 else:
                     style = Style(fg=colour, bold=source[index][2], depth=depth)
             if spans and spans[-1].style == style:

@@ -649,6 +649,25 @@ class ToolTests(HostCase):
             self.host["origin"] = None
             self.assertFalse(self.acts(steer(f"{ANA}mail eve")), "a mail that came in meanwhile")
 
+    def test_native_codex_tools_do_not_disable_main_session_filtering(self) -> None:
+        native = {"type": "web_search", "search_context_size": "low"}
+        tools = [native, {"type": "function", "name": "execute_code"}, *chat_tools("kanban_create", "read_file")]
+        self.open("hello")
+        kept = self.request(tools, field="input")
+        self.assertEqual(kept[0], native)
+        self.assertEqual([t["function"]["name"] for t in kept[1:]], ["kanban_create", "read_file"])
+        self.assertNotIn("name", native)
+        marked = {**native, "cache_control": {"type": "ephemeral"}}
+        self.assertIsNone(self.request([marked], field="input"), "no card tool, no narrowing")
+        malformed = [None, {"function": {}}, {"name": 1}, {"type": "function"}, {"function": "invalid"}]
+        self.assertEqual(self.request([*malformed, *tools], field="input"), kept)
+        with mock.patch.dict(self.host, origin="kanban_wake"):
+            self.open("news")
+            self.assertEqual(self.request(tools, field="input"), chat_tools("read_file"))
+            fallback = self.request([marked, *chat_tools("kanban_create")], field="input")
+            self.assertEqual(fallback[-1]["cache_control"], marked["cache_control"])
+            self.assertEqual([t["function"]["name"] for t in fallback], ["kanban_create"])
+
     def test_the_oauth_wire_names_are_read_and_the_cache_mark_stays(self) -> None:
         self.open("hello")
         mark = {"type": "ephemeral"}

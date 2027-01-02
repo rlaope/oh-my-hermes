@@ -2479,6 +2479,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "from rewritten content; same single-purpose fsmonitor isolation as the HEAD call above; "
         "read-only local object lookup, names no remote"
     ),
+    ("src/tui/agent_sync.py", ("core.fsmonitor=false", "status", ".")): (
+        "Opt-in foreground handoff: bounded read-only status for the current directory only, with no remote, "
+        "lazy fetch, optional locks, submodule inspection or fsmonitor. Refuse bound clean/process filters."
+    ),
     ("src/tui/git_status.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v2 --branch` in the session's own "
         "directory reads the branch and how many files changed for the OMH TUI's row under the info line; the "
@@ -2604,6 +2608,11 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "verifier and completion gate, run through the minimal-environment `run_verification_command` "
         "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
         "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse")): (
+        "`git -c core.fsmonitor=false --no-optional-locks rev-parse --git-dir` in the Kanban lifecycle verifier "
+        "and completion gate, run through `run_verification_command`: asks whether a `dir` card's folder is a "
+        "bare repository, which has no `.git`. Read-only, local, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-files")): (
         "`git -c core.fsmonitor=false --no-optional-locks ls-files --error-unmatch -- <script>` in the Kanban "

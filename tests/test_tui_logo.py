@@ -145,6 +145,17 @@ class PaintTests(unittest.TestCase):
                         else:
                             self.assertIn("48;2;", painted_row)
 
+    def test_a_painted_pixel_hides_its_character_and_an_unpainted_one_shows_it(self) -> None:
+        # A terminal with a minimum contrast lifted the `#` off its own colour, and the logo read as rows of `#`.
+        for depth in (TRUECOLOR, COLOR_256, COLOR_16, NO_COLOR):
+            with self.subTest(depth=depth):
+                styles = [span.style for row in banner_logo(default_theme(), None, 120, 24, depth)[:-1]
+                          for span in row if LOGO_BLOCK in span.text]
+                self.assertTrue(styles)
+                for style in styles:
+                    self.assertEqual(style.conceal, depth in (TRUECOLOR, COLOR_256))
+                    self.assertEqual(style.sgr().startswith("\x1b[8;"), style.conceal)
+
     def test_spectrum_sweeps_the_kind_hues_across_the_columns(self) -> None:
         row = painted("spectrum", "#0E151E")[2]
         faces = [colour for char, colour in cells(row) if char == LOGO_BLOCK]

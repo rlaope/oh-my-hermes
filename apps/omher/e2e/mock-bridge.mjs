@@ -1756,6 +1756,22 @@ function fallbackBot(p) {
 // the bots whose config sets agent.coding_context: focus (mock.computer {codeFocus: [names]})
 const computerFocus = (b) => (computerState.codeFocus ?? []).includes(b.name);
 const computerWait = () => new Promise((r) => setTimeout(r, computerMs));
+function mockLiveStatus() {
+  const picker = structuredClone(voiceInfo.picker);
+  let voice = voiceInfo.voice ?? (picker ? "" : "marin");
+  if (picker && voice && !picker.voices.includes(voice) &&
+      (picker.route === "subscription" || voiceInfo.catalogs?.subscription.voices.includes(voice))) {
+    picker.choose_voice = true;
+    voice = "";
+  }
+  return {
+    supported: true, picker, mode: voiceInfo.mode || "chained", available: Boolean(voiceInfo.liveAvailable),
+    reason: voiceInfo.liveAvailable ? null : voiceInfo.reason ?? "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
+    model: voiceInfo.model || "gpt-live-1", voice,
+    stt: structuredClone(voiceInfo.stt), tts: structuredClone(voiceInfo.tts),
+  };
+}
+
 function voiceOp(p, op, answer) {
   const b = needBotAny(p);
   if (b.host) throw new OpError("remote_bot", `Voice works with bots on this computer only; ${b.host.label}'s bots run on another one.`);
@@ -3156,16 +3172,7 @@ const OPS = {
       return { part: p.part, parts, cut: false, text_max: 20000, empty: false, mime: "audio/wav", data_base64: VOICE_AUDIO, provider: "edge" };
     }),
   "voice.live_status": (p) =>
-    voiceOp(p, "live_status", () => ({
-      supported: true,
-      mode: voiceInfo.mode || "chained",
-      available: Boolean(voiceInfo.liveAvailable),
-      reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
-      model: "gpt-live-1",
-      voice: "marin",
-      stt: structuredClone(voiceInfo.stt),
-      tts: structuredClone(voiceInfo.tts),
-    })),
+    voiceOp(p, "live_status", mockLiveStatus),
   "voice.live_session": (p) =>
     voiceOp(p, "live_session", () => {
       if (typeof p.sdp !== "string" || !p.sdp.trim()) throw new OpError("bad_request", "missing sdp offer");
@@ -3175,17 +3182,16 @@ const OPS = {
   "voice.lease": (p) => voiceOp(p, "lease", () => ({ supported: true, active: Boolean(p.active) })),
   "voice.set_mode": (p) =>
     voiceOp(p, "set_mode", () => {
-      voiceInfo.mode = p.mode === "gpt-live" ? "gpt-live" : "chained";
-      return {
-        supported: true,
-        mode: voiceInfo.mode,
-        available: Boolean(voiceInfo.liveAvailable),
-        reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
-        model: "gpt-live-1",
-        voice: "marin",
-        stt: structuredClone(voiceInfo.stt),
-        tts: structuredClone(voiceInfo.tts),
-      };
+      if (p.setting && voiceInfo.picker) {
+        const { field, value } = p.setting;
+        if (field === "auth") {
+          const route = voiceInfo.picker.ready.includes(value) ? value : null;
+          voiceInfo.liveAvailable = route !== null;
+          Object.assign(voiceInfo.picker, { auth: value, route, choose_auth: false },
+            route ? voiceInfo.catalogs[route] : { voices: [], models: [] });
+        } else voiceInfo[field] = value;
+      } else voiceInfo.mode = p.mode === "gpt-live" ? "gpt-live" : "chained";
+      return mockLiveStatus();
     }),
   "voice.stt.start": (p) => voiceOp(p, "stt.start", () => ({ stream_id: "mock-stt-1" })),
   "voice.stt.chunk": () => ({}),

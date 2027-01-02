@@ -74,7 +74,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.4.0"
+VERSION = "1.5.1"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -7755,8 +7755,8 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_pool_list, run_hermes_profile_create,
     run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
-    run_hermes_routes_get, run_hermes_routes_set, run_keys_probe and run_apps_probe call it, each with its own checked argv (mcp_argv, pool_list_argv, profile_create_argv, profile_delete_argv,
-    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv, keys_probe_argv, and the one in run_apps_probe). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_live_setting, run_hermes_routes_get, run_hermes_routes_set, run_keys_probe and run_apps_probe call it, each with its own checked argv (mcp_argv, pool_list_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, live_setting_argv, routes_get_argv, routes_set_argv, keys_probe_argv, and the one in run_apps_probe). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -9853,20 +9853,148 @@ def _voice_live_history(raw) -> list[dict]:
     return out
 
 
+def _live_picker(data: dict) -> dict | None:
+    """Join gateway readiness to the installed Core's catalogs, never to credentials on disk."""
+    # A saved preference is itself a picker signal. Missing or malformed
+    # readiness means no ready sources, not permission to bypass the picker.
+    held = data.get("credentials")
+    if not isinstance(held, dict):
+        held = {}
+    try:
+        from speech.voice import live, live_auth
+        auth = data.get("auth")
+        # A missing readiness flag does not turn a saved preference into legacy Core.
+        modes = [m for m in live_auth.AUTH_MODES_WITH_NOUS if m in ("auto", auth) or m in held]
+        if auth not in modes:
+            return None
+        ready = [m for m in modes if m != "auto" and held.get(m) is True]
+        route = next((m for m in live_auth.kinds(auth) if m in ready), None)
+        if bool(route) != (data.get("available") is True):
+            # Keep the picker gate even on contradictory readiness. Returning
+            # None here would admit a snapshot-free legacy session.
+            route = None
+        voices, models = (), ()
+        if route == live_auth.KIND_SUBSCRIPTION:
+            voices = live.CHATGPT_LIVE_VOICES
+        elif route:
+            voices, models = live.GPT_LIVE_VOICES, live.GPT_LIVE_MODELS
+    except (ImportError, AttributeError, KeyError, TypeError):
+        return None  # The status projection distinguishes legacy from incomplete data.
+    # This picker uses AUTH_MODES_WITH_NOUS. A passive denial can become
+    # entitlement at open, so only explicit routes exclude unreleasable fallback.
+    modes = [m for m in modes if m in ("subscription", "api_key")]
+    picker = {"auth": auth, "modes": modes, "ready": ready, "route": route,
+              "voices": list(voices), "models": list(models)}
+    if auth not in modes:
+        picker["choose_auth"] = True
+    voice = data.get("voice")
+    if route and isinstance(voice, str) and voice and voice not in voices:
+        # Core accepts existing free-form names and IDs on API routes, but
+        # shares one field across routes. Don't carry over a ChatGPT-only name.
+        if route == live_auth.KIND_SUBSCRIPTION or voice.strip().lower() in live.CHATGPT_LIVE_VOICES:
+            picker["choose_voice"] = True
+    return picker
+
+
+def live_setting_argv(hermes: str, bot: str, setting: dict, picker: dict) -> list[str]:
+    field, value = setting.get("field"), setting.get("value")
+    options = {"auth": picker.get("modes", []), "voice": picker.get("voices", []), "model": picker.get("models", [])}
+    if (not isinstance(field, str) or not isinstance(value, str) or value not in options.get(field, [])
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", value)
+            or setting.get("route") != picker.get("route") or not PROFILE_ID.fullmatch(bot)):
+        raise BridgeError("bad_request", "Refresh GPT-Live options before choosing a setting.")
+    return [hermes, "-p", bot, "config", "set", f"voice.gpt_live.{field}", value]
+
+
+def run_hermes_live_setting(hermes, bot, setting, picker, home):
+    return _run_hermes_argv(live_setting_argv(hermes, bot, setting, picker), home, 20.0)[0]
+
+
+async def _finish_live_worker(work):
+    """Cancellation cannot stop a CLI write or HTTP exchange already in a thread.
+    Hold admission until it finishes, even if the client disconnects twice."""
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
+def _voice_live_engine(status: dict, mode: str) -> dict | None:
+    """Validate the envelope before choosing either the picker or the legacy path."""
+    if "engines" not in status:
+        return status if isinstance(status.get("available"), bool) else None
+    engines = status["engines"]
+    if not isinstance(engines, dict):
+        return None
+    engine = engines.get("gpt-live")
+    if not isinstance(engine, dict) or "engines" in engine or not isinstance(engine.get("available"), bool):
+        return None
+
+    # Stock Hermes mirrors the active engine at the top, not necessarily GPT-Live.
+    # Chained has no live entry and its own availability is unrelated to GPT-Live.
+    active = engines.get(mode or "gpt-live")
+    if "available" in status and not isinstance(status["available"], bool):
+        return None
+    if "auth" in status or "credentials" in status:
+        if not isinstance(active, dict) or not ("auth" in engine or "credentials" in engine):
+            return None
+        held = status.get("credentials", {})
+        if not isinstance(held, dict) or not all(isinstance(flag, bool) for flag in held.values()):
+            return None
+    if isinstance(active, dict):
+        for field in ("available", "auth", "credentials", "voice", "model"):
+            if field in status and (field not in active or status[field] != active[field]):
+                return None
+    return engine
+
+
 def _voice_live_status_shape(data: dict) -> dict:
     """Project only the non-secret fields from Hermes' GET /api/audio/voice-live/status."""
     raw_mode = str(data.get("mode") or "").strip().lower().replace("_", "-")
     mode = "gpt-live" if raw_mode == "gpt-live" else "chained"
+    engine = _voice_live_engine(data, raw_mode)
+    if engine is None:
+        return {"supported": False, "mode": mode, "available": False, "reason": None,
+                "model": "gpt-live-1", "voice": ""}
+    data = engine
+    # Only a gateway with neither picker field gets snapshot-free legacy
+    # controls. An unrecognized auth or missing catalog cannot grant them.
+    legacy = "auth" not in data and "credentials" not in data
+    picker = None if legacy else _live_picker(data)
     reason = _platform_text(data.get("reason"), VOICE_DETAIL) if isinstance(data.get("reason"), str) else None
     model = _platform_text(data.get("model"), 80) if isinstance(data.get("model"), str) else "gpt-live-1"
-    voice = _platform_text(data.get("voice"), 80) if isinstance(data.get("voice"), str) else "marin"
+    voice = _platform_text(data.get("voice"), 80) if isinstance(data.get("voice"), str) else ""
+    # A shortened or sanitized display label cannot identify the call setting.
+    # Keep the picker available for repairs, but don't admit an ambiguous call.
+    available = legacy and data["available"]
+    if picker:
+        # An omitted voice selects the service default. The model fallback is
+        # display-only, never evidence for a model write or a session.
+        raw_model = data.get("model")
+        if not isinstance(raw_model, str) or not model or raw_model.strip() != model:
+            picker["model_unconfirmed"] = True
+        raw_voice = data.get("voice", "")
+        if not isinstance(raw_voice, str) or raw_voice.strip() != voice:
+            picker["voice_unconfirmed"] = True
+        available = bool(picker["route"]) and not (
+            picker.get("model_unconfirmed") or picker.get("voice_unconfirmed")
+        )
+    if picker and picker.get("choose_voice"):
+        voice = ""
     return {
-        "supported": True,
+        "supported": legacy or picker is not None,
         "mode": mode,
-        "available": bool(data.get("available")),
+        "available": available,
         "reason": reason or None,
-        "model": model or "gpt-live-1",
-        "voice": voice or "marin",
+        "model": model,
+        "voice": voice,
+        **({"picker": picker} if picker else {}),
     }
 
 
@@ -21272,6 +21400,206 @@ def _distinct_room_members(members: Any) -> list[str]:
     return list(names.values())
 
 
+class SwarmTransport:
+    """Rule 137. Only existing recorded threads, on profiles selected in this desktop.
+
+    A peer never receives swarm.control or a local path. It sees exactly the same scoped
+    thread operations it would see if the user opened a thread on that peer in the sidebar.
+    """
+
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.pins: dict[str, str] = {}
+        self.probed: dict[tuple[str, str], float] = {}
+        self.idle_since: dict[tuple[str, str], float] = {}
+
+    def _identity(self, bot: str) -> str:
+        if ":" in bot:
+            peer, _, name = bot.partition(":")
+            link = self.bridge.peers.get(peer)
+            if not link or not link.connected or name not in link.names or not PEER_BOT.fullmatch(name):
+                raise ConnectionError(f"Reconnect {peer} and check its bot list.")
+            target = link.host
+        else:
+            target = str(self.bridge.home)
+        return hashlib.sha256(f"{target}\0{bot}".encode()).hexdigest()
+
+    def bind(self, bots: list[str], previous=None) -> dict[str, str]:
+        # Resume, cancellation and manual reassignment must still work when a worker is
+        # disconnected. Never silently substitute a different machine behind the same alias.
+        if previous is not None and (not isinstance(previous, dict) or set(previous) != set(bots)):
+            raise ValueError("The saved Swarm team is incomplete.")
+        pins = {}
+        for bot in bots:
+            try:
+                target = self._identity(bot)
+            except ConnectionError as exc:
+                if previous is None:
+                    raise ValueError(str(exc)) from exc
+                target = previous[bot]
+            if previous is not None and previous[bot] != target:
+                raise ValueError("A Swarm bot's machine has changed. Check the original connection.")
+            if self.pins.get(bot, target) != target:
+                raise ValueError("A Swarm machine changed during this session.")
+            pins[bot] = target
+        self.pins.update(pins)
+        return pins
+
+    def availability(self, bot: str) -> bool:
+        try:
+            return self._identity(bot) == self.pins.get(bot)
+        except ConnectionError:
+            return False
+
+    async def capacity(self, bots: list[str]) -> dict[str, int]:
+        """One bounded, optional rule 101 sample per selected host when assigning a plan."""
+        def machine(bot):
+            return bot.partition(":")[0] if ":" in bot else ""
+
+        async def sample(peer):
+            try:
+                data = await asyncio.wait_for(self.bridge.op_system_telemetry({"peer": peer}), 2)
+            except (BridgeError, OSError, TimeoutError, asyncio.TimeoutError):
+                return 0  # Missing telemetry is not a bot failure.
+            return sum(type(data.get(k)) in (float, int) and limit <= data[k] <= 100
+                       for k, limit in (("cpu_percent", 90), ("mem_percent", 90), ("disk_percent", 98)))
+
+        peers = {machine(b) for b in bots if self.availability(b)}
+        pressure = dict(zip(peers, await asyncio.gather(*(sample(p) for p in peers))))
+        scores = {}
+        for bot in bots:
+            peer = machine(bot)
+            if peer:
+                link = self.bridge.peers.get(peer)
+                name = bot.partition(":")[2]
+                busy = link and (name in link.running or any(b == name for b, _ in link.thread_running))
+            else:
+                conn = self.bridge.conns.get(bot)
+                busy = conn and (conn.in_turn or any(chat.in_turn for chat in conn.folders.values()))
+            scores[bot] = min(3, pressure.get(peer, 0) + (1 if busy else 0))
+        return scores
+
+    async def _call(self, bot, op, **fields):
+        if self._identity(bot) != self.pins.get(bot):
+            raise ValueError("The selected Swarm machine changed.")
+        frame = {"op": op, "bot": bot, **fields}
+        try:
+            if ":" in bot:
+                out = await self.bridge._peer_op(frame)
+            else:
+                out = await self.bridge.ops[op](frame)
+            if isinstance(out, Reply):
+                if out.after is not None:
+                    await out.after()
+                out = out.result
+            if not isinstance(out, dict):
+                raise ValueError(f"Invalid {op} response.")
+            return out
+        except BridgeError as exc:
+            if exc.code in {"timeout", "lost", "peer_lost", "peer_offline", "bot_offline", "disconnected"}:
+                raise ConnectionError("Waiting for the bot to reconnect.") from exc
+            raise ValueError(mask_secrets(exc.message[:400])) from exc
+
+    async def create(self, bot, title, key):
+        # Place the unique part first: Hermes limits thread titles and may reject a duplicate title.
+        row = await self._call(bot, "thread.create", title=f"Swarm {key[:8]} · {title.removeprefix('Swarm · ')}", key=key)
+        thread = row.get("thread")
+        if not isinstance(thread, str) or not thread or row.get("running"):
+            raise ValueError("No idle thread was created for this ticket.")
+        return thread
+
+    async def send(self, bot, thread, text):
+        if not isinstance(thread, str) or not thread or text.lstrip().startswith("/"):
+            raise ValueError("A ticket needs an ordinary prompt in its own thread.")
+        result = await self._call(bot, "chat.send", session=thread, text=text, auto_thread=False)
+        if not result.get("input_id") or result.get("paused"):
+            raise ValueError("The ticket submission could not be confirmed. Inspect its thread.")
+
+    async def _snapshot(self, bot, thread):
+        if not thread:
+            raise ValueError("This ticket has no thread.")
+        b = self.bridge
+        if ":" in bot:
+            peer, _, name = bot.partition(":")
+            link = b.peers.get(peer)
+            known = link and thread in link.threads.get(name, ())
+        else:
+            conn = b.conns.get(bot)
+            known = conn and b._is_thread(conn, thread)
+        if not known:
+            await self._call(bot, "thread.list")
+        snap = await self._call(bot, "thread.open", thread=thread)
+        if snap.get("thread") != thread or snap.get("lost"):
+            raise ValueError("The original turn could not be recovered. Check its thread before retrying.")
+        return snap
+
+    def _busy(self, bot, thread):
+        if ":" in bot:
+            peer, _, name = bot.partition(":")
+            link = self.bridge.peers.get(peer)
+            return link and link.connected and (name, thread) in link.thread_running
+        conn = self.bridge.conns.get(bot)
+        chat = conn and conn.folders.get(thread)
+        return chat and chat.in_turn
+
+    async def read(self, bot, thread, expected):
+        # Avoid fetching an entire transcript on every tick. The periodic probe covers a missed turn.end.
+        now = time.monotonic()
+        key = (bot, thread)
+        if self._busy(bot, thread) and now - self.probed.get(key, 0) < 30:
+            return None
+        if len(self.probed) >= 128:
+            self.probed.pop(next(iter(self.probed)))
+        self.probed[key] = now
+        snap = await self._snapshot(bot, thread)
+        if snap.get("running") or snap.get("bg_waiting"):
+            self.idle_since.pop(key, None)
+            return None
+        self.probed.pop(key, None)
+        rows = [m for m in snap.get("messages", []) if isinstance(m, dict) and not m.get("kind")]
+        users = [i for i, m in enumerate(rows) if m.get("role") == "user" and not m.get("steered")]
+        if not users:
+            return self._wait_for_transcript(key)
+        if len(users) != 1 or rows[users[0]].get("text", "").strip() != expected.strip():
+            raise ValueError("The thread changed outside this ticket. Check it before retrying.")
+        if rows[users[0]].get("queued"):
+            self.idle_since.pop(key, None)
+            return None
+        answers = [m for m in rows[users[0]+1:] if m.get("role") == "assistant" and not m.get("watch")]
+        if not answers:
+            return self._wait_for_transcript(key)
+        self.idle_since.pop(key, None)
+        text = answers[-1].get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 65536:
+            raise ValueError("No bounded final answer for this ticket.")
+        return mask_secrets(text.strip())
+
+    def _wait_for_transcript(self, key):
+        # An idle thread can briefly precede its persisted transcript. A failed or
+        # interrupted submission must not sit in Running until the full turn deadline.
+        if key not in self.idle_since and len(self.idle_since) >= 128:
+            self.idle_since.pop(next(iter(self.idle_since)))
+        now = time.monotonic()
+        if now - self.idle_since.setdefault(key, now) >= 30:
+            self.idle_since.pop(key, None)
+            raise ValueError("The bot is idle without an answer. Inspect the thread before retrying.")
+        return None
+
+    async def steer(self, bot, thread, text):
+        if not thread:
+            raise ValueError("Wait for the ticket to start.")
+        result = await self._call(bot, "chat.steer", session=thread, text=text, auto_thread=False)
+        if result.get("status") != "queued":
+            raise ValueError("The bot did not confirm this instruction. Check the thread.")
+
+    async def interrupt(self, bot, thread):
+        if thread:
+            # After a restart the local bridge may not yet have attached this thread.
+            snap = await self._snapshot(bot, thread)
+            if snap.get("running"):
+                await self._call(bot, "chat.interrupt", session=thread)
+
+
 class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
@@ -21296,6 +21624,7 @@ class Bridge:
         self._disbanded_rooms: dict[str, tuple[float, frozenset[str]]] = {}
         self._memory_lock = asyncio.Lock()
         self._group_owner_lock = asyncio.Lock()
+        self._swarm = None
         self._group_owner_closing = False
         self._group_owner_clients: dict[str, tuple[Any, Any, asyncio.Task[None] | None]] = {}
         self.brief_runner = brief_runner
@@ -21363,6 +21692,7 @@ class Bridge:
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
             "subagents.steer": self.op_subagents_steer, "subagents.interrupt": self.op_subagents_interrupt,
             "subagents.roster": self.op_subagents_roster,
+            "swarm.control": self.op_swarm_control,
             "omh.delegated_fast": self.op_delegated_fast,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
@@ -21500,6 +21830,7 @@ class Bridge:
         self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
+        self._live_setting_busy: set[str] = set()
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -21537,6 +21868,8 @@ class Bridge:
             self._group_owner_closing = True
             owner_entries = list(self._group_owner_clients.values())
             self._group_owner_clients.clear()
+        if self._swarm is not None:
+            await self._swarm.close()
         for cm, _client, drain_task in owner_entries:
             if drain_task is not None:
                 drain_task.cancel()
@@ -21603,6 +21936,8 @@ class Bridge:
         p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save", "secure.respond")
         if op in ("chat.send", "chat.steer") and "message_reply" in p:
             raise BridgeError("forbidden", "Replying to one answer is not available from a phone.")
+        if op == "voice.set_mode" and "setting" in p:
+            raise BridgeError("forbidden", "Change GPT-Live preferences on your computer.")
         if op == "secure.respond" and p.get("kind") not in SECURE_PHONE_KINDS:  # rule 121
             raise BridgeError("forbidden", "Enter this on your computer.")
         if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
@@ -23902,6 +24237,35 @@ class Bridge:
             await self._call(conn, "session.interrupt", session_id=mode.session, execution_generation=conn.generation)
         except Exception:
             log.warning("The active Persistent Mode turn could not be interrupted", exc_info=True)
+
+    async def op_swarm_control(self, p) -> dict:
+        """Only the writable desktop coordinates a run. No caller-supplied host, thread or RPC."""
+        if (not self.local_desktop or self.read_only or p.get("phone") or "bot" in p
+                or self._group_owner_closing):
+            raise BridgeError("forbidden", "Swarm needs the local desktop.")
+        allowed = {"op", "id", "action", "key", "bots", "run", "ticket", "assignee", "text"}
+        if set(p) - allowed or not isinstance(p.get("action"), str):
+            raise BridgeError("bad_request", "Invalid Swarm request.")
+        if p["action"] == "start":
+            bots = p.get("bots")
+            if (not isinstance(bots, list) or not 2 <= len(bots) <= 8
+                    or not all(isinstance(b, str) and 0 < len(b) <= 97 for b in bots)
+                    or len(set(bots)) != len(bots)):
+                raise BridgeError("bad_request", "Select 2–8 distinct bots including a reviewer.")
+            for bot in bots:
+                if ":" not in bot:
+                    self._bot(bot)
+        try:
+            if self._swarm is None:
+                # The SSH bootstrap ships only omher_bridge.py. This companion is desktop-only.
+                from omher_swarm import Swarm
+                self._swarm = Swarm(self.omher_home, SwarmTransport(self),
+                                    hold=_hold_file_lock, release=_release_file_lock)
+            return await self._swarm.request({k: v for k, v in p.items() if k not in {"op", "id"}})
+        except (ValueError, ConnectionError) as exc:
+            raise BridgeError("swarm", mask_secrets(str(exc)[:400])) from exc
+        except OSError as exc:
+            raise BridgeError("swarm", "Could not access the local Swarm run. Check its storage.") from exc
 
     async def op_approval_mode(self, p, ws) -> dict:
         """Rule 134: probe the session key before writing. Profile policy is display only."""
@@ -31537,7 +31901,27 @@ class Bridge:
             if history:
                 body["history"] = history
             return body
-        return await self._voice_send(bot, "live_session", build, read=_voice_live_session_shape)
+        # Claim before the first await. The gateway resolves billing at open,
+        # not when the renderer last asked for status (before permission/ICE).
+        name = bot["name"]
+        if name in self._live_setting_busy:
+            raise BridgeError("busy", "GPT-Live settings or session in progress.")
+        self._live_setting_busy.add(name)
+        try:
+            current = await self.op_voice_live_status({"bot": name})
+            picker = current.get("picker")
+            expected = p.get("expected")
+            if current.get("available") is not True or current.get("supported") is False:
+                raise BridgeError("voice_failed", "Check GPT-Live settings before calling.")
+            if picker or expected is not None:
+                if (not picker or picker.get("choose_voice") or picker.get("choose_auth")
+                        or picker["auth"] not in picker["modes"] or picker["route"] != picker["auth"]
+                        or expected != {"auth": picker["auth"], "route": picker["route"], "ready": picker["ready"],
+                                        "voice": current["voice"], "model": current["model"]}):
+                    raise BridgeError("voice_failed", "Check GPT-Live settings before calling.")
+            return await _finish_live_worker(self._voice_send(bot, "live_session", build, read=_voice_live_session_shape))
+        finally:
+            self._live_setting_busy.discard(name)
 
     async def op_voice_lease(self, p) -> dict:
         """Warm up or release Hermes' local STT/TTS engine before a voice session starts or after it ends."""
@@ -31568,7 +31952,7 @@ class Bridge:
         return {"supported": True, "active": active}
 
     async def op_voice_set_mode(self, p) -> dict:
-        """Persist `voice.voice_chat_mode` (`chained` or `gpt-live`) on the bot's Hermes profile via `config.set`."""
+        """Persist the mode via config.set, or only the specified GPT-Live preference via the checked CLI."""
         bot = self._profile_bot(p)
         mode = p.get("mode")
         if mode not in VOICE_CHAT_MODES:
@@ -31576,6 +31960,35 @@ class Bridge:
         conn = self.conns.get(bot["name"])
         if conn is None or not conn.connected:
             raise BridgeError("bot_offline", f"{bot['display_name']} is offline, so omher cannot reach its Hermes.")
+        if "setting" in p:
+            setting, name = p["setting"], bot["name"]
+            if mode != "gpt-live" or not isinstance(setting, dict):
+                raise BridgeError("bad_request", "Expected a GPT-Live setting.")
+            if name in self._live_setting_busy:
+                raise BridgeError("busy", "Saving a GPT-Live setting.")
+            self._live_setting_busy.add(name)
+            try:
+                current = await self.op_voice_live_status({"bot": name})
+                hermes = hermes_path()
+                if not hermes:
+                    raise BridgeError("no_hermes", "Hermes is not on this computer.")
+                code = await _finish_live_worker(asyncio.to_thread(
+                    run_hermes_live_setting, hermes, name, setting, current.get("picker", {}), self.home,
+                ))
+                if code != 0:
+                    raise BridgeError("voice_failed", "Could not save the GPT-Live setting.")
+                result = await self.op_voice_live_status({"bot": name})
+                field = setting["field"]
+                picker = result.get("picker", {})
+                actual = picker.get("auth") if field == "auth" else result[field]
+                if picker.get(f"{field}_unconfirmed"):
+                    actual = None
+                if actual != setting["value"] or (field != "auth" and (
+                        picker.get("route") != setting["route"] or picker.get("auth") != current["picker"]["auth"])):
+                    raise BridgeError("voice_failed", "Hermes did not confirm the GPT-Live setting.")
+                return result
+            finally:
+                self._live_setting_busy.discard(name)
         await self._call_optional_rpc(conn, "config.set", key="voice.voice_chat_mode", value=mode, profile=bot["name"])
         return await self.op_voice_live_status({"bot": bot["name"]})
 

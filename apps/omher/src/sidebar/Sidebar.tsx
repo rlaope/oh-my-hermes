@@ -8,6 +8,9 @@ import { slots } from "../features";
 import { CalendarIcon, CloseIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
 import { botWork, workWake } from "../state/avatarScene";
 import { useWakeAt } from "../elsewhere/useNow";
+import { assignmentDetail, useSwarmActivity } from "../swarm/activity";
+import { SidebarSearch } from "./SidebarSearch";
+import { Avatar } from "../ui";
 import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
 import { AttachCard } from "../peers/AttachCard";
@@ -47,6 +50,7 @@ import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
 import { RoomsSection } from "./RoomsSection";
+import { phonePage, useServerMode } from "../app/remote";
 import { useLow, useNarrow } from "../app/narrow";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
@@ -92,6 +96,7 @@ function modeTab(testId: string, label: Key, selected: boolean, onClick: () => v
 export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = {}) {
   const s = useStore();
   const narrow = useNarrow();
+  const localDesktop = useServerMode().mode === "local" && !phonePage();
   // BOTS, Rooms and TERMINALS under one another in one scrolled column: the phone's drawer, a window under 520px tall
   const low = useLow();
   const column = narrow || low;
@@ -175,6 +180,10 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       : layout.config.sidebar.mode === "spaces-agents"
         ? saTab
         : "classic";
+  const assignments = useSwarmActivity(localDesktop);
+  const extra = assignments.filter((a, i) =>
+    lead || (mode !== "classic" && mode !== "bots") || !listed.some(b => b.name === a.bot) ||
+    assignments.findIndex(item => item.bot === a.bot) !== i);
   const prevMode = useRef(mode);
   useEffect(() => {
     if (prevMode.current !== mode) {
@@ -286,7 +295,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         </div>
       </div>
       {lead && <LeadHome lead={lead} />}
-      <div className="search">
+      <SidebarSearch localDesktop={localDesktop} items={assignments} current={s.ui.view === "swarm"} open={s.openSwarm}>
         <SearchIcon />
         <input
           ref={search}
@@ -306,7 +315,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
             <CloseIcon />
           </IconButton>
         )}
-      </div>
+      </SidebarSearch>
       {SESSIONS_ENTRY && !focusTerminals && !lead && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
           {modeTab("sidebar-mode-all", "space.tabAll", mode === "classic", () => switchMode("classic"))}
@@ -331,6 +340,20 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       )}
       <TasksBar />
       <GhDashBar />
+      {extra.length > 0 && !needle && <div className="side-swarm-extra">
+        {extra.map(a => {
+          const bot = s.bots.find(b => b.name === a.bot);
+          const name = bot?.display_name || a.bot;
+          const detail = assignmentDetail(a);
+          return <button key={a.run + "/" + a.id} type="button" title={name + " · " + detail}
+            data-testid={`swarm-extra-${a.bot}`} onClick={() => s.openSwarm(a.run, a.id)}>
+            <Avatar bot={a.bot} size={24} />
+            <span><strong>{name}{bot?.host && " · " + (bot.host.label || bot.host.peer)}</strong>
+              <span className="side-swarm-state" data-phase={a.phase}>{detail}</span>
+            </span>
+          </button>;
+        })}
+      </div>}
       {lead ? <>
         <LeadList lead={lead} needle={needle} />
         {s.bots.length > 1 && <RoomsSection needle={needle} column={column} onCollapsedChange={setRoomsCollapsed} />}
@@ -367,6 +390,8 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
               unread={(s.unread[b.name] ?? 0) + hiddenThreadUnread(s, b.name, allShown)}
               active={inChat && s.selectedBot === b.name && !s.ui.thread}
               work={work.get(b.name)}
+              assignment={assignments.find(a => a.bot === b.name)}
+              openTicket={s.openSwarm}
               connected={s.conn === "open"}
               asks={asks.filter((a) => a.bot === b.name)}
               pinned={pinned}

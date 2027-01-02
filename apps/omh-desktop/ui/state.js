@@ -1,4 +1,5 @@
 // Session identity is always a gateway-issued handle. No local transcript cache.
+import { reasoningDelta, stopReasoning, finishTiming } from "./replyTiming.js"
 import { recoveryReason } from "./turnRecovery.js"
 import { imageList, videoList } from "./media.js"
 import { observeAgent } from "./agentMarks.js"
@@ -36,6 +37,7 @@ export function conversation(data = {}) {
     running: !!data.info?.running,
     // A resumed turn can replay previous tool starts without their start time.
     timingLive: !data.info?.running,
+    reasoningSince: 0, reasoningMs: 0, reasoningText: "", streamedCharacters: 0,
     pending: false,
     gap: false,
     nextModel: null,
@@ -139,7 +141,7 @@ function endTools(c) {
   }
 }
 
-export function observe(c, event, p) {
+export function observe(c, event, p, showReasoning = false) {
   const rows = c.messages
   const row = rows.at(-1)
   const turn = p.admission_id
@@ -163,6 +165,7 @@ export function observe(c, event, p) {
       break
     }
     case "decision":
+      if (!stale) stopReasoning(c)
       clearTodoSpark(c)
       if (!c.decisions.some((d) => d.request_id === p.request_id)) c.decisions.push(p)
       break
@@ -187,6 +190,8 @@ export function observe(c, event, p) {
       if (turn && c.checkpoint && !c.checkpoint.admission) c.checkpoint.admission = turn
       c.timingLive = (!c.running || c.timingLive) && !p.replay && !p.replayed
       c.turnStartedAt = c.timingLive ? Date.now() : 0
+      c.reasoningSince = c.reasoningMs = c.streamedCharacters = 0
+      c.reasoningText = ""
       c.firstDeltaAt = 0
       c.running = true
       c.activity = ""
@@ -196,6 +201,8 @@ export function observe(c, event, p) {
       // Newer gateways stamp offsets in UTF-16 code units, including on replay.
       if (p.turn_id && row?.streaming && Number.isInteger(p.offset) && p.offset < row.text.length)
         return false
+      stopReasoning(c)
+      c.streamedCharacters += p.text.length
       if (c.timingLive && c.turnStartedAt > 0 && !c.firstDeltaAt) c.firstDeltaAt = Date.now()
       c.activity = ""
       c.running = true
@@ -205,6 +212,7 @@ export function observe(c, event, p) {
       break
     case "message.interim":
       if (stale || (Number.isInteger(p.segment) && p.segment <= c.sealed)) return false
+      stopReasoning(c)
       if (Number.isInteger(p.segment)) c.sealed = p.segment
       c.activity = ""
       if (row?.streaming) {
@@ -221,6 +229,7 @@ export function observe(c, event, p) {
     case "message.complete":
     case "error": {
       if (stale) return false
+      stopReasoning(c)
       const failed = failedTurn(event, p)
       settleTodos(c, p, failed)
       if (turn || c.turn || p.turn_id || c.streamId)
@@ -254,15 +263,11 @@ export function observe(c, event, p) {
         if (answer?.role === "assistant" && !answer.history && rows.length > (c.turnStart ?? 0) &&
             (!p.response_reused || !p.text || textOf(p.text) === answer.text)) {
           replyMetadata(answer, p, c.timingLive, p.unsaved ? null : p.persisted_turn?.final_assistant_row_id ?? p.row_id)
-          if (c.timingLive && c.turnStartedAt > 0) {
-            const elapsedMs = Math.max(1, Date.now() - c.turnStartedAt)
-            const ttftMs = c.firstDeltaAt >= c.turnStartedAt ? c.firstDeltaAt - c.turnStartedAt : 0
-            const outputTokens = Number.isFinite(p.usage?.output_tokens) && p.usage.output_tokens > 0
-              ? Math.round(p.usage.output_tokens) : 0
-            answer.telemetry = { elapsedMs, ...(ttftMs > 0 && { ttftMs }), ...(outputTokens > 0 && { outputTokens }) }
-          }
+          if (c.timingLive && c.turnStartedAt > 0 && !p.replay && !p.replayed)
+            finishTiming(c, answer, p.usage)
         }
       }
+      c.reasoningText = ""
       c.turnStartedAt = 0
       c.firstDeltaAt = 0
       if (failed && recoveryReason(p) !== "interrupted") {
@@ -274,6 +279,7 @@ export function observe(c, event, p) {
     case "tool.start":
     case "tool.complete": {
       if (stale) return false
+      stopReasoning(c)
       // Hermes identifies concurrent calls by tool_id, even through tool_call.
       // Older peers can lack an ID. Only pair those by name within this turn.
       const key = p.tool_id || p.tool_call_id || p.call_id || p.id
@@ -314,6 +320,8 @@ export function observe(c, event, p) {
       endTools(c)
       c.activeAgents.clear()
       c.agentMarks = []
+      c.reasoningText = ""
+      c.timingLive = false
       c.gap = true
       c.running = false
       break
@@ -332,11 +340,14 @@ export function observe(c, event, p) {
     case "tool.generating":
     case "thinking.delta":
     case "reasoning.delta": {
-      // Only use reasoning events as phase signals, never store their text.
       if (stale || !c.running) return false
+      // Hermes gates reasoning.delta on display.show_reasoning. thinking.delta
+      // is a spinner, and reasoning.available repeats the assistant answer.
+      const grew = event === "reasoning.delta" && reasoningDelta(c, p, showReasoning)
+      if (event === "tool.generating") stopReasoning(c)
       const next = event === "tool.generating" ? "Preparing a tool" :
         event.endsWith(".delta") ? "Thinking" : fileActivityStatus(String(p.text || "").split("\n")[0])
-      if (c.activity === next) return false
+      if (c.activity === next) return grew
       c.activity = next
       break
     }

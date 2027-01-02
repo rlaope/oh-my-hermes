@@ -258,6 +258,7 @@ mark.chatMatch.current {
 :root[data-platform="other"] .imageViewer header { margin-left: 24px; }
 
 /* Observed turn telemetry */
+.replyReasoning pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--dim); }
 .replyTelemetry {
   margin-left: 8px;
   font-size: 11.5px;
@@ -632,3 +633,271 @@ aside.workbenchAside {
 .wbSnapRow { gap: 4px; padding: 2px 4px; border-radius: 5px; }
 .wbSnapRow:hover { background: var(--hover); }
 .wbSnapSel { text-align: left; font-size: 11px; padding: 2px 4px; color: var(--ink); }
+
+/* Overview PR section, diff counts, and expandable changed-files review card */
+.diffCounts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 12px/1 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.diffPlus { color: var(--green); }
+.diffMinus { color: var(--red); }
+.ovDelta { margin-left: 6px; }
+.ovRow { padding: 7px 10px; border-radius: 8px; gap: 9px; font-size: 13px; color: var(--body); }
+.ovRow:hover { color: var(--ink); background: var(--raise); }
+.ovSection {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ovSecHead {
+  padding: 0 10px 6px;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--dim);
+}
+.ovSecBtn { padding: 5px 10px; gap: 7px; font-size: 12.5px; color: var(--dim); }
+.ovSecLabel { font-weight: 550; }
+.ovPrRow {
+  gap: 4px;
+  border-radius: 8px;
+  padding-right: 4px;
+}
+.ovPrRow:hover, .ovPrRow:focus-within { background: var(--raise); }
+.ovPrMain {
+  gap: 7px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--body);
+  text-align: left;
+  border-radius: 8px;
+}
+.ovPrMain:hover { color: var(--ink); background: none; }
+.ovPrMain svg { width: 15px; height: 15px; flex: none; }
+.ovPrNum { font-weight: 600; color: var(--ink); flex: none; font-variant-numeric: tabular-nums; }
+.ovPrTitle { color: var(--dim); }
+.ovPrRow:hover .ovPrTitle { color: var(--ink); }
+.ovPrExt { opacity: 0; width: 24px; height: 24px; padding: 4px; color: var(--dim); flex: none; }
+.ovPrRow:hover .ovPrExt, .ovPrRow:focus-within .ovPrExt { opacity: 1; }
+.ovPrExt:hover { color: var(--ink); }
+.ovSeeAll {
+  padding: 4px 10px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--dim);
+  width: auto;
+}
+.ovSeeAll:hover { color: var(--ink); background: none; text-decoration: underline; }
+.ovFoot { opacity: 0.9; }
+.prModalList { display: flex; flex-direction: column; gap: 4px; }
+
+/* Expandable changed-files card inside chat */
+details.reviewCard {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tile) 65%, transparent);
+  backdrop-filter: blur(8px);
+  padding: 0;
+  overflow: hidden;
+}
+details.reviewCard > summary.reviewCardHead {
+  list-style: none;
+  cursor: pointer;
+  padding: 9px 11px 9px 14px;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--dim);
+}
+details.reviewCard > summary.reviewCardHead::-webkit-details-marker { display: none; }
+.reviewCardTitle { display: inline-flex; align-items: center; gap: 6px; }
+.reviewCardTitle .mini svg { width: 13px; height: 13px; transition: transform 140ms ease; }
+details.reviewCard[open] .reviewCardTitle .mini svg { transform: rotate(180deg); }
+.reviewFileList {
+  border-top: 1px solid var(--line);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reviewFileRow {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  gap: 8px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--body);
+}
+.reviewFileRow:hover { background: var(--raise); color: var(--ink); }
+.reviewFileName { font-weight: 550; color: var(--ink); flex: none; }
+.reviewFileDir { color: var(--faint); font-size: 12px; }
+.fileLangBadge {
+  width: 24px;
+  flex: none;
+  text-align: center;
+  font: 700 10.5px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color: var(--dim);
+}
+.fileLangBadge.js { color: #f5c542; }
+.fileLangBadge.ts { color: #60a5fa; }
+.fileLangBadge.py { color: #76deb2; }
+.fileLangBadge.rs { color: #f97316; }
+.fileLangBadge.brace { color: #76d6ec; }
+.fileLangBadge.md { color: var(--violet); }
+.fileLangBadge.html { color: #fb923c; }
+
+/* OMH native tools (Doctor, Local runtimes, Proofread, Skill-eval) & Places Hub */
+.omhCard {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+}
+.omhCard h3 {
+  margin: 0 0 8px;
+}
+.omhLocalCard {
+  margin-top: 20px;
+}
+.omhSummaryRow,
+.omhEngineRow,
+.omhCmdRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.omhPill,
+.localEnginePill,
+.skillFitBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.omhPill.ok,
+.localEnginePill.online,
+.skillFitBadge.ok {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+}
+.omhPill.warn,
+.skillFitBadge.warn {
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  color: var(--amber);
+}
+.skillFitBadge.err {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+}
+.localEnginePill.offline {
+  background: var(--raise);
+  color: var(--dim);
+}
+.omhCheckList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.doctorRow {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+  font-size: 12.5px;
+}
+.doctorRow.sev-error { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); }
+.doctorRow.sev-warning { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.doctorRow p { margin: 4px 0 2px; color: var(--body); }
+.omhSev { font-size: 11px; text-transform: uppercase; color: var(--dim); }
+.omhCmdRow code {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.proofreadBar {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--tile);
+  font-size: 12.5px;
+}
+.proofreadBar.ok { border-color: color-mix(in srgb, var(--green) 42%, var(--line)); }
+.proofreadBar.error { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.proofreadHead { gap: 8px; margin-bottom: 6px; }
+.proofreadList { display: grid; gap: 6px; }
+.proofreadItem { gap: 6px; flex-wrap: wrap; align-items: center; }
+.prOrig {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--amber) 18%, transparent);
+  color: var(--ink);
+}
+.proofreadFix { font-size: 11.5px; padding: 3px 8px; }
+.wbSkillEvalBtn { font-size: 11px; padding: 2px 7px; gap: 4px; }
+.placesPane { padding: 22px clamp(18px, 4vw, 48px) 36px; }
+.placesTabs { gap: 6px; margin: 12px 0 16px; flex-wrap: wrap; }
+.placesTab.sel { background: var(--accent-fill); color: var(--ink); font-weight: 550; }
+.placesGroup { margin-bottom: 18px; }
+.placesGroup h3 { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 0 0 8px; }
+.placesList { display: grid; gap: 8px; }
+.placesRow {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 85%, transparent);
+  font-size: 13px;
+}
+.placesRow.unread { border-color: color-mix(in srgb, var(--pink) 45%, var(--line)); }
+.placesRow.sev-error { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); }
+.placesPreview { margin: 5px 0 3px; color: var(--body); font-size: 12.5px; line-height: 1.5; }
+.placesMeta { margin-top: 4px; font-size: 11.5px; }
+.placesCode {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 11.5px;
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.placesEmpty { padding: 24px 0; }
+.dagRunControls { display: inline-flex; align-items: center; gap: 6px; }
+.dagCtrl, .dagStopBtn { font-size: 12px; gap: 5px; padding: 4px 10px; }
+
+/* Multi-window Workbench popout mode & long-thread windowing control */
+body.popoutMode #conversationSidebar,
+body.popoutMode .tabStrip { display: none; }
+body.popoutMode .deck > .stage { display: none; }
+body.popoutMode .workbenchAside {
+  width: 100% !important;
+  max-width: none;
+  border-left: 0;
+}
+body.popoutMode .workbenchGrip { display: none; }
+.earlierMsgsBar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.earlierMsgsBtn {
+  font-size: 12.5px;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+}

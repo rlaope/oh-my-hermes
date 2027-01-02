@@ -1,6 +1,7 @@
 import { btn, esc, icon } from "./art.js"
 import { linkService } from "./serviceLinks.js"
 import { isLoopbackHttpUrl } from "./previewPanel.js"
+import { parseRichEntity } from "./pullRequests.js"
 
 export const destinations = {
   internal: "In Desktop",
@@ -32,15 +33,31 @@ export function webAddress(value) {
   }
 }
 
-export function chatLink(raw, label) {
+export function chatLink(raw, label, prsByKey = null) {
   const url = webAddress(raw)
   if (!url) return esc(label || raw)
   const service = linkService(raw, url)
-  const text = esc(label || raw)
-  const badge = service ? ' data-service="' + service.mark + '" aria-label="' + service.label + ' · ' + text + '"' : ""
-  return '<button type="button" class="link" data-action="url" data-url="' + esc(raw) +
-    '"' + badge + ' title="' + esc(url.href) + ' · Right-click for options">' +
-    (service ? icon(service.mark) + text : text + icon("globe")) + "</button>"
+  const entity = service ? parseRichEntity(url, prsByKey) : null
+  const text = esc(label || (entity?.kind && entity.kind !== "pr" && entity.kind !== "issue" ? entity.shortLabel : raw))
+  const badge = service ? ' data-service="' + service.mark + '" aria-label="' + esc(service.label + " · " + (label || entity?.shortLabel || raw)) + '"' : ""
+  const extra = entity
+    ? ' data-entity-kind="' + entity.kind + '"' +
+      (entity.prKey ? ' data-pr-key="' + esc(entity.prKey) + '"' : "") +
+      (entity.state ? ' data-pr-state="' + esc(entity.state) + '"' : "")
+    : ""
+  const markIcon = entity
+    ? icon(entity.glyph, entity.kind === "pr" ? "prGlyph " + entity.state : "entityGlyph " + entity.kind)
+    : service
+      ? icon(service.mark)
+      : ""
+  const body = entity
+    ? markIcon + text
+    : service
+      ? markIcon + text
+      : text + icon("globe")
+  return '<button type="button" class="link' + (entity ? " entityLink" : "") + '" data-action="url" data-url="' + esc(raw) +
+    '"' + badge + extra + ' title="' + esc((entity?.title ? entity.title + " · " : "") + url.href) + ' · Right-click for options">' +
+    body + "</button>"
 }
 
 export function linkMenu(url, mac) {

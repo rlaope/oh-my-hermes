@@ -856,6 +856,7 @@ mod tests {
         ("tasks.rs", "run_full", Site::Gated),
         ("user_device.rs", "run_exec", Site::Gated),
         ("worktrees.rs", "run_git", Site::Gated),
+        ("wsl.rs", "build_wsl_command", Site::Gated),
     ];
 
     const GATE: &str = "session_end::may_start()";

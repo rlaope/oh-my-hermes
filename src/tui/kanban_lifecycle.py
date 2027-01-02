@@ -555,7 +555,7 @@ def evaluate_lifecycle_options(
 
     # 1. Reply & unblock (needs_you) / Wake (scheduled or blocked)
     if is_blocked and not claimed and ticket.needs_you:
-        options.append(_option(UNBLOCK, "triage", probe))
+        options.append(_option(UNBLOCK, "triage", probe, confirm=True))
     elif (is_scheduled or is_blocked) and not claimed:
         options.append(_option(WAKE, "timing", probe))
 
@@ -635,7 +635,7 @@ def evaluate_lifecycle_options(
             confirm=True,
         ))
     else:
-        options.append(_option(assign_action, "assignment", probe))
+        options.append(_option(assign_action, "assignment", probe, confirm=True))
         if ctx.assignee:
             options.append(_option(UNASSIGN, "assignment", probe, confirm=True))
 
@@ -907,6 +907,68 @@ def build_cli_args(
 # Receipt Formatting & Guarded Lifecycle Executor
 # ---------------------------------------------------------------------------
 
+OUTCOME_STALE_CONFLICT = "stale-conflict"
+OUTCOME_UNKNOWN = "unknown"
+OUTCOME_PARTIAL = "partial"
+
+
+def classify_write_outcome(receipt_or_outcome: TypedReceipt | str | None) -> str:
+    """Normalize write outcomes into distinct operator classes.
+
+    Maps ``conflict`` / ``not_found`` -> ``stale-conflict``, ``unknown`` -> ``unknown``,
+    and ``partial`` -> ``partial``; passes through other outcomes (e.g. ``applied``).
+    """
+    if receipt_or_outcome is None:
+        return OUTCOME_UNKNOWN
+    raw = (
+        receipt_or_outcome.outcome
+        if isinstance(receipt_or_outcome, TypedReceipt)
+        else str(receipt_or_outcome)
+    ).strip()
+    if raw in ("conflict", "not_found", OUTCOME_STALE_CONFLICT):
+        return OUTCOME_STALE_CONFLICT
+    if raw == OUTCOME_UNKNOWN:
+        return OUTCOME_UNKNOWN
+    if raw == OUTCOME_PARTIAL:
+        return OUTCOME_PARTIAL
+    return raw or OUTCOME_UNKNOWN
+
+
+class WriteOutcomeError(RefreshRequired):
+    """Refresh-required write outcome that preserves classification, receipt, and retry bounds."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        outcome_kind: str,
+        receipt: TypedReceipt | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.outcome_kind = classify_write_outcome(outcome_kind)
+        self.receipt = receipt
+        self.keep_receipt = self.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL)
+        self.allow_reconfirm_after_refresh = self.outcome_kind == OUTCOME_STALE_CONFLICT
+        self.auto_retry_allowed = False
+        if self.outcome_kind == OUTCOME_STALE_CONFLICT:
+            self.next_step = "Refresh read-only and confirm again."
+        elif self.outcome_kind in (OUTCOME_UNKNOWN, OUTCOME_PARTIAL):
+            self.next_step = "Keep receipt and check state first; never auto-retry a second write."
+        else:
+            self.next_step = "Refresh read-only before continuing."
+
+    @property
+    def is_stale_conflict(self) -> bool:
+        return self.outcome_kind == OUTCOME_STALE_CONFLICT
+
+    @property
+    def is_unknown(self) -> bool:
+        return self.outcome_kind == OUTCOME_UNKNOWN
+
+    @property
+    def is_partial(self) -> bool:
+        return self.outcome_kind == OUTCOME_PARTIAL
+
 
 def format_receipt_message(action: Action, receipt: TypedReceipt) -> str:
     """Format an honest, user-readable receipt message from a `TypedReceipt`."""
@@ -952,18 +1014,37 @@ def format_receipt_message(action: Action, receipt: TypedReceipt) -> str:
         return receipt.message or f"Updated{status_suffix}"
 
     if receipt.is_partial:
-        return (
-            f"DB committed ({action.label}), but post-commit worker signal did not complete: "
-            f"{receipt.message or 'check worker process'}."
-        )
+        detail = receipt.message or "check ticket state"
+        if receipt.db_committed is True and receipt.worker_signal is not None:
+            prefix = (
+                f"Partial write ({action.label}): DB committed, but post-commit worker signal "
+                f"did not complete ({detail})."
+            )
+        elif receipt.comment_written is True and receipt.db_committed is False:
+            prefix = (
+                f"Partial write ({action.label}): comment was written, but the status change "
+                f"did not finish ({detail})."
+            )
+        elif receipt.db_committed is True:
+            prefix = (
+                f"Partial write ({action.label}): DB committed, but a follow-up step did not "
+                f"complete ({detail})."
+            )
+        else:
+            prefix = f"Partial write ({action.label}): write finished only partially ({detail})."
+        return f"{prefix} Keep this receipt and check state first; never auto-retry a second write."
     if receipt.is_unknown:
+        detail = f" ({receipt.message})" if receipt.message else ""
         return (
-            f"Outcome unknown for {action.label} — refresh state before retrying; "
-            f"do not re-submit blindly. ({receipt.message})"
+            f"Write outcome unknown for {action.label}{detail}. "
+            "Keep this receipt and check state first; never auto-retry a second write."
         )
     if receipt.is_conflict:
         code = f"[{receipt.conflict_code}] " if receipt.conflict_code else ""
-        return f"Ticket changed before write {code}— nothing was committed. Refresh and reopen actions."
+        return (
+            f"Stale ticket conflict {code}for {action.label} — nothing was committed. "
+            "Refresh read-only and confirm again."
+        )
     if receipt.outcome == "unsupported":
         return receipt.message or f"{action.label} is not supported on this Hermes host."
     if receipt.outcome == "invalid_argument":
@@ -976,6 +1057,14 @@ class LifecycleExecutionResult:
     receipt: TypedReceipt
     message: str
     ticket: Ticket | None = None
+
+    @property
+    def outcome_kind(self) -> str:
+        return classify_write_outcome(self.receipt)
+
+    @property
+    def auto_retry_allowed(self) -> bool:
+        return False
 
 
 class GuardedLifecycleExecutor:
@@ -1050,6 +1139,18 @@ class GuardedLifecycleExecutor:
         ctx, _ = self.inspect_context(ticket)
         return lifecycle_action_options(ticket, board_info, probe=probe, context=ctx)
 
+    def refresh_readonly(
+        self,
+        ticket: Ticket,
+        board_info: BoardInfo | None = None,
+    ) -> tuple[Ticket, PreconditionPin | None, tuple[Any, ...]]:
+        """Reload ticket state, precondition pin, and options read-only (never writes)."""
+        refreshed = self.read_client.state(ticket.ref)
+        probe = self.capabilities()
+        ctx, pin = self.inspect_context(refreshed)
+        options = lifecycle_action_options(refreshed, board_info, probe=probe, context=ctx)
+        return refreshed, pin, options
+
     def execute(
         self,
         shown: Ticket,
@@ -1089,8 +1190,15 @@ class GuardedLifecycleExecutor:
             options = lifecycle_action_options(shown, probe=probe, context=ctx)
             matching = next((o for o in options if o.action.key == action.key), None)
             if matching is not None and not matching.enabled:
-                raise RefreshRequired(matching.disabled_reason or "Ticket state no longer allows this action.")
+                reason = matching.disabled_reason or "ticket state no longer allows this action"
+                raise WriteOutcomeError(
+                    f"Stale ticket conflict for {action.label} — nothing was committed ({reason}). "
+                    "Refresh read-only and confirm again.",
+                    outcome_kind=OUTCOME_STALE_CONFLICT,
+                    receipt=None,
+                )
 
+        # Single guarded attempt only: never auto-retry on conflict, unknown, or partial.
         receipt = self.guard_client.execute_guarded(
             shown.ref.board,
             native_action,
@@ -1100,12 +1208,12 @@ class GuardedLifecycleExecutor:
         )
         msg = format_receipt_message(action, receipt)
 
-        if receipt.is_conflict or receipt.is_unknown:
-            raise RefreshRequired(msg)
+        if receipt.is_conflict:
+            raise WriteOutcomeError(msg, outcome_kind=OUTCOME_STALE_CONFLICT, receipt=receipt)
+        if receipt.is_unknown:
+            raise WriteOutcomeError(msg, outcome_kind=OUTCOME_UNKNOWN, receipt=receipt)
         if receipt.is_partial:
-            # DB committed, worker signal failed: surface partial warning via RefreshRequired
-            # so the UI refreshes and shows the honest partial status.
-            raise RefreshRequired(msg)
+            raise WriteOutcomeError(msg, outcome_kind=OUTCOME_PARTIAL, receipt=receipt)
         if not receipt.ok:
             raise KanbanError(msg)
 
@@ -1119,15 +1227,26 @@ class GuardedLifecycleExecutor:
 
 def _ticket_from_receipt(ref: TicketRef, prior: Ticket, receipt: TypedReceipt) -> Ticket:
     after = receipt.after or {}
+    if any(k in after for k in ("claim_lock", "current_run_id", "worker_pid", "claimed")):
+        claimed = bool(
+            after.get("claim_lock")
+            or after.get("current_run_id")
+            or after.get("worker_pid")
+            or after.get("claimed")
+        )
+    else:
+        claimed = prior.claimed
+    model = str(after.get("model_override") or "") if "model_override" in after else prior.model
+    provider = str(after.get("provider_override") or "") if "provider_override" in after else prior.provider
     return replace(
         prior,
         ref=ref,
         status=str(after.get("status") or prior.status),
         assignee=str(after.get("assignee") if after.get("assignee") is not None else prior.assignee),
         block_kind=after.get("block_kind") if "block_kind" in after else prior.block_kind,
-        claimed=bool(after.get("claim_lock") or after.get("current_run_id") or after.get("worker_pid")),
-        model=str(after.get("model_override") or ""),
-        provider=str(after.get("provider_override") or ""),
+        claimed=claimed,
+        model=model,
+        provider=provider,
     )
 
 

@@ -464,10 +464,13 @@ struct Inner {
     /// A test's stand-in for Hermes' Python; never set outside tests. Without one, a test's launch fails before it runs
     /// anything.
     python: Option<PathBuf>,
+    /// Optional WSL2 distribution name on Windows (`~/.omher/wsl.json`, BOUNDARY rule 136).
+    wsl_distro: Option<String>,
 }
 
-/// `{state: "ready"|"starting"|"failed", error?, missing?, mode: "local"|"remote", host?}`, the shape the UI reads.
+/// `{state: "ready"|"starting"|"failed", error?, missing?, mode: "local"|"wsl"|"remote", host?, distro?}`, the shape the UI reads.
 /// `missing: "hermes"` marks the one failure the first-run screen can fix by installing Hermes (local mode only).
+/// `mode: "wsl"` runs the local bridge inside a chosen WSL2 distro on Windows (wsl.rs, rule 136).
 /// `mode: "remote"` is remote-only mode (remote.rs): the state is the `ssh` link's and `host` names the server.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BridgeStatus {
@@ -481,6 +484,8 @@ pub struct BridgeStatus {
     pub host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub distro: Option<String>,
 }
 
 impl BridgeStatus {
@@ -489,12 +494,17 @@ impl BridgeStatus {
             Some(HERMES_NOT_FOUND) => Some("hermes"),
             _ => None,
         };
-        BridgeStatus { state, error, missing, mode: "local", host: None, port: None }
+        BridgeStatus { state, error, missing, mode: "local", host: None, port: None, distro: None }
+    }
+
+    /// WSL2 backend status (rule 136): never `missing` (Windows installer does not install into WSL2).
+    pub fn wsl(state: &'static str, error: Option<String>, distro: String) -> BridgeStatus {
+        BridgeStatus { state, error, missing: None, mode: "wsl", host: None, port: None, distro: Some(distro) }
     }
 
     /// The remote link's status: never `missing` (nothing is installed here to fix it).
     pub fn remote(state: &'static str, error: Option<String>, host: String, port: Option<u16>) -> BridgeStatus {
-        BridgeStatus { state, error, missing: None, mode: "remote", host: Some(host), port }
+        BridgeStatus { state, error, missing: None, mode: "remote", host: Some(host), port, distro: None }
     }
 }
 
@@ -521,10 +531,21 @@ impl Bridge {
                 died_while_held: false,
                 ending: false,
                 python: None,
+                wsl_distro: None,
             }),
             changed: Condvar::new(),
             served: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// Select (or clear) the Windows WSL2 distribution that hosts the local bridge (rule 136).
+    pub fn set_wsl(&self, distro: Option<String>) {
+        self.inner.lock().unwrap().wsl_distro = distro;
+    }
+
+    /// Currently active WSL2 distribution name, if WSL2 backend mode is enabled.
+    pub fn wsl_distro(&self) -> Option<String> {
+        self.inner.lock().unwrap().wsl_distro.clone()
     }
 
     /// (Re)start the bridge in the background. Any earlier child is stopped first. This is the app's own start
@@ -718,18 +739,42 @@ impl Bridge {
 
     fn launch(self: &Arc<Self>, generation: u64, resource_dir: Option<&Path>) -> Result<(), String> {
         crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
-        let pinned = self.inner.lock().unwrap().python.clone();
-        let python = match pinned {
-            Some(p) => p,
-            None if cfg!(test) => return Err("a test launches only the interpreter it set".into()),
-            None => discover_python(|k| std::env::var(k).ok(), |p| p.is_file())?,
+        let (pinned, wsl_distro) = {
+            let g = self.inner.lock().unwrap();
+            (g.python.clone(), g.wsl_distro.clone())
         };
         let manifest = if cfg!(debug_assertions) { Some(Path::new(env!("CARGO_MANIFEST_DIR"))) } else { None };
         let script = resolve_script(resource_dir, manifest, |p| p.is_file())?;
+        let (program, argv, pycache_for) = if let Some(ref distro) = wsl_distro {
+            if cfg!(test) {
+                return Err("a test launches only the interpreter it set".into());
+            }
+            let probe = crate::wsl::probe_distro(distro)?;
+            let wsl_py = probe.python.ok_or_else(|| {
+                format!("Hermes not found in WSL2 ({distro}): install Hermes Agent inside {distro} first")
+            })?;
+            let bytes = std::fs::read(&script)
+                .map_err(|e| format!("could not read bundled bridge script ({}): {e}", script.display()))?;
+            let staged = crate::wsl::stage_bridge_script(distro, &bytes)?;
+            let exe = crate::wsl::wsl_exe(&|k| std::env::var(k).ok());
+            if !exe.is_file() {
+                return Err("WSL is not installed on this computer".into());
+            }
+            let argv = crate::wsl::wsl_bridge_argv(distro, &wsl_py, &staged)?;
+            (exe, argv, None)
+        } else {
+            let python = match pinned {
+                Some(p) => p,
+                None if cfg!(test) => return Err("a test launches only the interpreter it set".into()),
+                None => discover_python(|k| std::env::var(k).ok(), |p| p.is_file())?,
+            };
+            let argv = bridge_args(&script);
+            (python.clone(), argv, Some(python))
+        };
         let token = new_token().map_err(|e| format!("could not make a bridge token: {e}"))?;
 
-        let mut cmd = Command::new(&python);
-        cmd.args(bridge_args(&script))
+        let mut cmd = Command::new(&program);
+        cmd.args(&argv)
             .env("PYTHONUTF8", "1") // the bridge's stdio stays UTF-8 on Windows code pages too
             .env_remove("OMHER_REMOTE_RELAY")
             .env_remove("OMHER_REMOTE_COEXIST")
@@ -738,15 +783,20 @@ impl Bridge {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(cache) = payload_pycache(&python, |k| std::env::var(k).ok()) {
-            cmd.env("PYTHONPYCACHEPREFIX", cache);
+        if wsl_distro.is_some() {
+            cmd.env("WSL_UTF8", "1");
+        }
+        if let Some(ref python) = pycache_for {
+            if let Some(cache) = payload_pycache(python, |k| std::env::var(k).ok()) {
+                cmd.env("PYTHONPYCACHEPREFIX", cache);
+            }
         }
         no_console_window(&mut cmd);
         crate::appimage::host_env(&mut cmd); // AppRun's PYTHONHOME would send the host Python into the image
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("could not start the bridge ({}): {e}", python.display()))?;
-        eprintln!("omher: bridge pid {} started with {}", child.id(), python.display());
+            .map_err(|e| format!("could not start the bridge ({}): {e}", program.display()))?;
+        eprintln!("omher: bridge pid {} started with {}", child.id(), program.display());
 
         let mut stdin = child.stdin.take();
         // One short line fits in the pipe, so this never waits. A bridge that already ended says why on stderr below.
@@ -805,6 +855,12 @@ impl Bridge {
 
         match rx.recv_timeout(READY_TIMEOUT) {
             Ok(Ok(port)) => {
+                if let Some(ref distro) = wsl_distro {
+                    if let Err(e) = crate::wsl::check_loopback_reachable(port, distro) {
+                        self.stop_generation(generation);
+                        return Err(e);
+                    }
+                }
                 eprintln!("omher: bridge ready on 127.0.0.1:{port}");
                 self.finish(generation, Phase::Ready { port });
                 Ok(())
@@ -887,10 +943,13 @@ impl Bridge {
         let mut g = self.inner.lock().unwrap();
         // A bridge that died after it was ready is started again (or, after too many quick deaths, shown).
         let changed = self.check_alive_locked(&mut g);
-        let status = match &g.phase {
-            Phase::Starting => BridgeStatus::of("starting", None),
-            Phase::Ready { .. } => BridgeStatus::of("ready", None),
-            Phase::Failed(e) => BridgeStatus::of("failed", Some(e.clone())),
+        let status = match (&g.wsl_distro, &g.phase) {
+            (Some(distro), Phase::Starting) => BridgeStatus::wsl("starting", None, distro.clone()),
+            (Some(distro), Phase::Ready { .. }) => BridgeStatus::wsl("ready", None, distro.clone()),
+            (Some(distro), Phase::Failed(e)) => BridgeStatus::wsl("failed", Some(e.clone()), distro.clone()),
+            (None, Phase::Starting) => BridgeStatus::of("starting", None),
+            (None, Phase::Ready { .. }) => BridgeStatus::of("ready", None),
+            (None, Phase::Failed(e)) => BridgeStatus::of("failed", Some(e.clone())),
         };
         drop(g);
         if changed {
@@ -1738,5 +1797,19 @@ cat >/dev/null
         assert_eq!(b.inner.lock().unwrap().generation, after);
         assert_eq!(b.inner.lock().unwrap().streak, 1);
         b.stop();
+    }
+
+    #[test]
+    fn wsl_mode_status_reports_distro_and_never_missing() {
+        let b = Bridge::new();
+        b.set_wsl(Some("Ubuntu-24.04".into()));
+        assert_eq!(b.wsl_distro().as_deref(), Some("Ubuntu-24.04"));
+        let st = b.status();
+        assert_eq!(st.mode, "wsl");
+        assert_eq!(st.distro.as_deref(), Some("Ubuntu-24.04"));
+        assert_eq!(st.missing, None);
+        b.set_wsl(None);
+        assert_eq!(b.wsl_distro(), None);
+        assert_eq!(b.status().mode, "local");
     }
 }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BridgeClient } from "./bridge";
 import { noteServerMode } from "../app/remote";
-import { REMOTE_OPS, remoteRefusal, type OpRule, type PageOp } from "./remoteOps";
+import { REMOTE_OPS, isWindowsHostPath, remoteRefusal, wslRefusal, type OpRule, type PageOp } from "./remoteOps";
 
 class FakeSocket {
   static last: FakeSocket | null = null;
@@ -131,5 +131,38 @@ describe("the page's one outgoing filter (rule 47)", () => {
       expect(REMOTE_OPS[op].send, op).toBe("never");
     expect(REMOTE_OPS["bots.set_avatar"]).toMatchObject({ send: "without", field: "data" });
     expect(REMOTE_OPS["runs.cli"]).toMatchObject({ send: "without", field: "cwd" });
+  });
+});
+
+describe("WSL2 backend path filter (rule 136)", () => {
+  it("allows POSIX paths and bot-scoped ops (including files.codegraph) in WSL2 mode", async () => {
+    noteServerMode({ mode: "wsl", distro: "Ubuntu" });
+    const { b, sock } = await client();
+    await expect(send(b, "files.codegraph", { bot: "kami", max_nodes: 560 })).resolves.toEqual({});
+    await expect(send(b, "files.codegraph", { cwd: "/home/dev/repo" })).resolves.toEqual({});
+    await expect(send(b, "files.tree", { cwd: "/home/dev/repo" })).resolves.toEqual({});
+    await expect(send(b, "folder.open", { cwd: "/home/dev/repo" })).resolves.toEqual({});
+    expect(sentOps(sock).map((m) => m.op)).toEqual(["files.codegraph", "files.codegraph", "files.tree", "folder.open"]);
+  });
+
+  it("refuses raw Windows drive and UNC paths before the socket in WSL2 mode", async () => {
+    noteServerMode({ mode: "wsl", distro: "Ubuntu" });
+    const { b, sock } = await client();
+    for (const bad of ["C:\\Users\\dev\\repo", "d:/projects/app", "\\\\wsl$\\Ubuntu\\home\\dev", "\\\\server\\share"]) {
+      expect(isWindowsHostPath(bad), bad).toBe(true);
+      await expect(send(b, "files.codegraph", { cwd: bad }), bad).rejects.toMatchObject({ code: "wsl_path_refused" });
+      await expect(send(b, "files.read", { path: bad }), bad).rejects.toMatchObject({ code: "wsl_path_refused" });
+      await expect(send(b, "term.git_status", { folder: bad }), bad).rejects.toMatchObject({ code: "wsl_path_refused" });
+      await expect(send(b, "term.git_stamps", { folders: [bad] }), bad).rejects.toMatchObject({ code: "wsl_path_refused" });
+    }
+    expect(sock.sent).toEqual([]);
+    expect(wslRefusal("files.codegraph", { cwd: "/home/dev/repo" })).toBeNull();
+  });
+
+  it("keeps files.codegraph refused in SSH remote-only mode (rule 47)", async () => {
+    noteServerMode({ mode: "remote", host: "demo@vps" });
+    const { b, sock } = await client();
+    await expect(send(b, "files.codegraph", { bot: "kami" })).rejects.toMatchObject({ code: "remote_only" });
+    expect(sock.sent).toEqual([]);
   });
 });

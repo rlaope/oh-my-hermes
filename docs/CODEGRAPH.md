@@ -197,8 +197,8 @@ builds the index or writes a file. The index is one of:
 - `unusable`: another OMH version or package layout wrote it.
 
 The freshness check compares source paths, sizes and timestamps only. A
-manifest-only change, such as renaming a Dart package in `pubspec.yaml` or
-adding a `.csproj`, can leave the index marked `current`. Run `omh codegraph build` after
+manifest-only change, such as a new alias in `tsconfig.json`, a renamed Dart
+package in `pubspec.yaml` or an added `.csproj`, can leave the index marked `current`. Run `omh codegraph build` after
 changing a manifest so the graph reflects the new package relationships.
 
 Status also reports whether the profile's project overview is on and ready
@@ -241,23 +241,44 @@ evidence. This option does not control the separate pre-edit hint below.
 
 ### Language coverage
 
-- The web reader also indexes `.js`, `.jsx`, `.mjs` and `.cjs`, including
-  static relative imports, re-exports and top-level literal `require()` in
-  JavaScript. The TypeScript substitution rules below still apply.
-- Rust (`.rs`): top-level definitions, external `mod` declarations and
-  common `use crate::`, `self::` and `super::` paths, using `.rs` and
-  `mod.rs` conventions. Macros, grouped use trees, build features and custom
-  module locations are not resolved in full.
-- Go (`.go`): functions, methods, types, variables, constants and literal
-  imports, including grouped imports. A local `go.mod` module prefix maps
-  to scanned package files. No dependency download, build-tag evaluation,
-  replacement resolution or inference of implicit same-package calls.
-- Dart (`.dart`): top-level declarations, relative and conditional imports,
-  exports, `part` files, and `package:` links to a package whose
-  `pubspec.yaml` is in the repository. Class members, the second name in
-  `final a = 1, b = 2;` and `part of` with a library name are not read.
-  Generated `.g.dart`, `.gr.dart`, `.freezed.dart`, `.mocks.dart` and
-  protobuf files and `.dart_tool` are skipped. Tests are `_test.dart` files.
+- Python (`.py`): classes and functions from Python's own AST. An import
+  resolves from the directory above the package the file is in, from a directory
+  with a `pyproject.toml`, `setup.py` or `setup.cfg`, or from that directory's
+  `src`. The one nearest to the importing file wins, and two equally near ones
+  link to neither. A standard library name links only to a file beside the
+  importing one. A file that the running Python cannot parse, such as one with
+  newer syntax, gives a warning and no names.
+- TypeScript and JavaScript (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`,
+  `.mjs`, `.cjs`): top-level declarations, including destructured names, class
+  methods, and functions assigned to a property. Static imports, re-exports
+  and, in JavaScript, a `require()` of a literal path link to a file when the
+  path is relative, when the nearest `tsconfig.json` or `jsconfig.json` maps it
+  (`paths`, `baseUrl`, `extends`, `references`), or when it names a package of
+  this repository or a `#` import of the file's own package. A package leads to
+  the source that its `package.json` names, or to the `src` file that its
+  `dist` path was built from. Aliases in a bundler's own configuration are not
+  read. `.min.js` files are skipped.
+- Rust (`.rs`): items, also inside inline modules and item macros such as
+  `cfg_io! { ... }`, methods with a body, and `macro_rules!`. The module tree
+  comes from each `Cargo.toml` and the `mod` declarations, with `#[path]`.
+  A `use`, a path or a macro call links to the file that declares the item,
+  through grouped imports, `pub use`, globs and other crates of the repository.
+  A module that `cfg` chooses between systems links to each of its files. Macros
+  are not expanded, and a method of an inferred type has no link.
+- Go (`.go`): functions, methods, types, and variables and constants, grouped
+  ones included. A link goes from a file that writes a name to the file that
+  declares it: `cart.New` through an import of a package under a local `go.mod`,
+  and `New` within the same package, so a `_test.go` file reaches the code
+  beside it. A blank import links to the files with an `init`. A name that a
+  function binds itself counts as its own there. No dependency download,
+  build-tag evaluation or `replace` resolution.
+- Dart (`.dart`): top-level declarations and the methods, getters and setters
+  of a class, relative and conditional imports, exports, `part` files, and
+  `package:` links to a package whose `pubspec.yaml` is in the repository.
+  Fields, constructors, operators, the second name in `final a = 1, b = 2;` and
+  `part of` with a library name are not read. Generated `.g.dart`, `.gr.dart`,
+  `.freezed.dart`, `.mocks.dart` and protobuf files and `.dart_tool` are
+  skipped. Tests are `_test.dart` files.
 - C# (`.cs`): namespace-level types and delegates. A C# file names types, not
   files, so a link goes from a file that writes a type's name to every file
   that declares it, parts of a `partial` type included. Names resolve through
@@ -290,8 +311,8 @@ evidence. This option does not control the separate pre-edit hint below.
   Tests are files such as `cart_test.cc`, `test_cart.c`, `CartTest.cpp` and
   `Cart.spec.cpp`.
 
-These are static candidates, not compiler results. Unusual syntax, grouped
-bindings and shadowing can hide definitions or produce false positives.
+These are static candidates, not compiler results. Unusual syntax and
+shadowing can hide definitions or produce false positives.
 
 ### Before a local edit
 
@@ -305,21 +326,21 @@ index during the turn.
 
 The hint names up to two possible uses and one nearby test, within four import
 steps. For TypeScript, line numbers are candidate call or JSX sites, falling
-back to the import line. For Dart they are the import line, for C# the line
-that first names the type, for C and C++ the `#include`. A missing or stale
+back to the import line. For Python and Dart they are the import line, for Go,
+Rust and C# the line that first names what the file declares, for C and C++ the
+`#include`. A missing or stale
 dependency, a failed scan, unsupported or ambiguous target, or oversized record
 suppresses the hint. New importers elsewhere can remain undiscovered until the
 next build. Use `omh codegraph build --force` to replace a damaged index. Treat
 these paths as leads and keep the full verification suite.
 
-The TypeScript reader resolves static relative imports and re-exports,
-including renamed bindings, directory indexes and `.js` or `.jsx`
-specifiers backed by TypeScript source. It excludes `.d.ts`,
+The TypeScript reader follows renamed bindings, directory indexes and `.js`
+or `.jsx` specifiers backed by TypeScript source. It excludes `.d.ts`,
 `.generated.ts` and `.generated.tsx`, and files under `generated`,
 `__generated__`, `.next`, `coverage`, build and dependency directories.
 It does no type checking or binding resolution. Name shadowing, unusual
 syntax and generated files with other names can mislead it. Dynamic
-imports, `require()`, and package or tsconfig aliases have no internal edge.
+`import()` and a `require()` in TypeScript have no internal edge.
 
 The offline benchmark in `tools/benchmarks/codegraph_impact.py` measures
 explicit builds, lookup latency and static coverage on the same generated
@@ -363,11 +384,15 @@ git diff --name-only origin/main | xargs omh codegraph tests --changed
 The command walks the graph's `imports_internal` edges backwards from each
 changed path and lists every test module those recorded edges reach, with its
 import distance (1 means the test imports the changed file directly). Python
-tests must match `test*.py` beneath a `tests/` or `test/` directory.
+tests must match `test*.py` beneath a `tests/` or `test/` directory, or
+`*_test.py` anywhere.
 TypeScript tests must end in `.test.ts`, `.test.tsx`, `.spec.ts` or
-`.spec.tsx`, or live under `__tests__/`. The same naming rule applies to
-JavaScript with its own extensions. Go `_test.go` files and Rust files
-under `tests/` are candidates too. Run a selected path by file
+`.spec.tsx`, or live under `__tests__/`; `-test`, `_test`, `-spec` and `_spec`
+count like `.test`. The same naming rule applies to JavaScript with its own
+extensions, and every JavaScript file under `test/` counts, as for Node's test
+runner and mocha. Go `_test.go` files, Rust files under `tests/` and Rust files
+named `tests.rs`, `test.rs`, `*_test.rs` or `*_tests.rs` are candidates too. A
+Rust file with its own `mod tests { ... }` is not listed as a test. Run a selected path by file
 because the rule does not check the suite's discovery settings.
 
 Importing a Python submodule runs its package's `__init__.py`. The selector credits
@@ -397,8 +422,9 @@ root.
 
 Every payload carries the same fixed `blind_spots` block: dynamic imports,
 fixtures loaded by path, generated artifacts whose gate is a byte comparison
-rather than an import, modules importable only through an extra `PYTHONPATH`
-root (this repo's `tests/` helpers imported by bare name under
+rather than an import, modules importable only through a `PYTHONPATH`
+root that is neither a project directory nor the directory of the importing
+file (a helper in `tests/` that a subdirectory imports by bare name under
 `PYTHONPATH=tests`), package roots that extend `__path__` to other directories,
 spawned commands, unsupported files and unresolved TypeScript imports. Its `claim_boundary` says a selected
 subset is a starting point and never a substitute for the full suite before

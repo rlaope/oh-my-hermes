@@ -701,7 +701,7 @@ RULES = (
     " commands of rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
-    " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
+    " <list>`), 99 (`hermes -p <bot> config set voice.gpt_live.<field> <choice>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
     " default machines list --json` and `hermes -p default machines add|allow|deny`), rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each), and the read-only `omh` of rules"
@@ -2005,12 +2005,16 @@ class DocPins(unittest.TestCase):
         # 132: Display the local installer package version without authorizing release checks.
         # 133: desktop Code Graph tab (files.codegraph), read-only local static graph + draft fill only.
         # 134: local session YOLO requires a successful read and never writes the profile.
-        self.assertEqual(numbers, [n for n in range(1, 135) if n != 125 or 125 in numbers])
+        # 135: desktop-only GPT-Live preferences and checked session admission, extending rule 99.
+        # 136: Windows desktop opt-in WSL2 backend integration (`wsl.rs`), fixed `wsl.exe` spawn + loopback bridge.
+        # 137: desktop Swarm uses selected local and peer threads.
+        self.assertEqual(numbers, [n for n in range(1, 138) if n != 125 or 125 in numbers])
         self.assertIn("129. The local desktop bot chat renders top-level", DOC.read_text(encoding="utf-8"))
         self.assertIn("130. Reply to one answer in Bot Chat or a recorded thread", DOC.read_text(encoding="utf-8"))
         self.assertIn("131. OMH delegated Fast mode is off by default.", DOC.read_text(encoding="utf-8"))
         self.assertIn("132. When the default OMH plugin manifest is absent", DOC.read_text(encoding="utf-8"))
         self.assertIn("133. The desktop Code Graph tab (`files.codegraph`)", DOC.read_text(encoding="utf-8"))
+        self.assertIn("136. On Windows, desktop `omher` can opt in to running its local bridge inside a person-selected WSL2 distribution", DOC.read_text(encoding="utf-8"))
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -2435,7 +2439,7 @@ class TheOneInstaller(unittest.TestCase):
         # is enabled (rule 80).
         # worktrees.rs runs fixed read-only/create/remove git commands with no shell and occupancy locks (rule 116).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1, "wsl.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -3558,7 +3562,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
         # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92); worktrees.rs runs fixed
         # git worktree commands with occupancy locks and no shell (rule 116).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1, "wsl.rs": 1})
 
 
 
@@ -3936,7 +3940,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs", "worktrees.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs", "worktrees.rs", "wsl.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -6283,7 +6287,7 @@ class BackupModelThroughHermesOwnConfigSet(_BridgeTest):
         # the only lists naming `config` are fallback_argv's, rule 123's and rule 78's two route argv; only run_hermes_fallback
         # builds the first, for op_fallback_set
         lists = _list_users("config")
-        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "routes_get_argv", "routes_set_argv"})
+        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "live_setting_argv", "routes_get_argv", "routes_set_argv"})
         self.assertEqual(self._callers("fallback_argv"), ["run_hermes_fallback"])
         self.assertEqual(self._body("run_hermes_fallback"), "return _run_hermes_argv(fallback_argv(hermes, bot, chain), home, timeout)")
         self.assertEqual(self._callers("run_hermes_fallback"), ["op_fallback_set"])
@@ -6884,7 +6888,7 @@ class AppsThroughTheBotsOwnHermes(_BridgeTest):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_apps_probe", "run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_live_setting", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
                           "run_hermes_routes_get", "run_hermes_routes_set", "run_keys_probe"])  # run_hermes_machines: rule 105; run_keys_probe: 126; run_apps_probe: 127
         body = self._body("_run_hermes_argv")
@@ -8035,7 +8039,7 @@ class DeleteBotThroughHermesOwnDelete(_BridgeTest):
                          "rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
-                         " set fallback_providers <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
+                         " set fallback_providers <list>`), 99 (`hermes -p <bot> config set voice.gpt_live.<field> <choice>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
                          " (`hermes -p <bot> auth list`), 74 (`hermes kanban"
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
@@ -8176,7 +8180,7 @@ class RouteAssignThroughHermesOwnConfig(_BridgeTest):
         # every builder that `_run_hermes_argv` runs is named by a rule in that list
         runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
-                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
+                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105", "run_hermes_live_setting": "99"}
         self.assertIn("rules 126's and 127's reads of a bot's settings with Hermes' own Python (a fixed script each)", rule10)
         self.assertEqual(ast.unparse(self.fns["keys_probe_argv"].body[-1]),
                          "return [sys.executable, '-c', KEYS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent)]")
@@ -10282,12 +10286,24 @@ class RealtimeVoiceIsRule99(_BridgeTest):
         "`POST /api/audio/voice-live/session` (`voice.live_session`,",
         "`POST /api/audio/stt-lease` and `POST /api/audio/tts-lease` (`voice.lease`,",
         "`voice.set_mode` calls Hermes' own `config.set` for `voice.voice_chat_mode`",
+        "`hermes -p <bot> config set voice.gpt_live.<field> <choice>`",
         "strictly to `/api/audio/transcribe-stream` and `/api/audio/speak-stream` using a single-use `interactive` ticket",
         "GPT-Live WebRTC (`RTCPeerConnection` and `oai-events` DataChannel in the window) is an explicit opt-in exception to rule 4:",
     )
 
     def test_the_doc_states_the_rule(self) -> None:
         _assert_documented(self, self.RULE_99)
+
+    def test_rule_135_live_preferences_and_session_admission(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("135. GPT-Live preferences", doc)
+        self.assertIn("not from a phone", doc.split("135. GPT-Live preferences", 1)[1])
+        self.assertIn("op == 'voice.set_mode' and 'setting' in p", self._body("_phone_frame"))
+        session = self._body("op_voice_live_session")
+        self.assertLess(session.index("self._live_setting_busy.add"), session.index("await self.op_voice_live_status"))
+        self.assertLess(session.index("expected !="), session.index("self._voice_send"))
+        self.assertIn("body: dict = {'sdp': sdp}", session)
+        self.assertNotIn("body['expected']", session)
 
     def test_live_reconnect_keeps_outstanding_work_in_chat(self) -> None:
         rule = DOC.read_text(encoding="utf-8").split("99. Realtime voice", 1)[1].split("\n100.", 1)[0]
@@ -10716,6 +10732,22 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
 
+    def test_rule_137_swarm_uses_existing_desktop_threads(self) -> None:
+        self.assertIn("137. OMH Swarm", DOC.read_text(encoding="utf-8"))
+        bridge = BRIDGE.read_text(encoding="utf-8")
+        body = bridge.split("async def op_swarm_control(", 1)[1].split("\n    async def ", 1)[0]
+        for pin in ("not self.local_desktop", "self.read_only", 'p.get("phone")', "self._bot(bot)", "SwarmTransport(self)"):
+            self.assertIn(pin, body)
+        self.assertNotIn("swarm.control", bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
+        app = ROOT / "apps" / "omher"
+        self.assertIn('"swarm.control": { send: "never"', (app / "src/lib/remoteOps.ts").read_text(encoding="utf-8"))
+        self.assertNotIn("swarm.control", (app / "remote/phone-allow.json").read_text(encoding="utf-8"))
+        transport = bridge.split("class SwarmTransport:", 1)[1].split("class Bridge:", 1)[0]
+        self.assertEqual(set(re.findall(r'await self\._call\(bot, "([a-z.]+)"', transport)),
+                         {"thread.open", "thread.list", "thread.create", "chat.send", "chat.steer", "chat.interrupt"})
+        config = json.loads((app / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["bundle"]["resources"]["../bridge/omher_swarm.py"], "bridge/omher_swarm.py")
+
     def test_rule_134_session_yolo(self) -> None:
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
         self.assertIn("134. The local desktop composer can read and set session YOLO", doc)
@@ -11073,3 +11105,51 @@ class SecurePromptsAreRule121(_BridgeTest):
         body = ast.unparse(respond)
         self.assertEqual(body.count("self._send_gateway_response("), 1)
         assert_contains(self, body, "'result': {'value': value}", "from None")
+
+
+class Wsl2BackendIsRule136(unittest.TestCase):
+    """Rule 136: Windows native omher can opt into running its local bridge inside a chosen WSL2 distro."""
+
+    def test_the_rule_is_written_and_bounded(self) -> None:
+        text = _flat_document(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "136. On Windows, desktop `omher` can opt in to running its local bridge inside a person-selected WSL2 distribution",
+            "~/.omher/wsl.json",
+            "wsl.exe",
+            "--token-stdin",
+            "--exit-on-stdin-eof",
+            "SSH remote-only mode (rule 47) and phone-client restrictions (rules 113, 133) remain unchanged",
+        ):
+            self.assertIn(snippet, text)
+
+    def test_wsl_rs_is_single_spawn_and_desktop_only(self) -> None:
+        wsl_src = (SHELL / "wsl.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(wsl_src.count("Command::new("), 1)
+        assert_contains(
+            self,
+            wsl_src,
+            "crate::session_end::may_start()?",
+            "crate::appimage::host_env(&mut cmd);",
+            "WSL_UTF8",
+            "valid_distro",
+            "valid_posix_abs_path",
+            "check_loopback_reachable",
+        )
+        # Never invokes ssh or powershell for WSL2 backend
+        self.assertNotIn("ssh.exe", wsl_src.lower())
+        self.assertNotIn("powershell", wsl_src.lower())
+
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for cmd in ("wsl_list", "wsl_probe", "wsl_use", "wsl_leave", "wsl_status"):
+            self.assertIn(cmd, lib)
+
+        # Phone allowlist never exposes WSL2 management commands
+        phone_allow = (UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for cmd in ("wsl_list", "wsl_probe", "wsl_use", "wsl_leave", "wsl_status"):
+            self.assertNotIn(cmd, phone_allow)
+
+        # Frontend enforces WSL Windows-path refusal while keeping SSH remote-only refusal intact
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        assert_contains(self, ops, "export function wslRefusal(", "isWindowsHostPath")
+        bridge_ts = (UI_SRC / "lib" / "bridge.ts").read_text(encoding="utf-8")
+        assert_contains(self, bridge_ts, "if (wslMode())", "wsl_path_refused")

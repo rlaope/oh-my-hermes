@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from omh.paths import OmhPaths
 from omh.tui import antigravity
-from omh.tui.antigravity_session import AgentError, Session
-from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, RIGHT, TAB, Key, KeyDecoder, Paste
+from omh.tui.antigravity_session import MAX_PERMISSION, AgentError, Permission, Session
+from omh.tui.keys import BACKSPACE, CHAR, DOWN, END, ENTER, ESCAPE, HOME, RIGHT, TAB, Key, KeyDecoder, Paste
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.width import line_width
 from test_tui_antigravity import recording, rendered
@@ -319,6 +319,70 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 5)
         self.assertEqual(view.composer.text, "next prompt")
 
+    def test_large_write_is_reviewable_through_its_final_character(self):
+        view = self.view()
+        self.chat.submit("new file")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        args = {"Path": "notes.md", "Content": "abc\n" * 17000 + "final marker"}
+        call = {"toolCallId": "edit", "name": "write_file", "title": "File notes.md", "args": args, "rawInput": args}
+        ask["params"].update(sessionId=self.chat.session_id, toolCall=call)
+        self.chat.receive(ask)
+        self.assertIsInstance(self.chat.permission, Permission)
+        self.assertTrue(json.loads(self.chat.permission.detail) == call)
+        self.assertIn("PgDn", self.screen(view))
+        view.key(Key(RIGHT))
+        view.key(Key(ENTER))
+        self.assertIsNotNone(self.chat.permission)
+        view.key(Key(END))
+        self.assertIn("final marker", self.screen(view).replace("\n", ""))
+        view.key(Key(RIGHT))
+        self.assertIn("› Allow once", self.screen(view))
+        view.key(Key(HOME))
+        self.assertNotIn("› Allow once", self.screen(view))
+        view.key(Key(END))
+        self.screen(view)
+        view.key(Key(RIGHT))
+        self.screen(view)
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "allow")
+
+    def test_missing_title_with_named_input_and_oversized_call(self):
+        self.chat.submit("test")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        call = {"toolCallId": "read-1", "name": "read_file", "rawInput": {"Path": "../sibling/file"}}
+        ask["params"].update(sessionId=self.chat.session_id, toolCall=call)
+        self.chat.receive(ask)
+        self.assertIsNotNone(self.chat.permission)
+        self.assertIn("../sibling/file", self.chat.permission.detail)
+        self.chat.answer(False)
+        call["rawInput"] = {"Content": "x" * MAX_PERMISSION}
+        self.chat.receive({**ask, "id": "large"})
+        self.assertIsNone(self.chat.permission)
+        self.assertEqual(self.sent[-1]["result"]["outcome"], {"outcome": "cancelled"})
+        self.assertIn("smaller", rendered(self.chat.transcript))
+
+    def test_local_status_keys_permissions_and_effort_timeout(self):
+        view = self.view()
+        for command in ("/status", "/keys", "/permissions"):
+            view.key(Paste(command))
+            view.key(Key(ENTER))
+        notice = rendered(self.chat.transcript)
+        for label in ("Gemini 4 Neon", "high", "Ctrl+T", "Allow once"):
+            self.assertIn(label, notice)
+        self.assertNotIn(self.chat.session_id, notice)
+        self.assertEqual(len(self.sent), 2)
+        view.key(Paste("/effort max"))
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["params"]["value"], "xhigh")
+        view.key(Paste("not sent"))
+        self.assertIn("Setting effort", self.screen(view))
+        self.chat.config_deadline = 0
+        self.assertTrue(self.chat.expire_config())
+        self.chat.receive({"jsonrpc": "2.0", "id": 3, "result": {"configOptions": []}})
+        self.assertEqual(self.chat.selected["thought_level"], "high")
+        self.assertEqual(view.composer.text, "not sent")
+        self.assertEqual(len(self.sent), 3)
+
     def test_permission_requires_separate_explicit_keys_and_cannot_swallow_paste(self):
         view = self.view()
         self.chat.submit("test")
@@ -329,6 +393,8 @@ class ViewTests(unittest.TestCase):
         view.key(Paste("y\n"))
         self.assertEqual(len(self.sent), 3)
         view.key(Key(ENTER))
+        self.assertIsNotNone(self.chat.permission)
+        view.key(Key(ESCAPE))
         self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "deny")
         self.chat.receive({**ask, "id": "another"})
         view.frame(100, 45)
@@ -340,7 +406,48 @@ class ViewTests(unittest.TestCase):
         view.frame(22, 4)
         view.key(Key(RIGHT))
         view.key(Key(ENTER))
-        self.assertNotEqual(self.sent[-1]["result"]["outcome"].get("optionId"), "allow")
+        self.assertEqual(self.chat.permission.request_id, "third")
+        view.key(Key(ESCAPE))
+        self.assertEqual(self.sent[-1]["id"], "third")
+        self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "deny")
+
+    def test_typing_continue_does_not_decide_even_after_allow_is_selected(self):
+        view = self.view()
+        self.chat.submit("test")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        ask["params"]["sessionId"] = self.chat.session_id
+        self.chat.receive(ask)
+        for select in (False, True):
+            view.frame(100, 45)
+            if select:
+                view.key(Key(RIGHT))
+                view.frame(100, 45)
+            for letter in "continue":
+                view.key(Key(CHAR, letter))
+            view.key(Key(ENTER))
+            self.assertIsNotNone(self.chat.permission)
+            self.assertIn("Not sent", self.screen(view, 100, 45))
+        view.key(Key(RIGHT))
+        view.frame(100, 45)
+        view.key(Key(ENTER))
+        self.assertEqual(self.sent[-1]["result"]["outcome"]["optionId"], "allow")
+
+    def test_parallel_requests_with_empty_arguments_are_reviewed_one_at_a_time(self):
+        view = self.view()
+        self.chat.submit("test")
+        ask = next(f for f in recording("3-allow-once") if f.get("method") == "session/request_permission")
+        for i in (1, 2, 3):
+            call = {"toolCallId": str(i), "title": f"omh_status {i}", "rawInput": {}}
+            self.chat.receive({**ask, "id": i, "params": {**ask["params"], "sessionId": self.chat.session_id,
+                                                          "toolCall": call}})
+        self.assertEqual(len(self.sent), 3)
+        self.assertIn("omh_status 1", self.screen(view))
+        view.key(Key(ESCAPE))
+        self.assertEqual(self.sent[-1]["id"], 1)
+        self.assertIn("omh_status 2", self.screen(view))
+        self.chat.cancel()
+        self.assertEqual([f["id"] for f in self.sent if "result" in f], [1, 2, 3])
+        self.assertIsNone(self.chat.permission)
 
     def test_permission_cannot_be_approved_before_the_selection_is_painted(self):
         view = self.view()

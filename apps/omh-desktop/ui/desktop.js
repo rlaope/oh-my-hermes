@@ -1,13 +1,15 @@
+import { reasoningEnabled, toggleReasoning, saveReply, restoreReplies, forgetReplies } from "./replyHistory.js"
 import { expireUsage, loadUsage, usagePopup } from "./providerUsage.js"
 import { setupSidebarResize } from "./sidebarResize.js"
 import { readName, saveName, editName, nameSetting } from "./displayName.js"
 import { shareConversation, shareAction } from "./share.js"
 import { paintQueue } from "./paintQueue.js"
+import { patchHtml } from "./domPatch.js"
 import { createTextReveal, revealedText } from "./textReveal.js"
 import { createAppearance } from "./appearance.js"
 import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
-import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
+import { requestUpdate, checkUpdates, checkRestartDebt, requestRestart, toggleRestartGateway, showUpdatePrompt, updateProgress } from "./updates.js"
 import { desktopRelease, releaseNotice, showRelease } from "./whatsNew.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts, toggleRecovery, recoverHistory } from "./recovery.js"
@@ -43,6 +45,8 @@ import {
   normalizeLocalUrl,
   VIEWPORT_PRESETS,
 } from "./previewPanel.js"
+import { collectPullRequests, prIconName, renderPrCard } from "./pullRequests.js"
+import { stripModelTokens } from "./render.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
@@ -82,6 +86,12 @@ const modelCache = createModelCache()
 const app = $("#app")
 const syncSidebarResize = setupSidebarResize(app, localStorage, fit)
 let announceRelease = releaseNotice(localStorage)
+const urlParams = new URLSearchParams(globalThis.location?.search || "")
+const popoutPanel = ["overview", "files", "artifacts", "preview", "rules", "dag"].includes(urlParams.get("popout"))
+  ? urlParams.get("popout")
+  : ""
+const popoutSession = urlParams.get("session") || ""
+if (popoutPanel) globalThis.document?.body?.classList?.add("popoutMode")
 const s = {
   env: null,
   desktopVersion: desktopRelease,
@@ -111,8 +121,8 @@ const s = {
   groupBy: "status",
   folded: new Set(),
   ...preferences(),
-  drawer: false,
-  workbenchTab: "overview",
+  drawer: !!popoutPanel,
+  workbenchTab: popoutPanel && popoutPanel !== "dag" ? popoutPanel : "overview",
   workbenchWidth: savedPanelWidth(localStorage),
   workbench: {
     fileMode: "tree",
@@ -140,6 +150,11 @@ const s = {
   modelPick: null,
   routing: null,
   memory: null,
+  doctor: null,
+  localModels: null,
+  skillEval: null,
+  proofread: null,
+  places: { tab: "board", loading: false, data: null, error: "" },
   epoch: 0, restoring: false, restoreError: "", updating: "", updateSteps: [], saveDrafts: false,
 }
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
@@ -400,8 +415,10 @@ function render() {
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
+  // Reconcile #mainView incrementally so text selection, focus, open disclosures,
+  // and mounted localhost preview iframes survive live updates without teardown.
   const main = $("#mainView")
-  if (main && paintedNav === navigation) main.innerHTML = content
+  if (main && paintedNav === navigation) patchHtml(main, content)
   else {
     app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
     paintedNav = navigation
@@ -511,6 +528,42 @@ function previewHostEl() {
 
 function previewFrameEl() {
   return typeof document !== "undefined" ? document.getElementById?.("wbPreviewFrame") || null : null
+}
+
+function prHoverEl() {
+  return typeof document !== "undefined" ? document.getElementById?.("prHoverCard") || null : null
+}
+
+let prHoverTimer = null
+
+function hidePrHoverCard() {
+  clearTimeout(prHoverTimer)
+  const card = prHoverEl()
+  if (card) card.hidden = true
+}
+
+function showPrHoverCard(target) {
+  const card = prHoverEl()
+  if (!card || !target || s.modal) return
+  const key = target.dataset?.prKey
+  if (!key) return
+  const pr = collectPullRequests(s.c).find(p => p.key === key)
+  if (!pr) return
+  const rect = target.getBoundingClientRect?.()
+  if (!rect || (!rect.width && !rect.height)) return
+  card.innerHTML = renderPrCard(pr)
+  card.hidden = false
+  const cardW = 320
+  const cardH = Math.min(260, card.offsetHeight || 180)
+  const vw = globalThis.innerWidth || 1280
+  const vh = globalThis.innerHeight || 800
+  const inAside = !!target.closest?.(".workbenchAside")
+  const left = inAside
+    ? Math.max(12, rect.left - cardW - 12)
+    : Math.max(12, Math.min(vw - cardW - 12, rect.left))
+  const top = Math.max(12, Math.min(vh - cardH - 12, inAside ? rect.top - 12 : rect.bottom + 8))
+  card.style.left = Math.round(left) + "px"
+  card.style.top = Math.round(top) + "px"
 }
 
 function syncPreviewHost() {
@@ -1053,6 +1106,8 @@ async function connect(offline = false) {
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.billing = null
     s.profileKey = profile?.home || s.profile
+    s.showReasoning = reasoningEnabled(s)
+    s.restartRetry = null
     s.displayName = readName(s.profileKey, localStorage)
     s.updateChecked = 0
     s.updateAvailable = null
@@ -1069,8 +1124,14 @@ async function connect(offline = false) {
     s.models = null
     s.memory = null
     s.routing = null
+    s.doctor = null
+    s.localModels = null
+    s.skillEval = null
+    s.proofread = null
+    s.places = { tab: "board", loading: false, data: null, error: "" }
     s.page = ""
-    s.drawer = false
+    s.drawer = !!popoutPanel
+    if (popoutPanel && popoutPanel !== "dag") s.workbenchTab = popoutPanel
     s.catalog = builtins
     s.pick = null
     if (!s.offline) loadCatalog()
@@ -1149,6 +1210,11 @@ async function resetProfile(profile, keep = []) {
   s.connected = false
   s.memory = null
   s.routing = null
+  s.doctor = null
+  s.localModels = null
+  s.skillEval = null
+  s.proofread = null
+  s.places = { tab: "board", loading: false, data: null, error: "" }
   s.profile = profile
   s.setupOpened = ""
   s.error = ""
@@ -1231,6 +1297,7 @@ async function moveTo(next, append = false, session = null, closing = -1) {
         stored_id: result.stored_id || session.id,
         title: title(session),
       })
+      restoreReplies(s, next)
       recoverHistory(next)
       s.open.push(next)
       if (!readOnly) context(next)
@@ -1298,6 +1365,7 @@ function deleteSession(selected) {
       if (epoch !== s.epoch) return
       await rpc("session.delete", { session_id: selected.id, confirmed: true })
       if (epoch !== s.epoch) return
+      if (forgetReplies(s, selected.id) === false) notify("Desktop could not clear local reply details.")
       const matching = s.open.filter(chat => chat.stored === selected.id || chat.id === selected.id)
       const grants = matching.flatMap(chat => chat.files || [])
       s.open = s.open.filter(chat => !matching.includes(chat))
@@ -1562,6 +1630,22 @@ function event(name, p) {
   }
   if (name === "sessions.changed") return laterRefresh()
   if (name === "cron.changed" && s.page === "automations") return action(() => integrations("automations"))
+  if (name === "plugin.omh.kanban.changed") {
+    if (s.page === "places") return action(() => loadPlaces(true))
+    return
+  }
+  if (name === "plugin.omh.dag.changed") {
+    if (s.page === "places") action(() => loadPlaces(true))
+    const target = s.open.find(t => !t.readOnly && (t.id === p.session_id || t.stored === p.session_id)) || (!s.c.readOnly && s.c.id ? s.c : null)
+    if (target) {
+      call(target, "tasks.get").then(data => {
+        if (!s.open.includes(target)) return
+        target.tasks = { ...target.tasks, ...data }
+        render()
+      }).catch(() => {})
+    }
+    return
+  }
   const c = s.open.find((t) => t.id === p.session_id && !t.readOnly)
   if (!c) return
   if (name === "request.cancel") {
@@ -1578,6 +1662,7 @@ function event(name, p) {
       .then(([snapshot, info]) => {
         if (epoch !== s.epoch || !s.open.includes(c)) return
         c.messages = conversation({ history: snapshot.history }).messages
+        restoreReplies(s, c)
         c.info = { ...c.info, ...info }
         c.running = !!info.running
         c.gap = false
@@ -1599,7 +1684,10 @@ function event(name, p) {
     if (name !== "subagent.start" && name !== "subagent.progress" && name !== "subagent.complete") return
   }
   const previousRow = c.messages.at(-1), previousText = previousRow?.text || ""
-  if (!observe(c, name, p)) return
+  if (!observe(c, name, p, s.showReasoning)) return
+  if (name === "message.complete" && !p.unsaved && !p.replay && !p.replayed &&
+      saveReply(s, c, c.messages.at(-1)) === false)
+    notify("Desktop could not save local reply details.")
   if (valid(c) && ["message.delta", "message.interim", "message.complete"].includes(name)) {
     textReveal.context(c, s.epoch)
     const row = c.messages.at(-1)
@@ -1723,6 +1811,23 @@ async function changeApproval(c, enabled) {
     s.busy = ""
     render()
   }
+}
+
+async function loadPlaces(force = false) {
+  if (s.offline || !s.connected) return
+  if (!force && s.places?.data) return render()
+  const epoch = s.epoch
+  s.places = { ...(s.places || { tab: "board" }), loading: true, error: "" }
+  render()
+  try {
+    const data = await rpc("places.snapshot", { limit: 40 })
+    if (s.epoch !== epoch) return
+    s.places = { ...(s.places || { tab: "board" }), loading: false, data, error: "" }
+  } catch (err) {
+    if (s.epoch !== epoch) return
+    s.places = { ...(s.places || { tab: "board" }), loading: false, error: err?.message || "Could not load Places." }
+  }
+  render()
 }
 
 async function integrations(key) {
@@ -2428,7 +2533,7 @@ async function act(element, shiftKey = false) {
   if (
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
-      "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
+      "new", "profile", "project", "models", "plugins", "automations", "places", "fork", "yolo", "openRequest",
       "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "providerUsage", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
@@ -2467,8 +2572,9 @@ async function act(element, shiftKey = false) {
     return
   }
   if (key === "applyContext" && m?.windowEdit) return windows.save(m.windowEdit)
-  if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
-    return dagAction(s, key, idx, { call, modal, render, notify })
+  if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume",
+      "dagPause", "dagResumeRun", "dagStopNode"].includes(key))
+    return dagAction(s, key, idx, { call, modal, render, notify, confirmAction })
   if (key === "openAddress" && m?.browser) return openLink($("#webAddress")?.value, s.linkTarget)
   if (key === "openLocalPreview" && m?.browser) {
     const raw = $("#webAddress")?.value?.trim() || ""
@@ -2588,6 +2694,9 @@ async function act(element, shiftKey = false) {
     }
     case "source":
       return chooseSource(s, idx, { rpc, confirmAction, render, clear: () => clearPrompt(c), notify })
+    case "toggleReasoning":
+      toggleReasoning(s, undefined, notify)
+      return render()
     case "toggleSnow":
     case "linkTarget":
     case "promptHints":
@@ -2615,6 +2724,152 @@ async function act(element, shiftKey = false) {
       await navigator.clipboard.writeText(text)
       notify("Diagnostics copied")
       if (m?.diagnosticsText) s.modal = m
+      return
+    }
+    case "runDoctor": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to run OMH doctor.")
+      const epoch = s.epoch
+      s.doctor = { loading: true, data: s.doctor?.data || null, error: "" }
+      render()
+      try {
+        const data = await rpc("omh.doctor", {})
+        if (s.epoch !== epoch) return
+        s.doctor = { loading: false, data, error: "" }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.doctor = { loading: false, data: null, error: err?.message || "OMH doctor failed." }
+      }
+      return render()
+    }
+    case "scanLocalModels": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to scan local runtimes.")
+      const epoch = s.epoch
+      s.localModels = { loading: true, data: s.localModels?.data || null, error: "" }
+      render()
+      try {
+        const data = await rpc("omh.local_models", {})
+        if (s.epoch !== epoch) return
+        s.localModels = { loading: false, data, error: "" }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.localModels = { loading: false, data: null, error: err?.message || "Local runtime scan failed." }
+      }
+      return render()
+    }
+    case "copyLocalCmd": {
+      const cmd = s.localModels?.data?.plan?.apply_command
+      if (!cmd) return
+      await navigator.clipboard.writeText(cmd)
+      return notify("Command copied.")
+    }
+    case "wbSkillEval": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to check skill compatibility.")
+      const epoch = s.epoch
+      s.skillEval = { loading: true, data: s.skillEval?.data || null }
+      render()
+      try {
+        const params = c.id && !c.readOnly ? { session_id: c.id } : {}
+        const data = await rpc("omh.skill_eval", params)
+        if (s.epoch !== epoch) return
+        s.skillEval = { loading: false, data }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.skillEval = { loading: false, data: null }
+        notify(err?.message || "Skill check unavailable.")
+      }
+      return render()
+    }
+    case "proofread": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes before proofreading.")
+      const draft = c.draft || ""
+      if (!draft.trim()) return notify("Write a draft first to proofread.")
+      const epoch = s.epoch
+      const sessionKey = c.id || "draft"
+      s.proofread = { sessionKey, loading: true, draft, issues: [], error: "", message: "" }
+      render()
+      try {
+        const res = await rpc("omh.proofread", { text: draft })
+        if (s.epoch !== epoch || s.c !== c || c.draft !== draft) {
+          s.proofread = null
+          return render()
+        }
+        s.proofread = {
+          sessionKey,
+          loading: false,
+          draft,
+          issues: res?.issues || [],
+          error: res?.ok === false ? (res.error || "Proofread failed.") : "",
+          message: res?.message || "",
+        }
+      } catch (err) {
+        if (s.epoch !== epoch) return
+        s.proofread = { sessionKey, loading: false, draft, issues: [], error: err?.message || "Proofread failed.", message: "" }
+      }
+      return render()
+    }
+    case "proofreadDismiss":
+      s.proofread = null
+      return render()
+    case "proofreadApply": {
+      const parts = raw.split(":")
+      const issueIdx = Number(parts[1])
+      const repIdx = Number(parts[2])
+      const pr = s.proofread
+      const issue = pr?.issues?.[issueIdx]
+      const replacement = issue?.replacements?.[repIdx]
+      if (!pr || !issue || typeof replacement !== "string") return
+      if (c.draft !== pr.draft) {
+        s.proofread = null
+        notify("Draft changed since proofread; run Proofread again.")
+        return render()
+      }
+      const next = c.draft.slice(0, issue.start) + replacement + c.draft.slice(issue.end)
+      const delta = replacement.length - (issue.end - issue.start)
+      c.draft = next
+      const remaining = pr.issues
+        .filter((_, i) => i !== issueIdx)
+        .map(item => item.start >= issue.end
+          ? { ...item, start: item.start + delta, end: item.end + delta }
+          : item)
+      s.proofread = remaining.length ? { ...pr, draft: next, issues: remaining } : null
+      render()
+      const box = $("#draft")
+      if (box) {
+        box.value = next
+        box.focus()
+      }
+      return
+    }
+    case "places": {
+      if (s.offline || !s.connected) return notify("Connect to Hermes to open Places.")
+      if (!s.page) await leave()
+      s.page = "places"
+      s.drawer = false
+      s.mobileNav = false
+      return loadPlaces(true)
+    }
+    case "placesTab": {
+      if (!["board", "signals", "inbox", "artifacts"].includes(idx)) return
+      s.places = { ...(s.places || {}), tab: idx }
+      return render()
+    }
+    case "placesRefresh":
+      return loadPlaces(true)
+    case "showEarlierMessages":
+      c.showAllMessages = true
+      return render()
+    case "newWindow": {
+      if (!window.__TAURI__?.core?.invoke) return
+      await window.__TAURI__.core.invoke("desktop_new_window")
+      return
+    }
+    case "wbPopout": {
+      if (!window.__TAURI__?.core?.invoke) return
+      const panel = s.modal?.inspectDag ? "dag" : (s.workbenchTab || "overview")
+      await window.__TAURI__.core.invoke("desktop_popout_panel", {
+        panel,
+        sessionId: c.stored || c.id || null,
+      })
       return
     }
     case "searchResult": {
@@ -2694,6 +2949,7 @@ async function act(element, shiftKey = false) {
         if (epoch !== s.epoch || !valid(c)) return
         if (result.error || result.success === false)
           throw Error(result.error?.message || result.message || "Hermes could not rewind this turn.")
+        forgetReplies(s, c.stored, localStorage, req.row_id)
         c.messages = c.messages.slice(0, req.index)
         c.messages.push({ role: "user", history: false, text: edited, images: [], documents: [] })
         c.queue = []
@@ -2810,6 +3066,9 @@ async function act(element, shiftKey = false) {
       return showRelease(s, localStorage, modal)
     case "checkUpdates":
       return checkForUpdates(true)
+    case "cancelGatewayRetry":
+      s.restartRetry = null
+      return render()
     case "restart":
     case "restartShared":
       if (!s.offline) await refresh()
@@ -3080,6 +3339,46 @@ async function act(element, shiftKey = false) {
       const name = decodeURIComponent(idx || "").replace(/^\//, "")
       if (name) appendToDraft("$" + name)
       return
+    }
+    case "wbJumpArt": {
+      s.drawer = true
+      s.workbenchTab = "artifacts"
+      s.workbench.artifactId = idx || ""
+      s.workbench.commentDraft = null
+      break
+    }
+    case "wbOpenCite": {
+      const rel = element?.dataset?.path || ""
+      const line = Number(element?.dataset?.line || 0)
+      if (!rel) return
+      s.drawer = true
+      s.workbenchTab = "files"
+      await openWorkbenchFile(rel, line)
+      return
+    }
+    case "prOpen": {
+      const url = decodeURIComponent(idx || "")
+      hidePrHoverCard()
+      if (url) return openLink(url, s.linkTarget)
+      return
+    }
+    case "prListAll": {
+      hidePrHoverCard()
+      const prs = collectPullRequests(c)
+      return modal(
+        "Pull Requests (" + prs.length + ")",
+        prs.length
+          ? '<div class="prModalList">' +
+            prs.map(pr =>
+              '<button type="button" class="wide listitem row" data-action="prOpen:' + encodeURIComponent(pr.url) + '" data-pr-key="' + esc(pr.key) + '">' +
+              icon(prIconName(pr.state), "prGlyph " + pr.state) +
+              '<span class="ovPrNum">#' + pr.number + "</span>" +
+              '<span class="clip space">' + esc(pr.title || pr.key) + "</span>" +
+              '<span class="prStatePill ' + esc(pr.state) + '">' + esc(pr.state === "unknown" ? "PR" : pr.state) + "</span></button>"
+            ).join("") + "</div>"
+          : "<p>No pull requests observed in this conversation.</p>",
+        { wide: true },
+      )
     }
     case "prevGo": {
       const raw = $("#wbPreviewUrl")?.value ?? s.preview.urlInput
@@ -3375,7 +3674,7 @@ async function act(element, shiftKey = false) {
         key === "copyLink"
           ? m.url
           : key === "copy"
-            ? c.messages[idx].text
+            ? stripModelTokens(c.messages[idx].text)
             : element.closest(".codeblock, .richDiagram")?.querySelector("code")?.textContent || ""
       await navigator.clipboard.writeText(value)
       notify("Copied")
@@ -3389,6 +3688,21 @@ async function act(element, shiftKey = false) {
 
 app.addEventListener("pointerover", e => {
   if (e.target.closest('[data-action="models"]')) prefetchModels(s.c)
+  const prEl = e.target.closest?.("[data-pr-key]")
+  if (prEl) {
+    clearTimeout(prHoverTimer)
+    prHoverTimer = setTimeout(() => showPrHoverCard(prEl), 120)
+  } else if (!e.target.closest?.("#prHoverCard")) {
+    clearTimeout(prHoverTimer)
+    prHoverTimer = setTimeout(hidePrHoverCard, 180)
+  }
+})
+app.addEventListener("focusin", e => {
+  const prEl = e.target.closest?.("[data-pr-key]")
+  if (prEl) showPrHoverCard(prEl)
+})
+app.addEventListener("focusout", e => {
+  if (e.target.closest?.("[data-pr-key]")) hidePrHoverCard()
 })
 app.addEventListener("contextmenu", (e) => {
   if (rowMenu.context(e)) return
@@ -3398,7 +3712,9 @@ app.addEventListener("contextmenu", (e) => {
   action(() => openLink(link.dataset.url, "ask"))
 })
 app.addEventListener("click", (e) => {
+  hidePrHoverCard()
   const el = e.target.closest("button[data-action]")
+  if (el?.dataset.action === "review" && el.closest?.("summary")) e.preventDefault()
   if (el?.dataset.action === "threadArchive") return rowMenu.quickArchive(el.dataset, e.detail === 0)
   if (el?.dataset.action.startsWith("threadMenu:")) return rowMenu.open(e, el.dataset.action.split(":")[1])
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
@@ -3456,7 +3772,7 @@ app.addEventListener("input", (e) => {
     const field = e.target, key = field.dataset.adjust
     looks.adjust(key, field.value)
     const readout = field.parentElement.querySelector("output,.mono")
-    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%"}[key] || "")
+    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%",fontSize:"px"}[key] || "")
     return
   }
   if (e.target.id === "draft") {
@@ -3586,6 +3902,31 @@ document.addEventListener("keydown", (e) => {
   if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
+  if (command && e.shiftKey && !e.altKey && key === "n" && !s.modal) {
+    e.preventDefault()
+    action(() => window.__TAURI__?.core?.invoke?.("desktop_new_window"))
+    return
+  }
+  if (command && !e.altKey && (key === "=" || key === "+" || key === "-" || key === "0") && !s.modal) {
+    if (key === "0") {
+      e.preventDefault()
+      looks.change("fontSize", 14)
+      notify("Text size 14px")
+      return
+    }
+    if (key === "=" || key === "+") {
+      e.preventDefault()
+      looks.change("fontSize", (s.appearance?.fontSize || 14) + 1)
+      notify("Text size " + s.appearance.fontSize + "px")
+      return
+    }
+    if (key === "-") {
+      e.preventDefault()
+      looks.change("fontSize", (s.appearance?.fontSize || 14) - 1)
+      notify("Text size " + s.appearance.fontSize + "px")
+      return
+    }
+  }
   if (promptKey(s, e, edit, fit)) return
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
@@ -3778,6 +4119,12 @@ window.setInterval?.(() => {
   const now = Date.now()
   if (now - lastTick > 45000) probe(true)
   lastTick = now
+  if (s.env?.gateway_restart_pending && !document.hidden) {
+    void checkRestartDebt(s, { environment: () => rpc("environment"), render, notify,
+      invoke: window.__TAURI__.core.invoke, recover }).catch(() => {
+        // Keep the warning. A failed observation never authorizes a restart.
+      })
+  }
 }, 15000)
 window.setInterval?.(() => {
   if (!document.hidden && !s.page && document.querySelector(".waitClock, [data-todo-start]")) refreshClocks(document)

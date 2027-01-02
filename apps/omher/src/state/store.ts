@@ -100,6 +100,8 @@ import type {
   VoiceInfo,
   VoiceLiveHistoryMessage,
   VoiceLiveSessionResult,
+  LiveSetting,
+  LiveExpectation,
   VoiceLiveStatus,
   VoiceSendOptions,
   VoiceSpeech,
@@ -915,7 +917,8 @@ export interface Ui {
   look: Look;
   /** "home" = mobile summary overview; "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
    *  "automations", "plugins" and "apps" are the pages of the sidebar's foot. */
-  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "space" | "rooms";
+  swarmTarget?: import("../swarm/types").SwarmTarget;
+  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "swarm" | "threads" | "space" | "rooms";
   /** Space selected when `view` is "space" (project id, folder key, or `__no_project__`). */
   spaceId: string | null;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, home, or session the page was opened from. */
@@ -2174,6 +2177,7 @@ export type Action =
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
+  | { type: "ui.swarm"; run?: string; ticket?: string }
   | { type: "ui.threads" }
   | { type: "ui.space"; id: string }
   | { type: "ui.home"; computerGone?: string }
@@ -3588,6 +3592,9 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
     case "ui.apps":
       return { ...state, ui: { ...state.ui, view: "apps", back: backOf(state.ui), ...(a.bot ? { appsBot: a.bot } : {}) } };
+    case "ui.swarm":
+      return { ...state, ui: { ...state.ui, view: "swarm", back: backOf(state.ui),
+        swarmTarget: a.run ? { run: a.run, ticket: a.ticket, nonce: (state.ui.swarmTarget?.nonce ?? 0) + 1 } : undefined } };
     case "ui.tasks":
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
     case "ui.threads":
@@ -4503,6 +4510,8 @@ export interface Actions {
   openApps(bot?: string | null): void;
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
+  openSwarm(run?: string, ticket?: string): void;
+  swarm(params: OpMap["swarm.control"]["params"]): Promise<OpMap["swarm.control"]["result"]>;
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
   /** Open one Space's detail page (a filtered view over existing store state). */
@@ -4561,9 +4570,9 @@ export interface Actions {
   voiceTranscribe(bot: string, data_base64: string, mime: string, opts?: { prompt_hint?: string; tidy?: boolean }): Promise<{ transcript: string; provider: string; tidied?: boolean }>;
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
   voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
-  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
+  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[], expected?: LiveExpectation): Promise<VoiceLiveSessionResult>;
   voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean; warning?: "failed" | "missing_msvcp" }>;
-  voiceSetMode(bot: string, mode: VoiceChatMode): Promise<VoiceLiveStatus>;
+  voiceSetMode(bot: string, mode: VoiceChatMode, setting?: LiveSetting): Promise<VoiceLiveStatus>;
   voiceSttStart(bot: string, sample_rate: number): Promise<{ stream_id: string }>;
   voiceSttChunk(bot: string, stream_id: string, data_base64: string): Promise<Record<string, never>>;
   voiceSttStop(bot: string, stream_id: string): Promise<Record<string, never>>;
@@ -7234,6 +7243,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     showHome: () => dispatch({ type: "ui.home" }),
     showWorkspace: () => dispatch({ type: "ui.workspace" }),
     openTasks: () => dispatch({ type: "ui.tasks" }),
+    openSwarm: (run, ticket) => dispatch({ type: "ui.swarm", run, ticket }),
+    swarm: (params) => params.action === "list" || params.action === "get"
+      ? bridge.request("swarm.control", params)
+      : bridge.request("swarm.control", params, { immediate: true, timeoutMs: 30_000 }),
     openThreads: () => dispatch({ type: "ui.threads" }),
     openSpace: (id) => dispatch({ type: "ui.space", id }),
     openRooms: (roomId, opts) => {
@@ -7355,10 +7368,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
     voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),
-    voiceLiveSession: (bot, sdp, history) =>
-      bridge.request("voice.live_session", history?.length ? { bot, sdp, history } : { bot, sdp }),
+    voiceLiveSession: (bot, sdp, history, expected) =>
+      bridge.request("voice.live_session", { bot, sdp, ...(history?.length ? { history } : {}), ...(expected && { expected }) }),
     voiceLease: (bot, kind, lease, active) => bridge.request("voice.lease", { bot, kind, lease, active }),
-    voiceSetMode: (bot, mode) => bridge.request("voice.set_mode", { bot, mode }),
+    voiceSetMode: (bot, mode, setting) => bridge.request("voice.set_mode", { bot, mode, setting }),
     voiceSttStart: (bot, sample_rate) => bridge.request("voice.stt.start", { bot, sample_rate }),
     voiceSttChunk: (bot, stream_id, data_base64) => bridge.request("voice.stt.chunk", { bot, stream_id, data_base64 }),
     voiceSttStop: (bot, stream_id) => bridge.request("voice.stt.stop", { bot, stream_id }),

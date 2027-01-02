@@ -9,7 +9,7 @@ omher's build products, terminal emulator, chat history, profiles or process man
 Choose the [Desktop release](https://github.com/rlaope/oh-my-hermes/releases/tag/omh-desktop-latest)
 for this computer. Each package has an adjacent SHA256 checksum.
 
-**Mac builds through 0.1.27** use ad hoc signing without Apple notarization.
+**Mac builds through 0.1.28** use ad hoc signing without Apple notarization.
 macOS may block the app from opening on both Apple Silicon and Intel Macs.
 
 | System | Package | Setup |
@@ -81,6 +81,25 @@ unverified limits stay under Hermes control.
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
 eight recent folder paths per profile. It also suggests known project folders from that
 profile’s conversations. A fresh draft never selects a folder automatically.
+
+## Reply details
+
+A reply observed live shows its duration, time to first visible token (TTFT),
+observed reasoning time and output tokens per second. **—** means no first
+token was observed. **(est.)** indicates that Desktop estimated tokens from
+streamed text (roughly four characters per token) or used the full turn
+when the generation interval was unavailable. Replayed turns do not start
+new timers.
+
+In **Settings → General**, turn on **Show and remember reasoning** to expand
+the display text Hermes shares while responding or after the turn. The
+setting starts off per profile. Desktop never reads hidden provider fields.
+The reasoning text can be sensitive. Switching this setting off removes
+saved text for the profile. The local store keeps timings for up to 512
+recent replies per profile and up to 512 Ki characters of opted-in display
+text (128 Ki per reply). Recognized credentials are excluded from saved text.
+Reopening a conversation restores details only for exact saved message IDs.
+Deleting or rewinding a conversation in Desktop clears the affected details.
 
 ## Usage and limits
 
@@ -267,8 +286,14 @@ restart from **Settings → Updates** when ready. The shared
 gateway stays running unless you explicitly select it. The gateway has its own
 restart action in **Settings → Updates**. Desktop requests the selected
 profile's guarded Hermes restart. It never overrides a live-work refusal.
-If the gateway refuses, Desktop stays open. Wait until work across the
-affected profiles is idle before trying again. Finish or clear pending drafts
+While Hermes reports a pending restart for this installation, the sidebar
+and **Settings → Updates** keep a warning even after **Later** or a relaunch.
+Once you confirm a gateway restart, an explicit live-work refusal queues
+a guarded retry every 15 seconds while the window is visible and the profile
+is idle. Only the gateway is retried. Use **Cancel idle restart** in Updates
+to stop waiting. A new update, a profile change or a disconnect cancels that
+permission. Other errors require a fresh decision. The warning clears when
+Hermes removes its restart marker, which may require restarting other runtimes. Finish or clear pending drafts
 and attachments before restarting Desktop.
 
 After a disconnect, Desktop retries the local connection with increasing delays.
@@ -425,6 +450,10 @@ On macOS, **Window transparency** lets the desktop behind the main window
 show through. It starts at 0% and fades the entire window, including text,
 by up to 15%. Reduce Transparency in macOS keeps the window opaque.
 
+Under **Text size**, adjust the chat and composer font size from `12px` to `20px`
+(default `14px`) via the slider, preset chips, or `Cmd/Ctrl + = / - / 0`. The
+saved size is applied before first paint on startup.
+
 Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
 photo on Mac. Change **Opacity** independently and switch between **New chat**
 and **Conversation** to preview the result. Photos also have blur, fit and
@@ -560,15 +589,19 @@ reaction with that message. This requires a gateway with `message.react`.
 Fork on the latest reply copies the whole idle conversation into a new session.
 
 The overview drawer opens as a resizable right **Workbench** panel (drag its left divider to adjust width) with five tabs:
-- **Overview** groups session tool output, subagents and background jobs when returned, plus Review, Terminal activity, Browser activity, Plugins and the official Hermes Plugin shop (**Copy install** copies a command for review in your terminal; only running that command installs a plugin; **Marketplace** opens the official site).
+- **Overview** groups session tool output, observed Pull Requests (with state icons and hover detail cards strictly from session records), subagents, background jobs, and artifact shortcuts alongside Review (`+added -removed` diff stats), Files, Terminal, Browser, and Plugins.
 - **Files** provides a collapsible workspace folder tree, bounded read-only text search (`workspace.grep`), and a syntax-highlighted viewer for visible UTF-8 files and images (skipping links, dotfiles and sensitive files). Click a line number (or Shift+click a range) and choose **Cite** to insert `@path:L10-L24` into the composer draft.
 - **Artifacts** collects recorded file diffs and structured assistant plans from the conversation so you can attach multiple inline review comments per line or section, send them back as one structured prompt, or choose **Approve & Proceed**.
 - **Preview** runs an on-demand loopback-only HTTP proxy (`127.0.0.1` ephemeral port) for a user-selected local development server (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or `http://[::1]:<port>`), with responsive viewport presets (`Fit`, `1280`, `768`, `390`), WebSocket HMR tunneling, a **Pick** Design Mode DOM element inspector, live **Console** and **Network** error capture, and structured DOM controls (**Snapshot**, **Highlight**, **Click**, **Fill**, **Query**, **Scroll**). Captured element citations, DOM snapshots, and errors can be inserted into the composer draft for review before sending.
 - **Rules** previews discovered project (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `REVIEW.md`, `CONTRIBUTING.md`) and profile instruction files alongside session skills for quick insertion.
 
-Chat replies render fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
+Use **Cmd/Ctrl+Shift+N** to open an additional Desktop window (`omh-win-*`) or select the pop-out button in the **Workbench** header to detach Overview, Files, Artifacts, Preview, Rules, or DAG into a separate inspector window (`omh-pop-*`). Guest web preview windows (`link-preview-*`) remain strictly isolated without Desktop command or event access. Live updates reconcile DOM nodes incrementally in place (preserving text selection, focus, open disclosures, and mounted preview iframes), long threads beyond 80 messages window earlier turns behind an expandable **Show earlier messages** bar, and the Python adapter dispatches mutating RPCs and urgent interrupts/approvals off the event pump thread so streaming and Stop/Approval controls stay responsive.
+
+Chat replies strip internal private-use model citation markers (`\uE200…\uE201`) while preserving entity names, render rounded GFM tables with column alignment, GitHub Alert callouts (`[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]`), semantic badges for GitHub PRs/issues/commits/releases, GitLab MRs, Linear/Jira issues, clickable workspace `file://` line citations, fenced `mermaid` flowcharts and sequence diagrams as inline SVG (with a collapsible **Source** block), fenced `a2ui`/`chart` JSON blocks as bar charts, KPI cards or tables, and inline (`$...$`) or display (`$$...$$`) math expressions without fetching external assets.
 
 **Automations** lists Hermes jobs including paused ones and offers confirmed creation (with quick cron presets and a live **Next 5 runs** local-time preview), pause and resume.
+
+**Places** provides a read-only profile hub across **Work Board** (`plugin.omh.work_board`), **Signals** (watches, cron incidents, executions, suggestions, Conduit events), **Cron Inbox** (gateway RPC with read-only SQLite fallback), and cross-session **Artifacts**. **Settings → Updates** includes read-only **OMH Doctor** checks, **Settings → Model routing** includes loopback-only **Local runtimes** discovery (`Ollama`, `llama.cpp`, `LM Studio`, `vLLM/MLX`), **Workbench → Rules** supports offline **skill-eval** compatibility badges, **+ → Proofread draft** runs opt-in local loopback proofreading without auto-sending, and the **DAG inspector** supports live `plugin.omh.dag.changed` push refreshes alongside confirmed **Pause DAG**, **Resume DAG**, and per-node **Stop node** controls.
 
 ## Runtime boundary
 
@@ -646,7 +679,7 @@ Apple notarization, ticket validation and Gatekeeper assessment after extraction
 with both ditto and the Desktop updater. Missing credentials or failed checks
 block publication. The workflow downloads each published file to verify its bytes.
 
-**0.1.27 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
+**0.1.28 only.** A manual `workflow_dispatch` on `main` with `publish=true`,
 `adhoc_macos=true` and `notarize_only=false` publishes the verified packages
 with their ad hoc Mac signatures. This skips Developer ID signing and Apple
 notarization. The workflow rejects this option for any other version.

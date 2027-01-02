@@ -6,7 +6,9 @@ Focus stays on the existing Kanban rows below the composer. Open actions,
 details, and ticket input under the selected row without switching screens.
 Use the activity strip’s focus marker and key hints. Browsing never writes.
 Actions and details are peer paths. Escape steps back to the previous view;
-input for a ticket never changes the chat draft.
+input for a ticket never changes the chat draft. The one approved exception
+is explicit ticket staging (`i`), which appends only a board-qualified
+reference (`BOARD/ID`) to the current chat draft and never sends it.
 
 ## Static site purpose
 

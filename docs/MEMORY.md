@@ -2237,11 +2237,15 @@ only mentions one of these phrases mid-sentence keeps it, backfill with no
 distinct speakers keeps its prefixes.
 
 Then own words of at most 250 characters are used as they are. Longer ones,
-such as a question next to a pasted log or document, are cut to one segment,
-skipping log, timestamp and fenced code lines: the last question of the final
+such as a question next to a pasted log or document, are cut down, skipping
+log, timestamp and fenced code lines: the last question of the final
 paragraph, else the first question of the first paragraph (asked first, pasted
-after), else the last question; failing that the last plain sentence; failing
-that the tail cut at a word boundary.
+after), else the last question; failing that the last plain sentence, behind as
+much of the text before it, from the start of the turn, as the cap leaves room
+for; failing that the tail cut at a word boundary. A long request typed without
+a question therefore still searches for what its first sentences name. Pasted
+prose that is neither a log nor a fenced block is not told apart from typed
+text, so next to a closing statement its opening can enter the query too.
 
 Last, two kinds of context the person chose are appended after their own
 words. The first is the quoted message of a reply, because "answer this"

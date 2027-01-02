@@ -11,16 +11,32 @@ use tauri::{
 };
 
 pub(crate) const PREVIEW: &str = "link-preview-";
+pub(crate) const APP_WIN_PREFIX: &str = "omh-win-";
+pub(crate) const POPOUT_PREFIX: &str = "omh-pop-";
 const MAX_PREVIEWS: usize = 12;
+const MAX_APP_WINDOWS: usize = 6;
+const MAX_POPOUTS: usize = 6;
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(0);
 const INVALID: &str = "Choose a public HTTP or HTTPS link, or a local development server.";
 
 type Invoke = tauri::ipc::Invoke<tauri::Wry>;
 
+pub fn is_app_window(label: &str) -> bool {
+    label == "main" || label.starts_with(APP_WIN_PREFIX) || label.starts_with(POPOUT_PREFIX)
+}
+
+pub(crate) fn emit_to_app_windows(app: &AppHandle, event: &str, payload: Value) {
+    for label in app.webview_windows().keys() {
+        if is_app_window(label) {
+            let _ = app.emit_to(label.as_str(), event, payload.clone());
+        }
+    }
+}
+
 pub fn main_only(
     handler: impl Fn(Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke) -> bool + Send + Sync {
-    move |request| request.message.webview_ref().label() == "main" && handler(request)
+    move |request| is_app_window(request.message.webview_ref().label()) && handler(request)
 }
 
 pub fn main_navigation(url: &Url) -> bool {
@@ -55,9 +71,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 .app_handle()
                 .state::<crate::media_stream::MediaStreamState>()
                 .shutdown();
-            for (label, preview) in window.webview_windows() {
-                if label.starts_with(PREVIEW) {
-                    let _ = preview.destroy();
+            for (label, child) in window.webview_windows() {
+                if label.starts_with(PREVIEW) || label.starts_with(POPOUT_PREFIX) {
+                    let _ = child.destroy();
                 }
             }
         }
@@ -272,6 +288,90 @@ fn open_external(_url: &Url, _aside: bool) -> Result<(), &'static str> {
     Err("External opening is unavailable here. Choose the in-app preview in Settings.")
 }
 
+fn popout_path(panel: &str, session_id: Option<&str>) -> Result<String, &'static str> {
+    if !matches!(
+        panel,
+        "overview" | "files" | "artifacts" | "preview" | "rules" | "dag"
+    ) {
+        return Err("Unsupported Workbench popout panel.");
+    }
+    let mut path = format!("index.html?popout={panel}");
+    if let Some(raw) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw.len() > 128
+            || !raw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
+        {
+            return Err("Invalid session identifier for popout window.");
+        }
+        path.push_str("&session=");
+        path.push_str(raw);
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn desktop_new_window(app: AppHandle) -> Result<Value, &'static str> {
+    let open = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with(APP_WIN_PREFIX))
+        .count();
+    if open >= MAX_APP_WINDOWS {
+        return Err("Close an existing Desktop window before opening another.");
+    }
+    let label = format!("{APP_WIN_PREFIX}{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
+    WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::App("index.html".into()))
+        .title("Oh-My-Hermes")
+        .inner_size(1160.0, 800.0)
+        .min_inner_size(640.0, 480.0)
+        .on_navigation(main_navigation)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .build()
+        .map_err(|_| "Could not open a new Desktop window.")?;
+    Ok(json!({ "ok": true, "label": label }))
+}
+
+#[tauri::command]
+pub fn desktop_popout_panel(
+    app: AppHandle,
+    panel: String,
+    session_id: Option<String>,
+) -> Result<Value, &'static str> {
+    let route = popout_path(&panel, session_id.as_deref())?;
+    let open = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with(POPOUT_PREFIX))
+        .count();
+    if open >= MAX_POPOUTS {
+        return Err("Close an existing popout inspector before opening another.");
+    }
+    let label = format!(
+        "{POPOUT_PREFIX}{panel}-{}",
+        NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+    );
+    let title = format!("Oh-My-Hermes — {}", match panel.as_str() {
+        "files" => "Files",
+        "artifacts" => "Artifacts",
+        "preview" => "Preview",
+        "rules" => "Rules",
+        "dag" => "DAG",
+        _ => "Overview",
+    });
+    WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::App(route.into()))
+        .title(title)
+        .inner_size(760.0, 820.0)
+        .min_inner_size(420.0, 420.0)
+        .on_navigation(main_navigation)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .build()
+        .map_err(|_| "Could not open Workbench popout window.")?;
+    Ok(json!({ "ok": true, "label": label, "panel": panel }))
+}
+
 #[tauri::command]
 pub async fn desktop_open_link(
     app: AppHandle,
@@ -366,12 +466,28 @@ mod tests {
     }
 
     #[test]
-    fn only_main_has_local_permissions_and_cannot_navigate_away() {
+    fn only_app_windows_have_local_permissions_and_guests_stay_isolated() {
         let capability: Value =
             serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
-        assert_eq!(capability["windows"], json!(["main"]));
+        assert_eq!(
+            capability["windows"],
+            json!(["main", "omh-win-*", "omh-pop-*"])
+        );
         assert!(capability.get("remote").is_none());
         assert!(capability.get("webviews").is_none());
+        assert!(is_app_window("main"));
+        assert!(is_app_window("omh-win-1"));
+        assert!(is_app_window("omh-pop-preview-2"));
+        for guest in ["link-preview-0", "link-preview-99", "external", "omh-win", ""] {
+            assert!(!is_app_window(guest), "{guest}");
+        }
+        assert_eq!(
+            popout_path("preview", Some("sess_123-abc")).unwrap(),
+            "index.html?popout=preview&session=sess_123-abc"
+        );
+        assert!(popout_path("evil", None).is_err());
+        assert!(popout_path("files", Some("../secret")).is_err());
+        assert!(popout_path("dag", Some("a&b=1")).is_err());
         for url in ["tauri://localhost/", "http://tauri.localhost/index.html"] {
             assert!(main_navigation(&Url::parse(url).unwrap()));
         }

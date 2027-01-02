@@ -26,6 +26,12 @@ for line in sys.stdin:
         log.write(line)
     if request.get('method') in ('initialize', 'session/new', 'session/load'):
         print(next(frames), flush=True)
+    elif request.get('method') == 'session/set_config_option' and request['params']['configId'] == 'thought_level':
+        options = json.loads((root / 'recording').read_text(encoding='utf-8').splitlines()[1])['result']['configOptions']
+        effort = next(row for row in options if row['id'] == 'thought_level')
+        assert request['params']['value'] in [choice['value'] for choice in effort['options']]
+        effort['currentValue'] = request['params']['value']
+        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'configOptions': options}}), flush=True)
     else:
         for frame in frames:
             print(frame, flush=True)
@@ -37,10 +43,16 @@ for line in sys.stdin:
 @unittest.skipUnless(os.name == 'posix', 'needs a PTY')
 class AntigravityTerminalTests(unittest.TestCase):
     @contextmanager
-    def launch(self, name, *args):
+    def launch(self, name, *args, write=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'recording').write_bytes((RECORDINGS / f'agy-{name}.jsonl').read_bytes())
+            if write:
+                frames = [json.loads(line) for line in (root / 'recording').read_bytes().splitlines()]
+                ask = next(f for f in frames if f.get('method') == 'session/request_permission')
+                ask['params']['toolCall'] = {'toolCallId': 'edit', 'title': 'write_file notes.md', 'kind': 'edit',
+                                              'rawInput': {'Path': 'notes.md', 'Content': 'x' * 72000 + 'FINISH'}}
+                (root / 'recording').write_text('\n'.join(map(json.dumps, frames)), encoding='utf-8')
             cli = root / 'agy'
             cli.write_text(REPLAY, encoding='utf-8')
             cli.chmod(0o700)
@@ -95,6 +107,9 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertIn('echo hi > a.txt', self.screen())
             self.assertIn('› Deny', self.screen())
             self.terminal.pump(0.5, full_window=True)
+            self.send(b'continue\r')
+            self.see('Not sent')
+            self.assertEqual(len(self.requests()), 3)
             self.send(b'\x1b[C')
             self.see('› Allow once')
             self.assertEqual(len(self.requests()), 3)
@@ -108,6 +123,24 @@ class AntigravityTerminalTests(unittest.TestCase):
             self.assertEqual(reply['result']['outcome']['optionId'], 'allow')
             self.send(b'/exit\r')
             self.see('Resume: omh --antigravity --resume ' + prompt['params']['sessionId'])
+
+    def test_large_write_review_and_explicit_one_time_grant(self):
+        with self.launch('3-allow-once', write=True):
+            self.send(b'n')
+            self.see('Ready')
+            self.send(b'write notes\r')
+            self.see('write_file notes.md')
+            self.see('PgDn')
+            self.terminal.pump(0.5, full_window=True)
+            self.send(b'\x1b[F')
+            self.see('FINISH')
+            self.send(b'\x1b[C')
+            self.see('› Allow once')
+            self.assertEqual(len(self.requests()), 3)
+            self.send(b'\r')
+            self.see('Ready')
+            self.assertEqual(self.requests()[-1]['result']['outcome'], {'outcome': 'selected', 'optionId': 'allow'})
+            self.send(b'/exit\r')
 
     def test_tab_inserts_only_and_model_selection_preserves_an_unsent_edit(self):
         with self.launch('7-lifecycle'):

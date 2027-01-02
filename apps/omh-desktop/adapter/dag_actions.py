@@ -7,9 +7,10 @@ import re
 import secrets
 import time
 
-from omh.plugin_bundle.omh import dag_run, delegation_backend_mode, hermes_delegation
+from omh.plugin_bundle.omh import dag_pause, dag_run, delegation_backend_mode, hermes_delegation
 from omh.plugin_bundle.omh.delegation_routing import read_config_snapshot, delegation_config_path
 from omh.plugin_bundle.omh.tools.delegate_route_tool import reachable_positions
+from omh.tui.gateway import GatewayCallError, GatewayTimeout
 
 from dag_evidence import commands_for
 from routing import routing
@@ -146,6 +147,79 @@ def _continue(state, record, handle, params):
     return {"submitted": True, "admission_id": ticket, "request": "Continue DAG " + run}
 
 
+def _pause_run(state, record, params):
+    if params.get("confirmed") is not True:
+        raise ValueError("Confirm pausing this DAG run.")
+    if not record:
+        raise ValueError("No active DAG run was found for this conversation.")
+    res = dag_pause.pause_run(state.omh, state.home, state.stored, record["run"])
+    if res.get("status") != "paused":
+        raise ValueError(text(res.get("say")) or "Could not pause this DAG run.")
+    interrupted: list[str] = []
+    failed: list[str] = []
+    for child in res.get("children") or []:
+        sub_id = text(child.get("subagent_id")) if isinstance(child, dict) else ""
+        if not sub_id:
+            continue
+        try:
+            state.controller.call("subagent.interrupt", {"session_id": state.sid, "subagent_id": sub_id})
+            interrupted.append(sub_id)
+        except (GatewayCallError, GatewayTimeout, ValueError):
+            failed.append(sub_id)
+    state.refresh()
+    return {
+        "status": "paused",
+        "run": res.get("run", record["run"]),
+        "interrupted": interrupted,
+        "interrupt_failed": failed,
+        "already": bool(res.get("already")),
+    }
+
+
+def _resume_run(state, record):
+    if not record:
+        raise ValueError("No DAG run was found for this conversation.")
+    res = dag_pause.resume_run(state.omh, state.home, state.stored, record["run"])
+    if res.get("status") != "resumed":
+        raise ValueError(text(res.get("say")) or "Could not resume this DAG run.")
+    state.refresh()
+    return {
+        "status": "resumed",
+        "run": res.get("run", record["run"]),
+        "redo": list(res.get("redo") or []),
+        "stopping": list(res.get("stopping") or []),
+        "was_paused": bool(res.get("was_paused")),
+    }
+
+
+def _stop_node(state, record, node, params):
+    if params.get("confirmed") is not True:
+        raise ValueError("Confirm stopping this DAG node.")
+    if not record or not node:
+        raise ValueError("The DAG changed. Reopen its node to see the latest attempt.")
+    sub_id = text(node.get("subagent_id") or params.get("subagent_id"))
+    if not sub_id:
+        raise ValueError("No active subagent worker is recorded for this node.")
+    # Record the user's stop request first so Hermes' interrupt status is attributed cleanly.
+    res = dag_pause.stop_node(state.omh, state.home, state.stored, record["run"], node["id"], sub_id)
+    if res.get("status") != "recorded":
+        raise ValueError(text(res.get("say")) or "Could not record stopping this node.")
+    interrupted = False
+    try:
+        state.controller.call("subagent.interrupt", {"session_id": state.sid, "subagent_id": sub_id})
+        interrupted = True
+    except (GatewayCallError, GatewayTimeout, ValueError):
+        interrupted = False
+    state.refresh()
+    return {
+        "status": "recorded",
+        "run": res.get("run", record["run"]),
+        "node": node["id"],
+        "subagent_id": sub_id,
+        "interrupted": interrupted,
+    }
+
+
 def dag_action(state, current, method, params, env, workflow):
     if current != state.sid or not state.stored or not state.home or not state.omh:
         raise ValueError("Return to the attached conversation first.")
@@ -154,15 +228,25 @@ def dag_action(state, current, method, params, env, workflow):
         allowed.update({"confirmed", "confirmation", "choice"})
     elif method == "tasks.dag.continue":
         allowed.update({"confirmed", "confirmation"})
+    elif method == "tasks.dag.pause":
+        allowed.add("confirmed")
+    elif method == "tasks.dag.stop_node":
+        allowed.update({"confirmed", "subagent_id"})
     if set(params) - allowed:
         raise ValueError("Unexpected DAG parameters.")
     handle = text(params.get("handle"))
     state.dag, record = dag_snapshot(state.omh, state.home, state.stored)
     if method == "tasks.dag.continue":
         return _continue(state, record, handle, params)
+    if method == "tasks.dag.pause":
+        return _pause_run(state, record, params)
+    if method == "tasks.dag.resume":
+        return _resume_run(state, record)
     node = next((n for n in (state.dag or {}).get("nodes", []) if handle and n.get("handle") == handle), None)
     if not record or not node:
         raise ValueError("The DAG changed. Reopen its node to see the latest attempt.")
+    if method == "tasks.dag.stop_node":
+        return _stop_node(state, record, node, params)
     entry = next(e for e in record["nodes"] if e["id"] == node["id"])
     if method == "tasks.dag.commands":
         return {"commands": commands_for(state, record, entry, node)}

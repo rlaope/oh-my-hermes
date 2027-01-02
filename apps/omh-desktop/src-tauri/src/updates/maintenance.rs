@@ -201,12 +201,36 @@ pub(super) fn gateway_restart(install: &Installation, profile: &str) -> Result<(
     // refuses non-interactively and Desktop stays open.
     let mut child = command()
         .arg("--detach")
+        .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| "Hermes could not start the gateway restart.")?;
+    // Only an explicit live-work refusal is retryable. Drain the stream so
+    // large session lists cannot block Hermes. No session text leaves this thread.
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("Missing gateway restart result.")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut reader = stdout.take(8192);
+        let mut prefix = Vec::new();
+        if reader.read_to_end(&mut prefix).is_ok() {
+            let busy = String::from_utf8_lossy(&prefix).lines().any(|line| {
+                line.contains("Refusing to restart the gateway:")
+                    && line.contains("live session(s) would be interrupted.")
+            });
+            let _ = tx.send(busy);
+        }
+        let _ = std::io::copy(&mut reader.into_inner(), &mut std::io::sink());
+    });
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success()=>return Ok(()),
+            Ok(Some(status)) if status.code() == Some(1)
+                && rx.recv_timeout(Duration::from_millis(500)) == Ok(true) => {
+                    return Err("gateway_busy".into())
+                }
             Ok(Some(_))=>return Err("Hermes declined or failed the restart. Check for running work across profiles and try again when idle. Desktop is still open.".into()),
             Ok(None) if start.elapsed()<Duration::from_secs(100)=>thread::sleep(Duration::from_millis(150)),
             _=>{
@@ -230,7 +254,10 @@ pub async fn desktop_restart(
         let _busy=exclusive()?;
         if gateway {
             let install=Installation::discover(app.path().home_dir().map_err(|_|"Home folder unavailable.")?)?;
-            gateway_restart(&install,&profile)?;
+            match gateway_restart(&install, &profile) {
+                Err(reason) if reason == "gateway_busy" => return Ok(json!({"ok":false,"busy":true})),
+                result => result?,
+            }
         }
         if desktop {app.request_restart();}
         Ok(json!({"ok":true,"message":if desktop {"Restarting Desktop…"} else {"Hermes accepted the gateway restart."}}))

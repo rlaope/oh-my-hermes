@@ -375,6 +375,45 @@ function luminance(hex, opacity = 0, extreme = 0, ink = hex, boost = 0) {
   return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
 }
 
+test("text size defaults to 14px, clamps to 12..20px, syncs prepaint, and resets cleanly", async () => {
+  const boot = source("theme-boot.js")
+  const app = setup()
+  assert.equal(app.state.fontSize, 14)
+  assert.equal(app.css.get("--chat-font-size"), "14px")
+  assert.match(app.page(), /data-adjust="fontSize".*min="12" max="20".*value="14"/)
+  assert.match(app.page(), /data-action="look-fontSize:14"[^>]*aria-pressed="true"/)
+
+  // Invalid inputs fall back to default 14px; out-of-range numeric values clamp.
+  assert.equal(appearanceValues({ fontSize: null }).fontSize, 14)
+  assert.equal(appearanceValues({ fontSize: "bad" }).fontSize, 14)
+  assert.equal(appearanceValues({ fontSize: true }).fontSize, 14)
+  assert.equal(appearanceValues({ fontSize: 6 }).fontSize, 12)
+  assert.equal(appearanceValues({ fontSize: 42 }).fontSize, 20)
+
+  await app.change("fontSize", 16)
+  assert.equal(app.state.fontSize, 16)
+  assert.equal(app.css.get("--chat-font-size"), "16px")
+  assert.equal(app.stored().fontSize, 16)
+
+  // Prepaint script agrees on saved fontSize and gracefully ignores invalid ones.
+  const bootCss = new Map()
+  const bootRoot = { dataset: {}, style: { setProperty: (k, v) => bootCss.set(k, v) } }
+  runInNewContext(boot, {
+    document: { documentElement: bootRoot },
+    matchMedia: () => ({ matches: false }),
+    localStorage: { getItem: k => k === key ? JSON.stringify({ theme: "dark", fontSize: 16 }) : null },
+  })
+  assert.equal(bootCss.get("--chat-font-size"), "16px")
+
+  app.adjust("fontSize", "24")
+  assert.equal(app.state.fontSize, 20)
+  assert.equal(app.css.get("--chat-font-size"), "20px")
+
+  await app.change("reset")
+  assert.equal(app.state.fontSize, 14)
+  assert.equal(app.css.get("--chat-font-size"), "14px")
+})
+
 test("all palettes keep readable text and controls on the main and secondary surfaces", () => {
   const css = source("themes.css")
   const look = source("appearance.css")

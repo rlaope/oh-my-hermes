@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 import time
 
 from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
@@ -43,10 +44,15 @@ class Session:
 class Tasks:
     def __init__(self, call, emit, env):
         self.call, self.emit, self.env = call, emit, env
+        self._lock = threading.RLock()
         self.sessions: dict[str, Session] = {}
         self.current = ""
 
     def open(self, session_id, stored_id, history, todo_state=None, info=None) -> dict:
+        with self._lock:
+            return self._open_locked(session_id, stored_id, history, todo_state=todo_state, info=info)
+
+    def _open_locked(self, session_id, stored_id, history, todo_state=None, info=None) -> dict:
         if self.current and self.current != session_id:
             self._leave(self.sessions[self.current])
         state = self.sessions.get(session_id)
@@ -105,6 +111,10 @@ class Tasks:
                 "message": text(result.get("notice"))}
 
     def handle(self, method, params) -> dict:
+        with self._lock:
+            return self._handle_locked(method, params)
+
+    def _handle_locked(self, method, params) -> dict:
         state = self.sessions.get(params.get("session_id"))
         if not state:
             raise ValueError("Open a local Hermes session first.")
@@ -120,7 +130,8 @@ class Tasks:
                 if not self.current:
                     self.current = state.sid
                 state.refresh()
-            elif method in ("tasks.dag.options", "tasks.dag.commands", "tasks.dag.retry", "tasks.dag.continue"):
+            elif method in ("tasks.dag.options", "tasks.dag.commands", "tasks.dag.retry", "tasks.dag.continue",
+                            "tasks.dag.pause", "tasks.dag.resume", "tasks.dag.stop_node"):
                 from dag_actions import dag_action
 
                 response = dag_action(state, self.current, method, params, self.env, self._workflow)
@@ -156,9 +167,23 @@ class Tasks:
             self._publish(state)
 
     def event(self, event, params):
-        state = self.sessions.get(params.get("session_id"))
+        with self._lock:
+            self._event_locked(event, params)
+
+    def _event_locked(self, event, params):
+        sid = params.get("session_id")
+        state = self.sessions.get(sid)
+        if not state and event in ("plugin.omh.dag.changed", "plugin.omh.dag_state"):
+            stored_match = next(
+                (s for s in self.sessions.values() if sid and s.stored == sid),
+                self.sessions.get(self.current),
+            )
+            if stored_match:
+                stored_match.refresh()
+                self._publish(stored_match)
+            return
         if not state:
-            if event in ("error", "session.replay_gap", "session.disconnected") and not params.get("session_id"):
+            if event in ("error", "session.replay_gap", "session.disconnected") and not sid:
                 for session in self.sessions.values():
                     session.controller.event(event, params)
                     self._publish(session)
@@ -179,18 +204,20 @@ class Tasks:
         self._publish(state)
 
     def tick(self):
-        state = self.sessions.get(self.current)
-        if not state:
-            return
-        state.controller.tick()
-        if time.monotonic() >= state.refresh_at and (
-                state.controller.busy or (state.dag and state.dag.get("status") == "running")):
-            state.refresh()
-        self._publish(state)
+        with self._lock:
+            state = self.sessions.get(self.current)
+            if not state:
+                return
+            state.controller.tick()
+            if time.monotonic() >= state.refresh_at and (
+                    state.controller.busy or (state.dag and state.dag.get("status") == "running")):
+                state.refresh()
+            self._publish(state)
 
     def close(self):
-        for state in self.sessions.values():
-            state.controller.hold("Desktop disconnected. Resume explicitly to continue.")
-            state.snapshot()
-        self.sessions.clear()
-        self.current = ""
+        with self._lock:
+            for state in self.sessions.values():
+                state.controller.hold("Desktop disconnected. Resume explicitly to continue.")
+                state.snapshot()
+            self.sessions.clear()
+            self.current = ""

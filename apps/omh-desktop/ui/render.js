@@ -8,7 +8,7 @@ import { gallery, imageMarkdown, sentFiles, videoGallery, videoMarkdown } from "
 import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { placeAgentMarks } from "./agentMarks.js"
-import { replyActions } from "./replyActions.js"
+import { replyActions, reasoningBlock } from "./replyActions.js"
 import { conversationFold } from "./conversationFold.js"
 import { computerStage } from "./computerStage.js"
 import { screenToolTitle } from "./computerActivity.js"
@@ -17,8 +17,10 @@ import { todoTime } from "./activityClock.js"
 import { todoSpark } from "./todoSpark.js"
 import { highlightCode, normalizeLanguage } from "./highlight.js"
 import { looksLikeMath, renderA2uiBlock, renderMath, renderMermaidBlock } from "./richBlocks.js"
+import { collectPullRequests } from "./pullRequests.js"
 import { stopMarker } from "./turnRecovery.js"
 import { revealedText } from "./textReveal.js"
+import { windowedSlice, WINDOW_MESSAGE_LIMIT } from "./domPatch.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -56,27 +58,73 @@ export function mark(model, provider = "") {
   return brand ? '<img class="modelmark" alt="" src="./assets/' + brand + '.svg">' : icon("box", "violet")
 }
 
-function renderInline(line, rich, plain) {
+// Strip OpenAI/search private-use citation & annotation markers (\ue200...\ue201)
+// while preserving visible display names from \ue200entity\ue202["type","Name",...]\ue201.
+export function stripModelTokens(raw) {
+  const text = String(raw ?? "")
+  if (!/[\ue200-\ue20f]/.test(text)) return text
+  let out = text.replace(/\ue200entity\ue202(\[[^\ue201\n]{2,400}\])\ue201/g, (_m, json) => {
+    try {
+      const parsed = JSON.parse(json)
+      if (Array.isArray(parsed) && typeof parsed[1] === "string") return parsed[1]
+    } catch { /* fall through */ }
+    return ""
+  })
+  // Remove complete citation/nav/filecite/image/turn blocks and incomplete streaming tails.
+  out = out.replace(/[ \t]*\ue200[^\ue201\n]*\ue201/g, "")
+  out = out.replace(/[ \t]*\ue200[^\ue201\n]*$/g, "")
+  out = out.replace(/[\ue200-\ue20f]+/g, "")
+  return out
+}
+
+function workspaceCite(rawUrl, label, cwd) {
+  if (!cwd || typeof rawUrl !== "string" || !rawUrl.startsWith("file://")) return null
+  try {
+    const parsed = new URL(rawUrl)
+    let filePath = decodeURIComponent(parsed.pathname || "")
+    if (/^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1)
+    const root = String(cwd).replace(/[\\/]+$/, "")
+    const normRoot = root.replace(/\\/g, "/")
+    const normPath = filePath.replace(/\\/g, "/")
+    if (!normRoot || !normPath.startsWith(normRoot + "/")) return null
+    const rel = normPath.slice(normRoot.length + 1)
+    if (!rel || rel.split("/").includes("..")) return null
+    const lineMatch = /^#L(\d+)/i.exec(parsed.hash || "")
+    const line = lineMatch ? Number(lineMatch[1]) : 0
+    return '<button type="button" class="link fileCiteLink" data-action="wbOpenCite" data-path="' +
+      esc(rel) + '"' + (line ? ' data-line="' + line + '"' : "") + ' title="' + esc(rel + (line ? ":" + line : "")) + '">' +
+      icon("file", "entityGlyph file") + esc(label || rel) + "</button>"
+  } catch {
+    return null
+  }
+}
+
+function renderInline(line, rich, plain, prsByKey = null, cwd = "") {
   const tokens =
-    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|(?<![\\\w$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
+    /`([^`\n]+)`|\*\*(.+?)\*\*|~~([^~\n]+?)~~|(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])|(?<![\\\w$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\d)|\[([^\]]+)\]\(((?:https?|file):\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
   let text = "", cursor = 0
   for (const match of line.matchAll(tokens)) {
     const [raw, code, bold, strike, italic, math, label, url, shared, caption, bare] = match
     text += plain(line.slice(cursor, match.index))
     if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
     else if (bold) {
-      const inner = renderInline(bold, rich, plain)
+      const inner = renderInline(bold, rich, plain, prsByKey, cwd)
       text += rich ? "<strong>" + inner + "</strong>" : "**" + inner + "**"
     } else if (strike) {
-      const inner = renderInline(strike, rich, plain)
+      const inner = renderInline(strike, rich, plain, prsByKey, cwd)
       text += rich ? "<del>" + inner + "</del>" : "~~" + inner + "~~"
     } else if (italic) {
-      const inner = renderInline(italic, rich, plain)
+      const inner = renderInline(italic, rich, plain, prsByKey, cwd)
       text += rich ? "<em>" + inner + "</em>" : "*" + inner + "*"
     } else if (math) {
       text += rich && looksLikeMath(math) ? renderMath(math, false) : esc(raw)
-    } else if (url) text += chatLink(url, label)
-    else if (shared) text += chatLink(shared, caption)
+    } else if (url) {
+      if (url.startsWith("file://")) {
+        text += workspaceCite(url, label, cwd) || esc(label)
+      } else {
+        text += chatLink(url, label, prsByKey)
+      }
+    } else if (shared) text += chatLink(shared, caption, prsByKey)
     else {
       let address = bare.replace(/[.,;:!?。，、！？]+$/u, "")
       const closing = address.match(/\)+$/)?.[0].length || 0
@@ -84,11 +132,21 @@ function renderInline(line, rich, plain) {
         const extra = (address.match(/\)/g) || []).length - (address.match(/\(/g) || []).length
         if (extra > 0) address = address.slice(0, -Math.min(extra, closing))
       }
-      text += chatLink(address, "") + esc(bare.slice(address.length))
+      text += chatLink(address, "", prsByKey) + esc(bare.slice(address.length))
     }
     cursor = match.index + raw.length
   }
   return text + plain(line.slice(cursor))
+}
+
+function tableAlignments(sepLine) {
+  return splitTableCells(sepLine).map(cell => {
+    const t = cell.trim()
+    if (t.startsWith(":") && t.endsWith(":")) return "align-center"
+    if (t.endsWith(":")) return "align-right"
+    if (t.startsWith(":")) return "align-left"
+    return ""
+  })
 }
 
 function splitTableCells(line) {
@@ -177,9 +235,20 @@ function userMessage(message, catalog, plain) {
 }
 
 // Tokenize GFM Markdown with syntax highlighting. All model, terminal and file text is inert.
+const ALERTS = {
+  NOTE: { cls: "note", label: "Note", glyph: "alertNote" },
+  TIP: { cls: "tip", label: "Tip", glyph: "alertTip" },
+  IMPORTANT: { cls: "important", label: "Important", glyph: "alertImportant" },
+  WARNING: { cls: "warning", label: "Warning", glyph: "alertWarning" },
+  CAUTION: { cls: "caution", label: "Caution", glyph: "alertCaution" },
+}
+
 export function markdown(text, key = "", images = [], chat = undefined, index = undefined, videos = []) {
   const plain = idFormatter(chat, index)
-  const inline = line => renderInline(line, true, plain)
+  const prsList = chat ? collectPullRequests(chat) : []
+  const prsByKey = prsList.length ? new Map(prsList.map(p => [p.key, p])) : null
+  const cwd = chat?.cwd || chat?.info?.cwd || ""
+  const inline = line => renderInline(line, true, plain, prsByKey, cwd)
   const photos = [...images]
   const clips = [...videos]
   return splitFences(String(text))
@@ -209,7 +278,7 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
           "</code></pre></div>"
         )
       }
-      let block = segment.text
+      let block = stripModelTokens(segment.text)
       const out = []
       if (key && block.includes("![")) {
         const vparts = videoMarkdown(block)
@@ -231,19 +300,39 @@ export function markdown(text, key = "", images = [], chat = undefined, index = 
           idx--
           const isSep = row => /^\s*\|[:|\s-]+\|\s*$/.test(row)
           const hasHeader = tableLines.length >= 2 && !isSep(tableLines[0]) && isSep(tableLines[1])
+          const aligns = hasHeader ? tableAlignments(tableLines[1]) : []
+          const cellAttr = i => aligns[i] ? ' class="' + aligns[i] + '"' : ""
           let html = '<div class="table"><table>'
           if (hasHeader) {
-            html += "<thead><tr>" + splitTableCells(tableLines[0]).map(c => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
+            html += "<thead><tr>" + splitTableCells(tableLines[0]).map((c, i) => "<th" + cellAttr(i) + ">" + inline(c) + "</th>").join("") + "</tr></thead><tbody>"
             for (const row of tableLines.slice(2)) {
-              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
+              if (!isSep(row)) html += "<tr>" + splitTableCells(row).map((c, i) => "<td" + cellAttr(i) + ">" + inline(c) + "</td>").join("") + "</tr>"
             }
             html += "</tbody>"
           } else {
+            html += "<tbody>"
             for (const row of tableLines) {
               if (!isSep(row)) html += "<tr>" + splitTableCells(row).map(c => "<td>" + inline(c) + "</td>").join("") + "</tr>"
             }
+            html += "</tbody>"
           }
           out.push(html + "</table></div>")
+          continue
+        }
+        const alertMatch = line.match(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i)
+        if (alertMatch) {
+          const meta = ALERTS[alertMatch[1].toUpperCase()]
+          const bodyLines = []
+          while (idx + 1 < lines.length && /^>\s?/.test(lines[idx + 1])) {
+            idx++
+            bodyLines.push(lines[idx].replace(/^>\s?/, ""))
+          }
+          out.push(
+            '<div class="mdAlert ' + meta.cls + '"><div class="mdAlertHead row">' +
+            icon(meta.glyph) + "<span>" + meta.label + "</span></div>" +
+            (bodyLines.length ? '<div class="mdAlertBody">' + bodyLines.map(l => l.trim() ? "<div>" + inline(l) + "</div>" : '<div class="breath"></div>').join("") + "</div>" : "") +
+            "</div>",
+          )
           continue
         }
         const heading = line.match(/^(#{1,6}) (.+)$/)
@@ -304,7 +393,7 @@ function proseBoundary(text) {
         const open = line.match(/^(`{3,}|~{3,})([^\n]*)$/)
         if (open) {
           fence = { marker: open[1][0], len: open[1].length }
-        } else if (i > 0 && /^[^\s|`~$]/.test(line)) {
+        } else if (i > 0 && /^[^\s|`~$>]/.test(line)) {
           cut = offset
         }
       }
@@ -443,9 +532,12 @@ function progressNotes(c, start) {
 
 export function transcript(c, catalog = builtins, compactUpdates = true) {
   const fold = conversationFold(c)
-  const notes = compactUpdates ? progressNotes(c, fold.start) : null
-  const rows = c.messages.slice(fold.start).map((r, offset) => {
-    const i = fold.start + offset
+  const win = windowedSlice(c.messages, WINDOW_MESSAGE_LIMIT, !!c.showAllMessages)
+  const startIdx = Math.max(fold.start, win.start)
+  const hiddenByWindow = startIdx > fold.start ? startIdx - fold.start : 0
+  const notes = compactUpdates ? progressNotes(c, startIdx) : null
+  const rows = c.messages.slice(startIdx).map((r, offset) => {
+    const i = startIdx + offset
     if (r.role === "user") {
       const workflow = r.history && historyWorkflow(r.text)
       const message = workflow ? workflow.prompt : r.text
@@ -488,6 +580,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       : '<span class="revealAccessible">' + esc(r.text) + '</span><div data-reveal="' + i +
         '" aria-hidden="true" inert>' + markdown(shown, "", [], c, i) + '</div>'
     return (
+      reasoningBlock(r.reasoningText, i, r.telemetry?.reasoningMs) +
       '<div class="answer' +
       (r.streaming ? " streaming" : notes?.has(i) ? " progressNote" : "") +
       '"><div class="prose">' +
@@ -496,9 +589,21 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       "</div></div>"
     )
   })
-  placeAgentMarks(c, rows, fold.start)
-  if (fold.html) rows.splice(fold.cut - fold.start, 0, fold.html)
+  placeAgentMarks(c, rows, startIdx)
+  if (fold.html && fold.cut >= startIdx) rows.splice(fold.cut - startIdx, 0, fold.html)
+  if (hiddenByWindow > 0) {
+    rows.unshift(
+      '<div class="earlierMsgsBar" data-patch-key="earlier-msgs">' +
+      btn("showEarlierMessages", icon("clock") + "Show " + hiddenByWindow +
+        " earlier message" + (hiddenByWindow === 1 ? "" : "s"), "soft earlierMsgsBtn") +
+      "</div>"
+    )
+  }
   if (!c.running) rows.push(reviewRow(c))
+  if (c.running && c.reasoningText) {
+    const streaming = c.messages.at(-1)?.streaming
+    rows.splice(rows.length - (streaming ? 1 : 0), 0, reasoningBlock(c.reasoningText, c.messages.length - (streaming ? 1 : 0)))
+  }
   rows.push(computerStage(c), activityLine(c))
   return rows.join("")
 }
@@ -660,11 +765,16 @@ export function dagInspector(dag, selectedId) {
     const title = label === model ? "" : ' title="' + esc(model) + '"'
     return '<span class="dagKey"' + title + ' style="' + color + '"><i></i>' + esc(label) + '</span>'
   }).join("")
-  return '<div class="dagSummary">' + dagSignal(dag.status || "Unknown") +
+  const runControls = dag.paused
+    ? btn("dagResumeRun", icon("arrow") + "Resume DAG", "soft dagCtrl")
+    : (dag.status === "running" || nodes.some(n => ["running", "active", "in_progress"].includes(n.status)))
+      ? btn("dagPause", icon("pause") + "Pause DAG", "soft dagCtrl")
+      : ""
+  return '<div class="dagSummary">' + dagSignal(dag.paused ? "paused" : (dag.status || "Unknown")) +
     (dag.verdict ? dagSignal(dag.verdict, "Goal") : "") +
     (dag.criteria ? '<span>' + esc(dag.criteria) + '</span>' : "") +
     '<span class="dagCount">' + icon("dag") + nodes.length + (nodes.length === 1 ? " node" : " nodes") +
-    '</span>' + legend + '</div>' +
+    '</span>' + legend + (runControls ? '<span class="dagRunControls end">' + runControls + '</span>' : "") + '</div>' +
     '<div class="dagSplit">' + graph(dag, focus) + '<section class="dagInfo scroll">' +
     '<h3>' + esc(focus.title || focus.id) + '</h3>' + nodeDetails(focus) + '</section></div>'
 }
@@ -865,6 +975,8 @@ export function nodeDetails(node) {
   const handle = esc(node.handle)
   const actions = ((node.worker || node.runner_checks) && node.handle
     ? btn("dagCommands:" + handle, icon("term") + "Commands", "soft") : "") +
+    (node.stoppable && node.handle
+      ? btn("dagStopNode:" + handle, icon("pause") + "Stop node", "soft dagStopBtn") : "") +
     (node.repairable && node.handle
       ? btn("dagRetry:" + handle, icon("refresh") + "Retry node", "soft retryNode") : "")
   const checks = (node.checks || []).map(item => {

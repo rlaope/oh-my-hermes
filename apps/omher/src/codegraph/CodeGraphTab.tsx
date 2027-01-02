@@ -45,10 +45,17 @@ function focusComposer() {
   input?.focus();
 }
 
+/** True when a repo lives on a WSL Windows-host mount (`/mnt/<drive>/...`), where 9p metadata I/O is slow. */
+export function isWslWindowsMount(repoRoot: string | null | undefined): boolean {
+  return Boolean(repoRoot && /^\/mnt\/[a-z](?:\/|$)/i.test(repoRoot.trim()));
+}
+
 export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabProps) {
   const s = useStore();
   const online = useBridgeOpen();
-  const remote = useServerMode().mode === "remote";
+  const serverMode = useServerMode();
+  const remote = serverMode.mode === "remote";
+  const wsl = serverMode.mode === "wsl";
   const [hostRef, width] = useWidth();
   const wide = width >= 760 || s.ui.panelMax;
 
@@ -441,6 +448,11 @@ export function CodeGraphTab({ bot, cwd, draftKey, onOpenDiff }: CodeGraphTabPro
           <span className="cg-foot-sep">·</span>
           <span>{t("cg.statsSymbols", { n: data.stats.symbol_count.toLocaleString() })}</span>
           <span className="cg-foot-spacer" />
+          {wsl && isWslWindowsMount(data.repo_root) && (
+            <span className="cg-foot-warn" data-testid="cg-wsl-mnt-hint" title={data.repo_root}>
+              {t("cg.wslMntHint")}
+            </span>
+          )}
           <span className="cg-foot-hint">{t("cg.staticHintTag")}</span>
         </div>
       )}

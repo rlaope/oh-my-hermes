@@ -54,7 +54,7 @@ Bad example:
 - If the codegraph command is unavailable, route to `omh-doctor` or `omh-toolbelt-readiness` before claiming freshness.
 - If no task focus is supplied, prepare build/summary guidance and ask for focus only when a handoff pack would otherwise be misleading.
 - If the index is stale or missing, report the stale/missing state and next safe command rather than treating prior summaries as current.
-- The codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go, Dart, C# and C/C++. `omh codegraph status` says whether its index is built and current without changing it. TypeScript links cover static relative imports and re-exports. If `omh codegraph summary` finds no supported files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.
+- The codegraph indexes Python, TypeScript/TSX, JavaScript/JSX, Rust, Go, Dart, C# and C/C++. `omh codegraph status` says whether its index is built and current without changing it. TypeScript links cover static relative, tsconfig-aliased and in-repository package imports and re-exports. If `omh codegraph summary` finds no supported files, say so, navigate with `rg` or `ast-grep`, and present no handoff pack.
 
 ## Workflow Lane
 

@@ -4,7 +4,7 @@
 // (`ui.settingsPage`) so the model popover, the Details panel and the row menu's Edit bot can deep-link to a bot.
 // The search field at the top of the list finds pages and settings (search.ts); while it holds a query its results
 // replace the list, and picking one opens its page and scrolls to the row, which lights up for a moment.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { themeHost } from "../sessions/theme-host";
 import "./settings.css";
 import type { SlotProps } from "../features";
@@ -923,6 +923,7 @@ function GeneralPage() {
         </Row>
       </div>
       <ServerBlock />
+      <WslBlock />
       <RemoteMachines />
     </div>
   );
@@ -1132,6 +1133,131 @@ function ServerBlock() {
       </div>
       {err && (
         <p className="peer-warn" role="alert">
+          {err}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Windows opt-in WSL2 backend (rule 136): invisible outside Windows without WSL2 distros. */
+function WslBlock() {
+  const m = useServerMode();
+  const [distros, setDistros] = useState<{ name: string; version: number; state: string; default: boolean }[]>([]);
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (m.mode === "remote") return;
+    let alive = true;
+    void gateShell()
+      .then((s) => s?.wslList?.() ?? [])
+      .then((list) => {
+        if (!alive) return;
+        setDistros(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [m.mode]);
+
+  const v2 = useMemo(() => distros.filter((d) => d.version === 2), [distros]);
+  useEffect(() => {
+    if (selected && v2.some((d) => d.name === selected)) return;
+    const initial = (m.mode === "wsl" && m.distro) || v2.find((d) => d.default)?.name || v2[0]?.name || "";
+    setSelected(initial);
+  }, [m.mode, m.distro, selected, v2]);
+
+  if (m.mode === "remote") return null;
+  if (m.mode !== "wsl" && v2.length === 0) return null;
+
+  const connect = async () => {
+    if (!selected || busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const sh = await gateShell();
+      const probe = await sh?.wslProbe?.(selected);
+      if (probe && !probe.ok) {
+        setErr(probe.error || t("wsl.notFound", { distro: selected }));
+        setBusy(false);
+        return;
+      }
+      await sh?.wslUse?.(selected);
+      window.location.reload();
+    } catch (e) {
+      setErr(String(e));
+      setBusy(false);
+    }
+  };
+
+  const leave = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await (await gateShell())?.wslLeave?.();
+      window.location.reload();
+    } catch (e) {
+      setErr(String(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div data-testid="wsl-block">
+      <div className="st-gh">{t("wsl.section")}</div>
+      <div className="st-grp">
+        {m.mode === "wsl" && (
+          <Row title={t("wsl.activeBadge", { distro: m.distro || "" })} hint={t("wsl.distroHint")}>
+            <Value mono>
+              <span data-testid="wsl-active-distro">{m.distro}</span>
+            </Value>
+          </Row>
+        )}
+        {v2.length > 0 && (
+          <Row title={t("wsl.distro")} hint={t("wsl.switchHint")}>
+            <span className="st-row-ctl">
+              <select
+                className="st-sel"
+                value={selected}
+                disabled={busy}
+                data-testid="wsl-settings-select"
+                onChange={(e) => {
+                  setSelected(e.target.value);
+                  setErr("");
+                }}
+              >
+                {distros.map((d) => (
+                  <option key={d.name} value={d.name} disabled={d.version !== 2}>
+                    {d.name} ({d.version === 2 ? t("wsl.v2Badge") : t("wsl.v1Badge")})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="st-btn"
+                disabled={busy || !selected || (m.mode === "wsl" && selected === m.distro)}
+                onClick={() => void connect()}
+                data-testid="wsl-settings-connect"
+              >
+                {t("wsl.connect")}
+              </button>
+            </span>
+          </Row>
+        )}
+        {m.mode === "wsl" && (
+          <Row title={t("wsl.useWindows")} hint={t("wsl.leaveHint")}>
+            <button type="button" className="st-btn" disabled={busy} onClick={() => void leave()} data-testid="wsl-settings-leave">
+              {t("wsl.useWindows")}
+            </button>
+          </Row>
+        )}
+      </div>
+      {err && (
+        <p className="peer-warn" role="alert" data-testid="wsl-settings-error">
           {err}
         </p>
       )}

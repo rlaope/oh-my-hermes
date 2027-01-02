@@ -1111,8 +1111,37 @@ export interface VoiceInfo {
   text_max: number;
 }
 
-/** Non-secret realtime voice readiness for one bot (`voice.live_status`, BOUNDARY rule 99). */
+/** Saved auth can be Auto or Nous; picker writes and calls require subscription or api_key (rule 135). */
+export type LiveAuth = "auto" | "subscription" | "api_key" | "nous";
+export interface LiveSetting {
+  field: "auth" | "voice" | "model";
+  value: string;
+  route: LiveAuth | null;
+}
+
+/** Checked by the bridge at admission, never forwarded to the gateway. */
+export interface LiveExpectation {
+  auth: LiveAuth;
+  route: LiveAuth | null;
+  ready: LiveAuth[];
+  voice: string;
+  model: string;
+}
+
 export interface VoiceLiveStatus {
+  picker?: {
+    auth: LiveAuth;
+    modes: LiveAuth[];
+    ready: LiveAuth[];
+    route: LiveAuth | null;
+    voices: string[];
+    choose_voice?: boolean;
+    choose_auth?: boolean;
+    models: string[];
+    /** Unconfirmed labels can be reselected, but cannot confirm a save or admit a call. */
+    model_unconfirmed?: boolean;
+    voice_unconfirmed?: boolean;
+  };
   supported: boolean;
   mode: VoiceChatMode;
   available: boolean;
@@ -1321,10 +1350,24 @@ export interface SecureAskFields {
   computer_only?: true;
 }
 
+export interface SwarmParams {
+  action: "list" | "get" | "start" | "message" | "retry" | "cancel" | "resume";
+  run?: string;
+  ticket?: string;
+  text?: string;
+  bots?: string[];
+  key?: string;
+  assignee?: string;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
 export interface OpMap {
+  "swarm.control": {
+    params: SwarmParams;
+    result: { runs?: import("../swarm/types").SwarmSummary[]; run?: import("../swarm/types").SwarmRun };
+  };
   hello: { params: Record<string, never>; result: HelloResult };
   "updates.component": { params: { component: "omh" | "hermes"; mode: "inspect" | "manual" | "background" }; result: ComponentUpdate };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
@@ -1899,7 +1942,7 @@ export interface OpMap {
   "voice.live_status": { params: { bot: string }; result: VoiceLiveStatus };
   /** Exchange WebRTC SDP offer for a GPT-Live SDP answer (`POST /api/audio/voice-live/session`); OpenAI key stays on Hermes. */
   "voice.live_session": {
-    params: { bot: string; sdp: string; history?: VoiceLiveHistoryMessage[] };
+    params: { bot: string; sdp: string; history?: VoiceLiveHistoryMessage[]; expected?: LiveExpectation };
     result: VoiceLiveSessionResult;
   };
   /** Warm up or release Hermes' local STT/TTS engine (`POST /api/audio/{stt,tts}-lease`). */
@@ -1907,8 +1950,8 @@ export interface OpMap {
     params: { bot: string; kind: "stt" | "tts"; lease: string; active: boolean };
     result: { supported: boolean; active: boolean; warning?: "failed" | "missing_msvcp" };
   };
-  /** Persist `voice.voice_chat_mode` (`chained` | `gpt-live`) on the bot's Hermes profile. */
-  "voice.set_mode": { params: { bot: string; mode: VoiceChatMode }; result: VoiceLiveStatus };
+  /** Persist `voice.voice_chat_mode`, or, with `setting`, only the chosen GPT-Live preference. */
+  "voice.set_mode": { params: { bot: string; mode: VoiceChatMode; setting?: LiveSetting }; result: VoiceLiveStatus };
   /** Live STT loopback WebSocket relay (`/api/audio/transcribe-stream`). */
   "voice.stt.start": { params: { bot: string; sample_rate: number }; result: { stream_id: string } };
   "voice.stt.chunk": { params: { bot: string; stream_id: string; data_base64: string }; result: Record<string, never> };

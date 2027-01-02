@@ -3,8 +3,10 @@ from _assertions import assert_contains
 from dataclasses import replace
 import json
 import os
-import shutil
+from pathlib import Path
+import shlex
 import subprocess
+from _kanban_stock import isolated_stock_command, isolated_stock_env
 import tempfile
 from threading import Event
 import unittest
@@ -86,6 +88,138 @@ def enter_and_wait(app, view, wake):
 
 
 class KanbanActionsTests(unittest.TestCase):
+    def test_live_search_discards_in_flight_query_and_escape_restores_selection(self):
+        from omh.tui.kanban_query import query_tickets_memory
+
+        started, release, finished, wake = Event(), Event(), Event(), Event()
+        client = FixtureBoard()
+        calls = []
+
+        def query(q):
+            calls.append(q.search)
+            if q.search == "Plan":
+                started.set()
+                release.wait(2)
+                finished.set()
+            return query_tickets_memory(client.tickets, q)
+
+        client.query = query
+        view = KanbanView(client, wake.set, client.tickets, board="demo")
+        view.handle_key(Key(CHAR, "/"), 10)
+        view.handle_key(Paste("Not queried"), 10)
+        view.handle_key(Key(CHAR, "u", ctrl=True), 10)
+        view.handle_key(Paste("Plan"), 10)
+        try:
+            settled(view, wake)  # debounce dispatches the read
+            self.assertTrue(started.wait(2))
+            view.handle_key(Key(CHAR, "u", ctrl=True), 10)
+            view.handle_key(Paste("Confirm"), 10)
+            settled(view, wake)
+            settled(view, wake)
+            self.assertEqual([ticket.ref for ticket in view.tickets], [BLOCKED.ref])
+            release.set()
+            self.assertTrue(finished.wait(2))
+            self.assertTrue(wake.wait(2))
+            wake.clear()
+            self.assertFalse(view.take())
+            self.assertEqual(view.search_query, "Confirm")
+        finally:
+            release.set()
+        view.handle_key(Key(ESCAPE), 10)
+        settled(view, wake)
+        self.assertEqual(calls, ["Plan", "Confirm", ""])
+        self.assertEqual(view.search_query, "")
+        self.assertEqual(view.current(), BLOCKED)
+
+    def test_rendered_rows_bound_marking_and_clicks_to_ticket_identity(self):
+        client, wake = FixtureBoard(), Event()
+        client.tickets[0] = replace(BLOCKED, age="3h", summary="Blocked until the date is confirmed")
+        stage, expand = [], []
+        view = KanbanView(client, wake.set, client.tickets, board="demo", on_stage_ticket=stage.append,
+                          on_expand=expand.append)
+        app, _ = make_app()
+        lines = view.board_lines(80, 3, app.theme)
+        rendered = "".join(span.text for span in lines[1])
+        assert_contains(self, rendered, BLOCKED.ref.id, "3h", "Blocked until")
+        hits = dict(view.rendered_ticket_rows)
+        self.assertEqual(hits, {1: BLOCKED.ref, 2: READY.ref})
+        view.handle_key(Key(CHAR, "M"), 10)
+        self.assertEqual(set(view.marked), set(hits.values()))
+        view.handle_key(Key(CHAR, "x"), 10)
+        self.assertFalse(view.marked)
+        self.assertTrue(view.click_ticket(hits[2]))
+        settled(view, wake)
+        self.assertEqual(view.target().ref, READY.ref)
+        self.assertFalse(view.click_ticket(hits[1]))
+        view.handle_key(Key(ESCAPE), 10)
+        view.handle_key(Key(CHAR, "i"), 10)
+        view.handle_key(Key(CHAR, "w"), 10)
+        self.assertEqual(stage, [READY.ref])
+        self.assertEqual(expand, [READY.ref])
+        self.assertFalse(client.writes)
+
+    def test_quick_actions_use_pinned_options_and_explicit_confirmation(self):
+        from omh.tui.kanban_guards import PreconditionPin
+        from omh.tui.kanban_lifecycle import APPROVE_REVIEW, WriteOutcomeError
+        from omh.tui.kanban_actions import ASSIGN
+        from omh.tui.kanban_view import ActionOption
+
+        for char, ticket, action in (("u", BLOCKED, UNBLOCK), ("y", replace(READY, status="review"), APPROVE_REVIEW),
+                                     ("g", READY, ASSIGN)):
+            with self.subTest(key=char):
+                wake = Event()
+                client = FixtureBoard()
+                client.tickets = [ticket]
+                from unittest.mock import sentinel
+                pin: PreconditionPin = sentinel.pin
+                submitted = []
+
+                def execute(*args):
+                    submitted.append(args)
+                    raise WriteOutcomeError("Unknown result. Check state.", outcome_kind="unknown")
+
+                view = KanbanView(client, wake.set, [ticket], board=ticket.ref.board,
+                                  action_provider=lambda *args: (ActionOption(action, confirm=True, pin=pin),),
+                                  action_executor=execute)
+                view.handle_key(Key(CHAR, char), 10)
+                settled(view, wake)
+                self.assertEqual(view.page, "profiles" if char == "g" else "form")
+                if char == "u":
+                    view.handle_key(Paste("Use Thursday"), 10)
+                view.handle_key(Key(ENTER), 10)
+                self.assertTrue(view.confirming_action)
+                self.assertEqual(submitted, [])
+                view.handle_key(Key(ENTER), 10)  # default is cancel, including for the y shortcut
+                self.assertFalse(view.confirming_action)
+                view.handle_key(Key(ENTER), 10)
+                view.handle_key(Key(CHAR, "y"), 10)
+                settled(view, wake)
+                self.assertEqual(len(submitted), 1)
+                self.assertEqual(submitted[0][:2], (ticket, action))
+                self.assertIs(submitted[0][3], pin)
+                self.assertIn("Unknown result", view.problem)
+                view.handle_key(Key(CHAR, "r"), 10)
+                self.assertFalse(view.pending)
+                view.handle_key(Key(ESCAPE), 10)
+                view.handle_key(Key(CHAR, char), 10)
+                settled(view, wake)
+                self.assertIn("Check state", view.problem)
+                self.assertEqual(len(submitted), 1)
+
+    def test_quick_action_cannot_bypass_disabled_option(self):
+        from omh.tui.kanban_view import ActionOption
+
+        wake = Event()
+        client = FixtureBoard()
+        view = KanbanView(client, wake.set, [BLOCKED], board="demo",
+                          action_provider=lambda *args: (ActionOption(UNBLOCK, enabled=False,
+                                                                       disabled_reason="Run is claimed."),))
+        view.handle_key(Key(CHAR, "u"), 10)
+        settled(view, wake)
+        self.assertEqual(view.page, "list")
+        self.assertEqual(view.message, "Run is claimed.")
+        self.assertEqual(client.writes, [])
+
     def test_direct_actions_and_optional_details_share_the_same_ticket_without_touching_chat(self):
         app, gateway = make_app()
         chat = app.composer
@@ -203,12 +337,12 @@ class KanbanActionsTests(unittest.TestCase):
                         key(app, DOWN)
                     screen = drawn(app)
                     active, = [line for line in screen if line.startswith(f"  {CHOICE_MARK}[bot] ")]
-                    self.assertIn(f"[bot] {i:02} ", active)
+                    self.assertIn(f"[bot] t_{i:08x} {i:02} ", active)
                     self.assertIn("… · blocked", active)
                     self.assertIn(f"{i}/30", "\n".join(screen))
                 open_actions(app, view, wake)
                 screen = drawn(app)
-                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}30 ") and "… · blocked" in line for line in screen))
+                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}t_0000001e 30 ") and "… · blocked" in line for line in screen))
                 self.assertTrue(any("Reply & unblock" in line for line in screen))
                 self.assertFalse(app.terminal.screen.alternate)
                 self.assertEqual(view.selected.ref, client.tickets[-1].ref)
@@ -347,20 +481,25 @@ class KanbanActionsTests(unittest.TestCase):
                 view, wake = open_board(app, FixtureBoard(), visible=True)
                 listing = drawn(app)
                 self.assertIn("a actions", "\n".join(listing))
-                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] Confirm the") for line in listing))
+                title_start = "Confirm" if cols >= 36 else "Conf"
+                self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] {BLOCKED.ref.id} {title_start}")
+                                    for line in listing))
                 key(app, DOWN)
                 self.assertEqual(view.current(), READY)
                 listing = drawn(app)
                 if cols >= 36:
-                    self.assertIn(f"  {CHOICE_MARK}[bot] {READY.title} · ready", listing)
-                    self.assertIn(f"    [bot] {BLOCKED.title} · blocked", listing)
+                    self.assertIn(f"  {CHOICE_MARK}[bot] {READY.ref.id} {READY.title} · ready", listing)
+                    self.assertIn(f"    [bot] {BLOCKED.ref.id} {BLOCKED.title} · blocked", listing)
                 else:
-                    self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] Plan the next") for line in listing))
+                    self.assertTrue(any(line.startswith(f"  {CHOICE_MARK}[bot] {READY.ref.id} Plan") for line in listing))
                 open_actions(app, view, wake)
                 menu = drawn(app)
-                anchor = (f"  {CHOICE_MARK}{READY.title} · ready" if cols >= 36 else f" {CHOICE_MARK}{READY.title}")
+                anchor = (f"  {CHOICE_MARK}{READY.ref.id} {READY.title} · ready" if cols >= 36 else f" {CHOICE_MARK}{READY.title}")
                 self.assertIn(anchor, menu)
-                self.assertIn(f"    {CHOICE_MARK}Assign bot", menu)
+                if cols < 36:
+                    self.assertIn(f"{CHOICE_MARK}{READY.ref.board}/{READY.ref.id} Assign bot", [line.lstrip() for line in menu])
+                else:
+                    self.assertIn(f"    {CHOICE_MARK}Assign bot", menu)
                 self.assertIn("Esc", "\n".join(menu))
                 key(app, ESCAPE)
                 key(app, UP)
@@ -415,7 +554,8 @@ class KanbanActionsTests(unittest.TestCase):
                 open_actions(app, view, wake)
                 menu = drawn(app)
                 i = next(i for i, line in enumerate(menu) if "2345abcd" in line)
-                self.assertIn("Reply & unblock", menu[i + 1])
+                self.assertIn("Actions · demo/t_2345abcd", menu[i + 1])
+                self.assertIn("Reply & unblock", menu[i + 2])
                 self.assertIn("Ask Hermes anything", "\n".join(menu))
                 self.assertIn("Transcript stays in view", "\n".join(menu))
                 self.assertIsNone(app.pager)
@@ -548,21 +688,20 @@ class KanbanActionsTests(unittest.TestCase):
 
 class RealHermesKanbanTests(unittest.TestCase):
     def _isolated_board(self):
-        binary = shutil.which("hermes")
-        if binary is None:
-            self.skipTest("Hermes CLI not on PATH")
+        stock = isolated_stock_command()
+        if stock is None:
+            self.skipTest("Prebuilt stock Hermes checkout not available")
+        command, overrides = stock
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        env = {key: value for key, value in os.environ.items()
-               if not key.startswith(("HERMES_", "OMH_")) and key not in {"PYTHONPATH", "VIRTUAL_ENV"}}
-        # Pin only HERMES_KANBAN_HOME so Hermes uses the already-prepared default install environment.
-        env["HERMES_KANBAN_HOME"] = tmp.name
-        # That default home also holds the developer's plugins, which every CLI call would load: seconds each,
-        # enough on a loaded machine to pass the timeout. Safe mode skips them and keeps the prepared environment.
-        env["HERMES_SAFE_MODE"] = "1"
+        env = isolated_stock_env(tmp.name, overrides)
+        wrapper = Path(tmp.name) / "hermes"
+        wrapper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n', encoding="utf-8")
+        wrapper.chmod(0o700)
+        env["PATH"] = os.pathsep.join((tmp.name, os.defpath))
 
         def cli(*args):
-            out = subprocess.run([binary, "kanban", *args], env=env, capture_output=True, text=True, timeout=30)
+            out = subprocess.run([*command, "kanban", *args], env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(out.returncode, 0, out.stderr or out.stdout)
             return out.stdout
 

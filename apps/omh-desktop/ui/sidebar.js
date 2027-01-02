@@ -8,9 +8,10 @@ import { keys } from "./shortcuts.js"
 import { attentionItems } from "./attention.js"
 import { recoveryLabel } from "./turnRecovery.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
+import { stripModelTokens } from "./render.js"
 
 export const title = (s) =>
-  s.title || s.preview || s.messages?.find((m) => m.role === "user")?.text || "New conversation"
+  stripModelTokens(s.title || s.preview || s.messages?.find((m) => m.role === "user")?.text || "New conversation").trim() || "New conversation"
 function ago(raw) {
   if (!raw) return ""
   const date = Number(raw) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw)
@@ -282,6 +283,7 @@ function draw(s) {
       : [
           ["new", "plus", "New conversation"],
           ["attention", "inbox", "Inbox"],
+          ["places", "stack", "Places"],
           ["automations", "clock", "Automations"],
           ["plugins", "grid", "Plugins"],
           ["routing", "route", "Model routing"],
@@ -341,6 +343,8 @@ export function sidebar(s) {
     s.updateCheckError,
     s.updating,
     s.restartReady,
+    s.env?.gateway_restart_pending,
+    s.restartRetry,
     s.restarting,
     s.offline,
     s.page,

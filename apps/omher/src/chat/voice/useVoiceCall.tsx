@@ -9,7 +9,7 @@
 //    commentary back to the live voice.
 // Before the first voice call per bot (or via the mode chevron, or when GPT-Live lacks a key), shows VoiceCallCard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Bot, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
+import type { Bot, LiveExpectation, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
 import { askOpen, getStore, mustHold, subagentEnded, type Chat, type MessageItem } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
@@ -21,10 +21,27 @@ import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta, type Aud
 import { LiveUtteranceHold } from "./liveUtteranceHold";
 import { LiveStandby } from "./liveStandby";
 import { toLiveHistory, VoiceLiveSession } from "./voiceLive";
-import { VoiceCallCard } from "./VoiceCallCard";
+import { canStartLive, VoiceCallCard } from "./VoiceCallCard";
 import "./voice.css";
 
 export type CallStatus = "idle" | "connecting" | "listening" | "transcribing" | "thinking" | "speaking";
+
+// A write belongs to the bot, not to the lifetime of one card or composer.
+const pendingSettings = new Map<string, { previous: VoiceLiveStatus; done: Promise<void> }>();
+// Keep the last write across dismissal until Start or an explicit recheck. Null means unconfirmed.
+const savedLive = new Map<string, LiveExpectation | null>();
+const confirmedLive = new Map<string, LiveExpectation>();
+
+function expectation({ picker, model, voice }: VoiceLiveStatus): LiveExpectation | undefined {
+  if (!picker) return;
+  const { auth, route, ready } = picker;
+  return { auth, route, ready, model, voice };
+}
+
+function sameLive(a: LiveExpectation | undefined, b: LiveExpectation | undefined) {
+  return a?.auth === b?.auth && a?.route === b?.route && a?.model === b?.model &&
+    a?.voice === b?.voice && a?.ready.join() === b?.ready.join();
+}
 
 export interface VoiceCall {
   /** Voice Call toggle + mode chevron for the composer's right bar, or null when unsupported/absent. */
@@ -292,10 +309,11 @@ export function useVoiceCall({
   blocked.current = offline || dictating || remote || !!bot?.host || !bot || !onVoiceSend;
   const [caption, setCaption] = useState("");
   const [fail, setFail] = useState<Fail | null>(null);
-  const [card, setCard] = useState<{ status: VoiceLiveStatus; selected: VoiceChatMode; checking: boolean } | null>(null);
+  const [card, setCard] = useState<{ status: VoiceLiveStatus; selected: VoiceChatMode; checking: boolean; failed?: boolean } | null>(null);
   const [cachedStatus, setCachedStatus] = useState<VoiceLiveStatus | null>(null);
 
   const gen = useRef(0);
+  const checkingStart = useRef(false);
   const chainedRef = useRef<ChainedState | null>(null);
   const liveRef = useRef<LiveState | null>(null);
   const dotRef = useRef<HTMLSpanElement>(null);
@@ -352,6 +370,7 @@ export function useVoiceCall({
   };
 
   const teardown = () => {
+    checkingStart.current = false;
     gen.current += 1;
     const c = chainedRef.current;
     chainedRef.current = null;
@@ -411,6 +430,7 @@ export function useVoiceCall({
     return { button: null, strip: null, active: false, cardOpen: false, end: () => {}, closeCard: () => {} };
   }
   const closeCard = () => {
+    checkingStart.current = false;
     gen.current += 1;
     setCard(null);
     requestAnimationFrame(() => callBtnRef.current?.focus());
@@ -866,7 +886,7 @@ export function useVoiceCall({
   };
 
   // ── GPT-Live full-duplex WebRTC engine ─────────────────────────────────────────────────────────
-  const startGptLive = async () => {
+  const startGptLive = async (expected?: LiveExpectation) => {
     teardown();
     cancelDictation();
     stopSpeech();
@@ -896,7 +916,8 @@ export function useVoiceCall({
     let missingSince: number | undefined;
     // A new conversation can replace a bot's chat without changing its key.
     const initialChat = getStore().getState().chats[chatKey];
-    let sessionId = initialChat?.sessionId;
+    const seedSessionId = initialChat?.sessionId;
+    let sessionId = seedSessionId;
     const resetSeq = initialChat?.resetSeq;
     const current = () => {
       if (lv.my !== gen.current || liveRef.current !== lv || chatKeyRef.current !== chatKey) return false;
@@ -1027,7 +1048,14 @@ export function useVoiceCall({
       async (sdp, history) => {
         // Permission and ICE gathering can outlive the chat that supplied the seed.
         if (!current()) throw new DOMException("Chat changed", "AbortError");
-        return store.voiceLiveSession(bot.name, sdp, canSeed(getStore().getState().chats[chatKey]) ? history : []);
+        const chat = getStore().getState().chats[chatKey];
+        // Polling can adopt a first ID, but it cannot rebind history captured before that load.
+        if (history.length && (!chat || chat.sessionId !== seedSessionId)) {
+          teardown();
+          throw new DOMException("Chat changed", "AbortError");
+        }
+        const seed = canSeed(chat) ? history : [];
+        return expected ? store.voiceLiveSession(bot.name, sdp, seed, expected) : store.voiceLiveSession(bot.name, sdp, seed);
       },
     );
     lv.session = session;
@@ -1123,8 +1151,46 @@ export function useVoiceCall({
     }
   };
 
+  // Bind each asynchronous picker check to the conversation that requested it.
+  // Snapshot fields, not the mutable chat; even first assignment can bring new history.
+  const pickerCheck = (my: number) => {
+    const initial = getStore().getState().chats[chatKey];
+    const { sessionId, resetSeq } = initial ?? {};
+    return () => {
+      if (my !== gen.current) return false; // A newer card owns its own checking state.
+      const chat = getStore().getState().chats[chatKey];
+      if (chatKeyRef.current === chatKey && botRef.current?.name === bot.name &&
+          !!chat === !!initial && chat?.sessionId === sessionId && chat?.resetSeq === resetSeq) return true;
+      setCard(null);
+      return false;
+    };
+  };
+
   const launchMode = async (mode: VoiceChatMode, liveInfo: VoiceLiveStatus) => {
-    if (blocked.current || document.visibilityState === "hidden") return;
+    if (blocked.current || document.visibilityState === "hidden" || checkingStart.current || pendingSettings.has(bot.name)) return;
+    const expected = expectation(liveInfo);
+    if (mode === "gpt-live" && card) {
+      if (card.failed || card.checking || !canStartLive(liveInfo)) return;
+      checkingStart.current = true;
+      const my = gen.current;
+      const current = pickerCheck(my);
+      setCard({ ...card, checking: true });
+      try {
+        const fresh = await store.voiceLiveStatus(bot.name);
+        if (!current()) return;
+        setCachedStatus(fresh);
+        if (blocked.current || document.hidden || pendingSettings.has(bot.name) ||
+            !canStartLive(fresh) || !sameLive(expected, expectation(fresh))) {
+          setCard({ ...card, status: fresh, checking: false });
+          return;
+        }
+      } catch {
+        if (current()) setCard({ ...card, checking: false, failed: true });
+        return;
+      } finally {
+        if (my === gen.current) checkingStart.current = false;
+      }
+    }
     allowVoice("call", bot.name);
     setCard(null);
     if (mode !== liveInfo.mode && liveInfo.supported) {
@@ -1134,11 +1200,13 @@ export function useVoiceCall({
         .catch(() => {});
     }
     if (mode === "gpt-live") {
-      if (!liveInfo.supported || !liveInfo.available) {
+      if (!canStartLive(liveInfo)) {
         setCard({ status: liveInfo, selected: "gpt-live", checking: false });
         return;
       }
-      await startGptLive();
+      savedLive.delete(bot.name);
+      if (expected) confirmedLive.set(bot.name, expected);
+      await startGptLive(expected);
     } else {
       await startChained(liveInfo);
     }
@@ -1151,27 +1219,41 @@ export function useVoiceCall({
     }
     if (blocked.current) return;
     setFail(null);
-    const my = ++gen.current;
-    const { sessionId, resetSeq } = getStore().getState().chats[chatKey] ?? {};
-    const stale = () => {
-      const chat = getStore().getState().chats[chatKey];
-      return gen.current !== my || chatKeyRef.current !== chatKey || botRef.current?.name !== bot.name ||
-        (sessionId && chat?.sessionId !== sessionId) || chat?.resetSeq !== resetSeq;
-    };
+    const current = pickerCheck(++gen.current);
     let info: VoiceLiveStatus;
+    const pending = pendingSettings.get(bot.name);
     try {
+      if (pending) {
+        setCard({ status: pending.previous, selected: "gpt-live", checking: true });
+        await pending.done;
+        if (!current()) return;
+      }
       info = await store.voiceLiveStatus(bot.name);
-      if (stale()) return;
+      if (!current()) return;
       setCachedStatus(info);
     } catch (e: unknown) {
-      if (stale()) return;
+      if (!current()) return;
+      if (pending) {
+        setCard(prev => prev && { ...prev, checking: false, failed: true });
+        return;
+      }
       setFail(voiceFailure(e));
       return;
     }
     const preferred: VoiceChatMode = info.mode === "gpt-live" ? "gpt-live" : "chained";
-    const needsCard = forceCard || standby === "ended" || !voiceAllowed("call", bot.name) || (preferred === "gpt-live" && (!info.supported || !info.available));
+    const saved = savedLive.get(bot.name);
+    // An unconfirmed write needs review, but a fresh picker can be confirmed
+    // directly. A confirmed write contradicted by status needs a recheck.
+    const failed = saved === null ? !info.picker : saved !== undefined && !sameLive(saved, expectation(info));
+    const needsCard = pending || forceCard || standby === "ended" || !voiceAllowed("call", bot.name) ||
+      (preferred === "gpt-live" && (saved !== undefined || !canStartLive(info) || !sameLive(confirmedLive.get(bot.name), expectation(info))));
     if (needsCard) {
-      setCard({ status: info, selected: preferred, checking: false });
+      // A reopened card is already interactive while the write settles.
+      if (pending) {
+        setCard(prev => prev && { ...prev, status: info, checking: false, failed });
+      } else {
+        setCard({ status: info, selected: preferred, checking: false, failed });
+      }
       return;
     }
     await launchMode(preferred, info);
@@ -1260,7 +1342,33 @@ export function useVoiceCall({
       status={card.status}
       selected={card.selected}
       checking={card.checking}
-      onSelect={(mode) => setCard((prev) => (prev ? { ...prev, selected: mode } : prev))}
+      failed={card.failed}
+      onSetting={(setting) => {
+        if (blocked.current || card.checking || checkingStart.current || pendingSettings.has(bot.name)) return;
+        const my = gen.current;
+        confirmedLive.delete(bot.name);
+        savedLive.set(bot.name, null);
+        setCard({ ...card, checking: true, failed: false });
+        const done = store.voiceSetMode(bot.name, "gpt-live", setting).then((next) => {
+          savedLive.set(bot.name, expectation(next) ?? null);
+          if (my !== gen.current) return;
+          setCachedStatus(next);
+          setCard(prev => prev && { ...prev, status: next, checking: false });
+        }).catch(() => {
+          if (my === gen.current) setCard(prev => prev && { ...prev, checking: false, failed: true });
+        }).finally(() => { pendingSettings.delete(bot.name); });
+        pendingSettings.set(bot.name, { previous: card.status, done });
+      }}
+      onSelect={(mode) => {
+        if (checkingStart.current && mode !== card.selected) {
+          // Changing engines withdraws the pending Start, not a setting write.
+          gen.current += 1;
+          checkingStart.current = false;
+          setCard({ ...card, selected: mode, checking: false });
+          return;
+        }
+        setCard(prev => prev && { ...prev, selected: mode });
+      }}
       onRecheck={() => {
         const my = gen.current;
         setCard((prev) => (prev ? { ...prev, checking: true } : prev));
@@ -1268,10 +1376,11 @@ export function useVoiceCall({
           .voiceLiveStatus(bot.name)
           .then((next) => {
             if (my !== gen.current) return;
+            savedLive.delete(bot.name);
             setCachedStatus(next);
-            setCard((prev) => (prev ? { ...prev, status: next, checking: false } : prev));
+            setCard((prev) => (prev ? { ...prev, status: next, checking: false, failed: false } : prev));
           })
-          .catch(() => { if (my === gen.current) setCard((prev) => (prev ? { ...prev, checking: false } : prev)); });
+          .catch(() => { if (my === gen.current) setCard((prev) => (prev ? { ...prev, checking: false, failed: true } : prev)); });
       }}
       onStart={(mode) => void launchMode(mode, card.status)}
       onCancel={closeCard}

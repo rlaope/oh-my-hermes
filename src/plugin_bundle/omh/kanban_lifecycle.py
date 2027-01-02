@@ -52,7 +52,7 @@ from typing import Any, Final
 
 from . import card_contract, check_command
 from .check_command import validate_verification_argv
-from .kanban_board_reader import current_board, kanban_db_path
+from .kanban_board_reader import current_board, kanban_db_path, recovered_work_run
 from .kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
     RECEIPT_SCHEMA_VERSION,
@@ -83,6 +83,9 @@ _CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_re
 _CARD_UNREADABLE: Final = "the card cannot be read"
 _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
+_CLOSE_REFUSAL: Final = re.compile(
+    r"\b(?:task_unreadable|workspace_unavailable|git_head_unreadable|git_status_failed|deliverable_changed|dirty_worktree|parent_lineage_missing|missing_active_run|missing_receipt"
+    r"|malformed_receipt|stale_receipt_run|stale_receipt_commit|checks_digest_mismatch|checks_failed|check_not_run)\b")
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _CLOSE_LOOK_SECONDS: Final = 20
 _MAX_RECORD_BYTES: Final = 262_144
@@ -303,8 +306,8 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
 def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:
     """Why a card's own script is not a file of the project, or None. An ignored one leaves the worktree clean."""
     script = check_command.project_file(argv)
-    if not script or not (ws / script).exists():
-        return None  # nothing to run: the check fails on its own
+    if not script or not (ws / script).exists() or _no_git(ws):
+        return None  # nothing to run, so the check fails on its own, or no commit that could hold it
     known, _ = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "--error-unmatch", "--", script])
     return None if known == 0 else f"{script} is not in the commit"
 
@@ -374,6 +377,21 @@ def _as_it_is(ws: Path, contract: Mapping[str, Any]) -> bool:
     code, seen = _git_read(ws, ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1",
                                 "--untracked-files=all", "--ignored", "--", *(paths or ["."])])
     return code not in (0, None) or bool(seen) and all(line[:2] in ("??", "!!") for line in seen.splitlines())
+
+
+def _no_git(ws: Path) -> bool:
+    """Whether no repository holds this folder. A `.git` that is there but unreadable still counts as one."""
+    real = ws.resolve()
+    for folder in (real, *real.parents):
+        if os.path.lexists(folder / ".git") or all(os.path.lexists(folder / item) for item in ("HEAD", "objects", "refs")):
+            return False
+    code, _ = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--git-dir"])  # a bare repository has no `.git`
+    return code not in (0, None)
+
+
+def _plain_folder(ws: Path, snapshot: Mapping[str, Any]) -> bool:
+    """A `dir` task in a folder without Git has no commit to ask for; a checkout or scratch space Hermes made does."""
+    return snapshot.get("workspace_kind") == "dir" and _no_git(ws)
 
 
 def _commit_state(ws: Path, as_it_is: bool) -> tuple[str, bool, str]:
@@ -629,6 +647,8 @@ def _read_hermes_task_snapshot(
                         claimed_src = cp["source_status"]
                 except (ValueError, RecursionError):
                     pass
+        if latest_run and task["status"] in {"done", "archived"}:
+            task["recovered_work_run"] = recovered_work_run(conn, clean_tid, latest_run["id"], latest_run["metadata"])
         task["latest_run"] = latest_run
         task["goal"] = card_contract.goal(conn, clean_tid, task.get("body"))
         task["outcome"] = card_contract.is_outcome(conn, clean_tid)
@@ -746,6 +766,8 @@ def load_task_recorded_head_sha(
 def _resolve_target_run_id(snapshot: Mapping[str, Any], *, explicit_run_id: int | None = None) -> int | None:
     if isinstance(explicit_run_id, int) and not isinstance(explicit_run_id, bool) and explicit_run_id > 0:
         return explicit_run_id
+    if snapshot.get("recovered_work_run"):
+        return snapshot["recovered_work_run"]
     latest = snapshot.get("latest_run")
     latest_id = latest.get("id") if isinstance(latest, Mapping) else None
     current_id = snapshot.get("current_run_id")
@@ -925,7 +947,7 @@ def verify_kanban_task(
             raise ValueError(f"deliverable_workspace_mismatch:{clean_tid}")
         ws = ws.resolve(strict=True)
     workdir_ref = lifecycle_workdir_ref(ws)
-    as_it_is = _as_it_is(ws, contract)
+    as_it_is = _plain_folder(ws, snapshot) or _as_it_is(ws, contract)
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
         raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
@@ -1272,7 +1294,7 @@ def evaluate_completion_gate(
     ws = _verification_workspace(snapshot, contract)
     if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
-    as_it_is = _as_it_is(ws, contract)
+    as_it_is = _plain_folder(ws, snapshot) or _as_it_is(ws, contract)
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
@@ -1295,10 +1317,14 @@ def evaluate_completion_gate(
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
     oldest = 0
-    if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
+    # What passed may be gone since: no commit holds a plain folder or a file outside, not even behind a link.
+    if contract.get("reads") or not current_head:
         try:
             verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
-        except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
+        except TimeoutError:
+            if not current_head and not contract.get("reads"):
+                return False, "check_not_run", "the plain folder check timed out at close"
+            # For a read-only goal, retain the evidence from this worker run.
             oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
@@ -1429,6 +1455,84 @@ def _cli_closes(command: str) -> Iterator[tuple[str, str, str]]:
         for word in rest[rest.index(verb) + 1:] if verb else []:
             if _clean_task_id(word):
                 yield _CLI_GATED[verb], board, word
+
+
+def _blocked_work(conn: sqlite3.Connection, task_id: str) -> tuple[Any, ...] | None:
+    """Current hold, ended worker run and the exact card and links checked by recovery."""
+    row = conn.execute(
+        "SELECT e.id, e.run_id, e.payload, t.body, t.workspace_path, t.idempotency_key, t.* FROM tasks t "
+        "JOIN task_events e ON e.task_id = t.id JOIN task_runs r ON r.task_id = t.id AND r.id = e.run_id "
+        "WHERE t.id = ? AND t.status = 'blocked' AND t.block_kind IN ('transient', 'capability') "
+        "AND t.current_run_id IS NULL AND r.status = 'blocked' AND e.kind = 'blocked' "
+        "AND r.id = (SELECT MAX(id) FROM task_runs WHERE task_id = t.id) "
+        "AND e.id = (SELECT MAX(id) FROM task_events WHERE task_id = t.id "
+        "AND kind IN ('blocked', 'gave_up', 'unblocked', 'claimed', 'review_requested', 'block_loop_detected'))",
+        (task_id,),
+    ).fetchone()
+    if not row:
+        return None
+    parents = tuple(r[0] for r in conn.execute("SELECT parent_id FROM task_links WHERE child_id = ? ORDER BY parent_id", (task_id,)))
+    return (*row, parents)
+
+
+def _refused_close(payload: object, task_id: str) -> str:
+    """Only a refusal attributed to this completion, never one meant for a reviewer."""
+    event = _parse_tool_result_dict(payload) or {}
+    reason = str(event.get("reason") or "")
+    if event.get("source_status") == "review" or "kanban_request_review" in reason:
+        return ""
+    match = re.search(
+        rf"\bOMH blocked `kanban_complete` for {re.escape(task_id)} \((\w+)\)"
+        r"|\bkanban_complete`? (?:is |was )?(?:refused|blocked) with `?(\w+)\b", reason)
+    code = (match[1] or match[2]) if match else ""
+    return code if _CLOSE_REFUSAL.fullmatch(code) else ""
+
+
+def close_verified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str) -> str:
+    """Recover only the verified worker's own refused completion, through the native Hermes write."""
+    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+
+    db = kanban_db_path(hermes_home, board)
+    if not db or not _clean_task_id(task_id):
+        return ""
+    with kanban_db_connect.connect_closing(board=board) as conn:
+        if not db.samefile(conn.execute("PRAGMA database_list").fetchone()[2]):
+            return ""
+        held = _blocked_work(conn, task_id)
+        if not held:
+            return ""
+        event, run, payload, body, workspace, key = held[:6]
+        refused = _refused_close(payload, task_id)
+        if (not refused or card_contract.stays_open(body) or card_contract.is_outcome(conn, task_id)
+                or card_contract.opened_by_omh(hermes_home, board, key)):
+            return ""
+        where = {"omh_home": omh_home, "hermes_home": hermes_home, "board": board, "task_id": task_id}
+        contract = load_task_contract(**where) or {}
+        receipt = load_task_receipt(**where) or {}
+        if (not contract.get("verify_required") or receipt.get("ok") is not True or receipt.get("run_id") != run
+                or not evaluate_completion_gate(**where, tool_name="kanban_complete")[0]):
+            return ""
+        if not _dag_guard.recovery_allowed(omh_home=Path(omh_home), hermes_home=Path(hermes_home), board=board,
+                                           db=db, task_id=task_id, run_id=run, workspace=workspace):
+            return ""
+        # complete_task opens its own IMMEDIATE transaction and also accepts ready cards.
+        # A connection-local guard rechecks inside that write. No host schema changes or outer transaction.
+        conn.create_function("omh_same_hold", 1, lambda tid: tid == task_id and _blocked_work(conn, tid) == held)
+        conn.execute(
+            "CREATE TEMP TRIGGER omh_hold BEFORE UPDATE OF status ON main.tasks "
+            "WHEN NEW.status = 'done' AND NOT omh_same_hold(OLD.id) "
+            "BEGIN SELECT RAISE(ABORT, 'OMH hold changed'); END")
+        said = (f"OMH closed this card: its check passes. It was blocked on a refused close (`{refused}`), "
+                "and the installed plugin's gate accepts it now.")
+        try:
+            if not kanban_db.complete_task(conn, task_id, summary=said, metadata={"omh_recovered_event": event}):
+                return ""
+        except sqlite3.IntegrityError as exc:
+            if str(exc) == "OMH hold changed":
+                return ""
+            raise
+        kanban_db.add_comment(conn, task_id, "omh", said)
+    return "closed: its check passes and only an earlier refusal held it"
 
 
 def start_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: int) -> str:
@@ -1650,11 +1754,16 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
         parent_parts.append(f"{pid}@{sha[:12]}" if sha else f"{pid}@unrecorded")
     lineage_note = f" Required parent commits in HEAD: {', '.join(parent_parts)}." if parent_parts else ""
     needs = "OMH's own look at its files (commit what you changed; a file from outside stays as it is):" if contract.get("reads") else "a clean commit and"
+    ws = _verification_workspace(snapshot or {}, contract)
+    plain = ws is not None and _plain_folder(ws, snapshot or {})
+    if plain:
+        needs = "a passing check in its folder, which has no Git (do not run `git init`):"
     return (
         f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
-        + (" Work, commit and verify in HERMES_KANBAN_WORKSPACE, not a second checkout." if contract.get("card") else "")
+        + (" Work, commit and verify in HERMES_KANBAN_WORKSPACE, not a second checkout." if contract.get("card") and not plain else "")
     )
 
 
 from . import outcome_card as _outcome_card  # noqa: E402 - it runs its commands through this module
+from . import kanban_dag_guard as _dag_guard  # noqa: E402 - its evidence reader also loads this module

@@ -16,6 +16,7 @@ export const WHATS_NEW_SHOWN_KEY = "omher.whatsNew.shown";
 
 /** Release order and item order stay the same in every language. */
 const releaseKeys: Readonly<Record<string, readonly Key[]>> = {
+  "1.5.1": ["wn.swarm", "wn.assignments", "wn.recheck"],
   "1.4.0": ["wn.terminalBackground", "wn.secureCard", "wn.connections", "wn.answers", "wn.phone"],
   "1.3.10": ["wn.approvals", "wn.scheduled", "wn.avatars", "wn.smallScreens", "wn.attachments"],
   "1.3.9": ["wn.agentRows", "wn.reconnect", "wn.usage", "wn.roomWidth"],

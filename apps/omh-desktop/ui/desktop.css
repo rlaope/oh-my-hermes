@@ -458,6 +458,64 @@ main {
   height: 11px;
   color: var(--accent-ink);
 }
+.activity .smallEyes i {
+  position: relative;
+  overflow: hidden;
+  border-radius: 42%;
+  transform-origin: center center;
+}
+.activity .smallEyes i::after {
+  content: "";
+  position: absolute;
+  inset: -40% -2px;
+  background: linear-gradient(
+    180deg,
+    transparent 20%,
+    color-mix(in srgb, #ffffff 82%, var(--pink)) 50%,
+    transparent 80%
+  );
+  opacity: 0.72;
+  animation: eyeScan 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+.activity .smallEyes i:first-child {
+  animation: eyeThinkL 9.2s ease-in-out infinite;
+}
+.activity .smallEyes i:last-child {
+  animation: eyeThinkR 9.2s ease-in-out infinite;
+}
+@keyframes eyeScan {
+  0%, 100% { transform: translateY(-75%); opacity: 0.2; }
+  50% { transform: translateY(75%); opacity: 0.85; }
+}
+@keyframes eyeThinkL {
+  0%, 18% { transform: translate(0, 0) scaleY(1); }
+  24%, 38% { transform: translate(0.7px, 0.5px) scaleY(0.46) rotate(-5deg); }
+  45%, 56% { transform: translate(-0.8px, -0.4px) scaleY(1); }
+  59% { transform: translate(0, 0) scaleY(0.14); }
+  62%, 68% { transform: translate(0, 0) scaleY(1); }
+  74%, 84% { transform: translate(0, 0.6px) scaleY(0.24); }
+  90%, 100% { transform: translate(0, 0) scaleY(1); }
+}
+@keyframes eyeThinkR {
+  0%, 18% { transform: translate(0, 0) scaleY(1); }
+  24%, 38% { transform: translate(0.7px, -0.5px) scaleY(1.06); }
+  45%, 56% { transform: translate(-0.8px, -0.4px) scaleY(1); }
+  59% { transform: translate(0, 0) scaleY(0.14); }
+  62%, 68% { transform: translate(0, 0) scaleY(1); }
+  74%, 84% { transform: translate(0, 0.6px) scaleY(0.24); }
+  90%, 100% { transform: translate(0, 0) scaleY(1); }
+}
+.presencePaused .activity .smallEyes i,
+.presencePaused .activity .smallEyes i::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity .smallEyes i,
+  .activity .smallEyes i::after {
+    animation: none;
+  }
+}
 .logo {
   position: relative;
   width: min(363px, 68%);
@@ -517,7 +575,7 @@ textarea {
   width: 100%;
   height: 56px;
   padding: 3px 6px;
-  font-size: 15px;
+  font-size: var(--chat-font-size, 14px);
   line-height: 1.5;
   color: var(--ink);
 }
@@ -534,17 +592,19 @@ textarea::placeholder {
   color: var(--subtle-ink);
 }
 .tools .model {
-  border-radius: 22px;
+  border-radius: 8px;
   color: var(--ink);
   font-size: 13px;
-  gap: 7px;
-  background: var(--raise);
-  padding: 4px 11px;
+  font-weight: 500;
+  gap: 6px;
+  background: transparent;
+  padding: 4px 8px;
   min-width: 0;
-  max-width: 50%;
+  max-width: 57%;
 }
-.model:hover {
-  background: var(--edge);
+.model:hover,
+.tools .model:is(:focus-visible, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 .tools .send {
   background: var(--brand);
@@ -1244,15 +1304,27 @@ aside {
 
 .threadCanvas {
   width: min(100%, 838px);
-  padding: 26px 34px 24px;
+  padding: 26px 34px 56px;
   gap: 23px;
-  line-height: 1.8;
-  font-size: 15px;
+  line-height: 1.68;
+  font-size: var(--chat-font-size, 14px);
   letter-spacing: 0;
 }
 .bottom {
   width: min(calc(100% - 64px), 770px);
-  margin-bottom: 18px;
+  margin: 6px auto 20px;
+  padding-top: 8px;
+  position: relative;
+}
+.bottom::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  top: -28px;
+  height: 36px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 82%, transparent));
 }
 .answer {
   display: block;
@@ -1261,7 +1333,7 @@ aside {
   display: none;
 }
 .user {
-  font-size: 14px;
+  font-size: var(--chat-font-size, 14px);
   background: var(--raise);
   border-radius: 18px;
   padding: 11px 17px;
@@ -1269,8 +1341,8 @@ aside {
 }
 .answer p,
 .prose p {
-  margin: 0 0 13px;
-  line-height: 1.82;
+  margin: 0 0 12px;
+  line-height: 1.68;
   color: var(--ink);
   overflow-wrap: anywhere;
   word-break: keep-all;
@@ -1639,7 +1711,7 @@ aside {
 
 @media (max-width: 1180px) {
   .threadCanvas {
-    padding: 21px 20px;
+    padding: 21px 20px 48px;
   }
   .graphlayer,
   .bottom {
@@ -1685,7 +1757,7 @@ aside {
     max-width: calc(100% + 26px);
   }
   .threadCanvas {
-    padding: 14px 16px;
+    padding: 14px 16px 40px;
     gap: 17px;
   }
   .graphlayer,
@@ -1693,16 +1765,16 @@ aside {
     width: calc(100% - 28px);
   }
   .user {
-    font-size: 13px;
+    font-size: calc(var(--chat-font-size, 14px) - 1px);
   }
   .top {
     min-height: 46px;
   }
   .threadCanvas {
-    font-size: 14px;
+    font-size: var(--chat-font-size, 14px);
   }
   .bottom {
-    margin-bottom: 12px;
+    margin-bottom: 14px;
   }
   .diagram .node .row {
     gap: 4px;

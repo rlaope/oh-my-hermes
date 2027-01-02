@@ -1,5 +1,6 @@
 import { btn, esc, icon, spin } from "./art.js"
 import { activeChat, allChats } from "./tabs.js"
+import { doctorSection } from "./omhTools.js"
 
 const labels = { both: "Update both", hermes: "Update Hermes", omh: "Update OMH", desktop: "Update Desktop" }
 const reconnect = "Desktop reconnects automatically. Shared gateways keep running and may need a restart later."
@@ -67,6 +68,8 @@ export function versionsPage(s) {
     "<p>" + (both ? 'Choose <b>Update both</b> to run <code>hermes update</code> followed by <code>omh update</code>. ' : "") +
     (s.offline ? offlineNotice : reconnect) + "</p>" +
     '<h3>Recovery</h3>' +
+    (s.env?.gateway_restart_pending ? '<p class="updateHold" role="status">Shared gateway restart needed. Hermes may still be using old code.</p>' +
+      (s.restartRetry ? btn("cancelGatewayRetry", "Cancel idle restart", "soft") : "") : "") +
     '<div class="restartRow row"><span class="space">' + (s.restartReady ? "Updates are ready. Restart when convenient." : "Reopen your saved conversations after restarting.") + "</span>" +
     btn("restart", icon("refresh") + "Restart Desktop…", "soft", "", !!restartBlock(s)) + "</div>" +
     (restartBlock(s) ? '<p class="updateHold">' + esc(restartBlock(s)) + "</p>" : "") +
@@ -88,7 +91,8 @@ export function versionsPage(s) {
     '<div class="row diagnosticsActions">' +
     btn("showDiagnostics", icon("term") + "View diagnostics log", "soft") +
     btn("copyDiagnostics", icon("copy") + "Copy diagnostics", "soft") +
-    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p></div>'
+    '</div><p>Shows Desktop version, platform and redacted adapter logs from this device. No secrets or chat transcripts are included.</p>' +
+    doctorSection(s) + '</div>'
 }
 
 export function requestUpdate(s, target, { confirmAction, render, notify, invoke, recover, restartPrompt }) {
@@ -185,6 +189,9 @@ export function availableUpdates(s) {
 }
 
 export function updateNotice(s) {
+  if (s.env?.gateway_restart_pending)
+    return btn("versions", icon("refresh") + '<i class="updateDot" aria-hidden="true"></i>', "icon sidebarUpdate",
+      s.restartRetry ? "Gateway restart waiting for idle" : "Shared gateway restart needed", !!(s.updating || s.restarting || s.restoring))
   const updates = availableUpdates(s)
   if (!updates.length || s.restartReady || s.offline) return ""
   const label = "Update available · " + updates.map(item => item.name + " " + item.version).join(" · ")
@@ -290,6 +297,7 @@ function restartContent(s, gatewayOnly) {
   const blocked = restartBlock(s, scope)
   return '<p>' + (gatewayOnly ? "Restart the shared Hermes gateway and reconnect this app?" :
     (s.restartReady ? "Update installed. " : "") + "Your saved conversations will reopen. Persistent work may need Resume.") + "</p>" +
+    (s.env?.gateway_restart_pending ? '<p class="updateHold">Shared gateway restart needed. If you select it and Hermes reports live work, Desktop will retry only the gateway when idle. Cancel in Settings → Updates.</p>' : "") +
     (!gatewayOnly ? btn("restartGateway", icon(s.restartGateway ? "tick" : "box") +
       '<span class="space">Also restart the shared Hermes gateway</span>', "restartChoice wide",
       "Also restart the shared Hermes gateway", false, !!s.restartGateway) : "") +
@@ -312,26 +320,72 @@ export function requestRestart(s, { modal, render, notify, invoke, remember, rec
       const scope = gatewayOnly ? "gateway" : s.restartGateway ? "both" : "app"
       const block = restartBlock(s, scope)
       if (block) return notify(block)
-      s.restarting = true
-      render()
-      try {
-        if (scope !== "gateway") remember?.()
-        const result = await invoke("desktop_restart", { confirmed: true, scope, profile: s.profile || "default" })
-        if (result?.ok !== true) throw Error(result?.message || "Restart could not be confirmed.")
-        if (scope === "gateway") {
-          s.restartRuntime = false
-          await recover?.(true)
-          notify(result.message || "Gateway restarted. Check the latest response before resuming work.")
-        }
-      } catch (error) {
-        s.restartError = error?.message || String(error)
-        notify(s.restartError)
-      } finally {
-        s.restarting = false
-        render()
-      }
+      s.restartRetry = null
+      await performRestart(s, scope, { render, notify, invoke, remember, recover })
     },
   })
+}
+
+async function performRestart(s, scope, { render, notify, invoke, remember, recover }) {
+  const epoch = s.epoch, profile = s.profile, marker = s.env?.gateway_restart_pending
+  s.restarting = true
+  s.restartError = ""
+  render()
+  try {
+    if (scope !== "gateway") remember?.()
+    const result = await invoke("desktop_restart", { confirmed: true, scope, profile: profile || "default" })
+    if (epoch !== s.epoch || profile !== s.profile) return
+    if (result?.busy === true && scope !== "app") {
+      if (marker && marker === s.env?.gateway_restart_pending) {
+        s.restartRetry = { epoch, profile, marker }
+        return notify("Hermes is busy. Desktop will retry the gateway restart when idle.")
+      }
+      throw Error("Hermes has running work. Try again when idle.")
+    }
+    if (result?.ok !== true) throw Error(result?.message || "Restart could not be confirmed.")
+    if (scope === "gateway") {
+      s.restartRuntime = false
+      await recover?.(true)
+      notify(result.message || "Hermes accepted the gateway restart.")
+    }
+  } catch (error) {
+    s.restartError = error?.message || String(error)
+    notify(s.restartError)
+  } finally {
+    s.restarting = false
+    render()
+  }
+}
+
+// Consent lasts for one update on one connected profile. A detached restart
+// being accepted does not prove the fleet has replaced the old processes.
+export async function checkRestartDebt(s, actions) {
+  const marker = s.env?.gateway_restart_pending
+  if (!marker || !s.connected || s.restoring || s.updating || s.restarting || s.checkingRestart) return
+  const epoch = s.epoch, profile = s.profile, retry = s.restartRetry
+  s.checkingRestart = true
+  try {
+    const env = await actions.environment()
+    if (s.epoch !== epoch || s.profile !== profile || marker !== s.env?.gateway_restart_pending ||
+        s.restoring || s.updating || s.restarting || typeof env?.gateway_restart_pending !== "string") return
+    if (env.gateway_restart_pending !== marker) {
+      s.restartRetry = null
+      s.env.gateway_restart_pending = env.gateway_restart_pending
+      actions.render()
+      return
+    }
+    if (!retry || retry !== s.restartRetry) return
+    if (retry.epoch !== epoch || retry.profile !== profile || retry.marker !== marker) {
+      s.restartRetry = null
+      actions.render()
+      return
+    }
+    if (s.modal || restartBlock(s, "gateway")) return
+    s.restartRetry = null
+    await performRestart(s, "gateway", actions)
+  } finally {
+    s.checkingRestart = false
+  }
 }
 export function toggleRestartGateway(s, render) {
   if (!s.modal?.restart || s.modal.gatewayOnly) return

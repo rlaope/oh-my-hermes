@@ -1,11 +1,14 @@
 """OMH thin native Hermes plugin bundle.
 
 Discovery contract markers (must remain within the first 8 KB of this file for
-Hermes' text-scanning loaders in ``plugins/memory/__init__.py`` and
-``plugins/context_engine/__init__.py``):
+Hermes' text-scanning loader in ``plugins/memory/__init__.py``):
 - ``register_memory_provider`` (``OmhMemoryProvider``)
-- ``register_context_engine`` (``omh_local`` opt-in context engine)
 - ``register_delegation_provider`` (OMH delegation backend)
+
+Hermes' context-engine loader scans the same window and lists any plugin that
+names its contract there as an engine called after the directory. OMH has no
+``omh`` engine (only the opt-in ``omh_local``, which loads through the general
+plugin path), so that contract is named in ``local_context_engine.py``, not here.
 """
 
 from __future__ import annotations
@@ -188,46 +191,6 @@ def _register_optional_middleware(ctx: object, kind: str, callback: object) -> N
     if _middleware_already_registered(ctx, kind, callback):
         return
     _register_optional_surface(ctx, "register_middleware", kind, callback)
-
-
-def _register_local_context_engine(
-    ctx: object,
-    *,
-    build_engine: object,
-    read_posture: object,
-) -> None:
-    """Register OMH's KV-cache-safe epoch observation-masking ContextEngine only when explicitly selected.
-
-    Hermes allows only ONE plugin ContextEngine globally. Never squat the slot
-    unless ``context.engine: omh_local`` is configured in ``config.yaml`` or
-    ``OMH_LOCAL_CONTEXT_ENGINE=on`` / ``local_context_engine: on`` is set.
-    """
-    if not callable(getattr(ctx, "register_context_engine", None)):
-        return
-    if _context_engine_slot_occupied(ctx):
-        return
-    if not callable(build_engine) or not callable(read_posture):
-        return
-    posture = read_posture()
-    if not isinstance(posture, dict):
-        return
-    mode = posture.get("local_context_engine_mode")
-    selected_engine = str(posture.get("context_engine") or "").strip().casefold()
-    if mode == "off" or (mode != "on" and selected_engine != "omh_local"):
-        return
-    try:
-        ce_mod = import_module("agent.context_engine")
-        base_cls = getattr(ce_mod, "ContextEngine", None)
-    except ModuleNotFoundError:
-        return
-    if base_cls is None:
-        return
-    ctx_len = posture["context_length"] if isinstance(posture.get("context_length"), int) else 32_768
-    if callable(getattr(ctx, "register_context_engine", None)):
-        try:
-            ctx.register_context_engine(build_engine(base_cls, context_length=ctx_len))  # type: ignore[attr-defined]
-        except (TypeError, ValueError):
-            return
 
 
 def _is_secondary_memory_collector(ctx: object) -> bool:
@@ -587,7 +550,7 @@ def register(ctx: _PluginContext) -> None:
     # masking. Local optimization is a cloud no-op in `auto`; delegated
     # speed is a separate policy for identified OMH children (rule 131).
     from .delegation_ledger import delegate_call_middleware
-    from .local_context_engine import build_local_context_engine
+    from .local_context_engine import register_local_context_engine
     from .local_middleware import (
         local_llm_execution_middleware,
         local_tool_request_middleware,
@@ -613,11 +576,9 @@ def register(ctx: _PluginContext) -> None:
 
     _register_optional_hook(ctx, "on_session_finalize", _omh_session_boundary)
     _register_optional_hook(ctx, "on_session_reset", _omh_session_boundary)
-    _register_local_context_engine(
-        ctx,
-        build_engine=build_local_context_engine,
-        read_posture=read_local_runtime_posture,
-    )
+    # Hermes holds one plugin engine; never take a slot another plugin already filled.
+    if not _context_engine_slot_occupied(ctx):
+        register_local_context_engine(ctx, read_posture=read_local_runtime_posture)
     get_config = getattr(ctx, "get_config", None)
     browser_config = get_config("browser_adapter", {}) if callable(get_config) else {}
     if isinstance(browser_config, dict) and browser_config.get("enabled") is True:

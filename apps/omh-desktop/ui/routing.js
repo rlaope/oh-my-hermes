@@ -3,6 +3,7 @@ import { mark } from "./render.js"
 import { distinctModelLabels } from "./modelLabel.js"
 import { projectArgs } from "./project.js"
 import { rpc } from "./rpc.js"
+import { localModelsSection } from "./omhTools.js"
 
 const title = (key) => key.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase())
 const level = (key) => key === "xhigh" ? "Extra high" : key === "none" ? "Off" : title(key || "auto")
@@ -171,7 +172,7 @@ export function routingPage(s) {
       (!["default", "omh"].includes(r.backend) ? '<p class="amber">' +
         (r.backend === "unknown" ? "Hermes could not confirm its delegation backend." :
           "The active Hermes backend may override these preferences.") + "</p>" : "") +
-      (open ? "" : errorText(r)) + categoryList(r)) + "</div>" +
+      (open ? "" : errorText(r)) + categoryList(r)) + localModelsSection(s) + "</div>" +
     (open ? '<div class="shade"><section class="pop routingPicker' + (reset || presets ? " resetting" : "") +
       '" role="dialog" aria-modal="true" aria-label="' + (presets ? "Project presets" : esc("Routing for " + title(row.category))) + '">' +
       errorText(r) + (presets ? presetDialog(r) : reset ? confirmReset(r, row) : picker(r, row)) + "</section></div>" : "")

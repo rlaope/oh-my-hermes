@@ -74,6 +74,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "subagents.interrupt": ok("bot, session id and subagent id the server listed"),
   "subagents.roster": ok("bot name only"),
   "delegation.status": ok("bot name only"),
+  "swarm.control": { send: "never", key: HERE, why: "Local desktop coordinates selected bots only" },
   "omh.delegated_fast": { send: "never", key: BACKUP, why: "desktop-only delegated speed preference" },
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
@@ -306,4 +307,25 @@ export function remoteRefusal(op: string, params: Record<string, unknown> | unde
   if (r.send === "always") return null;
   if (r.send === "never") return r.key;
   return given(params?.[r.field]) ? r.key : null;
+}
+
+const WIN_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+const WSL_PATH_FIELDS = ["cwd", "path", "output_dir", "folder"] as const;
+
+/** True when `v` looks like a Windows drive (`C:\...`) or UNC (`\\wsl$\...`) host path. */
+export function isWindowsHostPath(v: unknown): boolean {
+  return typeof v === "string" && WIN_PATH_RE.test(v.trim());
+}
+
+/** In WSL2 backend mode (rule 136), workspace ops (`files.codegraph`, `files.tree`, `folder.open`, `panel.diff`, ...)
+ *  run natively against WSL2's POSIX filesystem, but raw Windows drive/UNC paths are refused before the socket so
+ *  Windows host folders never leak into WSL2 state files. */
+export function wslRefusal(_op: string, params: Record<string, unknown> | undefined): Key | null {
+  if (!params) return null;
+  for (const field of WSL_PATH_FIELDS) {
+    if (isWindowsHostPath(params[field])) return "wsl.noWinPath";
+  }
+  const folders = params.folders;
+  if (Array.isArray(folders) && folders.some(isWindowsHostPath)) return "wsl.noWinPath";
+  return null;
 }
