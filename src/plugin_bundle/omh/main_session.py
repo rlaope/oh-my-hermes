@@ -89,7 +89,7 @@ _NO_HISTORY = object()
 # A message that only asks to see something gets no note under what was read; one that names a change or something wrong does.
 _ASKS_TO_CHANGE = re.compile(
     r"\b(?:fix\w*|add|change|make|remove|delete|update|implement|create|rename|refactor|should|must|needs?|wrong|too|broken|bug|"
-    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|repair\w*|solve|resolve|resolva|arrum\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b",
+    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|arrum\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b",
     re.IGNORECASE)
 _ASKS_TO_SEE = re.compile(
     r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:show|read|list|find|search|look|check|tell|explain|summari[sz]e|"
@@ -98,9 +98,11 @@ _ASKS_TO_SEE = re.compile(
     re.IGNORECASE)
 # Asking why something went wrong is not asking to mend it.
 _ASKS_TO_EXPLAIN = re.compile(
-    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:tell\s+me\s+why|explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
+    r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:me\s+)?(?:tell\s+me\s+why|diga\s+por\s*que|explain|summari[sz]e|expli(?:que|ca|car)|resum[aei]r?)\b",
     re.IGNORECASE)
 _SYMPTOM = re.compile(r"\b(?:wrong|broken|bug|errors?|fail\w*|crash\w*|slow|erro|falh\w+|lent[oa])\b", re.IGNORECASE)
+# A second request after the explanation, whatever its verb: "explain why it failed and patch it".
+_AND_MORE = re.compile(r"\b(?:and|then|e|depois)\b|[;.?!,]\s+\w", re.IGNORECASE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -1463,6 +1465,8 @@ def _routine(words: str) -> bool:
     if _ASKS_TO_MAKE.match(words):
         return False
     if _ASKS_TO_EXPLAIN.match(words):
+        if _SYMPTOM.search(words) and _AND_MORE.search(words):
+            return False
         return not _ASKS_TO_CHANGE.search(_SYMPTOM.sub("", words))
     return not _ASKS_TO_CHANGE.search(words) and (words.rstrip().endswith("?") or bool(_ASKS_TO_SEE.match(words)))
 

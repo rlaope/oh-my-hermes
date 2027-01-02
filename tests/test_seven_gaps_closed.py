@@ -557,5 +557,54 @@ class FourthReviewTests(Case):
         self.assertTrue(main_session._routine("Tell me why the tests failed."))
 
 
+class FifthReviewTests(Case):
+    def test_any_runner_in_a_passing_chain_is_a_receipt(self) -> None:
+        for number, (command, output) in enumerate((
+            ("export MYPYPATH=src && uv run mypy src", "Success: no issues found in 12 source files"),
+            ("git status --short && uv run ruff check --quiet .", "M a.py"),
+            ("npm run build && npx tsc --noEmit", "built in 1.2s"),
+            ("git status --short && ./gradlew test", "BUILD SUCCESSFUL in 3s"),
+            ("git status --short && ./tools/verify.sh", "verify: all checks green (0 errors)"),
+            ("git log --oneline -1 && pytest -q", "abc fix\n5 passed, 3 skipped in 0.1s"),
+        )):
+            with self.subTest(command=command):
+                turn = f"{TID}-{number}"
+                turn_truth.record_bound(SID, turn, ["terminal"])
+                terminal(command, turn_id=turn, output=output)
+                self.assertEqual(verbs("All tests passed.", turn), [])
+
+    def test_another_steps_output_does_not_certify_the_runner(self) -> None:
+        for number, (command, output) in enumerate((
+            ("cd /tmp # && pytest -q", ""),
+            ("git log -1 # && pytest -q", "commit abc\n    Tested: 31 passed"),
+            ("git log --oneline -3 && pytest -q", "abc fix: 5 passed\n3 skipped in 0.02s"),
+            ("echo OK && exit 0 && pytest -q", "OK"),
+        )):
+            with self.subTest(command=command):
+                turn = f"{TID}-{number}"
+                turn_truth.record_bound(SID, turn, ["terminal"])
+                terminal(command, turn_id=turn, output=output)
+                self.assertEqual(verbs("All tests passed.", turn), ["tested"])
+
+    def test_a_failed_delivery_check_excuses_no_claim(self) -> None:
+        turn_truth.record_bound(SID, TID, ["terminal"])
+        for text, verb in (("All tests passed, but the deploy check failed.", "tested"),
+                           ("I fixed the bug, but the deploy check failed.", "fixed"),
+                           ("Os testes passaram, mas o check de deploy falhou.", "tested")):
+            with self.subTest(text=text):
+                self.assertIn(verb, verbs(text))
+        self.assertEqual(verbs("I tested it, but push_tests.py failed."), [])
+
+    def test_a_second_request_is_a_change_and_a_question_is_not(self) -> None:
+        for text in ("Tell me why login failed and patch it.", "Tell me why CI failed and revert that commit",
+                     "Explique por que o login falhou e pode resolver?", "Explain why it failed. Rewrite the check."):
+            with self.subTest(text=text):
+                self.assertFalse(main_session._routine(text))
+        for text in ("How does OMH resolve model chains?", "Como o OMH resolve a cadeia de modelos?",
+                     "Show me repair_json_text", "Me diga por que os testes falharam."):
+            with self.subTest(text=text):
+                self.assertTrue(main_session._routine(text))
+
+
 if __name__ == "__main__":
     unittest.main()

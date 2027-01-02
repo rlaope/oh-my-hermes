@@ -813,8 +813,14 @@ def _record_terminal_unlocked(
     # 1. Test/check receipt
     test_info = _classify_test_or_check(command)
     mixed = test_info is None
-    if mixed and _RUNNER_PASS_RE.search(output):
+    if mixed:
         test_info = _classify_test_or_check(command, chain_passed=True)
+        # Other steps print too: a silent script says nothing here, and the last line is the runner's own count.
+        last_line = (output.strip().splitlines() or [""])[-1]
+        if test_info is not None and (
+                (test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(output))
+                or (_SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
+            test_info = None
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
@@ -1113,10 +1119,10 @@ _SKIP_PREFIX_RE: Final = re.compile(r"(?i)^\W*skip(?:ped|ping)?\b")
 _ZERO_TESTS_RE: Final = re.compile(r"(?i)\b(?:no tests ran|ran\s+0\s+tests)\b")
 _SKIP_COUNT_RE: Final = re.compile(r"(?i)\b[1-9]\d*\s+skipped\b|\b0\s+passed\b")
 _ZERO_PASSED_RE: Final = re.compile(r"(?i)\b0\s+passed\b")
-# What a runner itself prints on success. A mixed `&&` chain needs it: exit 0 alone can come from
-# a comment, `exit 0` or `exec` that never reached the runner.
-_RUNNER_PASS_RE: Final = re.compile(
-    r"(?m)(?:\b[1-9]\d*(?:/\d+)?\s+(?:tests?\s+)?passed\b|^OK\b|^ok\s+\S|test result: ok|All checks passed)")
+# What a project script says when it passes; its format is its own.
+_SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
+# An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
+_ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
 _PASS_MARK_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok)\b|[\u2713\u2714]|\b[1-9]\d*/\d+\b")
 
 
@@ -1207,8 +1213,14 @@ def _classify_test_or_check(command: str, *, chain_passed: bool = False) -> tupl
         return None
     matched: list[tuple[str, tuple[str, ...]]] = []
     for seg in segments:
+        if any(tok.startswith("#") for tok in seg):
+            return None  # a comment: what follows it never ran
         core = _strip_env_prefix(seg)
         if not core:
+            if chain_passed:
+                continue
+            return None
+        if core[0] in _ENDS_SHELL:
             return None
         if _basename(core[0]) == "cd":
             continue
