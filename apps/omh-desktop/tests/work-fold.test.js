@@ -191,3 +191,31 @@ test("steps before a long note get no tick until the turn ends", () => {
   const rows = [ask, read("/a.py"), run("ls"), say("Long note. ".repeat(40)), { role: "tool", name: "terminal", args: "{}", text: "" }]
   assert.match(show(rows, { running: true, turnStart: 1 }), /data-mood="unsure"/)
 })
+
+test("a stopped round and the automatic round after it keep their own lines", () => {
+  const c = conversation({}); c.messages = [ask, read("/a.py"), run("ls"), run("pwd")]; c.running = true; c.turnStart = 1; c.streamId = "t1"
+  observe(c, "message.complete", { turn_id: "t1", status: "interrupted" })
+  observe(c, "message.start", { turn_id: "t2" })
+  c.messages.push(read("/b.py"), run("ls -l"))
+  assert.deepEqual([...transcript(c).matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]), ["stopped", "think"])
+})
+
+test("every step is drawn exactly once, wherever turns end and long chats begin", () => {
+  let seed = 7
+  const chance = n => (seed = seed * 16807 % 2147483647) % n
+  for (let chat = 0; chat < 400; chat++) {
+    const rows = [ask]
+    for (let i = 1, size = 3 + chance(chat % 10 ? 12 : 110); i < size; i++) {
+      const row = [() => ask, () => say("Note " + i), () => say("Long. ".repeat(60)), () => run("step-" + i + "-x")][Math.min(3, chance(9))]()
+      rows.push({ ...row, ...(chance(5) ? {} : { turnEnd: true }) })
+    }
+    const c = conversation({}); c.messages = rows; c.showEarlier = true
+    if (chance(2)) Object.assign(c, { running: true, turnStart: chance(rows.length) })
+    for (const compact of [true, false]) {
+      const html = transcript(c, undefined, compact)
+      const drawn = [...html.matchAll(/data-row="(\d+)"/g)].map(m => +m[1]).filter(i => rows[i].role === "tool")
+      const from = rows.length - (/earlierMsgsBar/.test(html) ? rows.length - +html.match(/Show (\d+) earlier/)[1] : rows.length)
+      assert.deepEqual(drawn.sort((a, b) => a - b), rows.flatMap((row, i) => row.role === "tool" && i >= from ? [i] : []), "chat " + chat)
+    }
+  }
+})

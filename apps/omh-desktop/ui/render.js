@@ -581,7 +581,7 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
       const rewind = canRewind
         ? '<div class="userActions">' + btn("rewindTurn:" + i, icon("refresh") + "Rewind & edit", "", "Rewind conversation to this turn and edit") + "</div>"
         : ""
-      const bubble = files + (message ? (canRewind ? '<div class="userTurn">' : "") + '<div class="user">' +
+      const bubble = files + (message ? (canRewind ? '<div class="userTurn">' : "") + '<div data-question="' + i + '" class="user">' +
         userMessage(message, catalog, idFormatter(c, i)) + "</div>" + rewind + (canRewind ? "</div>" : "") : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
@@ -601,9 +601,10 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
         "</section></details>"
       )
     if (r.role === "tool") {
-      if (c.messages[i - 1]?.role === "tool") return ""
+      const before = offset ? c.messages[i - 1] : null
+      if (before?.role === "tool" && !before.turnEnd) return ""
       let end = i + 1
-      while (c.messages[end]?.role === "tool") end++
+      while (c.messages[end]?.role === "tool" && !c.messages[end - 1].turnEnd) end++
       return toolFlow(c.messages, i, end, c.info?.cwd)
     }
     const shown = revealedText(r)

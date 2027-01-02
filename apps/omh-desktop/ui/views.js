@@ -25,6 +25,7 @@ import { textOf } from "./state.js"
 import { interview } from "./interview.js"
 import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
+import { questionRail } from "./questionRail.js"
 import { dockOpen } from "./taskDock.js"
 
 export const base = (path) =>
@@ -373,7 +374,7 @@ export function body(s, includeSidebar = true) {
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : chatSearchBar(s.chatSearch) +
-            '<div class="content scroll"><div class="threadCanvas">' +
+            questionRail(c) + '<div class="content scroll"><div class="threadCanvas">' +
             transcript(c, catalogFor(s), s.compactUpdates) +
             "</div></div>" +
             taskView(c, s.snow !== false && !s.restoring && !s.offline) +

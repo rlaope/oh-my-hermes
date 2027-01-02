@@ -23,6 +23,8 @@ Use the 14px native system stack with CJK fallbacks in desktop.css. Reserve the 
 
 One line stands for a whole stretch of work: "Working" and the time while it runs, then "Worked for", the time and what was done. Open it for the steps and short notes in order. Keep answers, questions, decisions, pictures and the step that stopped the work outside, with the pictures of the whole stretch in one gallery. Count failed, blocked and unanswered steps in the line in amber. The Hermes eyes lead a live line: they read along while a step runs, wander while it thinks, and close on a tick when the work held or a cross when it stopped. Light sweeps over "Working" and "Thinking" beside them, and stops when the turn waits for an answer. Every other row has at most one moving thing. Show a time only when Hermes gave one. Name a long script by its steps, always with anything that deletes, publishes or reaches out, and keep the script in the details. Show it as written when it cannot be read with certainty. What Hermes writes to itself is one quiet line, never a message from the person.
 
+A dot for each question runs down the left edge of a chat. The bright one is where you are. Hover shows the question, the start of its answer, its place and date; a click goes there, opening folded turns when needed.
+
 ## Appearance
 
 The values above describe the default Dark theme. Define each palette once

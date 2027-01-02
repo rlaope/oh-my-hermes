@@ -53,7 +53,7 @@ export function foldWork(c, rows, notes, first) {
   for (let start = first; start < all.length; start++) {
     if (all[start].role !== "tool" && !notes.has(start)) continue
     let end = start
-    while (end < all.length && (all[end].role === "tool" || notes.has(end))) end++
+    while (end < all.length && (all[end].role === "tool" || notes.has(end)) && !(end > start && all[end - 1].turnEnd)) end++
     const tools = []
     for (let i = start; i < end; i++) if (all[i].role === "tool") tools.push(toolRow(all[i], i, c.info?.cwd))
     const after = following(all, end)
@@ -65,10 +65,11 @@ export function foldWork(c, rows, notes, first) {
       tool === last && !running && ["failed", "blocked", "missing"].includes(tool.phase))
     const kept = new Set(outside.map(tool => tool.index))
     const inside = tools.filter(tool => !kept.has(tool.index))
-    if (inside.length < 2) { start = end; continue }
+    if (inside.length < 2) { start = end - 1; continue }
     // A long turn is drawn from its middle. The line still speaks for the whole stretch, and keeps its key as it grows.
     let begin = start
-    while (begin > 0 && begin <= first && (all[begin - 1].role === "tool" || notes.has(begin - 1))) begin--
+    while (begin > 0 && begin <= first && (all[begin - 1].role === "tool" || notes.has(begin - 1)) &&
+      !all[begin - 1].turnEnd) begin--
     let key = begin
     while (all[key].role !== "tool") key++
     for (let i = start - 1; i >= begin; i--) if (all[i].role === "tool") {
@@ -105,7 +106,7 @@ export function foldWork(c, rows, notes, first) {
       '</summary><div class="workSteps">' + inner + "</div></details>" + beneath
     for (let i = start + 1; i < end; i++) rows[i - first] = ""
     live ||= running
-    start = end
+    start = end - 1
   }
   return live
 }
