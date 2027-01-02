@@ -824,8 +824,10 @@ def _record_terminal_unlocked(
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
         if (test_info[0].endswith((".sh", ".py")) and not output.strip()) or _only_skipped(output):
             return
-        if "--if-present" in command and not (
-                _TESTS_RAN_RE.search(output) or (not mixed and _NODE_DOT_RE.search(output))):
+        # Node's dot reporter prints the same dot for a pass and a skip.
+        if _DOT_LINE_RE.search(output) and not _TESTS_RAN_RE.search(output):
+            return
+        if "--if-present" in command and not _TESTS_RAN_RE.search(output):
             return
         head, targets = test_info
         _append_bounded(state.test_checks, TestCheckReceipt(cmd_head=head, targets=targets, exit_code=0))
@@ -1132,7 +1134,7 @@ _SCRIPT_PASS_RE: Final = re.compile(r"(?i)\b(?:pass(?:ed)?|ok|green|success\w*)\
 # `--if-present` may find no test script at all: require evidence that a runner ran tests.
 _TESTS_RAN_RE: Final = re.compile(
     r"(?im)\b[1-9]\d*\s+(?:tests?\s+)?(?:passed|passing)\b|\bpass(?:ed)?:?\s+[1-9]|^ok\b|\bran\s+[1-9]\d*\s+tests?\b")
-_NODE_DOT_RE: Final = re.compile(r"(?m)^> node\s+[^\n]*--test-reporter(?:=|\s+)dot\b[^\n]*\n(?:\s*\n)?[.]+[ \t]*$")
+_DOT_LINE_RE: Final = re.compile(r"(?m)^[.]+[ \t]*$")
 _TAP_SKIP_RE: Final = re.compile(r"(?im)^ok\b[^\n]*#\s*(?:skip|todo)\b|^#\s*pass\s+0\s*$")
 # An `&&` chain that exits 0 ran every step, unless one of these ended the shell before the rest.
 _ENDS_SHELL: Final = frozenset({"exit", "exec", "return", "logout"})
@@ -1206,18 +1208,24 @@ def _only_skipped(output: str) -> bool:
         return False
     if _ZERO_TESTS_RE.search(output):
         return True
-    if "no tests to run" in output:  # `go test -run` that matched nothing still says ok
-        # In Go JSON a passing package does not prove that any test matched.
-        for line in output.splitlines():
-            if line.startswith("{"):
-                try:
-                    event = json.loads(line)
-                except (ValueError, RecursionError):
-                    continue
-                if isinstance(event, dict) and event.get("Action") == "pass" and event.get("Test"):
-                    return False
-            elif line.startswith("--- PASS: "):
+    # Go JSON emits a package-level pass even when every test was skipped.
+    go_json_seen = False
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(event, dict) and event.get("Action") in ("run", "pass", "skip"):
+            go_json_seen = True
+            if event.get("Action") == "pass" and isinstance(event.get("Test"), str) and event["Test"]:
                 return False
+    if go_json_seen:
+        return True
+    if "no tests to run" in output:  # `go test -run` that matched nothing still says ok
+        if any(line.startswith("--- PASS: ") for line in output.splitlines()):
+            return False
         if "[no tests to run]" not in output:
             return True
         return not any(

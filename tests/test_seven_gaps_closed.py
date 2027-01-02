@@ -649,7 +649,7 @@ class SixthReviewTests(Case):
             ("python3 -m unittest -q test_login # focused smoke test", "Ran 1 test in 0.1s\n\nOK"),
             ("python3 -m unittest -q test_login && exit 0", "Ran 1 test in 0.1s\n\nOK"),
             ("npm run test --if-present", "Tests:       5 passed, 5 total"),
-            ("npm run test --if-present", "> demo@1 test\n> node --test --test-reporter=dot\n\n.\n"),
+            ("npm run test --if-present", "TAP version 13\nok 1 runs\n# tests 1\n# pass 1\n"),
             ("go test -json ./... -run TestRoot", '{"Action":"pass","Test":"TestRoot"}\n'
              '{"Action":"output","Output":"testing: warning: no tests to run\\n"}\n{"Action":"pass"}\n'),
             ("go test ./... -run TestLogin", "ok  \texample.com/a\t0.1s\nok  \texample.com/b\t0.1s [no tests to run]"),
@@ -667,6 +667,10 @@ class SixthReviewTests(Case):
             ("go test -run TestTypo", "testing: warning: no tests to run\nPASS\nok  \texample.com/a\t0.1s [no tests to run]"),
             ("go test -run TestTypo", "testing: warning: no tests to run\nPASS\nok  \texample.com/a\t0.1s"),
             ("npm run test --if-present", "TAP version 13\nok 1 skip me # SKIP\n# tests 1\n# pass 0\n"),
+            ("npm run test --if-present", "> demo@1 test\n> node --test --test-reporter=dot\n\n.\n"),
+            ("npm run test", "npm notice run demo@1 test\n.\n"),
+            ("go test -json ./...", '{"Action":"run","Test":"TestSkip"}\n'
+             '{"Action":"skip","Test":"TestSkip"}\n{"Action":"pass","Package":"example.com/a"}\n'),
         )):
             with self.subTest(command=command):
                 self.assertEqual(self._claim(number, command, output), ["tested"])
