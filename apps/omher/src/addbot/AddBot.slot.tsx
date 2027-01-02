@@ -11,7 +11,7 @@ import "./addbot.css";
 import type { SlotProps } from "../features";
 import type { Bot } from "../lib/protocol";
 import { getStore, selectUnlisted, useStore } from "../state/store";
-import { Avatar, ChevronDown, ChevronRight, Popover, SearchIcon } from "../ui";
+import { AV, Avatar, ChevronDown, ChevronRight, Popover, SearchIcon } from "../ui";
 import { addAllToList, addToList, refreshBots } from "./bots";
 import { NewBotDialog } from "./NewBot";
 import { t } from "../i18n";
@@ -49,7 +49,7 @@ function HerePopover({ onClose, onNew, onSsh }: { onClose: () => void; onNew: ()
   const rows = listRows(others, q);
   const row = (b: Bot, nested = false) => (
     <div key={b.name} className={`ab-row${nested ? " ab-nested" : ""}`} data-testid={`addbot-${b.name}`}>
-      <Avatar bot={b.name} size={22} />
+      <Avatar bot={b.name} size={AV.sm} />
       <span className="ab-m">
         <span className="ab-n">
           {b.display_name}

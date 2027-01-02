@@ -11,7 +11,7 @@ import type { Bot } from "../../lib/protocol";
 import { botNames, chatTarget, useStore, type AppState, type SplitTaskItem } from "../../state/store";
 import { hhmm } from "../../app/time";
 import { t } from "../../i18n";
-import { Avatar } from "../../ui";
+import { AV, Avatar } from "../../ui";
 import { SentFiles } from "../parts/Attach";
 import { Markdown } from "../parts/Markdown";
 import { koText } from "../parts/textLang";
@@ -53,7 +53,7 @@ export function SplitTaskCard({ bot, item }: { bot: Bot; item: SplitTaskItem }) 
   return (
     <div className="card stk-card" data-testid="split-task" data-from={to.bot}>
       <div className="stk-head" data-testid="split-task-from">
-        <Avatar bot={to.bot} size={16} />
+        <Avatar bot={to.bot} size={AV.xs} />
         <span>{t("thread.taskFrom", { name })}</span>
         {item.ts > 0 && <span className="stk-time">· {hhmm(new Date(item.ts * 1000))}</span>}
       </div>

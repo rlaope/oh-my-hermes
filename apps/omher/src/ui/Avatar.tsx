@@ -160,7 +160,11 @@ export function useAvatar(bot: string): { src: string; own: boolean } {
   return own ? { src: own, own: true } : { src: avatarFor(bot), own: false };
 }
 
-export function Avatar({ bot, size = 32, className }: { bot: string; size?: number; className?: string }) {
+/** The sizes a face comes in: beside a word, in a dense row, in a header or a row, in the bot list, on a card, on a
+ *  page's head, and alone on a page. */
+export const AV = { xs: 16, sm: 20, md: 28, list: 34, lg: 40, xl: 64, hero: 112 } as const;
+
+export function Avatar({ bot, size = AV.md, className }: { bot: string; size?: number; className?: string }) {
   const { src, own } = useAvatar(bot);
   return (
     <img

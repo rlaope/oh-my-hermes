@@ -25,7 +25,7 @@ import { useTermAsks } from "../sessions/termAsks";
 import { selectSidebarBots, useStore } from "../state/store";
 import { RemoveThreadButton } from "../threads/ThreadTree";
 import { StatusGlyph } from "../threads/StatusGlyph";
-import { Avatar, ChevronDown, ChevronRight, PlusIcon } from "../ui";
+import { AV, Avatar, ChevronDown, ChevronRight, PlusIcon } from "../ui";
 import { AgentMark } from "../sessions/AgentMark";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
 import {
@@ -234,7 +234,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
                           onClick={() => void s.openThread(entry.bot.name, entry.row.thread)}
                         >
                           <span className="sp-row-ic">
-                            <Avatar bot={entry.bot.name} size={14} />
+                            <Avatar bot={entry.bot.name} size={AV.xs} />
                             <StatusGlyph status={entry.status} />
                           </span>
                           <span className="sp-row-text">

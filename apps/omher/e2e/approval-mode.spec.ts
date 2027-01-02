@@ -28,7 +28,7 @@ test("session YOLO needs confirmation and readback; main and thread stay separat
   await expect(page.getByTestId("model-pill")).toBeVisible();
   const control = page.getByTestId("approval-mode");
   await expect(control).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByTestId("approval-profile")).toHaveText("Default approval: Smart");
+  await expect(page.getByTestId("approval-profile")).toHaveText("Smart approval");
   await page.evaluate(() => { Object.assign(window, { confirm: async () => false }); });
   await control.click();
   await page.waitForTimeout(150);
@@ -157,4 +157,29 @@ test("two windows: a delayed write reply cannot undo the other window's change o
   release!();
   await expect(first).toHaveAttribute("aria-pressed", "false");
   expect(writes).toStrictEqual([true, false]);
+});
+test("a re-read keeps the last answer drawn but not usable, and lets it go when Hermes does not answer", async ({ page }) => {
+  let hold = false;
+  await page.routeWebSocket((url) => url.port === MOCK, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op !== "chat.approval_mode") return server.send(raw);
+      if (!hold) ws.send(JSON.stringify({ id: msg.id, ok: true, result: { yolo: true, profile: "smart", conversation: "c" } }));
+    });
+  });
+  await page.goto("/");
+  const control = page.getByTestId("approval-mode");
+  await expect(control).toHaveAttribute("aria-pressed", "true");
+  const paint = () => control.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))); // the colour fades in
+    return [getComputedStyle(el).color, getComputedStyle(el).fontWeight, el.getBoundingClientRect().width];
+  });
+  const before = await paint();
+  hold = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(control).toBeDisabled();
+  await expect(control).toContainText("YOLO ON");
+  expect(await paint()).toEqual(before);
+  await expect(control).toContainText("YOLO …", { timeout: 5000 });
 });

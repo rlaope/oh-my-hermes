@@ -6,6 +6,7 @@
 // went quiet for minutes says so instead of looking busy. A row opens to the whole task, its raw recent steps and its
 // answer. The card's run name opens that run in Plans. Read-only: nothing here assigns, steers or stops a subagent.
 // `SubagentLine` is the row alone, for any chat that shows subagents (SESSIONS too).
+import { AV } from "../../ui/Avatar";
 import { useRef, useState } from "react";
 import type { AppState, ChatItem, Fanout, SubagentRow } from "../../state/store";
 import { askOpen, botNames, chatTarget, getStore, subagentEnded, useStore } from "../../state/store";
@@ -105,7 +106,7 @@ export function SubagentLine({
       {/* who works: the harness's mark (Hermes for its own children) with the model's maker on its corner, ringed
           while it runs; a check (or a cross) once it is back */}
       <span className="sa-face sa-mark" title={whoLabel} aria-label={whoLabel} role="img" data-testid="subagent-mark" data-harness={who.harness}>
-        <LiveRing on={busy} size={20} gap={2} seed={sub.id}>
+        <LiveRing on={busy} size={AV.sm} gap={2} seed={sub.id}>
           <HarnessMark id={who.harness} size={20} />
         </LiveRing>
         {who.harness === "hermes" && sub.model && (

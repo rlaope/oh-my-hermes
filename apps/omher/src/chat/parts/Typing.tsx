@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Chat } from "../../state/store";
 import { answerSoFar, askOpen, turnHasActivity } from "../../state/store";
-import { Avatar, LiveRing, TypingDots } from "../../ui";
+import { AV, Avatar, LiveRing, TypingDots } from "../../ui";
 import { t } from "../../i18n";
 
 /** True while the typing dots show: a turn is running, nothing of its answer shows yet, no answer of this turn
@@ -27,8 +27,8 @@ export function awaitingFirstToken(chat: Chat | undefined, writing = chat?.turn 
  *  (as the bot's sidebar row does). */
 export function LiveFace({ bot, face, testId = "face-ring", on = true }: { bot: string; face?: ReactNode; testId?: string; on?: boolean }) {
   return (
-    <LiveRing on={on} size={28} gap={3} testId={testId} seed={bot}>
-      {face ?? <Avatar bot={bot} size={28} className="msg-face" />}
+    <LiveRing on={on} size={AV.md} gap={3} testId={testId} seed={bot}>
+      {face ?? <Avatar bot={bot} size={AV.md} className="msg-face" />}
     </LiveRing>
   );
 }

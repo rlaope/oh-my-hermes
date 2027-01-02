@@ -11,7 +11,7 @@ import { PanelButton } from "../chat/parts/PanelButton";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
 import { ComputerLine } from "../chat/computer/ComputerLine";
 import { latestAnswer } from "../chat/computer/needsScreen";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
 import { useHandover } from "./ThreadHandover";
@@ -39,7 +39,7 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
   const running = !!chat?.turn;
   const model = chat?.model || bot.model;
   const as = useMemo<Bot>(() => ({ ...bot, name: key, model, running }), [bot, key, model, running]);
-  const face = useMemo(() => <Avatar bot={bot.name} size={28} />, [bot.name]);
+  const face = useMemo(() => <Avatar bot={bot.name} size={AV.md} />, [bot.name]);
   // the pull requests its bot named (rule 40): read when the thread opens; a card under the answer that last named each
   const prs = useThreadPrs();
   useEffect(() => prs.read(bot.name, thread, "open"), [prs, bot.name, thread]);
@@ -67,7 +67,7 @@ export function ThreadChat({ bot, thread, peek }: { bot: Bot; thread: string; pe
     <>
       <header className="head th-head" data-testid="thread-header">
         <button type="button" className="who-btn" onClick={() => void s.openThread(bot.name, null)} data-testid="thread-back">
-          <Avatar bot={bot.name} size={26} />
+          <Avatar bot={bot.name} size={AV.md} />
           <span className="head-title th-head-bot" onPointerEnter={clippedTitle}>{bot.display_name}</span>
         </button>
         <span className="th-head-sep" aria-hidden="true">

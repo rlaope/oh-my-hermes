@@ -12,10 +12,17 @@ function Dots() {
   )}</g>;
 }
 
+const Alert = () => <>
+  <circle r="18" fill="#f0a53a" stroke="#fff6e4" strokeWidth="3" /><path d="M0 -9V2" stroke="#3b2608" strokeWidth="5" /><circle cy="9.5" r="2.9" fill="#3b2608" />
+</>;
+const Check = () => <>
+  <circle r="18" fill="#2fa56f" stroke="#effff7" strokeWidth="3" /><path d="M-8 .5L-2.5 6.5L8.5 -5.5" fill="none" stroke="white" strokeWidth="5" strokeLinejoin="round" />
+</>;
+
 // A personal picture keeps its own crop, scale and pixels; only the corner moves.
 export function Corner({ pose }: { pose: Pose }) {
   return <svg className="wp-corner" viewBox="-23 -23 46 46" aria-hidden="true" strokeLinecap="round">
-    {pose === "run" ? <>
+    {pose === "stuck" ? <Alert /> : pose === "done" ? <Check /> : pose === "hello" ? null : pose === "run" ? <>
       <path d="M-16 -13H16L14 9H-14Z" fill="#62718d" stroke="#c8d1e0" strokeWidth="2" />
       <path d="M-19 11H19" stroke="#d3dfef" strokeWidth="4" /><g transform="scale(.59)"><Wings /></g>
     </> : pose === "write" ? <>
@@ -74,15 +81,21 @@ export function WorkPose({ rig, pose }: { rig: Rig; pose: Pose }) {
     read: ["translate(46 39) rotate(-9) scale(.82 .79)", 54, 60 + adjust * .48, .95],
     write: ["translate(34 42) rotate(8) scale(.83)", 54, 55 + adjust * .55, .94],
     search: ["translate(36 45) rotate(6) scale(.83)", 57, 57 + adjust, .95],
+    stuck: ["translate(47 56) rotate(-7) scale(.94 .88)", 46, y + 3, .94],
+    done: ["translate(50 50) scale(.96)", 50, y, 1],
+    hello: ["translate(47 52) rotate(-5) scale(.96)", 52, y - 1, .98],
     reply: ["translate(39 59) rotate(-9) scale(.83 .82)", 56, y - 2, .91],
   } as const)[pose];
   return <svg viewBox="-10 -10 120 120" width="100%" height="100%" aria-hidden="true" strokeLinecap="round">
     <g className="wp-body"><g transform={`${transform} translate(-50 -50)`}>
       <image href={rig.body} width="100" height="100" />
       <g transform={`translate(${gx + .45 * (x - 50)} ${Math.min(gy, y + 6)}) scale(${width} 1)`}>
-        <g className="wp-gaze"><g className={rig.curved ? undefined : "wp-blink"}>
-          <image href={rig.eyes} x={-x} y={-y} width="100" height="100" />
+        <g className="wp-gaze"><g className={rig.curved || pose === "done" ? undefined : "wp-blink"}>
+          {pose === "done" ? [-1, 1].map(i => <path key={i} d={`M${i * rig.gap / 2 - 6} 2.5q6 -9.5 12 0`} fill="none" stroke="#14151c" strokeWidth="4.2" />)
+            : <image href={rig.eyes} x={-x} y={-y} width="100" height="100" />}
         </g></g>
+        {/* inner ends up: worried, and still so when nothing moves */}
+        {pose === "stuck" && [-1, 1].map(i => <path key={i} d={`M${i * (rig.gap / 2 + 6)} -11L${i * (rig.gap / 2 - 5)} -17`} stroke="#14151c" strokeWidth="3.4" />)}
       </g>
     </g></g>
     {pose === "run" && <Laptop {...rig} />}
@@ -110,6 +123,12 @@ export function WorkPose({ rig, pose }: { rig: Rig; pose: Pose }) {
         <ellipse cx="55" cy="59" rx="6" ry="8" fill="#181a27" /><circle cx="57" cy="56" r="2" fill="white" />
       </>}{hand(70, 78, -32)}
     </g>}
+    {pose === "stuck" && <>
+      <path className="wp-drop" d="M17 26Q25 37 17 41Q8 39 17 26Z" fill="#8fd0f5" stroke="#e4f6ff" strokeWidth="1.6" />
+      <g transform="translate(91 87) scale(.9)"><Alert /></g>
+    </>}
+    {pose === "done" && <g transform="translate(91 87) scale(.9)"><Check /></g>}
+    {pose === "hello" && <g className="wp-wave">{hand(85, 53, -52)}</g>}
     {pose === "reply" && <>
       <g className="wp-wave">{hand(74, 67, -48)}</g>
       <path d="M42 16Q42 4 54 4H89Q101 4 101 16V23Q101 35 89 35H67Q61 41 52 42L54 35Q42 34 42 23Z" fill="#e1e6f3" />

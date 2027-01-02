@@ -3,7 +3,7 @@ import { getStore, pickRoomHost, useStore } from "../state/store";
 import { affectsRoom, createRoomRefresh, emptyRoomTimeline, isUserEvent, mergeRoomTimeline, readRoomDetail } from "../pages/roomLog";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { Markdown } from "../chat/parts/Markdown";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { t } from "../i18n";
 import { bridgeErrorText } from "../lib/bridge";
@@ -101,7 +101,7 @@ export function PhoneRoom({ id }: { id: string }) {
             <article key={ev.event_id || ev.seq} className={mine ? "me" : undefined}>
               {!mine && (
                 <span className="ph-said">
-                  <Avatar bot={resolveRoomBot(ev.profile || ev.sender, s.bots)} size={18} />
+                  <Avatar bot={resolveRoomBot(ev.profile || ev.sender, s.bots)} size={AV.sm} />
                   {ev.sender}
                 </span>
               )}

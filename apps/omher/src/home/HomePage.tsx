@@ -12,7 +12,7 @@ import { useTermAsks } from "../sessions/termAsks";
 import { useOverlapPairs } from "../sessions/editOverlap";
 import { TermRowMark } from "../sessions/TermRowMark";
 import { useNow } from "../elsewhere/useNow";
-import { AgentIcon, Avatar, IconButton, PlusIcon } from "../ui";
+import { AV, AgentIcon, Avatar, IconButton, PlusIcon } from "../ui";
 import { busyFor } from "../app/time";
 import { atWords, nextWords } from "../pages/kit";
 import {
@@ -167,7 +167,7 @@ function Row({ r, now, go }: { r: HomeRow; now: number; go: (o: HomeOpen) => voi
         <Mark mark={r.mark} />
         <span className="hm-body">
           <span className="hm-r1">
-            {r.kind === "term" ? <TermRowMark agent={r.agent ?? null} size={16} /> : r.bot && r.kind === "chat" ? <Avatar bot={r.bot} size={18} /> : null}
+            {r.kind === "term" ? <TermRowMark agent={r.agent ?? null} size={16} /> : r.bot && r.kind === "chat" ? <Avatar bot={r.bot} size={AV.sm} /> : null}
             <span className="hm-name" title={r.name}>{r.name}</span>
             <span className="hm-time" data-testid="home-time">
               {timeOf(r, now)}
@@ -200,7 +200,7 @@ function BotFleetRow({ b, go }: { b: HomeBotRow; go: (o: HomeOpen) => void }) {
       <button type="button" className={`hm-row hm-bot-row hm-st-${b.status}`} data-testid="home-bot-row" data-bot={b.name} onClick={() => go(b.open)}>
         <span className={`hm-dot hm-dot-${b.status}`} aria-hidden="true" />
         <span className="hm-bot-av">
-          <Avatar bot={b.name} size={28} />
+          <Avatar bot={b.name} size={AV.md} />
         </span>
         <span className="hm-body">
           <span className="hm-r1">

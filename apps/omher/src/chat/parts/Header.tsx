@@ -1,7 +1,7 @@
 import type { Bot } from "../../lib/protocol";
 import { useStore } from "../../state/store";
 import { slots } from "../../features";
-import { Avatar } from "../../ui";
+import { AV, Avatar } from "../../ui";
 import { isMac } from "../../app/shortcuts";
 import { reasoningLabel } from "../model/levels";
 import { t } from "../../i18n";
@@ -24,7 +24,7 @@ export function Header({ bot }: { bot: Bot }) {
         title={t("head.details", { key: isMac() ? "⌘." : "Ctrl+." })}
         data-testid="who"
       >
-        <Avatar bot={bot.name} size={26} />
+        <Avatar bot={bot.name} size={AV.md} />
         <span className="head-title">{bot.display_name}</span>
       </button>
       {bot.host && <SshMarker bot={bot} full testId="head-ssh" />}

@@ -37,7 +37,7 @@ import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
 import { allows } from "../sessions/term/screenAsk";
 import { getSessions } from "../sessions/sessions";
 import { choiceIndexForKey } from "../chat/cards/choices";
-import { Avatar, ChevronDown } from "../ui";
+import { AV, Avatar, ChevronDown } from "../ui";
 import type { FailingThread } from "../threads/prs";
 import { useOverlapPairs } from "../sessions/editOverlap";
 import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
@@ -331,7 +331,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                     void s.jumpToAsk(blockedKey(k), k.task);
                   }}
                 >
-                  <Avatar bot={k.bot} size={20} />
+                  <Avatar bot={k.bot} size={AV.sm} />
                   <span className="needs-m">
                     <span className="needs-r1">
                       <span className="needs-b">{name(k.bot)}</span>
@@ -406,7 +406,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                   void s.jumpToAsk(a.bot, a.item.id);
                 }}
               >
-                {isSessionChat(a.bot) ? <SessionFace chatKey={a.bot} size={20} /> : <Avatar bot={a.bot} size={20} />}
+                {isSessionChat(a.bot) ? <SessionFace chatKey={a.bot} size={20} /> : <Avatar bot={a.bot} size={AV.sm} />}
                 <span className="needs-m">
                   <span className="needs-r1">
                     <span className="needs-b">{name(a.bot)}</span>
@@ -438,7 +438,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                 void s.openThread(f.bot, f.thread);
               }}
             >
-              <Avatar bot={f.bot} size={20} />
+              <Avatar bot={f.bot} size={AV.sm} />
               <span className="needs-m">
                 <span className="needs-r1">
                   <span className="needs-b">{prWho(s, f, name(f.bot))}</span>

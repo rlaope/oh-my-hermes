@@ -6,7 +6,7 @@ import { validLeadBot } from "../layout/layoutConfig";
 import { matchesSearch } from "../lib/textMatch";
 import { getStore, selectSidebarBots, useStore } from "../state/store";
 import { StatusGlyph } from "../threads/StatusGlyph";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { spaceKey } from "./model";
 import { LeadContext, type Lane, type Lead } from "./useLead";
 import "./lead.css";
@@ -30,7 +30,7 @@ export function LeadHome({ lead }: { lead: Lead }) {
   const summary = lead.counts.map(({ status, n }) => t(labels[status], { n })).join(" · ") || t("lead.quiet");
   return <>
     <button type="button" data-testid="lead-home" className="lead-home" onClick={lead.close}>
-      <Avatar bot={lead.name} size={26} />
+      <Avatar bot={lead.name} size={AV.md} />
       <span><b>{t("lead.home")} · @{lead.name}</b><small title={summary}>{summary}</small></span>
     </button>
     {lead.failed && <div role="alert">{t("lead.saveError")}</div>}
@@ -71,7 +71,7 @@ export function LeadList({ lead, needle }: { lead: Lead; needle: string }) {
     {bots.length > 1 && <section>
       {bots.filter(b => matchesSearch(needle, b.name, b.display_name)).map(bot => <div key={bot.name} className="lead-line" data-muted={lead.prefs.untrackedBots.includes(bot.name)}>
         <button type="button" data-lead-go="" data-testid={`bot-${bot.name}`} onClick={() => void s.selectBot(bot.name)}>
-          <Avatar bot={bot.name} size={20} /><span>@{bot.name}{bot.host && ` · ${bot.host.label}`}</span>
+          <Avatar bot={bot.name} size={AV.sm} /><span>@{bot.name}{bot.host && ` · ${bot.host.label}`}</span>
         </button>
         <Track lead={lead} id={bot.name} />
       </div>)}

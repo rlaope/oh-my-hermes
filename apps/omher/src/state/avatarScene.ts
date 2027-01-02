@@ -13,7 +13,9 @@ export function workWake(work: Map<string, BotWork>, now: number): number | null
   return Number.isFinite(next) ? next : null;
 }
 
-export type Pose = "focus" | "run" | "read" | "write" | "search" | "reply";
+export type Pose = "focus" | "run" | "read" | "write" | "search" | "reply"
+  // Not work: what a face says once its work stopped, passed or has not begun. Only a caller that knows picks these.
+  | "stuck" | "done" | "hello";
 const tools = new Map<string, Pose>([
   ["terminal", "run"], ["execute_code", "run"], ["process_manage", "run"],
   ["read_file", "read"], ["web_extract", "read"], ["skill_view", "read"], ["browser_snapshot", "read"],

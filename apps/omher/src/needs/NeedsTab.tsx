@@ -17,7 +17,7 @@ import "./needs.css";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, ClarifyQuestion } from "../lib/protocol";
 import { useStore, type ClarifyDraft, type ClarifyPick } from "../state/store";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { shortTime } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -129,7 +129,7 @@ function BlockedCard({ ask, bot, now }: { ask: BlockedAsk; bot: Bot; now: number
   return (
     <button type="button" className="nd-card nd-blocked" onClick={() => void s.jumpToAsk(blockedKey(ask), ask.task)} data-testid="needs-panel-blocked" data-task={ask.task}>
       <span className="nd-head">
-        <Avatar bot={bot.name} size={20} />
+        <Avatar bot={bot.name} size={AV.sm} />
         <b className="nd-name">{bot.display_name}</b>
         <span className="needs-tag" data-testid="needs-panel-tag">
           {t("needs.blocked")}
@@ -210,7 +210,7 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
       onKeyDown={onKey}
     >
       <div className="nd-head">
-        <Avatar bot={bot.name} size={20} />
+        <Avatar bot={bot.name} size={AV.sm} />
         <b className="nd-name">{bot.display_name}</b>
         {from && (
           <span className="nd-from" title={from}>

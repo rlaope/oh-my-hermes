@@ -9,7 +9,7 @@ import { useNow } from "../elsewhere/useNow";
 import { DoneMark } from "../sidebar/BotRow";
 import { doneMark, isStalled, quietMinutes } from "../state/workStatus";
 import { t } from "../i18n";
-import { Avatar, CloseIcon, IconButton } from "../ui";
+import { AV, Avatar, CloseIcon, IconButton } from "../ui";
 import { HarnessStack } from "../harness/HarnessMark";
 import { StatusGlyph } from "./StatusGlyph";
 import { PrMark, shownPrs, useThreadPrs } from "./ThreadPrs";
@@ -382,7 +382,7 @@ export function ThreadsOverview() {
                         title={t("threads.ov.openMain")}
                         onClick={() => void s.selectBot(group.bot.name)}
                       >
-                        <Avatar bot={group.bot.name} size={20} />
+                        <Avatar bot={group.bot.name} size={AV.sm} />
                         <span className="th-ov-bot-name">{botName}</span>
                         <span className={`th-ov-online${group.bot.status === "offline" ? " off" : ""}`} aria-hidden="true" />
                       </button>
@@ -437,7 +437,7 @@ export function ThreadsOverview() {
                       title={t("threads.ov.openMain")}
                       onClick={() => void s.selectBot(b.name)}
                     >
-                      <Avatar bot={b.name} size={16} />
+                      <Avatar bot={b.name} size={AV.xs} />
                       <span>{name}</span>
                     </button>
                     <button
@@ -464,7 +464,7 @@ export function ThreadsOverview() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="th-ov-detail-title">{selected.row.title || t("thread.untitled")}</div>
                   <div className="th-ov-detail-bot">
-                    <Avatar bot={selected.bot.name} size={15} />
+                    <Avatar bot={selected.bot.name} size={AV.xs} />
                     <span>{selected.bot.display_name || selected.bot.name}</span>
                     <span>·</span>
                     <span>{statusLabel(selected.status)}</span>

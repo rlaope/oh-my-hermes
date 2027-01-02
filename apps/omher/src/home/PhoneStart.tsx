@@ -4,7 +4,7 @@ import type { BridgeStatus } from "../lib/bridge";
 import type { Bot } from "../lib/protocol";
 import { useBridgeAttestation } from "../state/store";
 import mark from "../assets/omher-mark.png";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { t } from "../i18n";
 import { phonePage, serverLabel, useServerMode } from "../app/remote";
 import { NARROW_QUERY } from "../app/narrow";
@@ -406,7 +406,7 @@ export function PhoneStart({
         {(state === "connected" || state === "other") &&
           bots.map((b) => (
             <div className="hm-profile" key={b.name}>
-              <Avatar bot={b.name} size={24} />
+              <Avatar bot={b.name} size={AV.md} />
               <strong>{b.display_name}</strong>
             </div>
           ))}

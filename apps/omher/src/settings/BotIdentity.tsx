@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Bot, BotInfo } from "../lib/protocol";
 import { useStore } from "../state/store";
-import { Avatar, SourceIcon, Spinner } from "../ui";
+import { AV, Avatar, SourceIcon, Spinner } from "../ui";
 import { shortTime } from "../app/time";
 import { lang, t, tx } from "../i18n";
 import { composing } from "../lib/ime";
@@ -96,7 +96,7 @@ export function AvatarEditor({ bot, ed }: { bot: Bot; ed: ReturnType<typeof useP
     return (
       <div className="be-av-wrap">
         <span className="be-av" data-testid="avatar-view">
-          <Avatar bot={bot.name} size={64} />
+          <Avatar bot={bot.name} size={AV.xl} />
         </span>
       </div>
     );
@@ -121,7 +121,7 @@ export function AvatarEditor({ bot, ed }: { bot: Bot; ed: ReturnType<typeof useP
         aria-label={t("id.changePicOf", { bot: bot.display_name })}
         data-testid="avatar-edit"
       >
-        <Avatar bot={bot.name} size={64} />
+        <Avatar bot={bot.name} size={AV.xl} />
         <span className="be-av-cover" aria-hidden="true">
           {busy ? <Spinner size={14} label={t("id.savingPic")} /> : <CameraIcon />}
         </span>

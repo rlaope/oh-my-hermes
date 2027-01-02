@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import type { Bot, OpMap } from "../../lib/protocol";
 import type { KanbanBoard } from "../../lib/kanbanBoard";
 import { t, type Key } from "../../i18n";
-import { Avatar, CloseIcon, IconButton, ModelIcon } from "../../ui";
+import { AV, Avatar, CloseIcon, IconButton, ModelIcon } from "../../ui";
 import { PoseAvatar } from "../../ui/LiveAvatar";
 import { poseForTool, type Pose } from "../../state/avatarScene";
 import { resolveRoomBot } from "../../sidebar/RoomsSection";
@@ -304,7 +304,7 @@ export function RoomBoard({
               (m.member_id.toLowerCase() === leadMemberId.toLowerCase() || prof.toLowerCase() === leadMemberId.toLowerCase());
             return (
               <span key={m.member_id} className={`rmb-member${isActive ? " live" : ""}`} data-testid={`room-roster-${m.member_id}`}>
-                <PoseAvatar bot={prof} size={20} pose={isActive ? poseForTool(act.tool) : undefined} />
+                <PoseAvatar bot={prof} size={AV.sm} pose={isActive ? poseForTool(act.tool) : undefined} />
                 <span className="rmb-member-name">{m.display_name || prof}</span>
                 {isLead && <span className="rmb-lead-tag">{t("rmw.leadTag")}</span>}
                 {isActive && <i className="rmb-live-dot" aria-hidden="true" />}
@@ -502,7 +502,7 @@ function BoardCard({
         {!card.crossModel && card.badge && <span className="rmb-chip">{card.badge}</span>}
         {botKey && (
           <span className="rmb-who" title={card.assigneeLabel}>
-            {activePose ? <PoseAvatar bot={botKey} size={21} pose={activePose} /> : <Avatar bot={botKey} size={17} />}
+            {activePose ? <PoseAvatar bot={botKey} size={AV.sm} pose={activePose} /> : <Avatar bot={botKey} size={AV.xs} />}
           </span>
         )}
       </div>

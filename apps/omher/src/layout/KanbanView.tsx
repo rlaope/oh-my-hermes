@@ -10,7 +10,7 @@ import { shortTime } from "../app/time";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
-import { Avatar, LiveRing } from "../ui";
+import { AV, Avatar, LiveRing } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
 import { useServerMode } from "../app/remote";
@@ -305,11 +305,11 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                                     const key = `${m}-${idx}`;
                                     // LiveRing reserves one square. Keep the other faces in the stack's layout.
                                     return idx === 0 && card.status === "running" ? (
-                                      <LiveRing key={key} on size={15} gap={2} testId="kb-room-ring" seed={card.roomId}>
-                                        <Avatar bot={bot} size={15} />
+                                      <LiveRing key={key} on size={AV.xs} gap={2} testId="kb-room-ring" seed={card.roomId}>
+                                        <Avatar bot={bot} size={AV.xs} />
                                       </LiveRing>
                                     ) : (
-                                      <Avatar key={key} bot={bot} size={15} />
+                                      <Avatar key={key} bot={bot} size={AV.xs} />
                                     );
                                   })}
                                 </span>
@@ -322,7 +322,7 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                             </>
                           ) : (
                             <>
-                              <Avatar bot={card.botName} size={15} />
+                              <Avatar bot={card.botName} size={AV.xs} />
                               <span className="kb-card-bot">{card.botDisplay}</span>
                               {card.folder && <span className="kb-card-folder">{card.folder}</span>}
                             </>

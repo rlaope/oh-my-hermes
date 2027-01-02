@@ -8,7 +8,7 @@ import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { RunOnce } from "./RunOnce";
 import { holdImeEnter } from "../lib/ime";
-import { Avatar, PlusIcon, SourceIcon } from "../ui";
+import { AV, Avatar, PlusIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
 import { AskBox, BotChip, errorLine, PageHead, Toggle, atWords, dateWords, nextWords, toSec } from "./kit";
 import { CronInboxSection } from "./CronInboxSection";
@@ -303,7 +303,7 @@ function Row({
       data-testid={`auto-row-${a.id}`}
       data-watch={w ? w.state : undefined}
     >
-      <Avatar bot={a.bot} size={26} />
+      <Avatar bot={a.bot} size={AV.md} />
       <button type="button" className="au-main" onClick={onOpen} aria-current={on ? "true" : undefined}>
         {/* the name truncates, the tags never: a long name must not push the health badge out of the row */}
         <span className="au-name" style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
@@ -380,7 +380,7 @@ function Detail({
         </button>
       </div>
       <div className="au-d-meta">
-        <Avatar bot={a.bot} size={16} />
+        <Avatar bot={a.bot} size={AV.xs} />
         {created ? t("auto.made", { bot: botName, date: dateWords(created) }) : botName}
         <span className="au-tag" data-testid="detail-health" data-health={health}>
           {consumerHealthLabel(health)}
@@ -405,7 +405,7 @@ function Detail({
       <div className="au-v au-dl" data-testid="auto-deliver">
         {deliverParts(a, bots).map((d, i) => (
           <span key={i} className="au-dl-p">
-            {d.bot ? <Avatar bot={d.bot} size={14} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
+            {d.bot ? <Avatar bot={d.bot} size={AV.xs} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
             {d.text}
           </span>
         ))}

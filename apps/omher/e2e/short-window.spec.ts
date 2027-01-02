@@ -153,6 +153,33 @@ test("a window made tall again has its regions and the dock back", async ({ page
 });
 
 test.describe("a short desktop window", () => {
+  test("Swarm is a row under Tasks, and folds beside it with nothing overlapping at any sidebar width", async ({ page }) => {
+    await bots(page);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/");
+    const swarm = page.getByTestId("nav-swarm");
+    const tasks = page.getByTestId("tasks-bar");
+    await expect(swarm.locator(".side-swarm-label")).toBeVisible();
+    expect((await swarm.boundingBox())!.y).toBeGreaterThan((await tasks.boundingBox())!.y + 20);
+    await page.setViewportSize({ width: 1280, height: 520 });
+    for (const width of [248, 204]) {
+      await page.locator(".side").evaluate((el, w) => { el.style.width = `${w}px`; }, width);
+      await expect.poll(() => page.evaluate(() => {
+        const row = document.querySelector(".side-nav")!;
+        const name = row.querySelector(".tk-bar-main > span")!.getBoundingClientRect();
+        const icons = [...row.querySelectorAll(".tk-bar-ic, .side-swarm")].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+        const side = document.querySelector(".side")!.getBoundingClientRect();
+        return { clear: name.width > 20 && name.right <= icons[0].left + 1, apart: icons.every((r, i) => !i || r.left >= icons[i - 1].right - 1),
+          inside: icons.at(-1)!.right <= side.right, height: row.getBoundingClientRect().height < 50 };
+      }), { message: `${width}px` }).toEqual({ clear: true, apart: true, inside: true, height: true });
+      // every source stays at the default width; only the narrowest sidebar drops the last two
+      await expect(tasks.locator(".tk-bar-ic:visible")).toHaveCount((await tasks.locator(".tk-bar-ic").count()) - (width === 204 ? 2 : 0));
+    }
+    await expect(swarm).toHaveAccessibleName("OMH Swarm");
+    await swarm.click();
+    await expect(swarm).toHaveAttribute("aria-current", "page");
+  });
+
   for (const kept of [null, "0.7"])
     test(`every part keeps its place from 700 to 520px, the split ${kept ? "dragged" : "automatic"}`, async ({ page }) => {
       await bots(page);

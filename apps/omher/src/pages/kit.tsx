@@ -6,7 +6,7 @@ import type { Bot } from "../lib/protocol";
 import { hhmm } from "../app/time";
 import { lang, t } from "../i18n";
 import { composing } from "../lib/ime";
-import { ArrowUp, Avatar, ChevronDown, Popover } from "../ui";
+import { AV, ArrowUp, Avatar, ChevronDown, Popover } from "../ui";
 import { PageBack } from "../app/PageBack";
 
 /** The bot chip: its face and name; a click lists every bot to pick from. */
@@ -38,7 +38,7 @@ export function BotChip({
         onClick={() => setOpen((o) => !o)}
         data-testid={testId}
       >
-        {bot && <Avatar bot={bot.name} size={18} />}
+        {bot && <Avatar bot={bot.name} size={AV.sm} />}
         <span className="pg-botchip-n">{label ?? bot?.display_name ?? t("ask.pickBot")}</span>
         <ChevronDown />
       </button>
@@ -57,7 +57,7 @@ export function BotChip({
               }}
               data-testid={`${testId}-${b.name}`}
             >
-              <Avatar bot={b.name} size={18} />
+              <Avatar bot={b.name} size={AV.sm} />
               <span>{b.display_name}</span>
             </button>
           ))}

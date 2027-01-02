@@ -9,8 +9,8 @@ import { CalendarIcon, CloseIcon, GearIcon, GridIcon, IconButton, OmherMark, Plu
 import { botWork, workWake } from "../state/avatarScene";
 import { useWakeAt } from "../elsewhere/useNow";
 import { assignmentDetail, useSwarmActivity } from "../swarm/activity";
-import { SidebarSearch } from "./SidebarSearch";
-import { Avatar } from "../ui";
+import { SwarmRow } from "./SwarmRow";
+import { AV, Avatar } from "../ui";
 import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
 import { AttachCard } from "../peers/AttachCard";
@@ -295,7 +295,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         </div>
       </div>
       {lead && <LeadHome lead={lead} />}
-      <SidebarSearch localDesktop={localDesktop} items={assignments} current={s.ui.view === "swarm"} open={s.openSwarm}>
+      <div className="search">
         <SearchIcon />
         <input
           ref={search}
@@ -315,7 +315,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
             <CloseIcon />
           </IconButton>
         )}
-      </SidebarSearch>
+      </div>
       {SESSIONS_ENTRY && !focusTerminals && !lead && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
           {modeTab("sidebar-mode-all", "space.tabAll", mode === "classic", () => switchMode("classic"))}
@@ -338,7 +338,10 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
           </button>
         </div>
       )}
-      <TasksBar />
+      <div className="side-nav">
+        <TasksBar />
+        {localDesktop && <SwarmRow items={assignments} current={s.ui.view === "swarm"} open={s.openSwarm} />}
+      </div>
       <GhDashBar />
       {extra.length > 0 && !needle && <div className="side-swarm-extra">
         {extra.map(a => {
@@ -347,7 +350,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
           const detail = assignmentDetail(a);
           return <button key={a.run + "/" + a.id} type="button" title={name + " · " + detail}
             data-testid={`swarm-extra-${a.bot}`} onClick={() => s.openSwarm(a.run, a.id)}>
-            <Avatar bot={a.bot} size={24} />
+            <Avatar bot={a.bot} size={AV.md} />
             <span><strong>{name}{bot?.host && " · " + (bot.host.label || bot.host.peer)}</strong>
               <span className="side-swarm-state" data-phase={a.phase}>{detail}</span>
             </span>

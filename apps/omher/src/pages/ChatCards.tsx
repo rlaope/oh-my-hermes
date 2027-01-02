@@ -7,7 +7,7 @@ import type { Automation } from "../lib/protocol";
 import { botNames, chatTarget, useStore, type PluginAddedItem, type RoutineAddedItem } from "../state/store";
 import { t } from "../i18n";
 import { RunOnce } from "./RunOnce";
-import { Avatar, SourceIcon } from "../ui";
+import { AV, Avatar, SourceIcon } from "../ui";
 import { deliverParts } from "./Automations";
 import { addsOf } from "./Plugins";
 import { ClockIcon, PlugIcon } from "./icons";
@@ -57,7 +57,7 @@ export function RoutineAddedCard({ bot: key, item }: { bot: string; item: Routin
         <dd className="mk-dl">
           {deliverParts(asAuto, s.bots).map((d, i) => (
             <span key={i}>
-              {d.bot ? <Avatar bot={d.bot} size={14} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
+              {d.bot ? <Avatar bot={d.bot} size={AV.xs} /> : d.source ? <SourceIcon source={d.source} size={13} /> : null}
               {d.text}
             </span>
           ))}

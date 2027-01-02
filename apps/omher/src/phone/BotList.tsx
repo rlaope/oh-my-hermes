@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { FaceMark, plain, preview } from "../sidebar/BotRow";
 import { SshMarker } from "../peers/SshMarker";
-import { Avatar } from "../ui";
+import { AV, Avatar } from "../ui";
 import { shortTime } from "../app/time";
 import { t } from "../i18n";
 import { threadKey } from "../threads/types";
@@ -46,7 +46,7 @@ export function BotList() {
             <li key={b.name}>
               <button type="button" className="ph-row" onClick={() => openChat(b.name)} data-testid={`phone-bot-${b.name}`}>
                 <span className="ph-face">
-                  <Avatar bot={b.name} size={40} />
+                  <Avatar bot={b.name} size={AV.lg} />
                   <FaceMark unread={waits ? 0 : unread} typing={working} />
                   {waits > 0 && <span className="ph-wait" aria-hidden="true" />}
                 </span>

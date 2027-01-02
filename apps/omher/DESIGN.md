@@ -326,7 +326,21 @@ A new swarm and a run share two panes: the work on the left, the people and thei
 
 **Result.** When work finishes the answer leads the main pane at display size, above who wrote and who checked it. The goal steps back to a caption and the flow below becomes the record. Preserve a direct route to evidence.
 
+**Entry.** Swarm is a row under Tasks with the same shape, never a button inside the search field. Its state stands at the right of the row. A window 800px high or less folds it to an icon at the end of the Tasks row, because the bot list and the footer need that height.
+
 During work, show the current assignment on the bot row and a short activity summary on the Swarm entry. Prefer a needed decision over passive progress. Restore normal previews when work ends. Provide a keyboard accessible ticket shortcut alongside the existing chat action.
+
+### Characters
+
+A bot's face comes in the sizes of `AV` (`src/ui/Avatar.tsx`) and no others: 16 beside a word, 20 in a dense row, 28 in a header or a row, 34 in the bot list, 40 on a card, 64 on a page's head, 112 alone on a page. Two exceptions: a corner badge may be smaller, and the bot list on a phone uses 30.
+
+The face says the state before the text does. It works (`focus`, `run`, `read`, `write`, `search`, `reply`), is stopped (`stuck`: worried brows and an amber mark), has finished (`done`: smiling eyes and a green check) or greets (`hello`). Use a pose only for an observed state. A finished face moves once and then rests. Each pose must read with motion off, and a personal picture only takes the corner mark.
+
+An empty bot chat shows the face at 112 with one line and a few first messages. Choosing one writes it in the composer, keeps what was typed and never sends.
+
+### Approval control
+
+One button beside the model. While the bot asks for approval it is as quiet as its neighbours: a shield and the rule. It takes amber only when actions run without asking: "No approval" from the profile, or a filled "YOLO ON". Never outline the off state.
 
 ### Selected-text quote
 

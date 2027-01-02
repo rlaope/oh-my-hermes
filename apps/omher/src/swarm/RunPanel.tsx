@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { composing } from "../lib/ime";
 import type { Bot } from "../lib/protocol";
 import { getStore } from "../state/store";
-import { ArrowLeft, ArrowUp, ChatIcon } from "../ui";
+import { AV, ArrowLeft, ArrowUp, ChatIcon } from "../ui";
 import { StateGlyph, stateLabel, ticketTitle, type Mutate } from "./Flow";
 import { isFinished, MAX_TEXT, stateOf } from "./model";
 import { caption, Faces, nameOf, Owner } from "./people";
@@ -102,7 +102,7 @@ export function RunPanel({ run, ticket, bots, busy, mutate, clear, pick }: {
         }}/>
       <div className="sw-compose-foot">
         <span className="sw-destination">
-          <span aria-hidden="true"><Faces bots={bots} names={ticket ? [ticket.bot] : run.bots.slice(0, 3)} size={19}/></span>
+          <span aria-hidden="true"><Faces bots={bots} names={ticket ? [ticket.bot] : run.bots.slice(0, 3)} size={AV.sm}/></span>
           <small>{t(ticket ? "swarm.forTicket" : "swarm.everyone")}</small>
         </span>
         <button className="sw-send" type="submit" disabled={!ready} aria-label={t("swarm.send")} data-testid="swarm-send"><ArrowUp/></button>

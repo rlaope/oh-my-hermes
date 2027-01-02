@@ -6,7 +6,7 @@ import { isTopDialog } from "../lib/topDialog";
 import type { Bot, BotStatus, CatalogEntry, CatalogResult, InspectResult, PluginRow } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t, type Key } from "../i18n";
-import { Avatar, Popover, SearchIcon } from "../ui";
+import { AV, Avatar, Popover, SearchIcon } from "../ui";
 import { AskBox, BotChip, errorLine, PageHead, Toggle } from "./kit";
 import { CategoryIcon, DotsIcon } from "./icons";
 import { PluginLoad } from "./PluginLoad";
@@ -741,7 +741,7 @@ function InstallSheet({ entry, bot, onClose, onInstalled }: { entry: CatalogEntr
             )}
             <dt>{t("plug.sheet.scope")}</dt>
             <dd className="pl-scope">
-              <Avatar bot={bot.name} size={14} />
+              <Avatar bot={bot.name} size={AV.xs} />
               {t("plug.sheet.scopeLine", { bot: bot.display_name })}
             </dd>
           </dl>
