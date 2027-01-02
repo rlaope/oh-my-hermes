@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 
 from attachments import IMAGES
 from chat_media import local_image
@@ -31,14 +32,26 @@ _SECRET_FILES = frozenset({
 _PRIVATE_KEY_HEADER = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 
 
+def _is_link_stat(st) -> bool:
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
 def _is_link(path: Path) -> bool:
     try:
         st = os.lstat(path)
     except OSError:
         return False
-    if stat.S_ISLNK(st.st_mode):
+    return _is_link_stat(st)
+
+
+def _entry_is_link(entry: os.DirEntry, path: Path) -> bool:
+    if entry.is_symlink():
         return True
-    return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_POINT)
+    if os.name != "posix":
+        return _is_link(path)
+    return False
 
 
 def workspace(value: object) -> Path:
@@ -292,7 +305,11 @@ class Environment:
 
 
 _SCAN_LIMIT = 20_000
-_SKIP_DIRS = {"node_modules", "target", "__pycache__", "venv", "vendor"}
+_FILES_BUDGET_S = 0.6
+_SKIP_DIRS = frozenset({
+    "node_modules", "target", "__pycache__", "venv", "vendor",
+    "build", "dist", "out", "coverage",
+})
 
 
 def files(root: Path, query: str) -> dict:
@@ -301,8 +318,13 @@ def files(root: Path, query: str) -> dict:
     found = []
     needle = query.casefold()
     remaining = _SCAN_LIMIT
+    deadline = time.monotonic() + _FILES_BUDGET_S
+    timed_out = False
     stack = [root]
     while stack:
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
         here = stack.pop()
         if _is_link(here):
             continue
@@ -311,23 +333,26 @@ def files(root: Path, query: str) -> dict:
         # entries as they arrive so one large directory cannot bypass the cap.
         try:
             with os.scandir(here) as entries:
-                for entry in entries:
+                for count, entry in enumerate(entries, 1):
                     remaining -= 1
                     if remaining < 0:
+                        break
+                    if (count & 63) == 0 and time.monotonic() >= deadline:
+                        timed_out = True
                         break
                     if entry.name.startswith("."):
                         continue
                     with suppress(OSError):
                         path = here / entry.name
                         if entry.is_dir(follow_symlinks=False):
-                            if entry.name not in _SKIP_DIRS and not _is_link(path):
+                            if entry.name not in _SKIP_DIRS and not _entry_is_link(entry, path):
                                 dirs.append(entry.name)
                             continue
                         relative = path.relative_to(root).as_posix()
                         if needle in relative.casefold() and _visible_name(path):
                             st = entry.stat(follow_symlinks=False)
                             if (stat.S_ISREG(st.st_mode)
-                                    and not _is_link(path)
+                                    and not _is_link_stat(st)
                                     and not (os.name == "posix" and st.st_nlink > 1)):
                                 matches.append((relative, st.st_size))
         except OSError:
@@ -336,10 +361,10 @@ def files(root: Path, query: str) -> dict:
             found.append({"path": relative, "size": size})
             if len(found) >= 200:
                 return {"files": found, "truncated": True}
-        if remaining < 0:
+        if remaining < 0 or timed_out:
             return {"files": found, "truncated": True}
         stack.extend(here / name for name in sorted(dirs, reverse=True))
-    return {"files": found, "truncated": False}
+    return {"files": found, "truncated": timed_out}
 
 
 def _visible_name(path):
@@ -417,8 +442,6 @@ def grep(root: Path, query: str) -> dict:
     if len(needle) < 2 or len(needle) > 200 or "\x00" in needle:
         return {"matches": [], "truncated": False}
     needle_fold = needle.casefold()
-    import time
-
     deadline = time.monotonic() + _GREP_BUDGET_S
     matches = []
     scanned = 0
@@ -434,19 +457,22 @@ def grep(root: Path, query: str) -> dict:
         dirs, candidates = [], []
         try:
             with os.scandir(here) as entries:
-                for entry in entries:
+                for count, entry in enumerate(entries, 1):
+                    if (count & 63) == 0 and time.monotonic() >= deadline:
+                        truncated = True
+                        break
                     if entry.name.startswith("."):
                         continue
                     with suppress(OSError):
                         path = here / entry.name
                         if entry.is_dir(follow_symlinks=False):
-                            if entry.name not in _SKIP_DIRS and not _is_link(path):
+                            if entry.name not in _SKIP_DIRS and not _entry_is_link(entry, path):
                                 dirs.append(entry.name)
                             continue
                         if _visible_name(path) and path.suffix.lower() not in IMAGES:
                             st = entry.stat(follow_symlinks=False)
                             if (stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 262_144
-                                    and not _is_link(path)
+                                    and not _is_link_stat(st)
                                     and not (os.name == "posix" and st.st_nlink > 1)):
                                 candidates.append((path.relative_to(root).as_posix(), path))
         except OSError:

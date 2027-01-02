@@ -232,6 +232,8 @@ class TestWorkbenchAdapter(unittest.TestCase):
         (self.root / "AGENTS.md").write_text("# Repo Rules\nAlways test.\n", encoding="utf-8")
         (self.root / "src").mkdir(exist_ok=True)
         (self.root / "src" / "main.py").write_text("def handle_workbench():\n    return 'ok'\n", encoding="utf-8")
+        (self.root / "build").mkdir(exist_ok=True)
+        (self.root / "build" / "generated.py").write_text("def handle_workbench():\n    return 'skip'\n", encoding="utf-8")
         (self.root / "secrets.json").write_text('{"token": "handle_workbench"}', encoding="utf-8")
         (self.root / ".env").write_text("SECRET=handle_workbench\n", encoding="utf-8")
 

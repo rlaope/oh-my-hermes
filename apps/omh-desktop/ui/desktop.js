@@ -173,6 +173,7 @@ let painted,
   paintAfterComposition = false,
   paintAfterSelection = false
 const mentionFilesCache = new Map()
+const mentionFilesInflight = new Set()
 if (typeof document !== "undefined" && document.documentElement?.dataset) {
   document.documentElement.dataset.platform = s.setupAvailable ? "macos" : "other"
 }
@@ -519,6 +520,10 @@ function fit() {
 }
 
 let wbGrepTimer = null
+let wbGrepInflight = false
+let wbGrepQueued = null
+let fileSearchInflight = false
+let fileSearchQueued = null
 let draggingWorkbench = false
 let previewReqSeq = 0
 
@@ -709,6 +714,7 @@ function resetWorkbench() {
   wb.files = []
   wb.filesKey = ""
   wb.filesLoading = false
+  wb.filesLoadingKey = ""
   wb.filesError = ""
   wb.grepMatches = []
   wb.grepTruncated = false
@@ -728,16 +734,19 @@ async function loadWorkbenchFiles(force = false) {
   if (!s.connected || s.offline) return
   const target = c.id ? { session_id: c.id } : projectArgs(c)
   const key = (s.profileKey || s.profile) + "::" + (c.id || target?.cwd || "")
+  if (!force && wb.filesLoading && wb.filesLoadingKey === key) return
   if (!force && wb.filesKey === key && wb.files.length) return
   if (!c.id && target?.project !== "folder") {
     wb.files = []
     wb.filesKey = key
+    wb.filesLoadingKey = ""
     wb.filesError = ""
     render()
     return
   }
   const epoch = s.epoch
   wb.filesLoading = true
+  wb.filesLoadingKey = key
   wb.filesError = ""
   render()
   try {
@@ -752,6 +761,7 @@ async function loadWorkbenchFiles(force = false) {
   } finally {
     if (epoch === s.epoch) {
       wb.filesLoading = false
+      wb.filesLoadingKey = ""
       render()
     }
   }
@@ -763,14 +773,20 @@ async function runWorkbenchGrep(query) {
   if (!s.connected || s.offline) return
   const needle = String(query || "").trim()
   if (needle.length < 2) {
+    wbGrepQueued = null
     wb.grepMatches = []
     wb.grepTruncated = false
     render()
     return
   }
+  if (wbGrepInflight) {
+    wbGrepQueued = needle
+    return
+  }
   const target = c.id ? { session_id: c.id } : projectArgs(c)
   if (!c.id && target?.project !== "folder") return
   const epoch = s.epoch
+  wbGrepInflight = true
   wb.filesLoading = true
   wb.filesError = ""
   render()
@@ -784,9 +800,15 @@ async function runWorkbenchGrep(query) {
     wb.grepMatches = []
     wb.filesError = err?.message || "Workspace search unavailable."
   } finally {
+    wbGrepInflight = false
+    const next = wbGrepQueued
+    wbGrepQueued = null
     if (epoch === s.epoch) {
       wb.filesLoading = false
       render()
+      if (next && next !== needle && wb.fileMode === "grep" && wb.fileQuery.trim() === next) {
+        void runWorkbenchGrep(next)
+      }
     }
   }
 }
@@ -895,19 +917,24 @@ function pickCommand(el) {
     const fresh = cached && Date.now() - cached.at < 30000
     const initialFiles = fresh ? cached.files : (cached?.files || [])
     refreshMentionMenu(el, mq, initialFiles, hasWorkspace && !fresh)
-    if (hasWorkspace && !fresh) {
+    if (hasWorkspace && !fresh && !mentionFilesInflight.has(cacheKey)) {
       clearTimeout(mentionFetchTimer)
       const epoch = s.epoch
       mentionFetchTimer = setTimeout(() => action(async () => {
-        if (epoch !== s.epoch || !valid(c) || s.menu !== "mention") return
-        const res = await call(c, "workspace.files", { ...fileTarget(c), query: "" }).catch(() => null)
-        if (epoch !== s.epoch || !valid(c) || !res) return
-        const files = res.files || []
-        mentionFilesCache.set(cacheKey, { files, at: Date.now() })
-        const draftEl = $("#draft") || el
-        if (s.menu === "mention" && draftEl) {
-          const latest = mentionQuery(draftEl.value, draftEl.selectionEnd ?? draftEl.value.length)
-          if (latest) refreshMentionMenu(draftEl, latest, files, false)
+        if (epoch !== s.epoch || !valid(c) || s.menu !== "mention" || mentionFilesInflight.has(cacheKey)) return
+        mentionFilesInflight.add(cacheKey)
+        try {
+          const res = await call(c, "workspace.files", { ...fileTarget(c), query: "" }).catch(() => null)
+          if (epoch !== s.epoch || !valid(c) || !res) return
+          const files = res.files || []
+          mentionFilesCache.set(cacheKey, { files, at: Date.now() })
+          const draftEl = $("#draft") || el
+          if (s.menu === "mention" && draftEl) {
+            const latest = mentionQuery(draftEl.value, draftEl.selectionEnd ?? draftEl.value.length)
+            if (latest) refreshMentionMenu(draftEl, latest, files, false)
+          }
+        } finally {
+          mentionFilesInflight.delete(cacheKey)
         }
       }), 140)
     }
@@ -2420,16 +2447,30 @@ function searchWorkspace(value) {
     () =>
       action(async () => {
         if (!valid(c) || dialog !== s.modal) return
-        const result = await call(c, "workspace.files", { ...fileTarget(c), query: value })
-        if (!valid(c) || dialog !== s.modal || $("#query")?.value !== value) return
-        const files = result.files || []
-        dialog.files = files
-        dialog.content =
-          dialog.content.split('<div class="fileResults">')[0] +
-          '<div class="fileResults">' +
-          fileResults(files, result.truncated) +
-          "</div>"
-        render()
+        if (fileSearchInflight) {
+          fileSearchQueued = { value, dialog, c }
+          return
+        }
+        fileSearchInflight = true
+        try {
+          const result = await call(c, "workspace.files", { ...fileTarget(c), query: value })
+          if (!valid(c) || dialog !== s.modal || $("#query")?.value !== value) return
+          const files = result.files || []
+          dialog.files = files
+          dialog.content =
+            dialog.content.split('<div class="fileResults">')[0] +
+            '<div class="fileResults">' +
+            fileResults(files, result.truncated) +
+            "</div>"
+          render()
+        } finally {
+          fileSearchInflight = false
+          const next = fileSearchQueued
+          fileSearchQueued = null
+          if (next && next.dialog === s.modal && valid(next.c) && $("#query")?.value === next.value && next.value !== value) {
+            searchWorkspace(next.value)
+          }
+        }
       }),
     220,
   )

@@ -702,6 +702,30 @@ tasks.close()
         self.assertTrue(result["truncated"])
         self.assertEqual(len(result["files"]), 3)
 
+    def test_workspace_scan_skips_build_outputs_and_respects_time_budget(self):
+        (self.root / "src").mkdir()
+        (self.root / "src" / "keep.py").write_text("ok")
+        for skipped in ("build", "dist", "out", "coverage"):
+            folder = self.root / skipped
+            folder.mkdir()
+            (folder / "artifact.txt").write_text("generated")
+        result = self.call("workspace.files", project="folder", cwd=str(self.root))
+        self.assertEqual([row["path"] for row in result["files"]], ["src/keep.py"])
+        self.assertFalse(result["truncated"])
+
+        with patch("environment._FILES_BUDGET_S", 0.0):
+            timed = self.call("workspace.files", project="folder", cwd=str(self.root))
+        self.assertTrue(timed["truncated"])
+        self.assertEqual(timed["files"], [])
+
+    def test_workspace_scans_are_isolated_from_general_reads(self):
+        from bridge import READS, WORKSPACE_SCANS
+
+        self.assertEqual(WORKSPACE_SCANS, frozenset({"workspace.files", "workspace.grep"}))
+        self.assertTrue(WORKSPACE_SCANS.issubset(READS))
+        self.assertNotIn("session.list", WORKSPACE_SCANS)
+        self.assertNotIn("session.info", WORKSPACE_SCANS)
+
     def test_reads_release_capacity_and_never_run_for_a_detached_profile(self):
         lane = _Reads(1, 2)
         gate = threading.Event()
