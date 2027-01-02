@@ -326,7 +326,7 @@ A new swarm and a run share two panes: the work on the left, the people and thei
 
 **Result.** When work finishes the answer leads the main pane at display size, above who wrote and who checked it. The goal steps back to a caption and the flow below becomes the record. Preserve a direct route to evidence.
 
-**Entry.** Swarm is a row under Tasks with the same shape, never a button inside the search field. Its state stands at the right of the row. A window 640px high or less folds it to an icon at the end of the Tasks row, because the bot list and the footer need that height.
+**Entry.** Swarm is a row under Tasks with the same shape, never a button inside the search field. Its state stands at the right of the row. A window 800px high or less folds it to an icon at the end of the Tasks row, because the bot list and the footer need that height.
 
 During work, show the current assignment on the bot row and a short activity summary on the Swarm entry. Prefer a needed decision over passive progress. Restore normal previews when work ends. Provide a keyboard accessible ticket shortcut alongside the existing chat action.
 

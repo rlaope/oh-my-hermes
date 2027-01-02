@@ -171,7 +171,10 @@ test("a re-read keeps the last answer drawn but not usable, and lets it go when 
   await page.goto("/");
   const control = page.getByTestId("approval-mode");
   await expect(control).toHaveAttribute("aria-pressed", "true");
-  const paint = () => control.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).fontWeight, el.getBoundingClientRect().width]);
+  const paint = () => control.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))); // the colour fades in
+    return [getComputedStyle(el).color, getComputedStyle(el).fontWeight, el.getBoundingClientRect().width];
+  });
   const before = await paint();
   hold = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

@@ -3377,7 +3377,7 @@ body.row-dragging .bot-w .bot-new {
 .side-swarm[data-phase=blocked] > svg { color: var(--warn-text); }
 /* A short window has no height for another row: the entry folds to its icon beside Tasks. Its colour still says whether
    the team works or waits for an answer, and the name and state stay in the label and tooltip. */
-@media (max-height: 640px) {
+@media (max-height: 800px) {
   .side-nav:has(> .tk-bar + .side-swarm) { display: flex; align-items: center; gap: 2px; }
   .side-nav > .tk-bar:not(.side-swarm) { flex: 1; min-width: 0; }
   .side-nav > .tk-bar + .side-swarm { flex: none; width: 28px; padding-inline: 5px; margin: 6px 0 8px; }
@@ -3387,7 +3387,7 @@ body.row-dragging .bot-w .bot-new {
 }
 /* A touch window: the label lines up with Tasks, and the folded icon keeps a finger's width. */
 .window.narrow .side-nav > .side-swarm { gap: 10px; padding-inline-end: var(--side-x); margin: 0 0 4px; }
-@media (max-height: 640px) {
+@media (max-height: 800px) {
   .window.narrow .side-nav > .tk-bar + .side-swarm { width: 44px; min-width: 44px; padding-inline: 13px; }
 }
 .side-swarm-state {

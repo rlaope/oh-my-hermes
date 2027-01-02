@@ -638,6 +638,8 @@ test("a split out of view is rearranged from its card where it is, and a full sp
   // e is open on its own: the split's card is away, nothing of it is on screen
   await page.getByTestId(`session-${e}`).locator(".ss-open").click();
   await expect(card(page)).toHaveAttribute("data-away", "true");
+  // the card can sit under the end of the list at this height: reach it as a person does
+  await page.locator(".sc-map").evaluate((el) => el.scrollIntoView({ block: "center" }));
   const [rb, map] = [(await cell(page, b).boundingBox())!, (await page.locator(".sc-map").boundingBox())!];
   await holdCellTo(page, b, rb.x + rb.width / 2, map.y + map.height + 12);
   await expect(page.getByTestId("split-drop")).toHaveAttribute("data-edge", "");
