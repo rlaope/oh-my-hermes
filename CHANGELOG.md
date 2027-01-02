@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh doctor` sees a Hermes installed by Nix or pip.** Such an install has no
+  `hermes-agent` checkout, so doctor always reported `hermes_code_tree_absent` and never
+  observed whether Hermes loads the OMH plugin. It now reads the Python package behind
+  the `hermes` command.
+
 - **Double-click the OMH Desktop header to enlarge the window.** It works on the top of the
   sidebar, the title and the free space beside it. Double-click again to go back.
 

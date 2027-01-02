@@ -79,7 +79,7 @@ def small_catalog() -> Iterator[None]:
 @contextmanager
 def small_release() -> Iterator[None]:
     """The small catalog and a small plugin bundle."""
-    from omh.install import plugin_pack
+    from omh.install import plugin_loader_observation, plugin_pack
 
     with TemporaryDirectory() as tmp, small_catalog():
         bundle = Path(tmp) / "omh"
@@ -101,5 +101,7 @@ def small_release() -> Iterator[None]:
         with (
             mock.patch.object(plugin_pack, "resources", SimpleNamespace(files=lambda _package: bundle)),
             mock.patch.object(plugin_pack, "_bundled_plugin_records_cached", return_value=tuple(records)),
+            # The stub bundle registers nothing, so a packaged Hermes on this machine must not be asked about it.
+            mock.patch.object(plugin_loader_observation, "_selected_package", return_value=None),
         ):
             yield
