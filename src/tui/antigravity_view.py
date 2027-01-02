@@ -1596,7 +1596,7 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
     dirty = True
     draining = bool(view.has_draft or view.queue)
     settling = False
-    ready_at = float("-inf")
+    ready_seq = -1
     set_mouse = getattr(terminal, 'set_mouse', None)
     previous_mouse = bool(getattr(terminal, 'mouse_reporting', False))
     previous_drag = bool(getattr(terminal, 'mouse_drag', False))
@@ -1688,14 +1688,15 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                 if _draining(terminal, decoder, off_at):
                     continue
                 draining = False
-            # The decoder timestamps bytes when read, not when typed. Keep edits
-            # waiting at the Ready paint, but not their submit keys. A split key
-            # retains the time of its first byte even when it settles later.
+            # Keep edits waiting at the Ready paint, but not their submit keys.
+            # Track decoder read sequence rather than raw monotonic timestamps so
+            # coarse clocks (e.g. Windows GetTickCount64) never tie a fresh post-Ready
+            # Enter with Ready, while split or held pre-Ready Enter keys stay guarded.
             if settling and (data := terminal.read(0)):
                 keys = decoder.feed(data)
             else:
                 if settling:
-                    ready_at = time.monotonic()
+                    ready_seq = decoder.read_seq
                     settling = False
                 keys = _keys(terminal, decoder, off_at)
             if terminal.size() != (cols, rows):
@@ -1710,7 +1711,7 @@ def interact(terminal: Terminal, wire: Wire, link: Link, tools: bool, *, checked
                 if not isinstance(event, (Key, Paste)):
                     continue
                 if (isinstance(event, Key) and event.name == ENTER and not (event.alt or event.shift)
-                        and (settling or (event.arrived_at is not None and event.arrived_at <= ready_at))):
+                        and (settling or (event.arrived_seq is not None and event.arrived_seq <= ready_seq))):
                     continue
                 modal = view.modal
                 selected = view.selection

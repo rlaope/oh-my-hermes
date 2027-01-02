@@ -375,6 +375,20 @@ class ViewTests(unittest.TestCase):
                 prompts = [m['params']['prompt'][0]['text'] for m in sent if m.get('method') == 'session/prompt']
                 self.assertEqual(prompts, ['draft!?' if waiting else 'draft?'])
 
+    def test_coarse_monotonic_tick_accepts_fresh_enter_and_still_drops_pre_ready_split_enter(self):
+        enter, esc = b'\x1b[13u', b'\x1b[27u'
+        sent = []
+        keys = iter([b'/sessions' + enter, b'draft', esc + enter[:3], enter[3:], b'?', enter, b'\x04'])
+
+        def read(timeout, incoming):
+            return next(keys) if timeout else b''
+
+        # A constant monotonic clock mirrors Windows GetTickCount64 ticks where Ready and the
+        # next key read share one timestamp: fresh Enter must still submit, pre-Ready split Enter must not.
+        self.drive(read, lambda _data: None, sent, lambda: 1000.0)
+        prompts = [m['params']['prompt'][0]['text'] for m in sent if m.get('method') == 'session/prompt']
+        self.assertEqual(prompts, ['draft?'])
+
     def test_confirmation_queued_during_paint_is_not_a_fresh_decision(self):
         for mode in (True, False):
             with self.subTest(mode=mode):
