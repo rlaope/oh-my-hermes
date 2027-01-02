@@ -314,7 +314,7 @@ Use `--accent-fill` under on-accent text and reserve the original gradient for d
 
 ### OMH Swarm
 
-The board is the primary workspace. Keep the right conversation panel visible at desktop widths and put it beneath the board when two panes cannot fit. Use existing surface, text, status and focus tokens. Pair each status glyph with a label. Keep the avatar and machine beside each ticket. Collapse unused space after completion. Preserve a direct route to evidence and retry.
+The board is the primary workspace. Keep the right conversation panel visible at desktop widths and put it beneath the board when two panes cannot fit. Use existing surface, text, status and focus tokens. Pair each status glyph with a label. Keep the avatar and machine beside each ticket. Keep four stable lanes from planning through completion, in the order To do, In progress, In review and Done. Keep empty lanes visible and stack tickets vertically. On narrow boards, keep the four headings together above a single list of cards labeled by status. Distinguish blocked, paused and cancelled cards in place. Show measured completion and elapsed time for active attempts only. Animate ticket moves and progress changes, respecting reduced motion. Preserve a direct route to evidence and retry.
 
 During work, show the current assignment on the bot row and a short activity summary on the Swarm entry. Prefer a needed decision over passive progress. Restore normal previews when work ends. Provide a keyboard accessible ticket shortcut alongside the existing chat action.
 

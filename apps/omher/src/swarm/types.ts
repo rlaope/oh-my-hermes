@@ -23,6 +23,8 @@ export interface SwarmTicket {
   status: "pending" | "running" | "blocked" | "done" | "cancelled";
   depends: string[];
   attempt: number;
+  /** Unix seconds for the current attempt, only while the coordinator is running it. */
+  started?: number;
   history?: { attempt: number; bot: string; thread?: string; error?: string; result?: string }[];
   thread?: string;
   result?: string;

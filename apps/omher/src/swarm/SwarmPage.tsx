@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { draftRevision, getDraft, onDraftChange, setDraft, swarmDraftKey } from "../app/drafts";
+import { elapsed } from "../app/time";
+import { useNow } from "../elsewhere/useNow";
+import { useBoardMotion } from "./useBoardMotion";
 import { PageBack } from "../app/PageBack";
 import { locale, t } from "../i18n";
 import { startKey, clearStart } from "./submission";
@@ -24,7 +27,15 @@ const caption = (bots: Bot[], name: string) => {
 };
 type Mutate = (params: SwarmParams) => Promise<boolean>;
 
-function Owner({ bots, name }: { bots: Bot[]; name: string }) {
+function Owner({ bots, name, compact }: { bots: Bot[]; name: string; compact?: boolean }) {
+  const bot = compact && bots.find(b => b.name === name);
+  if (bot) return <span className="sw-owner" title={caption(bots, name)}>
+    <Avatar bot={name} size={26}/>
+    <span className="sw-assignee">
+      <span>{bot.display_name || name}</span>
+      <small>{machine(bot)}</small>
+    </span>
+  </span>;
   return <span className="sw-owner" title={name}>
     <Avatar bot={name} size={20}/><span>{caption(bots, name)}</span>
   </span>;
@@ -84,46 +95,84 @@ const glyphs = {
   running: <><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></>,
   reviewing: <><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/></>,
   done: <><circle cx="8" cy="8" r="6"/><path d="m5.5 8 1.7 1.7 3.6-3.6"/></>,
-  blocked: <><circle cx="8" cy="8" r="6"/><path d="M8 5v3.3M8 11v.1"/></>,
-  cancelled: <><circle cx="8" cy="8" r="6"/><path d="m4 12 8-8"/></>,
-  paused: <path d="M5 3v10M11 3v10"/>,
 };
 
-function Board({ run, bots, selected, pick }: {
+function LiveTime({ started }: { started?: number }) {
+  const now = useNow(started != null, 1000);
+  return <span className="sw-live">
+    <span className="sw-spin" aria-hidden="true"/>
+    {started != null && elapsed(now - started * 1000, true)}
+  </span>;
+}
+
+export function Board({ run, bots, selected, pick }: {
   run: SwarmRun; bots: Bot[]; selected?: string; pick: (id: string) => void;
 }) {
+  const columnsRef = useBoardMotion(run.id);
   const {done, total} = progress(run.tickets);
   const plan = run.tickets.find(ticket => ticket.role === "plan" && ticket.status === "done");
-  return <div className="sw-board" data-testid="swarm-board">
+  const active = !run.paused && !isFinished(run);
+  const running = run.tickets.filter(ticket => ticket.status === "running").length;
+  const label = active && run.status === "working" && running > 0
+    ? running === 1 ? t("swarm.activeOne") : t("swarm.activeCount", {n: running})
+    : runStatus(run);
+  return <div className="sw-board" data-testid="swarm-board" data-status={run.paused ? "paused" : run.status}>
     <div className="sw-board-head">
-      <h2 title={run.goal}>{goalTitle(run.goal)}</h2>
+      <div className="sw-title">
+        <h2 title={run.goal}>{goalTitle(run.goal)}</h2>
+        <div className="sw-faces">
+          {run.bots.map(name => <span key={name} title={caption(bots, name)}><Avatar bot={name} size={25}/></span>)}
+        </div>
+      </div>
       <div className="sw-row">
-        <small role="status">{runStatus(run)}{total ? ` · ${done}/${total}` : ""}</small>
+        <small role="status" className="sw-progress-label">
+          {(run.status !== "done" || !total) && <span>{label}</span>}
+          {total > 0 && <span>{t("swarm.completedCount", { done, total })}</span>}
+        </small>
         {plan && <button className="sw-link" type="button" aria-pressed={selected === plan.id}
-          onClick={() => pick(plan.id)} data-testid="swarm-ticket-plan">{t("swarm.plan")}</button>}
+          onClick={() => pick(plan.id)} data-testid="swarm-ticket-plan">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true">
+            <path d="M6.5 4h7m-7 4h7m-7 4h7M2 4l.7.7L4 3.3M2 8l.7.7L4 7.3M2 12l.7.7L4 11.3"/>
+          </svg>{t("swarm.plan")}
+        </button>}
+      </div>
+      <div className="sw-track" key={run.id}
+        role="progressbar" aria-label={t("swarm.progress")} aria-valuemin={0}
+        aria-valuenow={total ? done : undefined} aria-valuemax={total || undefined}
+        aria-valuetext={total ? t("swarm.completedCount", {done, total}) : label}>
+        <span style={{ transform: `scaleX(${total ? done / total : 0})` }}/>
       </div>
     </div>
-    <div className="sw-columns">
+    <div className="sw-columns" ref={columnsRef} tabIndex={0} role="region" aria-label={t("swarm.title")}>
       {boardColumns(run.tickets).map(({id, cards}) => {
-        const state = run.paused && (id === "running" || id === "reviewing") ? "paused" : id;
-        return <section key={id} data-column={state} aria-label={t(`swarm.${state}`)}>
+        const lane = t(`swarm.${id}`);
+        return <section key={id} data-column={id} aria-label={lane}>
           <h3>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-              strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">{glyphs[state]}</svg>
-            {t(`swarm.${state}`)} <small>{cards.length}</small>
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{glyphs[id]}</svg>
+            {lane}<small>{cards.filter(card => card.status !== "cancelled").length}</small>
           </h3>
-          <div className="sw-cards">
-          {cards.map(ticket => {
-            const waits = ticket.depends.filter(dep => run.tickets.find(c => c.id === dep)?.status !== "done");
-            return <button type="button" className="sw-card" key={ticket.id} aria-pressed={ticket.id === selected}
-              data-testid={`swarm-ticket-${ticket.id}`} onClick={() => pick(ticket.id)}>
-              {ticket.role === "work" && <small>{t("swarm.work")} {ticket.id}</small>}
-              <strong>{ticket.role === "work" ? ticket.title : t(`swarm.${ticket.role}`)}</strong>
-              <Owner bots={bots} name={ticket.bot}/>
-              {waits.length > 0 && ticket.status === "pending" && <small>{t("swarm.waits", { names: waits.map(dep => dep === "review" ? t("swarm.review") : dep).join(", ") })}</small>}
-              {ticket.error && <span className="sw-alert">{ticket.error}</span>}
-            </button>;
-          })}
+          <div className="sw-cards" data-empty={!cards.length}>
+            {cards.map(ticket => {
+              const waits = ticket.depends.filter(dep => run.tickets.find(c => c.id === dep)?.status !== "done");
+              const live = active && ticket.status === "running";
+              const flag = ticket.status === "blocked" || ticket.status === "cancelled" ? ticket.status
+                : run.paused && ticket.status === "running" ? "paused" : undefined;
+              return <button type="button" className="sw-card" key={ticket.id} aria-pressed={ticket.id === selected}
+                data-ticket={ticket.id} data-state={flag ?? (live ? "live" : ticket.status)}
+                onClick={() => pick(ticket.id)} data-testid={`swarm-ticket-${ticket.id}`}>
+                <span className="sw-card-meta">
+                  {!flag && <span className="sw-compact-state">{lane}</span>}
+                  {ticket.role === "work" && <small>{t("swarm.work")} {ticket.id}</small>}
+                  {flag && <span>{t(`swarm.${flag}`)}</span>}
+                  {live && <LiveTime started={ticket.started}/>}
+                </span>
+                <strong>{ticket.role === "work" ? ticket.title : t(`swarm.${ticket.role}`)}</strong>
+                <Owner bots={bots} name={ticket.bot} compact/>
+                {waits.length > 0 && ticket.status === "pending" && <small>{t("swarm.waits", { names: waits.map(dep => dep === "review" ? t("swarm.review") : dep).join(", ") })}</small>}
+                {ticket.error && <span className="sw-alert">{ticket.error}</span>}
+              </button>;
+            })}
           </div>
         </section>;
       })}
