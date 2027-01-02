@@ -1,0 +1,170 @@
+/* One run from plan to report. Down is later, side by side is at the same time. A ticket never leaves its
+   place: only its state changes, so the page stays still while three bots work. */
+.sw-run { max-width: 1040px; padding: 28px 28px 40px; }
+.sw-run-head h2 {
+  font-size: clamp(var(--fs-xl), 3cqi, 26px);
+  font-weight: 650;
+  letter-spacing: -.032em;
+  line-height: 1.3;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.sw-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; min-height: 30px; font-size: var(--fs-sm); }
+.sw-run-state { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sw-run-state strong { color: var(--accent); font-weight: 600; }
+.sw-meter { width: 96px; height: 4px; overflow: hidden; border-radius: var(--r-full); background: var(--line); }
+.sw-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 420ms var(--ease-out);
+}
+.sw-run-meta .sw-faces { margin-left: auto; }
+.sw-stop { display: inline-flex; gap: 4px; }
+.sw-run[data-status=done] .sw-run-state strong { color: var(--ok-text); }
+.sw-run[data-status=done] .sw-meter > span { background: var(--ok-text); }
+.sw-run[data-status=blocked] .sw-run-state strong { color: var(--warn-text); }
+.sw-run:is([data-status=paused], [data-status=cancelled]) .sw-run-state strong { color: var(--body); }
+.sw-run:is([data-status=paused], [data-status=cancelled]) .sw-meter > span { background: var(--muted); }
+
+.sw-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: var(--r-4);
+  border: 1px solid var(--line-strong);
+  background: var(--side);
+}
+.sw-notice[data-kind=blocked] {
+  border-color: color-mix(in srgb, var(--needs) 55%, var(--line));
+  background: color-mix(in srgb, var(--needs) 7%, var(--bg));
+}
+.sw-notice[data-kind=blocked] > .sw-glyph { color: var(--warn-text); }
+.sw-notice > .sw-glyph { margin-top: 1px; }
+.sw-notice h3 { font-size: var(--fs-md); }
+.sw-notice > div > small { display: block; margin-top: 2px; }
+.sw-notice p { margin-top: 6px; max-width: 72ch; user-select: text;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.sw-notice-actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.sw-notice-actions > * { justify-content: center; }
+
+.sw-flow { list-style: none; margin-top: 28px; }
+.sw-stage {
+  --sw-tone: var(--muted);
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 84px minmax(0, 1fr);
+  column-gap: 12px;
+  padding-bottom: 24px;
+}
+.sw-stage[data-state=running] { --sw-tone: var(--accent); }
+.sw-stage[data-state=blocked] { --sw-tone: var(--warn-text); }
+.sw-stage[data-state=done] { --sw-tone: var(--ok-text); }
+/* The line leaves a finished stage in the finished color: that is the handoff to the next one. */
+.sw-stage:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 38px;
+  bottom: -8px;
+  left: 8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--line);
+  transition: background-color var(--dur-3);
+}
+.sw-stage[data-state=done]:not(:last-child)::before { background: color-mix(in srgb, var(--ok-text) 55%, var(--line)); }
+.sw-stage-mark { display: grid; height: 18px; margin-top: 13px; color: var(--sw-tone); transition: color var(--dur-3); }
+.sw-stage h3 { padding-top: 13px; line-height: 18px; }
+.sw-stage h3 small { display: block; margin-top: 3px; font-weight: 400; line-height: 1.35; letter-spacing: -.01em; }
+.sw-stage[data-state=pending] h3 { color: var(--muted); }
+.sw-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr)); gap: 10px; }
+.sw-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  text-align: start;
+  color: var(--body);
+  border-radius: var(--r-4);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+  transition: border-color var(--dur-3), background-color var(--dur-focus);
+}
+.sw-card:hover, .sw-plan:hover { background: var(--hover); }
+.sw-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sw-card-head > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.sw-card strong { color: var(--ink); font-size: 15px; font-weight: 610; letter-spacing: -.02em; line-height: 1.35; text-wrap: pretty;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sw-card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-card-text { font-size: var(--fs-sm); line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sw-card-state { display: flex; align-items: center; gap: 6px; margin-top: auto; color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+.sw-card-state > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Review and report have no excerpt. Keep them to one line so the tickets carry the page. */
+.sw-card[data-brief=true] { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.sw-card[data-brief=true] .sw-card-state { margin-block: 0; }
+.sw-live { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sw-card[data-state=live] { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.sw-card[data-state=live] .sw-card-state { color: var(--accent); }
+.sw-card[data-state=done] .sw-card-state { color: var(--ok-text); }
+.sw-card[data-state=blocked] { border-color: color-mix(in srgb, var(--needs) 55%, var(--line)); }
+.sw-card[data-state=blocked] .sw-card-state { color: var(--warn-text); }
+.sw-card:is([data-state=pending], [data-state=cancelled]) { background: var(--side); }
+.sw-card:is([data-state=pending], [data-state=cancelled]) strong { color: var(--body); }
+.sw-card[data-state=pending] .ui-av { opacity: .6; }
+.sw-page :is(.sw-card, .sw-plan)[aria-pressed=true] { background: var(--active-row); border-color: var(--focus-ring); }
+.sw-plan { display: inline-flex; align-items: center; justify-self: start; gap: 8px; max-width: 100%; min-height: 32px; margin: 6px 0 0 -8px;
+  padding: 4px 8px; border: 1px solid transparent; border-radius: var(--r); text-align: start; font-size: var(--fs-sm); line-height: 1.4; }
+.sw-plan svg { flex: none; color: var(--muted); }
+.sw-ghost { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 8px 14px; color: var(--muted); font-size: var(--fs-sm);
+  border-radius: var(--r-4); border: 1px dashed var(--line-strong); }
+.sw-ghost .ui-av { opacity: .6; }
+
+/* A finished run answers first. The question steps back and the flow becomes the record. */
+.sw-run[data-report=true] .sw-run-head h2 { font-size: var(--fs-lg); letter-spacing: -.02em; font-weight: 600; color: var(--body); }
+.sw-report { margin-top: 24px; max-width: 720px; }
+.sw-report footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 24px; }
+.sw-verified { color: var(--ok-text); }
+.sw-how { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+.sw-how + .sw-flow { margin-top: 12px; }
+
+.sw-result { min-width: 0; width: 100%; font-size: max(var(--fs-md), var(--fs-msg)); line-height: 1.65; user-select: text; }
+.sw-result .md > * + * { margin-top: 12px; }
+.sw-result .sw-headline { color: var(--ink); font-size: var(--fs-xl); font-weight: 640; letter-spacing: -.028em; line-height: 1.35; text-wrap: pretty; }
+.sw-report .sw-result { font-size: max(15px, var(--fs-msg)); }
+.sw-report .sw-headline { font-size: clamp(24px, 4cqi, 32px); line-height: 1.25; letter-spacing: -.035em; }
+/* A long opening is never cut into a headline, so it leads as a paragraph. */
+.sw-report .sw-result:not(:has(.sw-headline)) .md:first-child > p:first-child { color: var(--ink); font-size: var(--fs-xl); font-weight: 560; letter-spacing: -.022em; line-height: 1.45; text-wrap: pretty; }
+.sw-answer > ul { gap: 6px; font-variant-numeric: tabular-nums; }
+.sw-more { width: 100%; margin-top: 18px; border-top: 1px solid var(--line-soft); }
+.sw-more summary { cursor: pointer; padding: 12px 0 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.sw-more summary:hover, .sw-more[open] summary { color: var(--ink); }
+.sw-more[open] summary { margin-bottom: 10px; }
+
+@container main (max-width: 600px) {
+  .sw-run { padding: 20px 16px 28px; }
+  .sw-stage { grid-template-columns: 18px minmax(0, 1fr); padding-bottom: 16px; }
+  .sw-stage-mark { margin-top: 0; }
+  .sw-stage::before { top: 24px !important; bottom: -4px !important; }
+  .sw-stage h3 { display: flex; align-items: baseline; gap: 8px; padding: 0 0 8px; }
+  .sw-stage h3 small { margin: 0; }
+  .sw-stage :is(.sw-cards, .sw-plan) { grid-column: 2; }
+  .sw-plan { margin-top: -6px; }
+  .sw-notice { grid-template-columns: auto minmax(0, 1fr); }
+  .sw-notice > :last-child:not(div:nth-child(2)) { grid-column: 2; justify-self: start; margin-top: 8px; }
+  .sw-notice-actions { flex-direction: row; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sw-flow[data-arrive=true] .sw-card { animation: sw-arrive 280ms var(--ease-out) backwards; }
+  .sw-flow[data-arrive=true] .sw-card:nth-child(2) { animation-delay: 50ms; }
+  .sw-flow[data-arrive=true] .sw-card:nth-child(n + 3) { animation-delay: 100ms; }
+}
+@keyframes sw-arrive { from { opacity: 0; transform: translateY(8px); } }

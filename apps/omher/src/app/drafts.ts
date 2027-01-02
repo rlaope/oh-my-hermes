@@ -124,14 +124,14 @@ export function takeRoomDraft(roomId: string, text: string, onRestore?: () => vo
   };
 }
 
-/** A review must fit as a whole. Only an identical final block is already in place. */
-export function appendTextToDraft(key: string, snippet: string): string | null {
+/** An insertion must fit as a whole. Only an identical final block is already in place. */
+export function appendTextToDraft(key: string, snippet: string, limit = MAX_LEN): string | null {
   if (!key || !snippet.trim()) return null;
   const before = getDraft(key);
   if (before === snippet || before.endsWith("\n\n" + snippet)) return before;
   const gap = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
   const next = before + gap + snippet;
-  if (next.length > MAX_LEN) return null;
+  if (next.length > Math.min(limit, MAX_LEN)) return null;
   setDraft(key, next);
   return getDraft(key) === next ? next : null;
 }

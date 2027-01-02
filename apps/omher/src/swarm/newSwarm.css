@@ -1,0 +1,38 @@
+/* The goal takes the stage. The team, and the one button that spends it, stay in view beside it. */
+.sw-brief { max-width: 760px; margin-inline: auto; padding: clamp(24px, 6cqi, 56px) 28px 40px; }
+.sw-brief h2 { font-size: clamp(22px, 4cqi, 30px); font-weight: 660; letter-spacing: -.036em; line-height: 1.25; text-wrap: balance; }
+.sw-brief textarea {
+  display: block;
+  width: 100%;
+  margin-top: 18px;
+  padding: 14px 16px;
+  resize: none;
+  field-sizing: content;
+  min-height: 8.2em;
+  max-height: 44vh;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-bubble);
+  outline: none;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: max(15px, var(--fs-msg));
+  line-height: 1.6;
+  transition: border-color var(--dur-focus);
+}
+.sw-brief textarea:focus { border-color: var(--focus-ring); box-shadow: 0 0 0 1px var(--focus-ring); }
+.sw-brief > h3 { margin: 32px 0 4px; }
+.sw-launch { display: grid; gap: 10px; padding: 14px 16px 16px; border-top: 1px solid var(--line); text-wrap: pretty; }
+.sw-launch p { color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
+.sw-start { height: 38px; border-radius: var(--r); background: var(--accent-fill); color: var(--on-accent); font-size: var(--fs-md); font-weight: 600; }
+.sw-start:hover:not(:disabled) { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
+.sw-start:disabled { background: var(--raise2); color: var(--muted); }
+.sw-launch small { text-align: center; }
+
+/* One page to scroll when the team sits under the goal. Start stays reachable. */
+@container swarm (max-width: 680px) {
+  .sw-new.sw-space[data-panel=true] { display: block; overflow-y: auto; }
+  .sw-new > .sw-main { overflow: visible; }
+  .sw-new .sw-brief { padding: 20px 16px 24px; }
+  .sw-new .sw-roster { overflow: visible; }
+  .sw-new .sw-launch { position: sticky; bottom: 0; background: var(--bg); }
+}

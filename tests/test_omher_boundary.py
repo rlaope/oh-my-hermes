@@ -10715,6 +10715,19 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
 
+    def test_rule_137_sources_only_prepare_a_draft(self) -> None:
+        swarm = ROOT / "apps" / "omher" / "src" / "swarm"
+        sources = (swarm / "SwarmSources.tsx").read_text(encoding="utf-8")
+        for pin in ("useBoardOn()", "readBoard()", "loadThreads(bot)", "loadElsewhere(bot)", "onInsert(row.draft)"):
+            self.assertIn(pin, sources)
+        for forbidden in ("fetch(", "bridge.request", "openThread(", ".swarm(", "chat.send", "chat.steer"):
+            self.assertNotIn(forbidden, sources)
+        self.assertIn("!run ? <NewSwarm", (swarm / "SwarmPage.tsx").read_text(encoding="utf-8"))
+        draft = (swarm / "NewSwarm.tsx").read_text(encoding="utf-8")
+        self.assertIn("<SwarmSources onInsert={insert}", draft)
+        self.assertIn("appendTextToDraft(scope, snippet, MAX_TEXT)", draft)
+        self.assertIn("const scope = swarmDraftKey();", draft)
+
     def test_rule_137_swarm_uses_existing_desktop_threads(self) -> None:
         self.assertIn("137. OMH Swarm", DOC.read_text(encoding="utf-8"))
         bridge = BRIDGE.read_text(encoding="utf-8")

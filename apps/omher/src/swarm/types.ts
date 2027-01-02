@@ -34,7 +34,15 @@ export interface SwarmTicket {
 export interface SwarmRun extends SwarmSummary {
   bots: string[];
   tickets: SwarmTicket[];
-  messages: { ticket?: string; text: string }[];
+  messages: SwarmMessage[];
   result?: string;
   error?: string;
+}
+
+export interface SwarmMessage {
+  ticket?: string;
+  text: string;
+  delivery?: "sent" | "saved" | "unconfirmed";
+  targets?: string[];
+  completed?: string[];
 }

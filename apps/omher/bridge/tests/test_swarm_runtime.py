@@ -16,6 +16,18 @@ def row(tid, bot=None, deps=()):
     return dict(id=tid, title="Work " + tid, description="Check " + tid, bot=bot, depends=list(deps))
 
 
+class PromptTests(unittest.TestCase):
+    def test_titles_describe_actions_and_new_guidance_wins_within_scope(self):
+        run = dict(goal="Original", bots=["a", "b"], tickets=[], messages=[
+            dict(text="Team update"), dict(text="Private edit", ticket="A")])
+        plan = swarm._prompt(run, dict(role="plan", id="plan"))
+        self.assertIn("short action titles", plan)
+        work = swarm._prompt(run, dict(row("B"), role="work"))
+        self.assertIn("latest change to the goal supersedes", work)
+        self.assertIn("Team update", work)
+        self.assertNotIn("Private edit", work)
+
+
 class Threads:
     """Script only the thread transport. Readback is bound to the exact submitted text."""
 
@@ -247,8 +259,11 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.threads.hold.update(("A", "B"))
         await self.begin()
         await self.until(lambda _: "A" in self.ids() and "B" in self.ids())
-        await self.ask("message", ticket="B", text="B only")
-        await self.ask("message", ticket="C", text="C only")
+        sent = await self.ask("message", ticket="B", text="B only")
+        self.assertEqual(sent["messages"], [dict(text="B only", ticket="B", delivery="sent",
+                                                completed=[], targets=["B"])])
+        saved = await self.ask("message", ticket="C", text="C only")
+        self.assertEqual(saved["messages"][-1], dict(text="C only", ticket="C", delivery="saved", completed=[]))
         self.assertEqual([(s[0], s[2]) for s in self.threads.steered], [("lab:bot", "B only")])
         self.threads.hold.remove("A")
         await self.until(lambda _: "C" in self.ids())
@@ -260,6 +275,128 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([t["id"] for t in run["tickets"] if t["status"] == "done"], ["plan", "A", "C"])
         with self.assertRaises(ValueError):
             await self.ask("resume")
+
+    async def test_partial_steer_failure_is_recorded_once_and_reaches_later_steps(self):
+        self.threads.hold.update(("A", "B"))
+        await self.begin()
+        await self.until(lambda _: "A" in self.ids() and "B" in self.ids())
+        path = self.home / "swarm" / (self.rid + ".json")
+        seen = []
+
+        async def partial(bot, thread, text):
+            seen.append((bot, text))
+            if bot == "lab:bot":
+                raise ConnectionError
+
+        with patch.object(self.threads, "steer", partial):
+            result = await self.ask("message", text="Check the margin")
+        expected = [dict(text="Check the margin", delivery="unconfirmed", completed=[], targets=["A", "B"])]
+        self.assertEqual(result["messages"], expected)
+        self.assertEqual(json.loads(path.read_text())["messages"], expected)
+        self.assertCountEqual(seen, [("lead", "Check the margin"), ("lab:bot", "Check the margin")])
+        await self.app.close()
+        self.app = self.open()
+        self.threads.hold.clear()
+        await self.ask("resume")
+        self.assertEqual((await self.settled())["messages"], expected)
+        self.assertFalse(self.threads.steered)
+        calls = {tid: data for tid, _, data in self.threads.calls}
+        for tid in ("C", "review", "synthesis"):
+            self.assertEqual(calls[tid]["guidance"], ["Check the margin"])
+
+    async def test_message_before_thread_creation_joins_original_prompt(self):
+        ready = asyncio.Event()
+        proceed = asyncio.Event()
+        create = self.threads.create
+
+        async def slow_create(*args):
+            ready.set()
+            await proceed.wait()
+            return await create(*args)
+
+        with patch.object(self.threads, "create", slow_create):
+            await self.begin()
+            await asyncio.wait_for(ready.wait(), 2)
+            run = await self.ask("message", text="Use metric units")
+            self.assertEqual(run["messages"][0]["delivery"], "saved")
+            proceed.set()
+        self.assertEqual((await self.settled())["status"], "done")
+        self.assertFalse(self.threads.steered)
+        self.assertTrue(all(data["guidance"] == ["Use metric units"] for _, _, data in self.threads.calls))
+
+    async def test_steer_waits_for_submission_and_records_work_done_before_message(self):
+        self.threads.hold.add("review")
+        ready = asyncio.Event()
+        ack = asyncio.Event()
+        send = self.threads.send
+
+        async def delayed_ack(*args):
+            await send(*args)
+            if self.ids()[-1] == "review":
+                ready.set()
+                await ack.wait()
+
+        with patch.object(self.threads, "send", delayed_ack):
+            await self.begin()
+            await asyncio.wait_for(ready.wait(), 3)
+            request = asyncio.create_task(self.ask("message", text="Show the delta"))
+            await self.until(lambda r: r["messages"])
+            self.assertEqual(self.threads.steered, [])
+            ack.set()
+            run = await asyncio.wait_for(request, 2)
+        self.assertEqual(run["messages"], [dict(text="Show the delta", completed=["A", "B", "C"],
+                                               targets=["review"], delivery="sent")])
+        self.assertEqual([s[0] for s in self.threads.steered], ["qa"])
+        self.threads.hold.clear()
+        self.assertEqual((await self.settled())["messages"], run["messages"])
+        self.assertEqual(self.threads.calls[-1][2]["guidance"], ["Show the delta"])
+
+    async def test_last_ticket_cannot_release_ownership_during_steer(self):
+        self.threads.hold.add("synthesis")
+        await self.begin()
+        await self.until(lambda _: "synthesis" in self.ids())
+        ready = asyncio.Event()
+        ack = asyncio.Event()
+
+        async def slow_steer(*args):
+            ready.set()
+            await ack.wait()
+
+        with patch.object(self.threads, "steer", slow_steer):
+            request = asyncio.create_task(self.ask("message", ticket="final", text="Summarize"))
+            await asyncio.wait_for(ready.wait(), 2)
+            self.threads.hold.clear()
+            await self.until(lambda r: r["status"] == "done")
+            with self.assertRaisesRegex(ValueError, "another omher"):
+                await self.open().request(dict(action="resume", run=self.rid))
+            ack.set()
+            run = await asyncio.wait_for(request, 2)
+        self.assertEqual(run["messages"][-1]["delivery"], "sent")
+        self.assertEqual((await self.settled())["messages"], run["messages"])
+
+    async def test_failed_message_write_never_steers_and_failed_receipt_stays_uncertain(self):
+        self.threads.hold.add("plan")
+        await self.begin()
+        await self.until(lambda _: "plan" in self.ids())
+        with patch.object(swarm, "_save", side_effect=OSError):
+            with self.assertRaises(OSError):
+                await self.ask("message", text="Not durable")
+        self.assertFalse((await self.ask())["messages"])
+        self.assertFalse(self.threads.steered)
+        save = swarm._save
+
+        def fail_receipt(root, run):
+            if run["messages"][-1]["delivery"] == "sent":
+                raise OSError
+            save(root, run)
+
+        with patch.object(swarm, "_save", fail_receipt):
+            run = await self.ask("message", text="Durable")
+        self.assertEqual(run["messages"][-1]["delivery"], "unconfirmed")
+        self.assertEqual([s[2] for s in self.threads.steered], ["Durable"])
+        self.threads.hold.clear()
+        self.assertEqual((await self.settled())["messages"], run["messages"])
+        self.assertEqual(self.threads.calls[-1][2]["guidance"], ["Durable"])
 
     async def test_rejection_invalidates_descendants_and_keeps_prior_threads(self):
         self.threads.reviews = [json.dumps(dict(verdict="fail", evidence="Fixture A mismatch", reject=["A"]))]
@@ -287,6 +424,22 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry[1], "lab:bot")
         self.assertEqual(retry[2]["guidance"], ["Repair the mismatch"])
         self.assertEqual(retry[2]["previous_attempt"], "Fixture A mismatch")
+
+    async def test_one_retry_reruns_every_ticket_a_review_rejected(self):
+        self.threads.reviews = [json.dumps(dict(verdict="fail", evidence="Both miss the unit", reject=["A", "B"]))]
+        await self.begin()
+        run = await self.settled()
+        self.assertEqual([t["id"] for t in run["tickets"] if t["status"] == "blocked"], ["A", "B"])
+        with self.assertRaises(ValueError):
+            await self.ask("retry", assignee="lead")
+        await self.ask("message", ticket="B", text="Use boxes")
+        await self.ask("retry")
+        self.assertEqual((await self.settled())["status"], "done")
+        for tid in ("A", "B"):
+            self.assertEqual(self.ids().count(tid), 2)
+            last = [c for c in self.threads.calls if c[0] == tid][-1]
+            self.assertEqual(last[2]["previous_attempt"], "Both miss the unit")
+            self.assertEqual(last[2]["guidance"], ["Use boxes"] if tid == "B" else [])
 
     async def test_unconfirmed_delivery_is_never_replayed_and_review_cannot_pass_without_evidence(self):
         self.threads.uncertain.add("B")
