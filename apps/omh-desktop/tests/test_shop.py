@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
 
 from omh.tui.gateway import GatewayCallError, GatewayTimeout
+import protocol
 from shop import Shop
 
 SHA, HASH = "a" * 40, "b" * 64
@@ -32,7 +33,7 @@ class TestShop(unittest.TestCase):
         answer = self.answers.get(params.get("action"), {"ok": True})
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return answer(params) if callable(answer) else answer
 
     def actions(self):
         return [params["action"] for _, params in self.calls]
@@ -40,8 +41,32 @@ class TestShop(unittest.TestCase):
     def test_a_curated_plugin_with_nothing_to_approve_installs_in_one_press(self):
         self.answers["install"] = {"ok": True, "missing_env": ["EXAMPLE_KEY"], "restart_required": True}
         self.assertEqual(self.shop.handle("plugins.install", {"name": "curated"}),
-                         {"ok": True, "missing_env": ["EXAMPLE_KEY"], "restart": True})
-        self.assertEqual(self.calls[-1], ("plugins.manage", {"action": "install", "catalog_name": "curated", "enable": True}))
+                         {"ok": True, "missing_env": ["EXAMPLE_KEY"], "warnings": [], "restart": True})
+        # Even with nothing to approve, only the commit that was inspected may be installed.
+        self.assertEqual(self.calls[-1], ("plugins.manage", {
+            "action": "install", "catalog_name": "curated", "enable": True, "inspected_sha": SHA}))
+
+    def test_every_install_names_the_inspected_commit_and_a_moved_one_is_refused(self):
+        client = protocol.DesktopClient(None)
+        install = {"action": "install", "catalog_name": "curated", "enable": True}
+        with patch.object(client, "_write") as write:
+            for params in (install, {**install, "inspected_sha": "main"}, {**install, "inspected_sha": None},
+                           {"action": "update", "name": "curated", "inspected_sha": SHA}):
+                with self.subTest(params=params), self.assertRaises(ValueError):
+                    client._send_call("plugins.manage", params, set())
+            write.assert_not_called()
+            client._send_call("plugins.manage", {**install, "inspected_sha": SHA}, set())
+            write.assert_called_once()
+        self.answers["install"] = GatewayCallError("plugins.manage", 5026, "moved", {"reason": "source_moved"})
+        self.assertEqual(self.shop.handle("plugins.install", {"name": "curated"})["reason"], "moved")
+
+    def test_what_hermes_warns_about_is_passed_on(self):
+        self.answers["inspect"]["warnings"] = ["Known issue: slow start", "", 4]
+        review = self.shop.handle("plugins.review", {"name": "made"})
+        self.assertEqual(review["warnings"], ["Known issue: slow start"])
+        self.answers["install"] = {"ok": True, "warnings": ["Scan: reads files"]}
+        result = self.shop.handle("plugins.install", {"name": "made", "approved": SHA})
+        self.assertEqual(result["warnings"], ["Scan: reads files"])
 
     def test_community_plugins_and_requested_permissions_wait_for_the_exact_review(self):
         result = self.shop.handle("plugins.install", {"name": "made"})
@@ -92,9 +117,23 @@ class TestShop(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.shop.handle("plugins.update", {"key": "curated", "approved": "d" * 40})
         self.shop.handle("plugins.update", {"key": "curated"})
-        self.answers["update"] = {"ok": True}
+        before = len(self.calls)
+        self.answers["update"] = lambda params: {"ok": True} if params.get("accept_capabilities") else {
+            "ok": False, "consent_required": True, "sha": SHA, "delta_lines": ["adds a hook"]}
         self.assertTrue(self.shop.handle("plugins.update", {"key": "curated", "approved": SHA})["ok"])
-        self.assertIs(self.calls[-1][1]["accept_capabilities"], True)
+        self.assertEqual([params.get("accept_capabilities") for _, params in self.calls[before:]], [None, True])
+
+        # The update moved on after the person read it: nothing is accepted, the new one is shown.
+        self.shop.handle("plugins.update", {"key": "curated"})
+        before = len(self.calls)
+        self.answers["update"] = {"ok": False, "consent_required": True, "sha": "e" * 40, "delta_lines": ["runs commands"]}
+        again = self.shop.handle("plugins.update", {"key": "curated", "approved": SHA})
+        self.assertEqual((again["reason"], again["review"]), ("confirm", {"sha": "e" * 40, "capabilities": ["runs commands"]}))
+        self.assertEqual(["accept_capabilities" in params for _, params in self.calls[before:]], [False])
+        # It no longer asks for anything, and the first question already updated it.
+        self.answers["update"] = {"ok": True}
+        self.assertTrue(self.shop.handle("plugins.update", {"key": "curated", "approved": "e" * 40})["ok"])
+        self.assertNotIn("accept_capabilities", self.calls[-1][1])
         self.answers["update"] = {"ok": False, "scan_blocked": True, "scan_verdict": "caution"}
         self.assertEqual(self.shop.handle("plugins.update", {"key": "curated"}), {"ok": False, "reason": "scan"})
 
@@ -117,9 +156,9 @@ class TestShop(unittest.TestCase):
     def test_pictures_are_named_by_plugin_and_resolved_from_the_catalog(self):
         with patch("shop.shop_images.images", return_value={}) as images:
             self.shop.handle("plugins.images", {"kind": "owner", "ids": ["curated", "https://example.org/x.png"]})
-            self.assertEqual(images.call_args.args[1], {"curated": "https://github.com/curated-org.png?size=96"})
+            self.assertEqual(images.call_args.args[2], {"curated": "https://github.com/curated-org.png?size=96"})
             self.shop.handle("plugins.images", {"kind": "banner", "ids": ["curated", "made"]})
-            self.assertEqual(images.call_args.args[1], {"curated": "https://github.com/a/b/raw/c.png"})
+            self.assertEqual(images.call_args.args[2], {"curated": "https://github.com/a/b/raw/c.png"})
 
 
 if __name__ == "__main__":

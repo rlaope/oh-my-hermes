@@ -139,6 +139,10 @@ def site_packages(venv): return venv / "packages"
 
 
 class TestHermesChild(unittest.TestCase):
+    def test_a_helper_uses_the_same_shared_login_folder_and_gets_no_secret(self):
+        env = {"HERMES_PYTHON_SRC_ROOT": "/src", "HERMES_SHARED_AUTH_DIR": "/shared", "EXAMPLE_API_KEY": "x"}
+        self.assertEqual(hermes_child.options(env)["env"], {key: env[key] for key in list(env)[:2]})
+
     """Runs the real entry step in a real bare interpreter, against a small stand-in install."""
 
     def child(self, source, *, packaged):

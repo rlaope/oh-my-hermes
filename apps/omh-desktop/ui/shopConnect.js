@@ -55,7 +55,7 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
       if (!now()) return
       if (!answer.ok) {
         // One lost answer says nothing about the sign-in in the browser.
-        if (answer.reason === "expired" || ++missed > 4) return fail(entry, slug, answer.reason)
+        if (++missed > 4) return fail(entry, slug, answer.reason)
         continue
       }
       missed = 0
@@ -64,14 +64,22 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
     }
   }
 
-  async function connect(slug, { guest = false, account } = {}) {
+  // `find` names the account to repair. It may have to be read first, so the
+  // press shows before that. `signedIn` means the question was just answered.
+  async function connect(slug, { guest = false, account, find, another = false, signedIn = false } = {}) {
     if (["starting", "waiting"].includes(job(slug)?.phase)) return
     const entry = { phase: "starting", slug, since: Date.now() }
     panel.jobs.set(ref(slug), entry)
     paint()
     let answer
     try {
-      answer = await send("apps.connect", { slug, ...(guest && { guest: true }), ...(account && { account }) })
+      if (find) account = await find()
+      if (job(slug) !== entry || !alive()) {
+        if (job(slug) === entry) panel.jobs.delete(ref(slug))
+        return
+      }
+      answer = await send("apps.connect", { slug, ...(guest && { guest: true }), ...(account && { account }),
+        ...(another && { another: true }) })
     } catch {
       answer = { ok: false, reason: "failed" }
     }
@@ -81,11 +89,15 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
       else if (job(slug) === entry) answer.op ? Object.assign(entry, { op: answer.op, phase: "waiting" }) : panel.jobs.delete(ref(slug))
       return
     }
-    if (answer.reason === "choose" || answer.reason === "sign_in") {
+    if (!guest && !signedIn && ["choose", "sign_in"].includes(answer.reason)) {
       panel.jobs.delete(ref(slug))
-      panel.ask = { slug, phase: "ask" }
+      // A login that ended is why this is asked at all, so the question says so.
+      const ended = answer.reason === "sign_in"
+      panel.ask = { slug, phase: "ask", ended, reason: ended ? "sign_in" : "" }
       return paint("ask")
     }
+    // Asking the same question again right after it was answered leads nowhere.
+    if (signedIn && ["choose", "sign_in"].includes(answer.reason)) return fail(entry, slug, "failed")
     if (!answer.ok) return fail(entry, slug, answer.reason)
     if (!["pending", "initiated"].includes(answer.state)) return settle(entry, slug, answer)
     entry.op = answer.op
@@ -99,7 +111,10 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
     entry.cancelled = true
     panel.jobs.delete(ref(slug))
     paint()
-    if (entry.op) void send("apps.cancel", { op: entry.op }).catch(() => {})
+    // It may have finished just before this press.
+    if (entry.op) void send("apps.cancel", { op: entry.op }).catch(() => ({})).then((answer) => {
+      if (answer.state === "connected" && alive()) connected(slug)
+    })
   }
 
   async function watchSignIn(ask) {
@@ -122,9 +137,9 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
         if (ask.blocked && now()) paint()
       } else if (["completed", "already_signed_in"].includes(answer.state)) {
         panel.ask = null
-        return connect(ask.slug)
+        return connect(ask.slug, { signedIn: true })
       } else if (["failed", "timed_out", "cancelled"].includes(answer.state)) {
-        panel.ask = { slug: ask.slug, phase: "ask", reason: answer.state === "timed_out" ? "expired" : "failed" }
+        panel.ask = { slug: ask.slug, phase: "ask", ended: ask.ended, reason: answer.state === "timed_out" ? "expired" : "failed" }
         return paint()
       }
       await wait(signInFollow, ask)
@@ -132,13 +147,13 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
   }
 
   async function signIn() {
-    const { slug } = panel.ask
-    const ask = panel.ask = { slug, phase: "waiting" }
+    const { slug, ended } = panel.ask
+    const ask = panel.ask = { slug, ended, phase: "waiting" }
     paint()
     try {
       ask.id = (await send("nous.start")).id
     } catch {
-      if (panel.ask === ask) panel.ask = { slug, phase: "ask", reason: "failed" }
+      if (panel.ask === ask) panel.ask = { slug, ended, phase: "ask", reason: "failed" }
       return paint()
     }
     if (panel.ask !== ask) return void send("nous.cancel", { id: ask.id }).catch(() => {})

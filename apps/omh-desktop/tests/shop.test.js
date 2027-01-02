@@ -121,7 +121,7 @@ test("one lost read is repeated quietly, and only an empty screen offers one ret
 test("a known account goes straight to the browser and ends in a tick with example prompts", async () => {
   const h = setup({
     "apps.connect": { ok: true, op: "o1", state: "initiated", url: "https://example.com/sign-in" },
-    "apps.status": [{ ok: true, state: "pending" }, { ok: false, reason: "failed" }, { ok: true, state: "connected" }],
+    "apps.status": [{ ok: true, state: "pending" }, { ok: false, reason: "expired" }, { ok: true, state: "connected" }],
     "apps.state": [{ ok: true, identity: "known", apps: {} }, { ok: true, identity: "known", apps: { gmail: { connected: true, enabled: true, status: "active" } } }],
   })
   await h.press("shop")
@@ -134,6 +134,79 @@ test("a known account goes straight to the browser and ends in a tick with examp
   await h.press("shop-try:0")
   assert.deepEqual(h.drafts, [tables.en["try:gmail:1"]])
   assert.equal(h.calls.some(([method]) => /prompt|message/.test(method)), false)
+})
+
+// Hermes forgets an operation once it has ended. The adapter then tells the
+// ending from the last update or the accounts, however often it is asked.
+function operation(ending, after) {
+  let asked = 0
+  return () => ++asked <= after ? { ok: true, op: "o1", state: "initiated" } : { ok: true, op: "o1", state: ending }
+}
+
+test("a connection that Hermes has already closed still ends the way it ended", async () => {
+  for (const [ending, line] of [["connected", ""], ["expired", tables.en.failExpired], ["failed", tables.en.failConnect], ["skipped", ""]]) {
+    const connected = { ok: true, identity: "known", apps: ending === "connected" ? { gmail: { connected: true, status: "active" } } : {} }
+    const h = setup({ "apps.connect": { ok: true, op: "o1", state: "initiated", url: "https://example.com/x" },
+      "apps.status": operation(ending, 2), "apps.state": connected })
+    await h.press("shop")
+    await h.press("shop-connect:app.gmail")
+    const card = cardOf(h.page(), "app.gmail")
+    assert.equal(/tickMark/.test(card), ending === "connected", ending)
+    assert.equal(/class="shopLine bad"/.test(card), !!line, ending)
+    if (line) assert.ok(card.includes(line.replaceAll("'", "&#39;")) || card.includes(line), card)
+  }
+})
+
+test("cancelling a connection that has just succeeded shows it as connected", async () => {
+  const h = setup({ "apps.connect": { ok: true, op: "o1", state: "initiated", url: "https://example.com/x" },
+    "apps.status": { ok: true, state: "pending" }, "apps.cancel": { ok: true, op: "o1", state: "connected" },
+    "apps.state": [{ ok: true, identity: "known", apps: {} }, { ok: true, identity: "known", apps: { gmail: { connected: true, status: "active" } } }] })
+  await h.press("shop")
+  void h.press("shop-connect:app.gmail")
+  await settle(() => h.sent("apps.status").length)
+  await h.press("shop-cancel:app.gmail")
+  await settle(() => /tickMark/.test(cardOf(h.page(), "app.gmail")))
+})
+
+test("reconnect shows that it started before it looks the account up, and sends one read", async () => {
+  let answer
+  const h = setup({ "apps.state": { ok: true, identity: "known", apps: { gmail: { connected: false, status: "expired" } } },
+    "apps.accounts": () => new Promise((done) => { answer = done }), "apps.connect": { ok: true, op: "o", state: "connected" } })
+  await h.press("shop")
+  await settle(() => /needsReconnect|Sign in again/.test(h.page()))
+  const going = h.press("shop-connect:app.gmail")
+  assert.match(cardOf(h.page(), "app.gmail"), /shop-cancel:app\.gmail/)
+  await h.press("shop-connect:app.gmail")
+  assert.equal(h.sent("apps.accounts").length, 1)
+  answer({ ok: true, accounts: [{ id: "c9", label: "Old", status: "expired" }] })
+  await going
+  assert.deepEqual(h.sent("apps.connect"), [["apps.connect", { slug: "gmail", account: "c9" }]])
+})
+
+test("adding an account asks Hermes for a new one, and the guest choice says what it creates", async () => {
+  const h = setup({ "apps.state": { ok: true, identity: "known", apps: { gmail: { connected: true, enabled: true, status: "active" } } },
+    "apps.connect": { ok: true, op: "o", state: "connected" } })
+  await h.press("shop")
+  await settle(() => /tickMark/.test(h.page()))
+  await h.press("shop-open:app.gmail")
+  await h.press("shop-another")
+  assert.deepEqual(h.sent("apps.connect"), [["apps.connect", { slug: "gmail", another: true }]])
+  const first = setup({ "apps.connect": { ok: false, reason: "choose" } })
+  await first.press("shop")
+  await first.press("shop-connect:app.gmail")
+  assert.ok(first.page().includes(tables.en.nousGuestNote))
+})
+
+test("an ended Nous login says so once and does not ask in a circle", async () => {
+  const h = setup({ "apps.connect": { ok: false, reason: "sign_in" }, "nous.start": { ok: true, id: 1 }, "nous.status": { ok: true, state: "completed" } })
+  await h.press("shop")
+  await h.press("shop-connect:app.gmail")
+  assert.ok(h.page().includes(tables.en.failSignIn))
+  assert.doesNotMatch(h.page(), /shop-nous:guest/)
+  await h.press("shop-nous:continue")
+  assert.doesNotMatch(h.page(), /shopAskBox/)
+  assert.match(cardOf(h.page(), "app.gmail"), /class="shopLine bad"/)
+  assert.equal(h.sent("apps.connect").length, 2)
 })
 
 test("the first connection asks once, signs in to Nous and continues without another press", async () => {
@@ -211,6 +284,16 @@ test("a verified plugin installs with one press; a consent request stops for an 
   await h.press("shop-install:plugin.langfuse")
   assert.deepEqual(h.sent("plugins.install"), [["plugins.install", { name: "langfuse" }]])
   assert.match(h.page(), /Add LANGFUSE_KEY/)
+  const warns = setup({ "plugins.install": { ok: true, warnings: ["Scan: reads <files>", "Known issue: Slow <start>"] },
+    "plugins.review": { ok: true, sha: "def", agent: true, capabilities: [], warnings: ["Known issue: Slow <start>", "Large download"] } })
+  await warns.press("shop")
+  await warns.press("shop-tab:plugins")
+  await warns.press("shop-install:plugin.made-3")
+  assert.match(warns.page(), /Large download/)
+  assert.equal(warns.page().match(/Slow &lt;start&gt;/g).length, 1)
+  await warns.press("shop-approve")
+  assert.match(warns.page(), /Scan: reads &lt;files&gt;/)
+  assert.doesNotMatch(warns.page(), /Known issue:/)
   const asks = setup({ "plugins.install": [{ ok: false, reason: "confirm", review: { sha: "abc", capabilities: ["Replace <tools>"] } }, { ok: true }] })
   await asks.press("shop")
   await asks.press("shop-tab:plugins")
@@ -229,6 +312,7 @@ test("a community plugin shows what it does and its known issues before anything
   await h.press("shop-install:plugin.made-3")
   assert.equal(h.sent("plugins.install").length, 0)
   const page = h.page()
+  assert.ok(page.includes(tables.en.runsCode) && page.includes(tables.en.nothingExtra))
   assert.match(page, /Adds 2 tools/)
   assert.match(page, /Slow &lt;start&gt;/)
   assert.doesNotMatch(page, /Nous/)
@@ -269,6 +353,92 @@ test("a switch moves at once and goes back when Hermes refuses", async () => {
   await going
   assert.match(h.page(), /aria-checked="true"/)
   assert.deepEqual(h.sent("plugins.toggle"), [["plugins.toggle", { key: "obsidian", enable: false }]])
+})
+
+const installed = (fields = {}) => ({ plugins: [{ key: "obsidian", name: "obsidian", catalog_name: "obsidian", enabled: true, source: "git", ...fields }] })
+
+test("a switch waits for the install before it, starts its own time then, and is not sent to another profile", async () => {
+  for (const leave of [false, true]) {
+    let install
+    const h = setup({ "plugins.install": () => new Promise((done) => { install = done }) })
+    await h.press("shop")
+    await h.press("shop-tab:plugins")
+    const first = h.press("shop-install:plugin.langfuse")
+    await settle(() => install)
+    await h.press("shop-open:plugin.obsidian")
+    const second = h.press("shop-toggle")
+    assert.match(h.page(), /aria-checked="false"/)
+    await new Promise((done) => setTimeout(done, 5))
+    assert.equal(h.sent("plugins.toggle").length, 0)
+    if (leave) h.s.epoch++
+    install({ ok: true })
+    await Promise.all([first, second])
+    assert.equal(h.sent("plugins.toggle").length, leave ? 0 : 1)
+  }
+})
+
+test("a switch without an answer in time shows what Hermes really did", async () => {
+  const h = setup({ "plugins.toggle": { ok: false, reason: "timeout" }, "plugins.list": [installed(), installed({ enabled: false })] })
+  await h.press("shop")
+  await h.press("shop-tab:plugins")
+  await h.press("shop-open:plugin.obsidian")
+  await h.press("shop-toggle")
+  assert.match(h.page(), /aria-checked="false"/)
+  assert.doesNotMatch(h.page(), /shopNote bad/)
+})
+
+test("an update started in one tab is the same update in the other", async () => {
+  let answer
+  const h = setup({ "plugins.list": installed({ update_available: true }), "plugins.update": () => new Promise((done) => { answer = done }) })
+  await h.press("shop")
+  await h.press("shop-tab:installed")
+  const going = h.press("shop-update:mine.obsidian")
+  await settle(() => answer)
+  await h.press("shop-tab:plugins")
+  assert.match(cardOf(h.page(), "plugin.obsidian"), /going/)
+  await h.press("shop-update:plugin.obsidian")
+  answer({ ok: true })
+  await going
+  assert.equal(h.sent("plugins.update").length, 1)
+})
+
+test("removing and disconnecting ask once in place, and a removed plugin closes its panel", async () => {
+  const h = setup({ "plugins.list": [installed(), { plugins: [] }],
+    "apps.state": { ok: true, identity: "known", apps: { gmail: { connected: true, enabled: true, status: "active" } } } })
+  await h.press("shop")
+  await h.press("shop-open:app.gmail")
+  await h.press("shop-disconnect:0")
+  assert.match(h.page(), /Disconnect this account\?/)
+  await h.press("shop-keep")
+  assert.doesNotMatch(h.page(), /shop-sure/)
+  assert.equal(h.sent("apps.disconnect").length, 0)
+  await h.press("shop-disconnect:0")
+  await h.press("shop-sure")
+  assert.deepEqual(h.sent("apps.disconnect"), [["apps.disconnect", { slug: "gmail", account: "c1" }]])
+  await h.press("shop-tab:installed")
+  await h.press("shop-open:mine.obsidian")
+  await h.press("shop-sure")
+  await h.press("shop-remove")
+  assert.match(h.page(), /Its folder is deleted/)
+  assert.equal(h.sent("plugins.remove").length, 0)
+  await h.press("shop-sure")
+  assert.deepEqual(h.sent("plugins.remove"), [["plugins.remove", { key: "obsidian" }]])
+  assert.equal(h.s.shop.detail, "")
+})
+
+test("show all goes back with the tab, and one tool is one tool", async () => {
+  const list = structuredClone(catalogs["plugins.catalog"])
+  list.plugins[0].capabilities = { provides_tools: ["x"] }
+  const h = setup({ "plugins.catalog": list })
+  await h.press("shop")
+  await h.press("shop-tab:plugins")
+  await h.press("shop-all")
+  await h.press("shop-tab:apps")
+  await h.press("shop-tab:plugins")
+  assert.equal(h.page().match(/<article/g).length, 3)
+  await h.press("shop-open:plugin.langfuse")
+  assert.match(h.page(), /Adds 1 tool</)
+  assert.ok(h.page().includes(tables.en.runsCode))
 })
 
 test("an answer for another profile is never painted", async () => {

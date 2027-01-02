@@ -448,19 +448,22 @@ system language in English and Korean.
 
 Press **Connect** and finish in your browser. Press the same button again to cancel.
 App connections go through Nous. The first time, Desktop asks once: sign in to Nous, or
-connect without signing in. Hermes then keeps a guest identity on this computer and
-hands its apps over when you sign in later. Nothing is created before you choose.
-Select a connected app to see its accounts, disconnect one, or turn the app off for
-this profile. An example question goes into your draft and is never sent for you.
+connect without signing in. The second choice creates a Nous guest ID for this profile,
+still connects through Nous, and hands its apps over when you sign in later. Nothing is
+created before you choose. Select a connected app to see its accounts, add another one,
+disconnect one, or turn the app off for this profile. An example question goes into your draft and is never sent for you.
 
+A plugin runs code on this computer with your access and may install Python packages.
 Official and verified plugins install with one press. Desktop stops and lists what a
 plugin asks for when Hermes needs your consent, and always before a community plugin.
-It never accepts a request or overrides a security scan for you. Select an installed
-plugin to update it, turn it off or remove it.
+It installs only the commit Hermes inspected, and never accepts a request or overrides
+a security scan for you. Before it accepts an update that asks for more, it checks that
+the update is still the one you read. Select an installed plugin to update it, turn it
+off or remove it. Removing asks once and deletes the plugin's folder.
 
 Both lists come from Hermes. Desktop keeps the last good copy on this computer, shows
 it at once and refreshes it behind the screen. The adapter downloads pictures from the
-app logo host and GitHub only, checks their type and size, and caches them.
+app logo host and GitHub only, checks their type, file size and dimensions, and caches them.
 
 ## Appearance
 

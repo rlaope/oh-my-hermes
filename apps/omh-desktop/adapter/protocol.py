@@ -25,10 +25,11 @@ EXTRA = {
     "usage.bars": set(), "session.account_usage": {"session_id"},
     **{method: {"session_id"} for method in SESSION_READS},
     "session.stats": {"session_id"}, "plugins.list": set(),
-    "plugins.manage": {"action", "catalog_name", "enable", "capability_consent", "key", "name", "accept_capabilities"},
+    "plugins.manage": {"action", "catalog_name", "enable", "inspected_sha", "capability_consent", "key", "name",
+                       "accept_capabilities"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
     "connectors.catalog": set(), "connectors.list": {"owner"}, "connectors.accounts": {"connector"},
-    "connectors.connect": {"owner", "connectors", "reconnect", "connection_id"},
+    "connectors.connect": {"owner", "connectors", "reconnect", "connection_id", "alias"},
     "connectors.operation.status": {"owner", "op_id"}, "connectors.operation.wake": {"owner", "op_id"},
     "connection.respond": {"owner", "op_id", "result"}, "connectors.accounts.remove": {"connection_id"},
     "connectors.policy.get": set(), "connectors.policy.set": {"change", "expected_revision"},
@@ -39,12 +40,15 @@ EXTRA = {
 }
 
 
+_ALIAS = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+_COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CATALOG_NAME = re.compile(r"[a-z0-9_][a-z0-9_-]{0,63}")
 # Required fields, then the optional one. Nothing here can name an address,
-# another profile, a commit to install or a way past Hermes' checks.
+# another profile or a way past Hermes' checks. An install has to name the
+# commit that was inspected: Hermes refuses it when the catalog has moved on.
 _PLUGIN_ACTIONS = {
     "list": (set(), None), "inspect": ({"catalog_name"}, None),
-    "install": ({"catalog_name", "enable"}, "capability_consent"), "toggle": ({"key", "enable"}, None),
+    "install": ({"catalog_name", "enable", "inspected_sha"}, "capability_consent"), "toggle": ({"key", "enable"}, None),
     "update": ({"name"}, "accept_capabilities"), "remove": ({"name"}, None),
 }
 
@@ -59,6 +63,7 @@ def _plugin_change(params):
         ("catalog_name" not in params or _CATALOG_NAME.fullmatch(str(params["catalog_name"])) is not None)
         and all(isinstance(params[key], str) and 0 < len(params[key]) <= 200 and "\x00" not in params[key]
                 for key in ("key", "name") if key in params)
+        and ("inspected_sha" not in params or _COMMIT.fullmatch(str(params["inspected_sha"])) is not None)
         and type(params.get("enable", True)) is bool and params.get("accept_capabilities", True) is True
         and isinstance(consent, dict) and set(consent) == {"sha", "hash"}
         and all(isinstance(value, str) and 0 < len(value) <= 128 for value in consent.values())
@@ -82,8 +87,11 @@ def _connector_change(method, params):
     if method == "connectors.connect":
         slugs = params.get("connectors")
         repair = {"reconnect", "connection_id"} & set(params)
-        return (isinstance(slugs, list) and len(slugs) == 1 and app(slugs[0]) and (
-            not repair or (params.get("reconnect") is True and handle(params.get("connection_id")))))
+        # A new account has a name of its own; a repair names the account it is for.
+        extra = (params.get("reconnect") is True and handle(params.get("connection_id")) if repair
+                 else "alias" not in params or _ALIAS.fullmatch(str(params["alias"])) is not None)
+        return (isinstance(slugs, list) and len(slugs) == 1 and app(slugs[0]) and extra
+                and not (repair and "alias" in params))
     if method == "connection.respond":
         targets = params["result"].get("targets") if isinstance(params.get("result"), dict) else None
         return (handle(params.get("op_id")) and isinstance(targets, list) and len(targets) == 1

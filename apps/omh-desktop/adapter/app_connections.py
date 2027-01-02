@@ -6,6 +6,7 @@ the apps, starts one connection at a time and reports how it is going.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 import time
@@ -25,11 +26,12 @@ APP_ACTIONS = frozenset({
 })
 _CACHE = "apps.json"
 _ACCOUNT = {"type": "account"}
+_ADDED = re.compile(r"account-\d+")
 _READ_SECONDS = 20
 _TRANSIENT = frozenset({"CONNECTOR_REQUEST_FAILED", "CATALOG_UNAVAILABLE", "ACCOUNTS_UNAVAILABLE",
                         "POLICY_UNAVAILABLE", "INVALID_CONNECTOR_RESPONSE"})
 _REASONS = {
-    "NEEDS_NOUS_AUTH": "sign_in", "CONNECTORS_UNAVAILABLE": "unsupported", "UNKNOWN_OPERATION": "expired",
+    "NEEDS_NOUS_AUTH": "sign_in", "CONNECTORS_UNAVAILABLE": "unsupported",
     "ORG_ACCESS_DENIED": "not_allowed", "FORBIDDEN_SCOPE": "not_allowed", "ORG_REQUIRED": "not_allowed",
 }
 # Shown only when neither Hermes nor an earlier visit can supply the list.
@@ -87,6 +89,7 @@ class Apps:
         self._lock = threading.Lock()
         self._catalog = {}
         self._operations = {}
+        self._ended = {}
         self._accounts = {}
         self.sign_in = SignIn(env)
 
@@ -146,7 +149,7 @@ class Apps:
         with self._lock:
             addresses = {slug: self._catalog[slug]["logo_url"] for slug in ids
                          if isinstance(slug, str) and "logo_url" in self._catalog.get(slug, {})}
-        return {"images": shop_images.images(self.env, addresses, shop_images.APP_HOSTS)}
+        return {"images": shop_images.images(self.env, ids, addresses, shop_images.APP_HOSTS)}
 
     def _slug(self, p):
         slug = p.get("slug")
@@ -180,15 +183,23 @@ class Apps:
                 return "none"
             raise
 
+    def _rows(self, slug):
+        return rpc.rows(self._read("connectors.accounts", {"connector": slug}).get("accounts"))
+
     def _apps_accounts(self, p):
         _only(p, "slug")
         slug = self._slug(p)
         shown = []
-        for row in rpc.rows(self._read("connectors.accounts", {"connector": slug}).get("accounts")):
+        for row in self._rows(slug):
             identifier = row.get("connection_id")
-            if row.get("disabled") is True or not isinstance(identifier, str) or not 0 < len(identifier) <= 200:
+            # A pending row is a sign-in nobody finished, not an account.
+            if (row.get("disabled") is True or row.get("status") == "pending"
+                    or not isinstance(identifier, str) or not 0 < len(identifier) <= 200):
                 continue
-            shown.append({"id": identifier, "label": _line(row.get("alias") or row.get("label"), 120),
+            # An account this screen added is called account-2. The app's own name for it says more.
+            alias = row.get("alias")
+            own = alias if isinstance(alias, str) and not _ADDED.fullmatch(alias) else ""
+            shown.append({"id": identifier, "label": _line(own or row.get("label") or alias, 120),
                           "active": row.get("active") is True, "status": _line(row.get("status"), 20)})
         with self._lock:
             self._accounts[slug] = {row["id"] for row in shown}
@@ -202,12 +213,25 @@ class Apps:
 
     # Connecting
 
+    def update(self, payload):
+        """`connection.update`: Hermes says how an operation ended once, and then forgets it.
+
+        The news can arrive before the answer that names the operation does.
+        """
+        op = payload.get("op_id")
+        if payload.get("owner") != _ACCOUNT or payload.get("settled") is not True or not isinstance(op, str):
+            return
+        with self._lock:
+            self._ended[op] = {key: payload.get(key) for key in ("op_id", "settled", "settled_by", "targets")}
+            while len(self._ended) > 50:
+                del self._ended[next(iter(self._ended))]
+
     def _view(self, answer, slug):
         target = next((row for row in rpc.rows(answer.get("targets")) if row.get("name") == slug), {})
         state = target.get("state") if target.get("state") in (
             "pending", "initiated", "connected", "skipped", "failed", "expired", "not_connected") else "failed"
-        if answer.get("settled") is True and state in ("pending", "initiated"):
-            state = "expired"
+        if answer.get("settled") is True and state in ("pending", "initiated", "not_connected"):
+            state = "expired" if answer.get("settled_by") == "deadline" else "failed"
         shown = {"ok": True, "op": answer.get("op_id"), "state": state}
         if state in ("pending", "initiated"):
             shown["url"] = _sign_in_page(target.get("connect_url"))
@@ -220,41 +244,99 @@ class Apps:
         Nous account. That is the person's choice, so without `guest` an
         install that has neither gets `choose` back and nothing is created.
         """
-        _only(p, "slug", "guest", "account")
+        _only(p, "slug", "guest", "account", "another")
         slug = self._slug(p)
         if p.get("guest") is not True and self._apps_state({})["identity"] == "none":
             return {"ok": False, "reason": "choose"}
         params = {"owner": _ACCOUNT, "connectors": [slug]}
         if p.get("account") is not None:
             params.update(reconnect=True, connection_id=self._account(slug, p["account"]))
+        elif p.get("another") is True:
+            # Hermes answers a plain connect of a connected app with the account it has.
+            # A name that is not taken asks for a new one.
+            taken = {row.get("alias") for row in self._rows(slug)}
+            params["alias"] = next(name for name in (f"account-{n}" for n in range(2, 1000)) if name not in taken)
         answer = self.call("connectors.connect", params)
         shown = self._view(answer, slug)
         if not isinstance(shown["op"], str) or not 0 < len(shown["op"]) <= 200:
             return {"ok": False, "reason": "failed"}
+        job = {"slug": slug, "account": params.get("connection_id"), "alias": params.get("alias"), "deadline": None}
+        self._note(job, answer)
         with self._lock:
-            self._operations[shown["op"]] = slug
+            self._operations[shown["op"]] = job
         return shown
 
     def _operation(self, p):
         _only(p, "op")
         with self._lock:
-            slug = self._operations.get(p.get("op")) if isinstance(p.get("op"), str) else None
-        if slug is None:
+            job = self._operations.get(p.get("op")) if isinstance(p.get("op"), str) else None
+        if job is None:
             raise ValueError("This connection is no longer open.")
-        return slug, {"owner": _ACCOUNT, "op_id": p["op"]}
+        return job, {"owner": _ACCOUNT, "op_id": p["op"]}
+
+    @staticmethod
+    def _note(job, answer):
+        """Remember which account this operation makes or repairs. A repair may replace it with a new one."""
+        target = next((row for row in rpc.rows(answer.get("targets")) if row.get("name") == job["slug"]), {})
+        if isinstance(target.get("connection_id"), str):
+            job["account"] = target["connection_id"]
+        if isinstance(answer.get("deadline_at"), (int, float)):
+            job["deadline"] = answer["deadline_at"]
 
     def _apps_status(self, p):
-        slug, params = self._operation(p)
-        return self._view(self.call("connectors.operation.status", params, _READ_SECONDS), slug)
+        job, params = self._operation(p)
+        with self._lock:
+            ended = self._ended.get(p["op"])
+        if not ended:
+            try:
+                answer = self.call("connectors.operation.status", params, _READ_SECONDS)
+                self._note(job, answer)
+                return self._view(answer, job["slug"])
+            except GatewayCallError as exc:
+                if exc.data.get("reason") != "UNKNOWN_OPERATION":
+                    raise
+            with self._lock:
+                ended = self._ended.get(p["op"])
+        if ended:
+            return self._view(ended, job["slug"])
+        return {"ok": True, "op": p["op"], "state": self._outcome(job)}
+
+    def _outcome(self, job):
+        """Hermes no longer knows the operation and its last word was missed: the accounts tell."""
+        slug, named = job["slug"], job["account"] or job["alias"]
+        for row in self._rows(slug):
+            if row.get("status") == "active" and row.get("disabled") is not True and (
+                    not named or row.get("connection_id") == job["account"]
+                    or (job["alias"] and row.get("alias") == job["alias"])):
+                return "connected"
+        if not named and self._apps_state({})["apps"].get(slug, {}).get("connected"):
+            return "connected"
+        return "expired" if job["deadline"] and time.time() >= job["deadline"] else "failed"
 
     def _apps_wake(self, p):
-        self.call("connectors.operation.wake", self._operation(p)[1], _READ_SECONDS)
+        params = self._operation(p)[1]
+        try:
+            self.call("connectors.operation.wake", params, _READ_SECONDS)
+        except GatewayCallError as exc:
+            # It ended already. The next status answer says how.
+            if exc.data.get("reason") != "UNKNOWN_OPERATION":
+                raise
         return {"ok": True}
 
     def _apps_cancel(self, p):
-        slug, params = self._operation(p)
-        self.call("connection.respond", {**params, "result": {"targets": [{"name": slug, "status": "skipped"}]}},
-                  _READ_SECONDS)
+        job, params = self._operation(p)
+        try:
+            self.call("connection.respond", {
+                **params, "result": {"targets": [{"name": job["slug"], "status": "skipped"}]}}, _READ_SECONDS)
+        except GatewayCallError as exc:
+            if exc.data.get("reason") != "UNKNOWN_OPERATION":
+                raise
+            return self._apps_status(p)
+        if job["alias"] and job["account"]:
+            # As in Hermes' own window: the unfinished extra account goes with its sign-in.
+            # The sign-in is cancelled either way, and an unfinished account is never listed.
+            with contextlib.suppress(GatewayCallError, GatewayTimeout):
+                self.call("connectors.accounts.remove", {"connection_id": job["account"]}, _READ_SECONDS)
         return {"ok": True}
 
     def _apps_disconnect(self, p):

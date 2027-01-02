@@ -26,6 +26,148 @@ def refused(reason, method="connectors.list"):
     return GatewayCallError(method, 5034, "refused", {"reason": reason})
 
 
+class Hermes:
+    """The account side of Hermes' connector operations.
+
+    Like the real one it knows an operation only while it is open. Once it has
+    settled, every later question about it is UNKNOWN_OPERATION, and the last
+    `connection.update` is the only place that said how it ended.
+    """
+
+    def __init__(self, *accounts):
+        self.accounts = [dict(row) for row in accounts]
+        self.open, self.told, self.sent = {}, [], []
+
+    def call(self, method, params, timeout=None):
+        with patch.object(protocol.DesktopClient, "_write"):
+            protocol.DesktopClient(None)._send_call(method, params, set())
+        self.sent.append((method, params))
+        return getattr(self, method.replace(".", "_"))(params)
+
+    def connectors_catalog(self, _):
+        return {"connectors": [ROW]}
+
+    def active(self):
+        return [row for row in self.accounts if row["status"] == "active" and not row.get("disabled")]
+
+    def connectors_list(self, _):
+        return {"available": True, "connectors": [
+            {"connector": "gmail", "enabled": True, "connected": bool(self.active()), "connection_status": None}]}
+
+    def connectors_accounts(self, _):
+        return {"accounts": self.accounts}
+
+    def connectors_accounts_remove(self, params):
+        self.accounts = [row for row in self.accounts if row["connection_id"] != params["connection_id"]]
+        return {}
+
+    def connectors_connect(self, params):
+        op = {"op_id": f"op-{len(self.sent)}", "settled_by": None, "deadline_at": time.time() + 600}
+        target = {"name": "gmail", "kind": "connector", "alias": params.get("alias")}
+        self.open[op["op_id"]] = op
+        if self.active() and not params.get("alias") and not params.get("reconnect"):
+            op["targets"] = [{**target, "state": "initiated"}]
+            return self.settle(op["op_id"], "connected", tell=False)
+        # A repair can come back as a new account that takes the old one's place.
+        minted = {"connection_id": f"new-{len(self.sent)}", "connector": "gmail", "status": "pending",
+                  "alias": params.get("alias"), "label": "New"}
+        self.accounts.append(minted)
+        op["targets"] = [{**target, "state": "initiated", "connect_url": PAGE, "connection_id": minted["connection_id"]}]
+        return {**op, "settled": False}
+
+    def settle(self, op_id, state, by="all_resolved", tell=True):
+        op = self.open.pop(op_id)
+        target = op["targets"][0]
+        target["state"] = state
+        for row in self.accounts:
+            if state == "connected" and row["connection_id"] == target.get("connection_id"):
+                row["status"] = "active"
+        op.update(settled=True, settled_by=by)
+        public = {key: value for key, value in target.items() if key not in ("connect_url", "connection_id")}
+        if tell:
+            self.told.append({**op, "targets": [public], "owner": {"type": "account"}})
+        return op
+
+    def _known(self, params):
+        if params["op_id"] not in self.open:
+            raise GatewayCallError("connectors.operation.status", 4004, "No open operation with that op_id.",
+                                   {"reason": "UNKNOWN_OPERATION"})
+        return self.open[params["op_id"]]
+
+    def connectors_operation_status(self, params):
+        return {**self._known(params), "settled": False}
+
+    def connectors_operation_wake(self, params):
+        self._known(params)
+        return {"status": "ok"}
+
+    def connection_respond(self, params):
+        self._known(params)
+        self.settle(params["op_id"], "skipped")
+        return {"status": "ok", "settled": True}
+
+
+class TestHowAConnectionEnds(unittest.TestCase):
+    WORK = {"connection_id": "work", "connector": "gmail", "status": "active", "label": "Work"}
+    BROKEN = {"connection_id": "old", "connector": "gmail", "status": "expired", "label": "Old"}
+
+    def start(self, *accounts, **params):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        hermes = Hermes(*accounts)
+        apps = Apps(hermes.call, {"HOME": folder.name})
+        apps.handle("apps.catalog", {})
+        apps.handle("apps.accounts", {"slug": "gmail"})
+        started = apps.handle("apps.connect", {"slug": "gmail", **params})
+        self.assertEqual((started["ok"], started["state"], started.get("url")), (True, "initiated", PAGE))
+        self.assertEqual(apps.handle("apps.status", {"op": started["op"]})["state"], "initiated")
+        return hermes, apps, {"op": started["op"]}
+
+    def test_the_last_update_says_how_it_ended(self):
+        for state, by, shown in (("connected", "all_resolved", "connected"), ("skipped", "all_resolved", "skipped"),
+                                 ("not_connected", "deadline", "expired"), ("not_connected", "continue", "failed")):
+            with self.subTest(state=state, by=by):
+                hermes, apps, op = self.start()
+                hermes.settle(op["op"], state, by)
+                apps.update(hermes.told.pop())
+                self.assertEqual(apps.handle("apps.status", op), {"ok": True, **op, "state": shown})
+                # The window may ask once more, and may wake or cancel what has just ended.
+                self.assertEqual(apps.handle("apps.status", op)["state"], shown)
+                self.assertEqual(apps.handle("apps.wake", op), {"ok": True})
+                self.assertEqual(apps.handle("apps.cancel", op)["state"], shown)
+
+    def test_a_missed_update_is_settled_by_reading_the_accounts_again(self):
+        for accounts, params in (((), {}), ((self.BROKEN,), {"account": "old"}), ((self.WORK,), {"another": True})):
+            for done in (True, False):
+                with self.subTest(params=params, done=done):
+                    hermes, apps, op = self.start(*accounts, **params)
+                    hermes.settle(op["op"], "connected" if done else "not_connected")
+                    self.assertEqual(apps.handle("apps.status", op)["state"], "connected" if done else "failed")
+
+    def test_another_active_account_does_not_pass_for_the_one_being_signed_in(self):
+        hermes, apps, op = self.start(self.WORK, self.BROKEN, account="old")
+        hermes.settle(op["op"], "not_connected")
+        self.assertEqual(apps.handle("apps.status", op)["state"], "failed")
+        with patch("app_connections.time.time", return_value=time.time() + 700):
+            self.assertEqual(apps.handle("apps.status", op)["state"], "expired")
+
+    def test_another_account_gets_a_free_name_and_leaves_with_a_cancelled_sign_in(self):
+        taken = {**self.BROKEN, "alias": "account-2", "disabled": True}
+        hermes, apps, op = self.start(self.WORK, taken, another=True)
+        sent = [params for method, params in hermes.sent if method == "connectors.connect"]
+        self.assertEqual(sent, [{"owner": {"type": "account"}, "connectors": ["gmail"], "alias": "account-3"}])
+        self.assertEqual([row["id"] for row in apps.handle("apps.accounts", {"slug": "gmail"})["accounts"]], ["work"])
+        self.assertEqual(apps.handle("apps.cancel", op), {"ok": True})
+        self.assertEqual([row["connection_id"] for row in hermes.accounts], ["work", "old"])
+
+    def test_an_update_of_a_chat_or_an_open_operation_is_not_an_ending(self):
+        hermes, apps, op = self.start()
+        told = {**hermes.open[op["op"]], "settled": True, "owner": {"type": "session", "session_id": "x"}}
+        for payload in (told, {**told, "owner": {"type": "account"}, "settled": False}, {}, {"op_id": ["x"]}):
+            apps.update(payload)
+        self.assertEqual(apps.handle("apps.status", op)["state"], "initiated")
+
+
 class TestApps(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -111,7 +253,7 @@ class TestApps(unittest.TestCase):
         self.assertEqual(started, {"ok": True, "op": "op-1", "state": "initiated", "url": PAGE})
         self.assertEqual(self.calls[-1][1], {"owner": {"type": "account"}, "connectors": ["gmail"]})
         for state, settled, shown in (("initiated", False, "initiated"), ("connected", True, "connected"),
-                                      ("initiated", True, "expired"), ("surprise", True, "failed")):
+                                      ("initiated", True, "failed"), ("surprise", True, "failed")):
             self.answers["connectors.operation.status"] = self.operation(state, settled)
             answer = self.apps.handle("apps.status", {"op": "op-1"})
             self.assertEqual(answer["state"], shown)
@@ -170,7 +312,9 @@ class TestApps(unittest.TestCase):
                 ("connectors.list", {"owner": {"type": "session", "session_id": "x"}}), ("connectors.list", {}),
                 ("connectors.connect", {**mine, "connectors": ["gmail", "slack"]}),
                 ("connectors.connect", {**mine, "connectors": ["gmail"], "reconnect": True}),
-                ("connectors.connect", {**mine, "connectors": ["gmail"], "alias": "work"}),
+                ("connectors.connect", {**mine, "connectors": ["gmail"], "alias": "Work mail"}),
+                ("connectors.connect", {**mine, "connectors": ["gmail"], "alias": "work", "reconnect": True,
+                                        "connection_id": "x"}),
                 ("connection.respond", {**mine, "op_id": "x", "result": {"targets": [{"name": "gmail", "status": "connected"}]}}),
                 ("connection.respond", {**mine, "op_id": "x", "result": {"targets": []}}),
                 ("connectors.policy.set", {"expected_revision": REVISION, "change": {

@@ -684,6 +684,8 @@ class Connection:
             self.emit("decision", payload)
         if isinstance(item, Event):
             sid = item.session_id
+            if item.type == "connection.update" and not sid:
+                return self.apps.update(item.payload)
             plugin_push = item.type in {"plugin.omh.dag.changed", "plugin.omh.kanban.changed"}
             with self._lock:
                 known = sid in self.sessions if sid else True
@@ -907,7 +909,8 @@ def main():
     archive = _Reads(1, 16)
     # The Apps & plugins screen waits on Hermes, a package index and picture
     # hosts for minutes. Its own lanes keep that away from chats and prompts,
-    # and plugin changes run one at a time.
+    # and plugin changes run one at a time. The window sends the next change
+    # when the last one answered, so none waits here with its time running.
     shop_reads = _Reads(4, 32)
     shop_writes = _Reads(1, 16)
     app_actions = _Reads(4, 32)

@@ -600,6 +600,14 @@ tasks.close()
             self.call("prompt.submit", session_id=sid, text="inspect", attachments=[str(path)])
         self.assertEqual(self.peer.calls[-1], ("image.detach", {"session_id": sid, "path": "/staged/image.png"}))
 
+    def test_the_end_of_an_app_connection_reaches_the_shop_and_not_the_window(self):
+        ended = {"op_id": "op", "settled": True, "settled_by": "all_resolved", "owner": {"type": "account"},
+                 "targets": [{"name": "gmail", "state": "connected"}]}
+        self.peer.inbound = [Event("connection.update", None, ended), Event("connection.update", "", {**ended, "op_id": "two"})]
+        self.conn.poll()
+        self.assertEqual(set(self.conn.apps._ended), {"op", "two"})
+        self.assertEqual(self.events, [])
+
     def test_the_plugin_catalog_is_a_separate_explicit_read_without_custom_sources(self):
         with patch("shop.plugin_shop", return_value={"plugins": [], "source": "unavailable"}) as shop:
             self.call("plugins.list")
@@ -885,11 +893,11 @@ tasks.close()
     def test_plugin_changes_can_only_name_a_catalog_entry_or_an_installed_plugin(self):
         client = protocol.DesktopClient(None)
         consent = {"sha": "a" * 40, "hash": "b" * 64}
+        install = {"action": "install", "catalog_name": "example", "enable": True, "inspected_sha": "a" * 40}
         with patch.object(client, "_write") as write:
             for params in (
                 {"action": "list"}, {"action": "inspect", "catalog_name": "example"},
-                {"action": "install", "catalog_name": "example", "enable": True},
-                {"action": "install", "catalog_name": "example", "enable": True, "capability_consent": consent},
+                install, {**install, "capability_consent": consent},
                 {"action": "toggle", "key": "tools/example", "enable": False},
                 {"action": "update", "name": "example"}, {"action": "remove", "name": "example"},
                 {"action": "update", "name": "example", "accept_capabilities": True},
@@ -897,7 +905,6 @@ tasks.close()
                 client._send_call("plugins.manage", params, set())
             self.assertEqual(write.call_count, 8)
             write.reset_mock()
-            install = {"action": "install", "catalog_name": "example", "enable": True}
             for params in (
                 {}, {"action": "install"}, {"action": "install", "enable": True}, {"action": "install_desktop"},
                 {**install, "force": True}, {**install, "ref": "main"}, {**install, "profile": "other"},

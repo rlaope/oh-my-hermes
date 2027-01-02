@@ -11,8 +11,10 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import re
+import struct
 import time
 from urllib.parse import urlsplit
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 import xml.etree.ElementTree as ElementTree
 
@@ -24,6 +26,9 @@ BANNER_BATCH = 4
 TIMEOUT = 8
 RASTER_LIMIT = 2 * 1024 * 1024
 SVG_LIMIT = 128 * 1024
+# A small file can unpack to gigabytes. Banners in the catalog are up to 2400 wide.
+SIDE_LIMIT = 8192
+PIXEL_LIMIT = 16_000_000
 KEEP_SECONDS = 30 * 24 * 3600
 RETRY_SECONDS = 24 * 3600
 KEEP_FILES = 600
@@ -85,21 +90,64 @@ def _safe_svg(body):
             local = name.rpartition("}")[2].lower()
             if local.startswith("on") or _OUTSIDE.search(value):
                 return False
-            if local in ("href", "src") and not value.startswith("#") and not _EMBEDDED.fullmatch(value):
-                return False
+            if local in ("href", "src") and not value.startswith("#"):
+                try:
+                    if not _EMBEDDED.fullmatch(value) or not _raster(base64.b64decode(value.partition(",")[2])):
+                        return False
+                except ValueError:
+                    return False
     return True
+
+
+def _jpeg_size(body):
+    at = 2
+    while body[at:at + 1] == b"\xff":
+        marker = body[at + 1]
+        if marker == 0xFF:  # padding before a marker
+            at += 1
+        elif 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack_from(">HH", body, at + 5)
+            return width, height
+        else:
+            at += 2 + struct.unpack_from(">H", body, at + 2)[0]
+    return 0, 0
+
+
+def _webp_size(body):
+    if body[12:16] == b"VP8X":
+        return int.from_bytes(body[24:27], "little") + 1, int.from_bytes(body[27:30], "little") + 1
+    if body[12:16] == b"VP8L":
+        bits = struct.unpack_from("<I", body, 21)[0]
+        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+    if body[12:16] == b"VP8 ":
+        width, height = struct.unpack_from("<HH", body, 26)
+        return width & 0x3FFF, height & 0x3FFF
+    return 0, 0
+
+
+def _raster(body):
+    """The type of a picture whose header names a size worth decoding."""
+    try:
+        if body.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime, size = "image/png", struct.unpack_from(">II", body, 16)
+        elif body.startswith(b"\xff\xd8\xff"):
+            mime, size = "image/jpeg", _jpeg_size(body)
+        elif body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+            mime, size = "image/webp", _webp_size(body)
+        elif body[:6] in (b"GIF87a", b"GIF89a"):
+            mime, size = "image/gif", struct.unpack_from("<HH", body, 6)
+        else:
+            return ""
+    except (struct.error, IndexError):
+        return ""
+    width, height = size
+    return mime if 0 < width <= SIDE_LIMIT and 0 < height <= SIDE_LIMIT and width * height <= PIXEL_LIMIT else ""
 
 
 def kind(body):
     """The type is read from the bytes. A server's own label is not trusted."""
-    if body.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if body.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
-        return "image/webp"
-    if body[:6] in (b"GIF87a", b"GIF89a"):
-        return "image/gif"
+    if mime := _raster(body):
+        return mime
     if body.lstrip(b"\xef\xbb\xbf \t\r\n")[:5].lower() in (b"<svg ", b"<?xml", b"<svg\n", b"<svg>") and _safe_svg(body):
         return "image/svg+xml"
     return ""
@@ -124,6 +172,9 @@ def fetch(url, hosts):
     try:
         with build_opener(_SameHosts(hosts), HTTPSHandler()).open(request, timeout=TIMEOUT) as response:
             body = response.read(RASTER_LIMIT + 1)
+    except HTTPError as exc:
+        # Gone is an answer. Anything else may work later.
+        return b"" if exc.code in (404, 410) else None
     except (OSError, ValueError):
         return None
     return body if len(body) <= RASTER_LIMIT and kind(body) else b""
@@ -138,8 +189,12 @@ def _trim(root):
         pass
 
 
-def images(env, addresses, hosts):
-    """Return {id: data URL or ""} for at most one batch of {id: address}."""
+def images(env, ids, addresses, hosts):
+    """Return {id: data URL} for at most one batch of ids, looked up in {id: address}.
+
+    An id without an address, or whose address has no usable picture, gives "". One that could
+    not be reached is left out, so the window may ask for it again.
+    """
     root = shop_cache.folder(env) / "images"
 
     def one(url):
@@ -155,8 +210,9 @@ def images(env, addresses, hosts):
             body = fetch(url, hosts)
             # None means the network failed: ask again next time. An empty file
             # remembers an address that answered with something unusable.
-            if body is not None:
-                shop_cache.write(path, body)
+            if body is None:
+                return None
+            shop_cache.write(path, body)
         mime = kind(body) if body else ""
         return f"data:{mime};base64,{base64.b64encode(body).decode()}" if mime else ""
 
@@ -164,4 +220,5 @@ def images(env, addresses, hosts):
     with ThreadPoolExecutor(max_workers=8) as pool:
         found = dict(zip(chosen, pool.map(one, chosen.values()), strict=True))
     _trim(root)
-    return found
+    none = {key: "" for key in ids if isinstance(key, str) and key not in addresses}
+    return none | {key: picture for key, picture in found.items() if picture is not None}

@@ -8,11 +8,13 @@ const batches = { app: 24, owner: 24, banner: 4 }
 
 export function createPictures(send = rpc, changed = () => {}) {
   const ready = new Map()
+  // `missing` answered with no usable picture. `later` could not be reached.
   const missing = new Set()
+  const later = new Set()
   const asked = new Set()
   const waiting = { app: [], owner: [], banner: [] }
   const drawn = new WeakMap()
-  const watched = new WeakMap()
+  let watched = new WeakMap()
   let timer = null
   let busy = 0
   let observer = null
@@ -59,11 +61,11 @@ export function createPictures(send = rpc, changed = () => {}) {
       const answer = await send(kind === "app" ? "apps.images" : "plugins.images", kind === "app" ? { ids } : { kind, ids })
       await Promise.all(ids.map(async (id) => {
         const key = kind + ":" + id
+        if (!(id in answer.images)) return later.add(key)
         try { await keep(key, kind, answer.images[id]) } catch { missing.add(key) }
       }))
     } catch {
-      // The initial stays. The next visit asks again.
-      for (const id of ids) asked.delete(kind + ":" + id)
+      for (const id of ids) later.add(kind + ":" + id)
     } finally {
       busy--
     }
@@ -87,31 +89,48 @@ export function createPictures(send = rpc, changed = () => {}) {
     timer ||= setTimeout(flush, 30)
   }
 
+  function sync(container) {
+    if (!container || typeof IntersectionObserver === "undefined") return
+    if (root !== container) {
+      observer?.disconnect()
+      root = container
+      observer = new IntersectionObserver((entries) => {
+        for (const { isIntersecting, target } of entries) if (isIntersecting) ask(target.dataset.picture)
+      }, { rootMargin: "240px" })
+    }
+    for (const canvas of container.querySelectorAll("canvas[data-picture]")) {
+      draw(canvas)
+      const key = canvas.dataset.picture
+      if (ready.has(key) || watched.get(canvas) === key) continue
+      // Observing again reports the current position, also for a reused element.
+      observer.unobserve(canvas)
+      observer.observe(canvas)
+      watched.set(canvas, key)
+    }
+  }
+
+  // Ask again for what could not be reached. A new list can also name another
+  // address for a picture that had none, so `all` forgets those as well.
+  function retry(all = false) {
+    for (const set of all ? [later, missing] : [later]) {
+      for (const key of set) asked.delete(key)
+      set.clear()
+    }
+    watched = new WeakMap()
+    if (root?.isConnected) sync(root)
+  }
+  const online = () => retry()
+  globalThis.addEventListener?.("online", online)
+
   return {
+    retry,
     has: (key) => ready.has(key),
     missing: (key) => missing.has(key),
     // Call after every paint. Canvases already known to the observer are left alone.
-    sync(container) {
-      if (!container || typeof IntersectionObserver === "undefined") return
-      if (root !== container) {
-        observer?.disconnect()
-        root = container
-        observer = new IntersectionObserver((entries) => {
-          for (const { isIntersecting, target } of entries) if (isIntersecting) ask(target.dataset.picture)
-        }, { rootMargin: "240px" })
-      }
-      for (const canvas of container.querySelectorAll("canvas[data-picture]")) {
-        draw(canvas)
-        const key = canvas.dataset.picture
-        if (ready.has(key) || watched.get(canvas) === key) continue
-        // Observing again reports the current position, also for a reused element.
-        observer.unobserve(canvas)
-        observer.observe(canvas)
-        watched.set(canvas, key)
-      }
-    },
+    sync,
     close() {
       closed = true
+      globalThis.removeEventListener?.("online", online)
       clearTimeout(timer)
       observer?.disconnect()
     },

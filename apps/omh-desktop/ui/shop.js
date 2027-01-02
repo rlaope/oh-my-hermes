@@ -68,6 +68,20 @@ const plugin = (panel, kind, id) => {
   const listed = panel.plugins.byName.get(kind === "mine" ? mine?.catalog_name || "" : id)
   return { mine, listed, name: listed ? label(listed) : titled(mine?.name || id) }
 }
+// Both tabs show the same plugin under different keys. Its work has one name,
+// so an update started in one shows in the other and is never sent twice.
+function slot(panel, key) {
+  const [kind, id] = parse(key)
+  if (kind === "app" || !id) return key
+  const { mine } = plugin(panel, kind, id)
+  return ref("plugin", mine ? mine.catalog_name || mine.key : id)
+}
+const working = (panel, key) => panel.jobs.get(slot(panel, key))
+// A switch shows where it is going until Hermes has answered.
+const turned = (panel, key, value) => panel.flips.has(slot(panel, key)) ? panel.flips.get(slot(panel, key)) : value !== false
+// Hermes repeats a catalog entry's known issues among its warnings.
+const warned = (listed, lines = []) => lines.map((line) => line.replace(/^Known issue: /, ""))
+  .filter((line) => !listed?.known_issues?.includes(line))
 const reason = (job, fallback) => text(reasons[job.reason] || fallback)
 
 function appButton(panel, app, where = "") {
@@ -97,7 +111,7 @@ function appLine(panel, app) {
 }
 
 function pluginButton(panel, key, { mine, listed, name }, where = "") {
-  const job = panel.jobs.get(key)
+  const job = working(panel, key)
   const type = "shopAct " + where
   if (job?.phase === "working")
     return '<button type="button" class="' + type + ' going" aria-disabled="true" ' + named(text(mine ? "updating" : "installing")) +
@@ -105,7 +119,7 @@ function pluginButton(panel, key, { mine, listed, name }, where = "") {
   if (mine?.update_available && mine.source !== "bundled")
     return button("shop-update:" + key, text("update"), type + (where ? " primary" : ""))
   if (mine)
-    return mine.enabled === false
+    return !turned(panel, key, mine.enabled)
       ? '<span class="' + type + ' quiet">' + text("off") + "</span>"
       : '<span class="' + type + ' tickMark" role="img" ' + named(text("installed")) + ">" + icon("tick") +
         (where ? "<span>" + text("installed") + "</span>" : "") + "</span>"
@@ -129,7 +143,7 @@ const appCard = (panel, section, app) => card(panel, section, ref("app", app.slu
 function pluginCard(panel, section, kind, id, wide = false) {
   const key = ref(kind, id)
   const row = plugin(panel, kind, id)
-  const job = panel.jobs.get(key)
+  const job = working(panel, key)
   const { listed, mine } = row
   const line = job?.phase === "failed" ? ["bad", reason(job, mine ? "failChange" : "failInstall")]
     : ["", listed?.description || mine?.description || ""]
@@ -237,27 +251,31 @@ function appDetail(panel, slug) {
     (asks.length ? '<div class="shopFacts"><h4>' + text("tryIt") + "</h4>" + asks.map((ask, index) =>
       button("shop-try:" + index, "<span>" + esc(ask) + "</span>" + icon("arrow"), "shopAsk")).join("") + "</div>" : "") +
     (accounts.length ? '<div class="shopFacts"><h4>' + text("accounts") + "</h4>" + accounts.map((account, index) =>
-      '<div class="row shopAccount"><span class="clip">' + esc(account.label || text("account")) + "</span>" +
+      '<div class="row shopAccount"><span class="clip">' + esc(panel.sure === ref("account", account.id)
+        ? text("disconnectAsk") : account.label || text("account")) + "</span>" +
+      (panel.sure === ref("account", account.id)
+        ? button("shop-sure", text("disconnect"), "shopLink bad") + button("shop-keep", text("keep"), "shopLink") + "</div>" :
       (broken.includes(account.status) ? button("shop-repair:" + index, text("reconnect"), "shopLink") : "") +
-      button("shop-disconnect:" + index, text("disconnect"), "shopLink", account.busy ? "disabled" : "") + "</div>").join("") +
-      (link?.connected && !waiting ? button("shop-connect:" + key, text("addAccount"), "shopLink") : "") + "</div>" : "") +
-    (link?.connected ? switchRow("shop-allow", text("allow"), link.enabled) : "") + noted(panel, key)
+      button("shop-disconnect:" + index, text("disconnect"), "shopLink", account.busy ? "disabled" : "") + "</div>")).join("") +
+      (link?.connected && !waiting ? button("shop-another", text("addAccount"), "shopLink") : "") + "</div>" : "") +
+    (link?.connected ? switchRow("shop-allow", text("allow"), turned(panel, key, link.enabled)) : "") + noted(panel, key)
 }
 
 function noted(panel, key) {
-  const note = panel.notes.get(key)
-  return note ? '<p class="shopNote ' + (note.bad ? "bad" : "") + '" role="status">' + esc(note.text) + "</p>" : ""
+  const note = panel.notes.get(slot(panel, key))
+  return note ? '<div class="shopNote ' + (note.bad ? "bad" : "") + '" role="status">' +
+    note.lines.map((line) => "<p>" + esc(line) + "</p>").join("") + "</div>" : ""
 }
 
 function pluginDetail(panel, kind, id) {
   const key = ref(kind, id)
   const { mine, listed, name } = plugin(panel, kind, id)
   if (!mine && !listed) return ""
-  const job = panel.jobs.get(key)
+  const job = working(panel, key)
   const can = listed?.capabilities || {}
   const own = mine && mine.source !== "bundled"
   const lines = [
-    can.provides_tools && text("tools", { count: can.provides_tools.length }), can.provides_hooks && text("hooks"),
+    can.provides_tools && (can.provides_tools.length === 1 ? text("toolOne") : text("tools", { count: can.provides_tools.length })), can.provides_hooks && text("hooks"),
     can.provides_middleware && text("middleware"), can.requires_env && text("needsKey", { names: can.requires_env.join(", ") }),
   ].filter(Boolean)
   const review = job?.phase === "confirm" ? job.review : null
@@ -273,14 +291,18 @@ function pluginDetail(panel, kind, id) {
     "<div><h3>" + esc(name) + "</h3><small>" +
     esc([listed && text(listed.tier), category(listed?.category || ""), mine?.version || listed?.version].filter(Boolean).join(" · ")) +
     '</small></div></div><p class="shopAbout">' + esc(listed?.description || mine?.description || "") + "</p>" +
-    (!mine && listed?.tier === "community" ? '<p class="shopNote">' + text("communityNote") + "</p>" : "") +
-    (mine ? "" : facts(text("canDo"), lines) + facts(text("knownIssues"), listed?.known_issues || [])) + asks + act +
+    (!mine || review ? '<p class="shopNote">' + (!mine && listed?.tier === "community" ? text("communityNote") + " " : "") +
+      text("runsCode") + "</p>" : "") +
+    (mine ? "" : facts(text("canDo"), lines)) +
+    facts(text("knownIssues"), [...listed?.known_issues || [], ...warned(listed, review?.warnings)]) + asks + act +
     (job?.phase === "failed" ? '<p class="shopNote bad" role="status">' + esc(reason(job, mine ? "failChange" : "failInstall")) +
       (job.detail && !reasons[job.reason] ? "<br><small>" + esc(job.detail) + "</small>" : "") + "</p>" : "") + noted(panel, key) +
-    (mine ? switchRow("shop-toggle", text("turnedOn"), mine.enabled !== false) : "") +
-    '<div class="row shopLinks">' + (listed?.repo ? '<button type="button" class="shopLink" data-action="url" data-url="' +
+    (mine ? switchRow("shop-toggle", text("turnedOn"), turned(panel, key, mine.enabled)) : "") + (panel.sure === "remove"
+    ? '<div class="shopSure" role="group"><p>' + esc(text("removeAsk", { name })) + "</p>" +
+      button("shop-keep", text("keep"), "soft") + button("shop-sure", text("remove"), "soft bad") + "</div>"
+    : '<div class="row shopLinks">' + (listed?.repo ? '<button type="button" class="shopLink" data-action="url" data-url="' +
       esc(listed.repo) + '">' + text("source") + "</button>" : "") +
-    (own ? button("shop-remove", text("remove"), "shopLink bad end", job?.phase === "working" ? "disabled" : "") : "") + "</div>"
+    (own ? button("shop-remove", text("remove"), "shopLink bad end", job?.phase === "working" ? "disabled" : "") : "") + "</div>")
 }
 
 function detail(panel) {
@@ -304,8 +326,10 @@ function question(panel) {
     (waiting && ask.code ? "<br>" + esc(text("nousCode", { code: ask.code })) : "") + "</p>" + (waiting
     ? '<button type="button" class="shopAct full going" aria-disabled="true">' + spin + "<span>" + text("waiting") + "</span></button>"
     : button("shop-nous:continue", text("nousContinue"), "shopAct full primary")) +
-    (waiting ? button("shop-page", text("openAgain"), "shopLink", ask.url ? "" : "disabled")
-      : button("shop-nous:guest", text("nousGuest"), "shopLink")) +
+    (waiting || ask.ended ? button("shop-page", text("openAgain"), "shopLink" + (waiting ? "" : " off"), ask.url ? "" : "disabled")
+      : button("shop-nous:guest", text("nousGuest"), "shopLink", 'aria-describedby="shopGuestNote"')) +
+    // The line keeps its place while waiting, so the box does not jump.
+    (ask.ended ? "" : '<small id="shopGuestNote" class="' + (waiting ? "off" : "") + '">' + text("nousGuestNote") + "</small>") +
     button("shop-nous:later", text(waiting ? "cancel" : "nousLater"), "shopLink dim") + "</section></div>"
 }
 
@@ -355,7 +379,8 @@ function painter(s, panel, render) {
     patchHtml(root, inner(panel))
     shopPainted(s)
     if (focus === "ask") return at("shop-nous:continue")?.focus()
-    if (focus) return at(focus)?.focus({ preventScroll: true })
+    // What was open may be gone, as after removing a plugin.
+    if (focus) return (at(focus) || $("#shopQuery"))?.focus({ preventScroll: true })
     // A button that became a tick, or a closed dialog, hands the keyboard to the card it belongs to.
     if (inside && !root.contains(document.activeElement))
       (held && at(held) || panel.detail && at("shop-close") || at("shop-cancel:" + panel.last) || at("shop-open:" + panel.last))
@@ -382,6 +407,7 @@ function applyApps(panel, data) {
   panel.apps.source = data.source || ""
   if (data.unchanged || !Array.isArray(data.apps) || !data.apps.length) return
   panel.apps.revision = data.revision
+  panel.pictures.retry(true)
   panel.apps.rows = data.apps.filter((row) => typeof row?.slug === "string" && typeof row.name === "string").map((row) => ({
     ...row, search: [row.name, row.slug, row.description, describe(row), row.category, category(row.category)].join(" ").toLowerCase(),
   })).sort((a, b) => a.name.localeCompare(b.name))
@@ -391,6 +417,7 @@ function applyPlugins(panel, data) {
   panel.plugins.source = data.source || ""
   if (data.unchanged || !Array.isArray(data.plugins) || !data.plugins.length) return
   panel.plugins.revision = data.revision
+  panel.pictures.retry(true)
   panel.plugins.rows = data.plugins.filter((row) => typeof row?.name === "string" && tiers.includes(row.tier)).map((row) => ({
     ...row, search: [row.name, row.title, row.description, row.category, category(row.category), text(row.tier), row.tier, row.repo]
       .join(" ").toLowerCase(),
@@ -464,8 +491,10 @@ function create(s, tools) {
   const panel = {
     profile: s.profile, epoch: s.epoch, tab: "apps", query: "", filter: { apps: "", plugins: "" }, limit: slice, all: false,
     apps: { rows: [] }, plugins: { rows: [], byName: new Map() }, mine: null, links: { identity: "", apps: {} },
-    accounts: {}, jobs: new Map(), notes: new Map(), detail: "", last: "", ask: null,
+    accounts: {}, jobs: new Map(), notes: new Map(), flips: new Map(), detail: "", sure: "", last: "", ask: null,
+    line: Promise.resolve(),
   }
+  panel.here = () => current(s) === panel
   panel.pause = tools.wait || ((ms) => new Promise((done) => setTimeout(done, ms)))
   panel.paint = painter(s, panel, render)
   panel.pictures = createPictures(send, () => panel.paint())
@@ -475,6 +504,7 @@ function create(s, tools) {
     connected(slug) {
       panel.links.apps[slug] = { enabled: true, ...panel.links.apps[slug], connected: true, status: "active" }
       panel.notes.delete(ref("app", slug))
+      if (panel.detail !== ref("app", slug)) delete panel.accounts[slug]
       if (!panel.detail && panel.last === ref("app", slug) && prompts(slug).length) panel.detail = ref("app", slug)
       panel.paint()
       void loadLinks(panel, send)
@@ -487,46 +517,68 @@ function create(s, tools) {
 // Plugins
 
 function finish(panel, key, answer) {
-  panel.jobs.delete(key)
+  const at = slot(panel, key)
+  panel.jobs.delete(at)
   if (answer.ok) {
-    const note = answer.missing_env?.length ? text("missingKey", { names: answer.missing_env.join(", ") })
-      : answer.restart ? text("restartNote") : ""
-    note ? panel.notes.set(key, { text: note }) : panel.notes.delete(key)
-    if (note && !panel.detail) panel.detail = key
+    const [kind, id] = parse(key)
+    const lines = [answer.missing_env?.length && text("missingKey", { names: answer.missing_env.join(", ") }),
+      answer.restart && text("restartNote"), ...warned(plugin(panel, kind, id).listed, answer.warnings)].filter(Boolean)
+    lines.length ? panel.notes.set(at, { lines }) : panel.notes.delete(at)
+    if (lines.length && !panel.detail) panel.detail = key
   } else if (answer.reason === "confirm") {
-    panel.jobs.set(key, { phase: "confirm", review: answer.review })
-    panel.detail = key
-  } else panel.jobs.set(key, { phase: "failed", reason: answer.reason, detail: answer.detail })
+    panel.jobs.set(at, { phase: "confirm", review: answer.review })
+    show(panel, key)
+  } else panel.jobs.set(at, { phase: "failed", reason: answer.reason, detail: answer.detail })
+}
+
+// Hermes changes plugins one at a time. Each one is sent when the one before it
+// has answered, so its own time starts with its work. One still waiting when
+// the profile changes is never sent: it was meant for the other profile.
+function inLine(panel, work) {
+  const next = panel.line.then(() => panel.here() ? work() : { ok: false })
+    .catch(() => ({ ok: false, reason: "failed", lost: true }))
+  panel.line = next
+  return next
 }
 
 async function change(panel, key, method, params, send) {
-  panel.jobs.set(key, { phase: "working" })
-  panel.notes.delete(key)
+  const at = slot(panel, key)
+  panel.jobs.set(at, { phase: "working" })
+  panel.notes.delete(at)
   panel.paint()
-  const answer = await send(method, params, installMs).catch(() => ({ ok: false, reason: "failed" }))
-  // A timeout can still have finished. The list Hermes keeps is the answer.
-  if (answer.ok || answer.reason === "timeout") await loadMine(panel, send)
+  const answer = await inLine(panel, () => send(method, params, installMs))
+  // No answer in time can still be done. The list Hermes keeps is the answer.
+  const unsure = answer.lost || answer.reason === "timeout"
+  if (answer.ok || unsure) await loadMine(panel, send)
   const [kind, id] = parse(key)
-  if (method === "plugins.install" && answer.reason === "timeout" && plugin(panel, kind, id).mine) answer.ok = true
+  const { mine } = plugin(panel, kind, id)
+  if (unsure && { "plugins.install": mine, "plugins.remove": !mine, "plugins.update": mine && !mine.update_available }[method])
+    answer.ok = true
+  panel.jobs.delete(at)
   finish(panel, key, answer)
   panel.paint()
 }
 
 async function review(panel, key, name, send) {
-  panel.detail = key
-  panel.jobs.set(key, { phase: "checking" })
+  show(panel, key)
+  panel.jobs.set(slot(panel, key), { phase: "checking" })
   panel.paint("shop-close")
   const answer = await send("plugins.review", { name }, installMs).catch(() => ({ ok: false, reason: "failed" }))
   // Closed while Hermes was looking: the person moved on.
   if (panel.detail !== key) {
-    panel.jobs.delete(key)
+    panel.jobs.delete(slot(panel, key))
     return panel.paint()
   }
   finish(panel, key, !answer.ok ? answer : answer.agent ? { reason: "confirm", review: answer } : { reason: "other_app" })
   panel.paint(globalThis.document?.activeElement?.dataset?.action === "shop-close" ? "shop-approve" : "")
 }
 
-const waitingFor = (panel, key) => ["working", "checking"].includes(panel.jobs.get(key)?.phase)
+const waitingFor = (panel, key) => ["working", "checking"].includes(working(panel, key)?.phase)
+
+function show(panel, key) {
+  panel.detail = key
+  panel.sure = ""
+}
 
 export async function shopAction(action, value, s, tools) {
   if (!s.connected || s.offline) return
@@ -540,6 +592,7 @@ export async function shopAction(action, value, s, tools) {
     Object.assign(s, { page: "shop", modal: null, drawer: false, menu: "" })
     render()
     shopPainted(s)
+    panel.pictures.retry()
     panel.connect.resume()
     void loadLinks(panel, send)
     void loadMine(panel, send)
@@ -562,12 +615,14 @@ export async function shopAction(action, value, s, tools) {
   }
   if (action === "shop-tab" && ["apps", "plugins", "installed"].includes(value)) {
     panel.tab = value
+    panel.all = false
     panel.limit = slice
     panel.paint("shop-tab:" + value)
     return toTop()
   }
   if (action === "shop-filter" && panel.filter[panel.tab] !== undefined) {
     panel.filter[panel.tab] = decodeURIComponent(value || "")
+    panel.all = false
     panel.limit = slice
     panel.paint()
     return toTop()
@@ -576,7 +631,7 @@ export async function shopAction(action, value, s, tools) {
   if (action === "shop-more") { panel.limit += slice; return panel.paint() }
   if (action === "shop-close") return closeDetail(panel)
   if (action === "shop-open") {
-    panel.detail = value
+    show(panel, value)
     panel.paint("shop-close")
     if (kind === "app" && panel.links.apps[id]?.status) await loadAccounts(panel, id, send)
     return
@@ -584,9 +639,10 @@ export async function shopAction(action, value, s, tools) {
   // Apps
   if (action === "shop-connect" && panel.apps.rows.some((row) => row.slug === id)) {
     const row = panel.links.apps[id]
-    if (row && !row.connected && broken.includes(row.status) && !panel.accounts[id]) await loadAccounts(panel, id, send)
-    const repair = row && !row.connected ? panel.accounts[id]?.find((account) => broken.includes(account.status)) : null
-    return panel.connect.connect(id, { account: repair?.id })
+    return panel.connect.connect(id, { find: row && !row.connected && (async () => {
+      if (broken.includes(row.status) && !panel.accounts[id]) await loadAccounts(panel, id, send)
+      return panel.accounts[id]?.find((account) => broken.includes(account.status))?.id
+    }) })
   }
   if (action === "shop-cancel") return panel.connect.cancel(id)
   if (action === "shop-page") return panel.connect.reopen()
@@ -604,26 +660,17 @@ export async function shopAction(action, value, s, tools) {
     const line = prompts(open[1])[Number(value)]
     return line && tools.draft(line)
   }
+  if (action === "shop-keep") return keep(panel)
+  if (action === "shop-sure" && !panel.sure) return
   if (open[0] === "app") {
     const slug = open[1]
     const account = panel.accounts[slug]?.[Number(value)]
     if (action === "shop-repair" && account) return panel.connect.connect(slug, { account: account.id })
-    if (action === "shop-disconnect" && account) {
-      account.busy = true
-      panel.paint()
-      const answer = await send("apps.disconnect", { slug, account: account.id }).catch(() => ({ ok: false }))
-      if (answer.ok) {
-        panel.accounts[slug] = panel.accounts[slug].filter((row) => row !== account)
-        if (!panel.accounts[slug].some((row) => row.status === "active")) delete panel.links.apps[slug]
-        void loadLinks(panel, send)
-      } else {
-        account.busy = false
-        panel.notes.set(panel.detail, { bad: true, text: text("failChange") })
-      }
-      return panel.paint()
-    }
+    if (action === "shop-another" && panel.links.apps[slug]?.connected) return panel.connect.connect(slug, { another: true })
+    if (action === "shop-disconnect" && account && !account.busy) return doubt(panel, ref("account", account.id))
+    if (action === "shop-sure") return disconnect(panel, slug, send)
     if (action === "shop-allow" && panel.links.apps[slug])
-      return flip(panel, panel.links.apps[slug], "enabled", (enabled) => send("apps.allow", { slug, enabled }))
+      return flip(panel, () => panel.links.apps[slug], (enabled) => send("apps.allow", { slug, enabled }), () => loadLinks(panel, send))
     return
   }
   // Plugins
@@ -634,42 +681,79 @@ export async function shopAction(action, value, s, tools) {
   if (action === "shop-install" && listed && !mine)
     return listed.tier === "community" ? review(panel, key, listed.name, send)
       : change(panel, key, "plugins.install", { name: listed.name }, send)
-  if (action === "shop-approve" && panel.jobs.get(key)?.phase === "confirm") {
-    const approved = panel.jobs.get(key).review.sha
+  if (action === "shop-approve" && working(panel, key)?.phase === "confirm") {
+    const approved = working(panel, key).review.sha
     return mine ? change(panel, key, "plugins.update", { key: mine.key, approved }, send)
       : change(panel, key, "plugins.install", { name: listed.name, approved }, send)
   }
   if (!mine) return
   if (action === "shop-update") return change(panel, key, "plugins.update", { key: mine.key }, send)
   if (action === "shop-toggle")
-    return flip(panel, mine, "enabled", (enable) => send("plugins.toggle", { key: mine.key, enable }))
-  if (action === "shop-remove") {
+    return flip(panel, () => plugin(panel, from, target).mine,
+      (enable) => inLine(panel, () => send("plugins.toggle", { key: mine.key, enable }, installMs)), () => loadMine(panel, send))
+  if (action === "shop-remove" && mine.source !== "bundled") return doubt(panel, "remove")
+  if (action === "shop-sure") {
+    panel.sure = ""
     await change(panel, key, "plugins.remove", { key: mine.key }, send)
-    if (!listed && !panel.jobs.has(key)) closeDetail(panel)
+    // An entry of the catalog stays, to install again. Anything else is gone.
+    if (panel.detail === key && !plugin(panel, from, target).mine && (from === "mine" || !listed)) closeDetail(panel)
   }
 }
 
-// A switch moves at once and goes back if Hermes refuses.
-async function flip(panel, row, field, write) {
-  if (row.busy) return
-  const key = panel.detail
-  const before = row[field] !== false
-  row[field] = !before
-  row.busy = true
-  panel.notes.delete(key)
+// Removing and disconnecting ask once, in the place of the button that was pressed.
+function doubt(panel, what) {
+  panel.sure = what
+  panel.paint("shop-keep")
+}
+
+function keep(panel) {
+  const [kind, id] = parse(panel.sure)
+  const at = kind === "account" ? panel.accounts[parse(panel.detail)[1]]?.findIndex((row) => row.id === id) : -1
+  panel.sure = ""
+  panel.paint(at >= 0 ? "shop-disconnect:" + at : "shop-remove")
+}
+
+async function disconnect(panel, slug, send) {
+  const account = panel.accounts[slug]?.find((row) => panel.sure === ref("account", row.id))
+  panel.sure = ""
+  if (!account) return panel.paint()
+  account.busy = true
   panel.paint()
-  const answer = await write(!before).catch(() => ({ ok: false }))
-  row.busy = false
-  if (!answer.ok) row[field] = before
-  if (!answer.ok) panel.notes.set(key, { bad: true, text: text(reasons[answer.reason] || "failChange") })
-  else if (answer.restart) panel.notes.set(key, { text: text("restartNote") })
+  const answer = await send("apps.disconnect", { slug, account: account.id }).catch(() => ({ ok: false }))
+  if (answer.ok) {
+    panel.accounts[slug] = panel.accounts[slug].filter((row) => row.id !== account.id)
+    if (!panel.accounts[slug].some((row) => row.status === "active")) delete panel.links.apps[slug]
+    void loadLinks(panel, send)
+  } else {
+    account.busy = false
+    panel.notes.set(ref("app", slug), { bad: true, lines: [text("failChange")] })
+  }
+  panel.paint()
+}
+
+// A switch moves at once. When the answer is no, or none came, Hermes' own list says where it is.
+async function flip(panel, row, write, reread) {
+  const at = slot(panel, panel.detail)
+  if (panel.flips.has(at)) return
+  const wanted = row().enabled === false
+  panel.flips.set(at, wanted)
+  panel.notes.delete(at)
+  panel.paint()
+  const answer = await write(wanted).catch(() => ({ ok: false }))
+  if (!answer.ok) await reread()
+  const now = row()
+  if (answer.ok && now) now.enabled = wanted
+  panel.flips.delete(at)
+  if (!answer.ok && now && (now.enabled !== false) !== wanted)
+    panel.notes.set(at, { bad: true, lines: [text(reasons[answer.reason] || "failChange")] })
+  else if (answer.restart) panel.notes.set(at, { lines: [text("restartNote")] })
   panel.paint()
 }
 
 function closeDetail(panel) {
   const key = panel.detail
-  panel.detail = ""
-  if (panel.jobs.get(key)?.phase === "confirm") panel.jobs.delete(key)
+  show(panel, "")
+  if (working(panel, key)?.phase === "confirm") panel.jobs.delete(slot(panel, key))
   panel.paint("shop-open:" + key)
 }
 
@@ -690,7 +774,8 @@ export function shopKey(event, s) {
       const back = "shop-connect:" + ref("app", panel.ask.slug)
       panel.connect.dismiss()
       panel.paint(back)
-    } else if (panel.detail) closeDetail(panel)
+    } else if (panel.sure) keep(panel)
+    else if (panel.detail) closeDetail(panel)
     else if (panel.query && at?.id === "shopQuery") {
       at.value = ""
       filterShop(s)

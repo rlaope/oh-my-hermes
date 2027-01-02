@@ -1,7 +1,8 @@
 """The Apps & plugins screen: what it may read and change for the connected profile.
 
-The window names a plugin. It never supplies an address, a commit or a force
-flag, and Hermes stays the one that checks, scans and installs.
+The window names a plugin. It never supplies an address or a force flag, every
+install is bound to the commit Hermes inspected, and Hermes stays the one that
+checks, scans and installs.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ import shop_images
 from omh.tui.gateway import GatewayCallError, GatewayTimeout
 from plugin_shop import for_screen, plugin_shop
 
-SHOP_READS = frozenset({"plugins.catalog", "plugins.images"})
-SHOP_WRITES = frozenset({"plugins.review", "plugins.install", "plugins.toggle", "plugins.update", "plugins.remove"})
+SHOP_READS = frozenset({"plugins.catalog", "plugins.images", "plugins.review"})
+SHOP_WRITES = frozenset({"plugins.install", "plugins.toggle", "plugins.update", "plugins.remove"})
 # A first install can clone a repository and resolve Python packages.
 INSTALL_SECONDS = 600
 REVIEW_SECONDS = 150
@@ -43,8 +44,12 @@ def _refusal(exc):
     return {"ok": False, "reason": reason, "detail": first[:200]}
 
 
+def _lines(found, most=10):
+    return [line.strip()[:300] for line in found or [] if isinstance(line, str) and line.strip()][:most]
+
+
 def _result(answer):
-    shown = {"ok": True, "missing_env": [name for name in answer.get("missing_env") or [] if isinstance(name, str)][:10]}
+    shown = {"ok": True, "missing_env": _lines(answer.get("missing_env")), "warnings": _lines(answer.get("warnings"))}
     if answer.get("restart_required") is True:
         shown["restart"] = True
     return shown
@@ -86,7 +91,7 @@ class Shop:
         else:
             addresses = {name: f"https://github.com/{owner[1]}.png?size=96" for name, row in rows.items()
                          if (owner := _OWNER.match(row["repo"]))}
-        return {"images": shop_images.images(self.env, addresses, shop_images.PLUGIN_HOSTS)}
+        return {"images": shop_images.images(self.env, ids, addresses, shop_images.PLUGIN_HOSTS)}
 
     def installed(self):
         result = rpc.plugins(self.call)
@@ -121,6 +126,7 @@ class Shop:
         review = {
             "ok": True, "sha": answer.get("sha"), "agent": answer.get("agent") is True,
             "capabilities": [str(described.get(name) or name)[:300] for name in declared],
+            "warnings": _lines(answer.get("warnings")),
         }
         if declared:
             review["hash"] = shown.get("hash")
@@ -157,7 +163,7 @@ class Shop:
             confirmed = p.get("approved") is not None and p["approved"] == review["sha"]
             if not confirmed and (row["tier"] == "community" or review["capabilities"]):
                 return {"ok": False, "reason": "confirm", "review": review}
-            params = {"action": "install", "catalog_name": name, "enable": True}
+            params = {"action": "install", "catalog_name": name, "enable": True, "inspected_sha": review["sha"]}
             if "hash" in review:
                 params["capability_consent"] = {"sha": review["sha"], "hash": review["hash"]}
             return _result(self.call("plugins.manage", params, INSTALL_SECONDS))
@@ -166,7 +172,7 @@ class Shop:
                 self._reviews.pop(name, None)
             return _refusal(exc)
 
-    def _change(self, params, seconds=65):
+    def _change(self, params, seconds=REVIEW_SECONDS):
         try:
             return _result(self.call("plugins.manage", params, seconds))
         except (GatewayCallError, GatewayTimeout) as exc:
@@ -183,7 +189,12 @@ class Shop:
         return self._change({"action": "remove", "name": self._known(p, removable=True)})
 
     def _plugins_update(self, p):
-        """`approved` is the commit whose added permissions the person just confirmed."""
+        """`approved` is the commit whose added permissions the person just confirmed.
+
+        Hermes accepts additions as a whole, not for one commit. So it is asked
+        again without accepting first: that changes nothing when the update asks
+        for more, and says which commit it is about now.
+        """
         _only(p, "key", "approved")
         key = self._known(p, removable=True)
         params = {"action": "update", "name": key}
@@ -192,13 +203,15 @@ class Shop:
                 offered = self._offers.pop(key, None)
             if not offered or offered != p["approved"]:
                 raise ValueError("Review this update again before approving it.")
-            params["accept_capabilities"] = True
         try:
             answer = self.call("plugins.manage", params, INSTALL_SECONDS)
+            if (answer.get("consent_required") is True and p.get("approved") is not None
+                    and answer.get("sha") == p["approved"]):
+                answer = self.call("plugins.manage", {**params, "accept_capabilities": True}, INSTALL_SECONDS)
         except (GatewayCallError, GatewayTimeout) as exc:
             return _refusal(exc)
         if answer.get("consent_required") is True:
-            lines = [line[:300] for line in answer.get("delta_lines") or [] if isinstance(line, str)][:20]
+            lines = _lines(answer.get("delta_lines"), 20)
             with self._lock:
                 self._offers[key] = answer.get("sha")
             return {"ok": False, "reason": "confirm", "review": {"sha": answer.get("sha"), "capabilities": lines}}
