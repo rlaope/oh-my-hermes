@@ -26,7 +26,7 @@ export function undoBar(text, undo, closed, delay = UNDO) {
     clearTimeout(timer)
     if (!hovered && !focused) timer = setTimeout(remove, delay)
   }
-  back.onclick = () => { remove(); undo() }
+  back.onclick = event => { remove(); undo(event?.detail === 0) }
   close.onclick = remove
   el.onpointerenter = () => { hovered = true; wait() }
   el.onpointerleave = () => { hovered = false; wait() }
@@ -36,7 +36,8 @@ export function undoBar(text, undo, closed, delay = UNDO) {
   const composer = document.querySelector(".stage .composer")?.getBoundingClientRect?.()
   const stage = document.querySelector(".stage")?.getBoundingClientRect?.()
   if (composer?.height && composer.top > innerHeight / 2) el.style.bottom = innerHeight - composer.top + 12 + "px"
-  if (stage?.width) el.style.left = stage.left + stage.width / 2 + "px"
+  const column = composer?.width ? composer : stage
+  if (column?.width) el.style.left = column.left + column.width / 2 + "px"
   wait()
   return { el, stop: () => clearTimeout(timer) }
 }

@@ -160,9 +160,12 @@ export function conversationMenu(s, { title, ref, render, notify, undoable, acti
     const shelf = conversationShelf(s), id = row.id
     const saved = shelf.set(id, { archived })
     render()
-    if (saved && archived && undoable) return undoable("Conversation archived", () => {
+    if (saved && archived && undoable) return undoable("Conversation archived", keyboard => {
       shelf.set(id, { archived: false })
       render()
+      // The pressed button is gone. Put a keyboard user back on the restored row.
+      const index = s.sessions.findIndex(t => t.id === id)
+      if (keyboard) document.querySelector('[data-action="session:' + index + '"]')?.focus()
     })
     notify(!saved ? "This sidebar change will last until you close the app." :
       archived ? "Conversation archived" : "Conversation restored to sidebar")

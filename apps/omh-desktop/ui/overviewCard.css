@@ -25,6 +25,8 @@
 /* The chat keeps its full column: reserve only what the free side lacks. */
 .deck > .stage { transition: padding-right .2s cubic-bezier(.2, 0, 0, 1); }
 .deck:has(> .overviewCard) > .stage { padding-right: clamp(0px, calc(1428px - 100%), 329px); }
+/* Find in conversation keeps clear of the card by the part that is not reserved. */
+.deck:has(> .overviewCard) > .stage > .chatSearchBar { margin-right: calc(18px + clamp(0px, 50% - 385px, 329px)); }
 .ovTitle {
   flex: none;
   gap: 2px;
@@ -62,13 +64,14 @@ aside.workbenchAside { overflow: visible; }
 .wbTab { flex: 1 0 auto; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .overviewCard { animation: overviewIn .2s cubic-bezier(.2, 0, 0, 1); }
   .undoBar { animation: undoIn .18s cubic-bezier(.2, 0, 0, 1); }
 }
-@keyframes overviewIn { from { opacity: 0; transform: translateX(10px); } }
 @keyframes undoIn { from { opacity: 0; transform: translate(-50%, 8px); } }
 @media (prefers-reduced-motion: reduce) { .deck > .stage { transition: none; } }
-@media (max-width: 1000px) { .deck:has(> .overviewCard) > .stage { padding-right: 0; } }
+@media (max-width: 1000px) {
+  .deck:has(> .overviewCard) > .stage { padding-right: 0; }
+  .deck:has(> .overviewCard) > .stage > .chatSearchBar { margin-right: 329px; max-width: calc(100% - 337px); }
+}
 
 /* One line above the composer after archiving. */
 .notice.undoBar {

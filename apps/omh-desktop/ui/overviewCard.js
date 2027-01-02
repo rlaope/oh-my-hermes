@@ -93,14 +93,16 @@ function content(s) {
       (artifacts.length > 4 ? btn("wbTab:artifacts", "See all", "ovSeeAll") : "")) : "")
 }
 
+const item = (key, glyph, text) => btn(key, icon(glyph) + "<span>" + text + "</span>", "wide")
+const tools = c => item("commandHistory", "clock", "Command history") + item("agentWork", "agents", "Agent work") +
+  (c.id && !c.readOnly ? item("activityRefresh", "refresh", "Refresh activity") : "")
+
 function moreMenu(s) {
   const c = s.c
-  const item = (key, glyph, text, extra = "") => btn(key, icon(glyph) + "<span>" + text + "</span>" + extra, "wide")
   return '<div class="pop ovMenu" role="group" aria-label="Overview options">' +
     item("wbTab:files", "folder", "Browse workspace") + item("wbTab:artifacts", "file", "All artifacts") +
     item("wbTab:preview", "globe", "Local preview") + item("wbTab:rules", "stack", "Rules") + "<hr>" +
-    item("commandHistory", "clock", "Command history") + item("agentWork", "agents", "Agent work") +
-    (c.id && !c.readOnly ? item("activityRefresh", "refresh", "Refresh activity") : "") +
+    tools(c) +
     item("wbPopout", "external", "Open in a window") + "<hr>" +
     btn("autoOverview", icon("panel") + '<span class="space">Show automatically</span>' +
       (s.autoOverview !== false ? icon("tick") : ""), "wide", "", false, s.autoOverview !== false) + "</div>"
@@ -110,7 +112,7 @@ export function overview(s) {
   // Files, artifacts, preview and rules need a wide, resizable panel. So does
   // a separate window, where the card has no conversation to sit beside.
   if ((s.workbenchTab || "overview") !== "overview" || globalThis.document?.body?.classList?.contains("popoutMode"))
-    return workbenchPanel(s, content(s))
+    return workbenchPanel(s, content(s) + section(tools(s.c)))
   const menu = s.menu === "overview"
   return '<aside class="overviewCard" aria-label="Overview"><div class="ovCard">' +
     '<div class="ovTitle row"><span class="space">Overview</span>' +

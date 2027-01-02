@@ -52,7 +52,7 @@ import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from 
 import { conversationMenu, conversationShelf, requestFork } from "./conversationMenu.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
-import { syncOverview, toggleOverview } from "./overviewCard.js"
+import { ROOM, syncOverview, toggleOverview } from "./overviewCard.js"
 import { undoBar } from "./undoBar.js"
 import { LEAVE, dockOpen, showTasks, syncDock, toggleTasks } from "./taskDock.js"
 import { attentionPanel, attentionItems } from "./attention.js"
@@ -187,6 +187,17 @@ function hasActiveSelection() {
   const node = sel.anchorNode
   const el = node?.nodeType === 1 ? node : node?.parentElement
   return !!el?.closest?.(".threadCanvas, .dialog")
+}
+
+// At 1000 px and below the card covers the chat, so it only opens by hand.
+let roomy = false
+function overviewRoom() {
+  const width = window.innerWidth || 0
+  return width > 1000 ? width - (s.connected && !s.collapsed ? $("#conversationSidebar")?.offsetWidth || 254 : 0) : 0
+}
+function resized() {
+  syncPreviewHost()
+  if (s.connected && !popoutPanel && overviewRoom() >= ROOM !== roomy) renderSoft()
 }
 
 function renderSoft() {
@@ -425,6 +436,7 @@ function render() {
     ".subagentLog",
     ".tabStrip",
     ".wbBody",
+    ".ovBody",
     ".wbCode",
     ".wbArtBody",
     ".wbRuleText",
@@ -440,8 +452,9 @@ function render() {
   const wall = $(".stage > .wall-layer")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   scheduleDock()
-  // At 1000 px and below the card covers the chat, so it only opens by hand.
-  const room = window.innerWidth > 1000 ? window.innerWidth - (navigation ? $("#conversationSidebar")?.offsetWidth || 254 : 0) : 0
+  const room = overviewRoom()
+  const hadCard = !!$(".overviewCard")
+  roomy = room >= ROOM
   if (!popoutPanel && syncOverview(s, room))
     action(() => activity(s.c))
   const content = body(s, false) + dialog()
@@ -458,6 +471,10 @@ function render() {
       for (const motion of $(".graphlayer.leaving")?.getAnimations?.() || [])
         motion.currentTime = Date.now() - (s.c.dock.leave - LEAVE)
   }
+  // Play the entrance here. In CSS it would run again on every sidebar rebuild.
+  if (!hadCard && !reduceTextMotion.matches)
+    $(".overviewCard")?.animate?.([{ opacity: 0, transform: "translateX(10px)" }, { opacity: 1, transform: "none" }],
+      { duration: 200, easing: "cubic-bezier(.2, 0, 0, 1)" })
   if (dockFocus && (s.c.dock?.leave || !dockOpen(s.c))) $("#draft")?.focus({ preventScroll: true })
   syncSidebarResize()
   rowMenu.sync()
@@ -597,7 +614,7 @@ function showPrHoverCard(target) {
   const cardH = Math.min(260, card.offsetHeight || 180)
   const vw = globalThis.innerWidth || 1280
   const vh = globalThis.innerHeight || 800
-  const inAside = !!target.closest?.(".workbenchAside")
+  const inAside = !!target.closest?.(".workbenchAside, .overviewCard")
   const left = inAside
     ? Math.max(12, rect.left - cardW - 12)
     : Math.max(12, Math.min(vw - cardW - 12, rect.left))
@@ -4053,7 +4070,7 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!s.connected || s.busy) return
-  const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop" }[s.menu]
+  const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop", overview: ".ovMenu" }[s.menu]
   if (s.menu === "models" && !command && !e.altKey && !e.shiftKey && navigateModels(e.target, key)) {
     e.preventDefault()
     return
@@ -4184,7 +4201,7 @@ function focusChanged() {
   render()
 }
 window.addEventListener("focus", focusChanged)
-window.addEventListener("resize", syncPreviewHost)
+window.addEventListener("resize", resized)
 window.addEventListener("message", (event) => {
   const p = s.preview
   const frame = previewFrameEl()
