@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { draftRevision, getDraft, onDraftChange, setDraft, swarmDraftKey } from "../app/drafts";
+import { appendTextToDraft, draftRevision, getDraft, onDraftChange, setDraft, swarmDraftKey } from "../app/drafts";
 import { elapsed } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { useBoardMotion } from "./useBoardMotion";
 import { PageBack } from "../app/PageBack";
 import { locale, t } from "../i18n";
 import { startKey, clearStart } from "./submission";
-import { slots } from "../features";
+import { Roster } from "./Roster";
 import { SwarmResult } from "./SwarmResult";
 import { composing } from "../lib/ime";
 import type { Bot } from "../lib/protocol";
-import { AttachCard } from "../peers/AttachCard";
+import { SwarmSources } from "./SwarmSources";
+import { SwarmChat } from "./SwarmChat";
 import { getStore, useStore } from "../state/store";
-import { ArrowLeft, ArrowUp, Avatar, IconButton, PanelIcon, PlusIcon, Spinner } from "../ui";
-import { boardColumns, columnOf, missingMembers, pinTeam, type TeamDraft, emptyTeam, goalTitle, isFinished, MAX_TEAM, MAX_TEXT, members, progress, setRole,
-  teamRole, validTeam, type Team, type TeamRole } from "./model";
+import { ArrowLeft, ArrowUp, Avatar, ChatIcon, IconButton, PanelIcon, PlusIcon, Spinner } from "../ui";
+import { boardColumns, columnOf, missingMembers, pinTeam, type TeamDraft, emptyTeam, goalTitle, isFinished, MAX_TEXT, members, progress,
+  validTeam } from "./model";
 import type { SwarmParams, SwarmRun, SwarmSummary, SwarmTicket } from "./types";
 import { useSwarm } from "./useSwarm";
 import "./swarm.css";
@@ -39,55 +40,6 @@ function Owner({ bots, name, compact }: { bots: Bot[]; name: string; compact?: b
   return <span className="sw-owner" title={name}>
     <Avatar bot={name} size={20}/><span>{caption(bots, name)}</span>
   </span>;
-}
-
-function Roster({ bots, team, missing, change }: { bots: Bot[]; team: Team; missing: string[]; change: (next: Team) => void }) {
-  const [ssh, setSsh] = useState(false);
-  const [query, setQuery] = useState("");
-  const selected = members(team);
-  const [adding, setAdding] = useState(false);
-  const AddBot = slots.addBot;
-  const full = selected.length >= MAX_TEAM;
-  const matches = (b: Bot) => [b.name, b.display_name, b.model, machine(b)].join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  return <div className="sw-roster">
-    <div className="sw-row">
-      <h2>{t("swarm.team")}</h2>
-      <button type="button" className="sw-link" onClick={() => setSsh(true)}>{t("swarm.connect")}</button>
-    </div>
-    {bots.length < 2 ? <div className="sw-row sw-guide">
-      <p>{t("swarm.needBots")}</p>
-      {AddBot && <div>
-        <button className="pg-btn" type="button" onClick={() => setAdding(true)}>{t("nav.addBot")}</button>
-        {adding && <AddBot onClose={() => setAdding(false)} onSsh={() => setSsh(true)}/>}
-      </div>}
-    </div> : <p className="sw-guide">{t("swarm.teamHelp")}</p>}
-    {ssh && <AttachCard seed={{}} onClose={() => setSsh(false)} />}
-    {bots.length > MAX_TEAM && <input type="search" aria-label={t("nav.search")} placeholder={t("nav.search")}
-      value={query} onChange={e => setQuery(e.target.value)} />}
-    {missing.length > 0 && <button className="sw-link" onClick={() => change(missing.reduce((acc, n) => setRole(acc, n, "none"), team))}>
-      {t("swarm.inactive")} · {missing.join(", ")}
-    </button>}
-    {bots.length > MAX_TEAM && !bots.some(matches) && <p className="sw-guide">{t("ab.noMatch", {q: query})}</p>}
-    {full && <small role="status">{t("swarm.teamFull")}</small>}
-    {bots.map(b => {
-      const role = teamRole(team, b.name);
-      if (role === "none" && bots.length > MAX_TEAM && !matches(b)) return null;
-      return <label className="sw-member" key={b.name} data-active={role !== "none"}>
-        <Avatar bot={b.name} size={28} />
-        <span className="sw-person">
-          <strong>{b.display_name || b.name}</strong>
-          <small>{[machine(b), b.display_name && b.display_name !== b.name && b.name, b.model, b.running ? t("swarm.working") : b.status === "offline" && t("swarm.offline")].filter(Boolean).join(" · ")}</small>
-        </span>
-        <select disabled={missing.includes(b.name)} aria-label={t("swarm.role", {name: b.name})} value={role} data-testid={`swarm-role-${b.name}`}
-          onChange={e => change(setRole(team, b.name, e.target.value as TeamRole))}>
-          <option value="none">{t("swarm.none")}</option>
-          <option value="lead" disabled={full && role === "none" && !team.lead}>{t("lead.title")}</option>
-          <option value="worker" disabled={role === "none" && selected.length >= MAX_TEAM}>{t("swarm.worker")}</option>
-          <option value="reviewer" disabled={full && role === "none" && !team.reviewer}>{t("swarm.reviewer")}</option>
-        </select>
-      </label>;
-    })}
-  </div>;
 }
 
 const glyphs = {
@@ -211,15 +163,43 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
   const readOnly = closed || ticket?.status === "done" || ticket?.status === "cancelled";
   const result = ticket ? ticket.result : run?.result;
   const report = run?.status === "done" && !!run.result;
-  const heading = report ? t("swarm.result") : run ? t("swarm.scope") : t("swarm.new");
+  const heading = report ? t("swarm.result") : t("swarm.scope");
   const blocked = run?.tickets.find(item => item.status === "blocked");
   const retry = ticket?.status === "blocked" && run?.status === "blocked";
-  const placeholder = run ? t("swarm.followup") : t("swarm.goal");
+  const name = ticket && (bots.find(b => b.name === ticket.bot)?.display_name || ticket.bot);
+  const placeholder = name ? t("swarm.toTicket", {name}) : run ? t("swarm.followup") : t("swarm.goal");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const insert = (snippet: string) => {
+    if (busy || sending.current) return false;
+    const before = getDraft(scope);
+    const next = appendTextToDraft(scope, snippet, MAX_TEXT);
+    if (next === null) return false;
+    if (next !== before) clearStart();
+    requestAnimationFrame(() => {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = el.scrollHeight;
+    });
+    return true;
+  };
+  const feed = useRef<HTMLDivElement>(null);
+  const pinned = useRef(!ticket);
+  const messages = run?.messages.length;
+  const finished = run?.tickets.filter(t => t.status === "done").length;
+  useEffect(() => {
+    if (!run || closed || !pinned.current || !feed.current) return;
+    feed.current.scrollTop = feed.current.scrollHeight;
+  }, [messages, finished, closed, run?.id]);
+  const recipients = ticket ? [ticket.bot] : run?.bots ?? members(team);
+  const chat = run && <SwarmChat {...{run, ticket, bots, pick}}/>;
   const submit = async () => {
     if (!ready || readOnly) return;
     const revision = draftRevision(scope);
     let sent: boolean;
     if (run) {
+      pinned.current = true;
       sent = await mutate({ action: "message", run: run.id, ...(ticket ? {ticket: ticket.id} : {}), text: text.trim() });
     } else {
       const names = members(team);
@@ -242,7 +222,7 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
   return <aside className="sw-side" data-testid="swarm-panel">
     <div className="sw-row sw-side-head">
         {ticket && <button className="sw-link" type="button" onClick={clear}><ArrowLeft />{heading}</button>}
-        {!ticket && <strong>{heading}</strong>}
+        {!ticket && <strong>{!report && <ChatIcon size={17}/>}{heading}</strong>}
         {!ticket && report && <Owner bots={bots} name={run.bots[0]}/>}
         {run && !ticket && !closed && <button type="button" className="sw-link" disabled={busy}
           onClick={() => confirm ? void mutate({action:"cancel", run:run.id}).then(() => setConfirm(false)) : setConfirm(true)}>
@@ -252,11 +232,10 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
       </div>
     {run?.paused && <button type="button" className="pg-btn sw-resume" disabled={busy}
       onClick={() => void mutate({ action: "resume", run: run.id })}>{t("swarm.resume")}</button>}
-    <div className="sw-context" key={report && !ticket ? "result" : "conversation"}>
-      {run && !ticket && blocked && <button className="sw-attention" type="button" onClick={() => pick(blocked.id)}>
-        {t("swarm.blocked")} · {blocked.title}
-      </button>}
-      {run && !ticket && !report && <p className="sw-user">{run.goal}</p>}
+    <div className="sw-context" ref={feed} onScroll={event => {
+      const el = event.currentTarget;
+      pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+    }} key={report && !ticket ? "result" : "conversation"}>
       {ticket && run && <>
         <h2>{ticket.role === "work" ? ticket.title : t(`swarm.${ticket.role}`)}</h2>
         <Owner bots={bots} name={ticket.bot}/>
@@ -278,26 +257,30 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
           </button>}
         </details>)}
       </>}
-      {!run && <>
-        <p>{t("swarm.share")}</p>
-        {members(team).map(name => {
-          const role = teamRole(team, name);
-          return <div className="sw-row sw-team" key={name}>
-            <Owner bots={bots} name={name}/><small>{role === "lead" ? t("lead.title") : t(`swarm.${role}`)}</small>
-          </div>;
-        })}
-      </>}
-      {!ticket && run?.error && <p className="sw-alert">{run.error}</p>}
+      {!run && <SwarmSources onInsert={insert}/>}
+      {!ticket && run?.error && run.error !== blocked?.error && <p className="sw-alert">{run.error}</p>}
       {result && report && !ticket && <SwarmResult text={result} final/>}
-      {report && !ticket && <details className="sw-more">
-        <summary>{t("swarm.objective")}</summary><p>{run.goal}</p>
-      </details>}
-      {run?.messages.filter(msg => (msg.ticket || undefined) === ticket?.id).map((msg, i) => <p key={i} className="sw-user">{msg.text}</p>)}
+      {report && !ticket && run.messages.some(msg => !msg.ticket && msg.delivery === "unconfirmed") &&
+        <small className="sw-alert">{t("swarm.uncertain")}</small>}
+      {report && !ticket ? <details className="sw-more">
+        <summary>{t("swarm.chatLog")}</summary>
+        <div className="sw-log">{chat}</div>
+      </details> : chat}
       {result && (ticket || !report) && <SwarmResult text={result} final={ticket?.role === "synthesis" && ticket.status === "done"}/>}
     </div>
+    {run && !ticket && blocked && <button className="sw-attention" type="button" onClick={() => pick(blocked.id)}>
+      {t("swarm.blocked")} · {blocked.title}
+    </button>}
+    {readOnly && text.trim() && <details className="sw-unsent">
+      <summary>{t("swarm.unsent")}</summary><p>{text}</p>
+    </details>}
+    {readOnly && !closed && <button type="button" className="sw-link sw-return" onClick={clear}>
+      <ChatIcon/>{t("swarm.ticketChat")}
+    </button>}
     {retry && run && <Retry key={ticket.attempt} {...{run, ticket, bots, mutate}} busy={busy || !!text.trim()}/>}
+    {!run && <p className="sw-consent">{t("swarm.share")}</p>}
     {!readOnly && <form className="sw-compose" onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <textarea key={scope} aria-label={placeholder} placeholder={placeholder} rows={3} maxLength={MAX_TEXT}
+      <textarea ref={input} key={scope} aria-label={placeholder} placeholder={placeholder} rows={run ? 2 : 3} maxLength={MAX_TEXT}
         data-testid="swarm-input" value={text} onChange={e => { if (!run) clearStart(); setDraft(scope, e.target.value); }}
         onKeyDown={e => {
           if (e.key !== "Enter" || e.shiftKey || composing(e)) return;
@@ -305,8 +288,13 @@ function Instructions({ run, ticket, bots, draft, missing, busy, mutate, clear, 
           void submit();
         }}/>
       <div className="sw-row">
-        <small>{retry && text.trim() ? t("swarm.retryHint") : ticket ? ticket.id + " · " + ticket.bot :
-          run ? t("swarm.scope") : valid ? t("swarm.start") : t("swarm.choose")}</small>
+        <div className="sw-destination">
+          {run && <span className="sw-faces" aria-hidden="true">
+            {recipients.slice(0, 3).map(n => <span key={n}><Avatar bot={n} size={19}/></span>)}
+          </span>}
+          <small>{retry && text.trim() ? t("swarm.retryHint") : ticket ? t("swarm.forTicket") :
+            run ? t("swarm.everyone") : valid ? t("swarm.start") : t("swarm.choose")}</small>
+        </div>
         <button className="sw-send" type="submit" disabled={!ready} aria-label={run ? t("swarm.send") : t("swarm.start")}
           data-testid="swarm-send"><ArrowUp /></button>
       </div>

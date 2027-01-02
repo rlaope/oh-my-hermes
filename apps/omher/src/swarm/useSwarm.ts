@@ -3,7 +3,7 @@ import { getStore, useBridgeConnection } from "../state/store";
 import { t } from "../i18n";
 import { getDraft, swarmDraftKey } from "../app/drafts";
 import { publishActivity } from "./activity";
-import { rememberRun, shouldPoll } from "./model";
+import { initialRun, rememberRun, shouldPoll } from "./model";
 import type { SwarmParams, SwarmRun, SwarmSummary } from "./types";
 
 const control = (params: SwarmParams) => getStore().actions.swarm(params);
@@ -41,7 +41,7 @@ export function useSwarm(target?: string, nonce?: number) {
         if (revision.current !== request) return;
         if (!runs) throw new Error(t("swarm.unavailable"));
         setHistory(runs);
-        id = selected.current ?? (getDraft(swarmDraftKey()) ? "" : runs[0]?.id);
+        id = selected.current ?? initialRun(runs, getDraft(swarmDraftKey()));
       }
       if (!id) {
         selected.current = "";

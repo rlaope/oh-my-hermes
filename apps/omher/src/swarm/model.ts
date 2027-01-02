@@ -13,7 +13,22 @@ export function teamRole(team: Team, name: string): TeamRole {
   return team.workers.includes(name) ? "worker" : "none";
 }
 
+export function nextRole(team: Team) {
+  return !team.lead ? "lead" : !team.reviewer ? "reviewer" : "worker";
+}
+
 export function setRole(team: Team, name: string, role: TeamRole): Team {
+  const previous = teamRole(team, name);
+  if (previous === role) return team;
+  // A role change between selected members trades places. Keep the worker order
+  // and never silently remove a peer the person has already picked.
+  if (previous !== "none" && (role === "lead" || role === "reviewer") && team[role]) {
+    const incumbent = team[role];
+    if (previous === "worker") {
+      return { ...team, [role]: name, workers: team.workers.map(bot => bot === name ? incumbent : bot) };
+    }
+    return { ...team, [role]: name, [previous]: incumbent };
+  }
   const next = {
     lead: team.lead === name ? "" : team.lead,
     reviewer: team.reviewer === name ? "" : team.reviewer,
@@ -50,6 +65,10 @@ export function missingMembers(draft: TeamDraft, bots: Bot[]) {
 }
 
 export const isFinished = (run: SwarmSummary) => run.status === "done" || run.status === "cancelled";
+// Explicit history and ticket links are handled before this fallback.
+export const initialRun = (runs: SwarmSummary[], draft: string) =>
+  draft ? "" : runs.find(item => !isFinished(item))?.id ?? "";
+
 export const shouldPoll = (run: SwarmRun) => !isFinished(run) && !run.paused &&
   (run.status !== "blocked" || run.tickets.some(ticket => ticket.status === "running"));
 

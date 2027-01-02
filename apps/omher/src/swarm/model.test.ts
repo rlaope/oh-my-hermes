@@ -2,10 +2,30 @@ import type { Bot } from "../lib/protocol";
 import { describe, expect, it } from "vitest";
 import { swarmDraftKey } from "../app/drafts";
 import { initialState, reduce } from "../state/store";
-import { boardColumns, columnOf, emptyTeam, goalTitle, members, missingMembers, pinTeam, progress, rememberRun, setRole, shouldPoll, teamRole, validTeam } from "./model";
+import { boardColumns, columnOf, emptyTeam, goalTitle, members, missingMembers, nextRole, pinTeam, progress, rememberRun, setRole, shouldPoll, teamRole, validTeam } from "./model";
 import type { SwarmRun, SwarmTicket } from "./types";
 
 describe("Swarm destinations", () => {
+  it("fills only the role picked next and never promotes a bot just because another one left", () => {
+    let team = emptyTeam;
+    for (const bot of ["lead", "review", "lab:worker"]) team = setRole(team, bot, nextRole(team));
+    expect(team).toEqual({lead:"lead", reviewer:"review", workers:["lab:worker"]});
+    const short = setRole(team, "lead", "none");
+    expect(short).toEqual({...team, lead:""});
+    expect(setRole(short, "new", nextRole(short))).toEqual({...team, lead:"new"});
+    expect(nextRole(setRole(team, "review", "none"))).toBe("reviewer");
+  });
+
+  it("swaps occupied roles without dropping a member or reordering unrelated workers", () => {
+    const team = {lead:"one", reviewer:"two", workers:["a", "b", "c"]};
+    const swapped = setRole(team, "one", "reviewer");
+    expect(swapped).toEqual({...team, lead:"two", reviewer:"one"});
+    const promoted = setRole(swapped, "b", "lead");
+    expect(promoted).toEqual({lead:"b", reviewer:"one", workers:["a", "two", "c"]});
+    expect(setRole(promoted, "two", "lead")).toEqual(swapped);
+    expect(setRole(team, "a", "worker")).toBe(team);
+  });
+
   it("keeps a profile with the same name on another machine distinct and reserves the last seat for review", () => {
     const lead = setRole(emptyTeam, "kami", "lead");
     const team = setRole(setRole(lead, "box:kami", "reviewer"), "lab:kami", "worker");
