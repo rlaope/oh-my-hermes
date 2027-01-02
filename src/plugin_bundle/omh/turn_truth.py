@@ -819,7 +819,8 @@ def _record_terminal_unlocked(
         last_line = (output.strip().splitlines() or [""])[-1]
         if test_info is not None and (
                 (test_info[0].endswith((".sh", ".py")) and not _SCRIPT_PASS_RE.search(output))
-                or (_SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
+                or (sum(_segment_test_or_check(seg) is not None for seg in _split_and_segments(command) or ()) == 1
+                    and _SKIP_COUNT_RE.search(last_line) and not _PASS_MARK_RE.search(_ZERO_PASSED_RE.sub("", last_line)))):
             test_info = None
     if test_info is not None:
         # A project script that printed nothing, or any runner that only skipped/ran 0 tests, proved nothing.
@@ -951,8 +952,14 @@ def _extract_target(args: Mapping[str, object], fallback: str) -> str:
     return fallback
 
 
+# A `#` that starts a word outside quotes, with no newline after it; group 1 is what the shell runs.
+_COMMENT_RE: Final = re.compile(
+    r"""\A((?:[^'"#\\\n]|\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<=[^\s&;|])#)*)(?<![^\s&;|])#[^\n]*\Z""")
+
+
 def _split_and_segments(command: str) -> list[list[str]] | None:
     command = re.sub(r"\s+\d?>&\d(?=\s|$)", "", command)  # `2>&1` moves a stream; the exit code stays the runner's
+    command = _COMMENT_RE.sub(r"\1", command)  # the shell never reads it, so neither does a receipt
     if not command or _SHELL_DISALLOWED_RE.search(command):
         return None
     parts = command.split("&&")
@@ -1098,7 +1105,7 @@ def _classify_omh_check(rest: list[str]) -> tuple[str, tuple[str, ...]] | None:
 
 # A runner asked about itself exits 0 having run no test.
 _INFO_ONLY = frozenset({"--help", "-h", "--version", "-V", "--dry-run"})
-_RUNS_NOTHING = _INFO_ONLY | {"--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
+_RUNS_NOTHING = _INFO_ONLY | {"--if-present", "--collect-only", "--co", "--fixtures", "--markers", "--no-run", "--list", "-list"}
 
 
 # Exit 0 is not a merge (queued, auto, stopped before the commit, already up to date): the output has to say so.
@@ -1196,7 +1203,7 @@ def _only_skipped(output: str) -> bool:
     has_skip = False
     has_pass = False
     for line in output.splitlines():
-        if _SKIP_PREFIX_RE.search(line):
+        if _SKIP_PREFIX_RE.search(line) or "[no test files]" in line:
             has_skip = True
             continue
         if _SKIP_COUNT_RE.search(line):
@@ -1213,15 +1220,13 @@ def _classify_test_or_check(command: str, *, chain_passed: bool = False) -> tupl
         return None
     matched: list[tuple[str, tuple[str, ...]]] = []
     for seg in segments:
-        if any(tok.startswith("#") for tok in seg):
-            return None  # a comment: what follows it never ran
         core = _strip_env_prefix(seg)
         if not core:
             if chain_passed:
                 continue
             return None
         if core[0] in _ENDS_SHELL:
-            return None
+            break  # what stands before it ran, what follows did not
         if _basename(core[0]) == "cd":
             continue
         info = _segment_test_or_check(seg)

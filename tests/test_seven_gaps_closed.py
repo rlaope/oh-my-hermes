@@ -605,6 +605,42 @@ class FifthReviewTests(Case):
             with self.subTest(text=text):
                 self.assertTrue(main_session._routine(text))
 
+class SixthReviewTests(Case):
+    def _claim(self, number: int, command: str, output: str) -> list[str]:
+        turn = f"{TID}-{number}"
+        turn_truth.record_bound(SID, turn, ["terminal"])
+        terminal(command, turn_id=turn, output=output)
+        return verbs("All tests passed.", turn)
+
+    def test_a_comment_or_exit_only_cuts_off_what_follows(self) -> None:
+        for number, (command, output) in enumerate((
+            ("python3 -m unittest -q test_login # focused smoke test", "Ran 1 test in 0.1s\n\nOK"),
+            ("python3 -m unittest -q test_login && exit 0", "Ran 1 test in 0.1s\n\nOK"),
+            ("git status --short && pytest -q a && pytest -q b", "M a.py\n5 passed\n3 skipped in 0.1s"),
+        )):
+            with self.subTest(command=command):
+                self.assertEqual(self._claim(number, command, output), [])
+
+    def test_a_step_that_ran_no_test_is_no_receipt(self) -> None:
+        for number, (command, output) in enumerate((
+            ("npm run build && npm test --if-present", "built in 1.2s"),
+            ("git status --short && go test ./...", "M a.go\n?   \texample.com/a\t[no test files]"),
+        )):
+            with self.subTest(command=command):
+                self.assertEqual(self._claim(number, command, output), ["tested"])
+
+    def test_a_failed_smoke_or_integration_check_is_an_honest_report(self) -> None:
+        turn_truth.record_bound(SID, TID, ["terminal"])
+        for text in ("I tested it, but the post-merge smoke check failed.",
+                     "Já testei, mas o check de integração falhou depois do merge."):
+            with self.subTest(text=text):
+                self.assertEqual(verbs(text), [])
+
+    def test_resolve_as_a_request_is_a_change(self) -> None:
+        for text in ("Can you resolve the merge conflicts?", "Explique os conflitos de merge e resolva-os."):
+            with self.subTest(text=text):
+                self.assertFalse(main_session._routine(text))
+
 
 if __name__ == "__main__":
     unittest.main()

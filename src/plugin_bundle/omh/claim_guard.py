@@ -204,7 +204,7 @@ _DELIVERY_RE: Final = re.compile(
     r"(?i)\b(?:deploy\w*|push\w*|merg\w+|upload\w*|releas\w+|publish\w*|implanta\w+|publica\w+|envio)\b")
 
 # "check" is left out: a deploy check or merge check is the delivery's, not the tests'.
-_TEST_WORD_RE: Final = re.compile(r"(?i)(?<![^\W_])(?:pytest|unittest|jest|vitest|tests?|testes?|su[ií]te)(?![^\W_])")
+_TEST_WORD_RE: Final = re.compile(r"(?i)(?<![^\W_])(?:pytest|unittest|jest|vitest|tests?|testes?|su[ií]te|smoke|integration|integra[cç][aã]o|e2e)(?![^\W_])")
 
 # Proposal 7 claim patterns (EN + PT), conservative active completion claims.
 _CLAIM_TESTED_RE: Final = re.compile(

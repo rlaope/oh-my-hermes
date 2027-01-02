@@ -89,7 +89,10 @@ _NO_HISTORY = object()
 # A message that only asks to see something gets no note under what was read; one that names a change or something wrong does.
 _ASKS_TO_CHANGE = re.compile(
     r"\b(?:fix\w*|add|change|make|remove|delete|update|implement|create|rename|refactor|should|must|needs?|wrong|too|broken|bug|"
-    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|arrum\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b",
+    r"errors?|fail\w*|crash\w*|slow|consert\w+|corri\w+|arrum\w+|adicion\w+|mud[ae]\w*|apag\w+|remov\w+|atualiz\w+|cri[ae]\w*|erro|falh\w+|lent[oa])\b"
+    # "resolve" and "repair" also describe behaviour ("how does OMH resolve chains?"): only as a request.
+    r"|(?:\A\W*|[.;!?]\s+|\b(?:(?:can|could|would) you|please|and|then|pode|poderia|por favor|e|depois)\s+)"
+    r"(?:resolve|resolva|resolver|solve|repair|solucion\w+)(?!\w)",
     re.IGNORECASE)
 _ASKS_TO_SEE = re.compile(
     r"\A\W*(?:(?:please|can you|could you|por favor|pode|você pode)\s+)?(?:show|read|list|find|search|look|check|tell|explain|summari[sz]e|"
