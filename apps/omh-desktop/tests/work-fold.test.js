@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { commandTitle } from "../ui/commandTitle.js"
 import { transcript } from "../ui/render.js"
-import { conversation } from "../ui/state.js"
+import { conversation, observe } from "../ui/state.js"
 
 const ask = { role: "user", text: "Check the video", timestamp: 1000 }
 const say = (text, more) => ({ role: "assistant", text, ...more })
@@ -27,18 +27,18 @@ test("mixed steps and short notes of one turn share a line, and the answer stays
   assert.equal(folds(show(messages, {}, false)), 0)
 })
 
-test("a live turn names the current step once, and is done when the answer starts", () => {
+test("a live turn names the current step once, and is done when the turn ends", () => {
   const live = [ask, read("/a.py"), run("pwd"), { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }]
   const html = show(live, { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
-  assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running npm test/s)
+  assert.match(html, /workFold live.*Working.*data-todo-start=.*1m 5s.*Running.*npm test/s)
   const idle = show(live.slice(0, 3), { running: true, turnStart: 1, activity: "Thinking" })
-  assert.match(idle, /workFacts clip">Thinking</)
   assert.match(idle, /class="sr" role="status">Thinking</)
   assert.doesNotMatch(idle, /row activity/)
   const steered = show([...live, { role: "user", text: "Also do x" }], { running: true, turnStart: 1 })
-  assert.match(steered, /workFold live.*Running npm test/s)
+  assert.match(steered, /workFold live.*Running.*npm test/s)
   const answering = show([...live.slice(0, 3), say("The", { streaming: true })], { running: true, turnStart: 1 })
-  assert.match(answering, /class="workFold"/)
+  assert.match(answering, /class="workFold live"/)
+  assert.match(show([...live.slice(0, 3), say("The end.")]), /class="workFold"/)
 })
 
 test("a question, a long reply, a picture and the step that stopped the work stay in view", () => {
@@ -46,7 +46,7 @@ test("a question, a long reply, a picture and the step that stopped the work sta
   const html = show([ask, run("pwd"), picture, run("ls"), run("make", 2)])
   const after = html.slice(html.indexOf("</div></details>", html.indexOf("workSteps")))
   assert.match(after, /data-photo="t"/)
-  assert.match(after, /make.*Failed/s)
+  assert.match(after, /Failed.*make/s)
   const reloaded = show([ask, run("pwd"), { ...picture, text: "" }, run("ls"), say("Done.")])
   assert.ok(reloaded.indexOf('data-photo="t"') > reloaded.indexOf("</div></details>", reloaded.indexOf("workSteps")))
   const looked = { role: "tool", name: "vision_analyze", finished: true, args: "{\"image_url\":\"/f.png\"}", text: "{\"success\":true}" }
@@ -56,6 +56,41 @@ test("a question, a long reply, a picture and the step that stopped the work sta
   const talk = show([ask, run("pwd"), run("ls"), say("Shall I go on?"), run("pwd"), run("ls"), say("Done.")])
   assert.equal(folds(talk), 2)
   assert.equal(folds(show([ask, run("pwd"), say("Done.")])), 0)
+})
+
+test("the line has one moving mark, and a tick only when the work held", () => {
+  const mood = html => [...html.matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]).join()
+  const live = { running: true, turnStart: 1 }
+  const pending = { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }
+  const steps = [ask, read("/a.py"), run("pwd")]
+  const working = show([...steps, pending], live)
+  assert.equal(mood(working), "work")
+  assert.doesNotMatch(working.slice(working.indexOf("<summary>"), working.indexOf("</summary>")), /shimmer|orbit/)
+  assert.match(working, /verb sweep">Working</)
+  assert.equal(mood(show(steps, { ...live, activity: "Thinking" })), "think")
+  assert.equal(mood(show([...steps, pending], { ...live, decisions: [{ request_id: 1, kind: "approval" }] })), "wait")
+  assert.equal(mood(show([...steps, say("Done.")])), "done")
+  assert.doesNotMatch(show([...steps, say("Done.")]), /sweep/)
+  assert.equal(mood(show([...steps, run("ls", 1), run("ls"), say("Done.")])), "done")
+  assert.equal(mood(show([...steps, run("make", 2)])), "stopped")
+  assert.equal(mood(show(steps)), "unsure")
+  assert.equal(mood(show([...steps, { role: "assistant", text: "Turn interrupted.", display_kind: "failed_turn" }])), "stopped")
+  assert.equal(mood(show([...steps, say("All done.")], { interruption: { reason: "connection" } })), "done")
+  assert.equal(mood(show([...steps, { role: "assistant", text: "", images: ["/a.png"] }])), "done")
+  assert.equal(mood(show([...steps, say("Partly"), { role: "notice", text: "The turn failed.", turnFailed: true }])), "stopped")
+  assert.equal(mood(show([...steps, pending], { ...live, gap: true })), "unsure")
+  const writing = show([...steps, { role: "assistant", text: "Checking", streaming: true }], live)
+  assert.equal(mood(writing), "think")
+  assert.match(writing, />Working</)
+  assert.doesNotMatch(writing, /Worked|workFacts/)
+})
+
+test("a live line is only the eyes, Working and the time; the steps say the rest when opened", () => {
+  const html = show([ask, read("/a.py"), run("ls", 1), { role: "tool", name: "terminal", args: "{\"command\":\"npm test\"}", text: "" }],
+    { running: true, turnStart: 1, turnStartedAt: Date.now() - 65000 })
+  const line = html.slice(html.indexOf("<summary>"), html.indexOf("</summary>")).replace(/<[^>]+>/g, "")
+  assert.equal(line, "Working1m 5s")
+  assert.match(html.slice(html.indexOf("workSteps")), /Running.*npm test/s)
 })
 
 test("a long chat keeps every answer, prompt and step in place when only its end is drawn", () => {
@@ -130,4 +165,29 @@ test("a long turn keeps one key and its whole time while its start is out of vie
   assert.deepEqual(new Set([20, 84, 85, 110].map(key)), new Set(["work-1"]))
   const done = show([...rows(110), say("Done.", { timestamp: 1250 })])
   assert.match(done, /Worked for.*4m 10s.*111 commands/s)
+})
+
+test("an interrupted answer keeps its cross after the next question", () => {
+  const c = conversation({}); c.messages = [ask, read("/a.py"), run("ls"), { role: "assistant", text: "Half", streaming: true }]
+  c.running = true; c.turnStart = 1; c.streamId = "t1"
+  observe(c, "message.complete", { turn_id: "t1", status: "interrupted", partial: true, text: "Half" })
+  delete c.interruption
+  c.messages.push({ role: "user", text: "Go on" }, { role: "assistant", text: "Sure." })
+  assert.match(transcript(c), /data-mood="stopped"/)
+})
+
+test("a later automatic round never changes the mark of the turn before it", () => {
+  const moods = c => [...transcript(c).matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]).join()
+  const c = conversation({}); c.messages = [ask, read("/a.py"), run("ls"), say("Done.")]
+  observe(c, "error", { message: "Lost the line." })
+  assert.equal(moods(c), "done")
+  observe(c, "message.start", { turn_id: "t2" })
+  c.messages.push(read("/b.py"), run("pwd"))
+  observe(c, "message.complete", { turn_id: "t2", status: "error", error: "Provider error 500" })
+  assert.equal(moods(c), "done,stopped")
+})
+
+test("steps before a long note get no tick until the turn ends", () => {
+  const rows = [ask, read("/a.py"), run("ls"), say("Long note. ".repeat(40)), { role: "tool", name: "terminal", args: "{}", text: "" }]
+  assert.match(show(rows, { running: true, turnStart: 1 }), /data-mood="unsure"/)
 })

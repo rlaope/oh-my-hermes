@@ -100,7 +100,7 @@
 .toolBody details[open] > summary::before { transform: rotate(90deg); }
 .threadCanvas .activity { margin: -3px 0 0; gap: 8px; }
 .liveAgents { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--dim); }
-.activity .shimmer + .liveAgents { margin-left: 9px; }
+.activity .clip + .liveAgents { margin-left: 9px; }
 @media (prefers-reduced-motion: reduce) {
   .toolFlow .orbit,
   .toolFlow .shimmer,
@@ -156,7 +156,7 @@
 .workFold > summary > .disclose { width: 12px; color: var(--faint); transition: transform 140ms ease; }
 .workFold[open] > summary > .disclose { transform: rotate(90deg); }
 .workFold > summary > .verb { flex: none; font-weight: 500; }
-.workFold > summary > .verb:not(.shimmer) { color: var(--body); }
+.workFold > summary > .verb:not(.sweep) { color: var(--body); }
 .workFold > summary > time { flex: none; margin-inline-start: -4px; color: var(--body); font-variant-numeric: tabular-nums; }
 .workFold .workFacts { min-width: 0; }
 .workFold .workFailed { flex: none; color: var(--amber); }
@@ -165,3 +165,50 @@
   margin: 6px 0 4px 7px; padding-inline-start: 15px; border-inline-start: 1px solid var(--line);
 }
 @media (prefers-reduced-motion: reduce) { .workFold > summary > .disclose { transition: none; } }
+
+/* The eyes lead a live stretch: they read along while a step runs, drift while Hermes thinks,
+   and close on a mark when the work ends. Nothing else on the line moves. */
+.workMark { position: relative; display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; }
+.workMark > * { grid-area: 1 / 1; }
+.workMark .smallEyes { min-width: 0; height: 18px; gap: 4px; margin: 0; transition: opacity 120ms ease 130ms; }
+.workMark .smallEyes i { width: 4px; height: 11px; border-radius: 42%; animation: none; transition: transform 150ms ease-in; }
+.workMark > .i { width: 15px; height: 15px; opacity: 0; transform: scale(.6); transition: opacity 140ms ease 220ms, transform 260ms cubic-bezier(.2, 1.5, .4, 1) 220ms; }
+.workMark[data-mood="work"] .smallEyes i { animation: eyesRead 2.2s ease-in-out infinite; }
+.workMark[data-mood="think"] .smallEyes i { animation: eyesWonder 4.8s ease-in-out infinite; }
+.workMark[data-mood="wait"] .smallEyes i { animation: blink 6s infinite; }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="unsure"]) .smallEyes { opacity: 0; }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="unsure"]) .smallEyes i { transform: scaleY(.1); }
+.workMark:is([data-mood="done"], [data-mood="stopped"], [data-mood="unsure"]) > .i { opacity: 1; transform: none; }
+.workMark[data-mood="done"] > .i { color: var(--green); }
+.workMark[data-mood="stopped"] > .i { color: var(--amber); }
+@keyframes eyesRead {
+  0%, 100% { transform: translateX(-1.6px); }
+  44% { transform: translateX(1.8px); }
+  52% { transform: translateX(1.8px) scaleY(.16); }
+  60% { transform: translateX(-1.6px); }
+}
+@keyframes eyesWonder {
+  0%, 22%, 100% { transform: none; }
+  32%, 48% { transform: translate(1.2px, -1.8px) scaleY(.86); }
+  58%, 74% { transform: translate(-1.2px, -1.4px) scaleY(.86); }
+  82% { transform: scaleY(.14); }
+  88% { transform: none; }
+}
+.toolFlow summary > .i.failedGlyph:first-child { color: var(--amber); }
+.liveAgents > .i { width: 14px; height: 14px; }
+.presencePaused .workMark .smallEyes i, .presencePaused .orbit i { animation-play-state: paused; }
+/* Light passes over the word while work goes on, left to right, and rests between passes. */
+.sweep {
+  color: transparent;
+  background: linear-gradient(100deg, var(--dim) 42%, var(--ink) 50%, var(--dim) 58%) 100% 0 / 250% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: sweep 2.2s linear infinite;
+}
+.sweep::selection { color: var(--ink); }
+@keyframes sweep { 0% { background-position: 100% 0; } 80%, 100% { background-position: 0 0; } }
+.presencePaused .sweep { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .sweep { animation: none; background: none; color: var(--body); }
+  .workMark, .workMark *, .orbit i { animation: none !important; transition: none !important; }
+}

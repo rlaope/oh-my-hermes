@@ -38,12 +38,14 @@ export function createTextReveal({ frame, cancel, now, enabled, paused, paint, s
         finished = true
         continue
       }
-      // Drain bursts within about half a second while keeping ordinary tokens
-      // legible. Segment only the pending tail, never a completed transcript.
+      // Segment only the pending tail, never a completed transcript. The part of a character a frame
+      // could not show carries over, so a slow rate stays even.
       const remaining = row.text.slice(state.text.length)
-      const budget = Math.max(1, Math.floor(Math.min(64, Math.max(0, time - state.at)) *
-        state.rate / 1000))
+      state.due += Math.min(64, Math.max(0, time - state.at)) * state.rate / 1000
+      const budget = Math.floor(state.due)
       state.at = time
+      if (budget < 1 && state.text !== row.text) { moving = true; continue }
+      state.due -= budget
       let count = 0, end = 0
       for (const part of segmenter.segment(remaining)) {
         const next = part.index + part.segment.length
@@ -78,11 +80,14 @@ export function createTextReveal({ frame, cancel, now, enabled, paused, paint, s
         pending.delete(oldest)
         visible.delete(oldest)
       }
-      state = { index, text: row.text.startsWith(previous) ? previous : "", at: now() }
+      state = { index, text: row.text.startsWith(previous) ? previous : "", at: now(), due: 1 }
       pending.set(row, state)
       visible.set(row, state)
     }
-    state.rate = Math.max(90, (row.text.length - state.text.length) / .45)
+    // Text flows at a steady pace that a reader can follow: a short answer takes about a second. A longer
+    // one goes faster, and none lags more than 2.6 seconds behind what has arrived.
+    const waiting = row.text.length - state.text.length
+    state.rate = Math.max(80, waiting / Math.min(2.6, .9 + waiting / 900))
     wake()
   }
   return { context, observe, wake, clear }

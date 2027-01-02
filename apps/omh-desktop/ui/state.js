@@ -190,6 +190,8 @@ export function observe(c, event, p, showReasoning = false) {
       c.streamId = p.turn_id
       c.sealed = -1
       endTools(c)
+      // An automatic round has no question of its own, so the turn before it is closed here.
+      if (row) row.turnEnd = true
       c.turnStart = rows.length
       c.turn = turn
       if (turn && c.checkpoint && !c.checkpoint.admission) c.checkpoint.admission = turn
@@ -242,6 +244,7 @@ export function observe(c, event, p, showReasoning = false) {
       settlePrompt(c, event, p)
       if (event === "message.complete") trackCompression(c, p.usage)
       endTools(c)
+      const open = c.running
       c.activity = ""
       c.running = false
       c.turn = null
@@ -275,6 +278,8 @@ export function observe(c, event, p, showReasoning = false) {
       c.reasoningText = ""
       c.turnStartedAt = 0
       c.firstDeltaAt = 0
+      // The work line reads this later, when the recovery card is long gone.
+      if (failed && open && rows.length > (c.turnStart ?? 0)) rows.at(-1).turnFailed = true
       if (failed && recoveryReason(p) !== "interrupted") {
         const message = textOf(p.error?.message || p.error?.code || p.error || p.message || (!p.partial && p.text) || "The turn failed.")
         if (row?.role !== "notice" || row.text !== message) rows.push({ role: "notice", text: message })

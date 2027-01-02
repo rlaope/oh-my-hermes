@@ -89,7 +89,7 @@ test("unknown tools, shell fragments, help and dry runs cannot masquerade as a s
 
 test("Git arguments stay private and browser navigation reports only a valid host", () => {
   assert.deepEqual(shell('git -C "/private folder" status --short'), {
-    glyph: "git", running: "Checking Git status", done: "Checked Git status", subject: "", group: "git",
+    glyph: "branch", running: "Checking Git status", done: "Checked Git status", subject: "", group: "git",
   })
   assert.equal(shell("git diff -- private.txt").subject, "")
   assert.equal(shell("git commit -m 'private'").done, "Ran git commit")

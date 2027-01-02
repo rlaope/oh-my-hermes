@@ -139,7 +139,7 @@ test("A full assistant call wins over a compact tool preview, while real errors 
       content: { exit_code: 3, output: "failed" } },
   ] })
   assert.equal(c.messages.length, 1)
-  assert.match(transcript(c), /echo full.*Failed.*Exit 3/s)
+  assert.match(transcript(c), /Failed.*echo full.*Exit 3/s)
   assert.doesNotMatch(transcript(c), /echo short|Result unavailable/)
 })
 
@@ -278,7 +278,7 @@ test("GitHub keeps its logo, command output and an independent count across wrap
   observe(c, "tool.complete", { name: "terminal", tool_id: "c", args: { command: "git status" }, result: { exit_code: 0 } })
   const html = transcript(c)
   assert.ok(html.includes(icon("github") + '<span class="verb">Completed 2 GitHub requests</span>'))
-  assert.ok(html.includes(icon("git") + '<span class="verb">Checked Git status</span>'))
+  assert.ok(html.includes(icon("branch") + '<span class="verb">Checked Git status</span>'))
   assert.match(html, /Checked CI.*Read PR.*Checked Git status/s)
   assert.doesNotMatch(html, /Ran 3 commands|undefined/)
 })

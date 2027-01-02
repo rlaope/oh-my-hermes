@@ -3833,6 +3833,11 @@ app.addEventListener("contextmenu", (e) => {
 })
 app.addEventListener("click", (e) => {
   hidePrHoverCard()
+  // Only the reader's own click eases the steps in. A repaint that rebuilds an open list must not replay it.
+  const fold = e.target.closest("summary")?.parentElement
+  if (fold?.matches(".workFold:not([open])") && !reduceTextMotion.matches) requestAnimationFrame(() =>
+    fold.querySelector(".workSteps")?.animate([{ opacity: 0, transform: "translateY(-5px)", clipPath: "inset(0 0 40% 0)" },
+      { opacity: 1, transform: "none", clipPath: "inset(0 0 0 0)" }], { duration: 200, easing: "cubic-bezier(.2, .8, .3, 1)" }))
   const el = e.target.closest("button[data-action]")
   if (el?.dataset.action === "review" && el.closest?.("summary")) e.preventDefault()
   if (el?.dataset.action === "threadArchive") return rowMenu.quickArchive(el.dataset, e.detail === 0)
