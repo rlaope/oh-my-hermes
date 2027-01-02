@@ -451,7 +451,9 @@ App connections go through Nous. The first time, Desktop asks once: sign in to N
 connect without signing in. The second choice creates a Nous guest ID for this profile,
 still connects through Nous, and hands its apps over when you sign in later. Nothing is
 created before you choose. Select a connected app to see its accounts, add another one,
-disconnect one, or turn the app off for this profile. An example question goes into your draft and is never sent for you.
+disconnect one, or turn the app off for this profile. An account you began to add but
+never signed in to is not listed. An example question goes into your draft and is never
+sent for you.
 
 A plugin runs code on this computer with your access and may install Python packages.
 Official and verified plugins install with one press. Desktop stops and lists what a

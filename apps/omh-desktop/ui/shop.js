@@ -183,6 +183,10 @@ function appList(panel) {
 const starts = (row, terms) => terms.length && (row.name || "").toLowerCase().startsWith(terms[0]) ? 1 : 0
 
 function pluginList(panel) {
+  return '<p class="shopHint">' + text("pluginsRun") + "</p>" + pluginRows(panel)
+}
+
+function pluginRows(panel) {
   const { rows, loading } = panel.plugins
   if (!rows.length) return loading ? skeleton() : failed(panel.plugins)
   const terms = words(panel.query)
@@ -524,7 +528,8 @@ function finish(panel, key, answer) {
     const lines = [answer.missing_env?.length && text("missingKey", { names: answer.missing_env.join(", ") }),
       answer.restart && text("restartNote"), ...warned(plugin(panel, kind, id).listed, answer.warnings)].filter(Boolean)
     lines.length ? panel.notes.set(at, { lines }) : panel.notes.delete(at)
-    if (lines.length && !panel.detail) panel.detail = key
+    // Something to read opens the panel, unless the person has gone on to something else.
+    if (lines.length && (!panel.detail || panel.last === key)) show(panel, key)
   } else if (answer.reason === "confirm") {
     panel.jobs.set(at, { phase: "confirm", review: answer.review })
     show(panel, key)
@@ -662,7 +667,9 @@ export async function shopAction(action, value, s, tools) {
   }
   if (action === "shop-keep") return keep(panel)
   if (action === "shop-sure" && !panel.sure) return
-  if (open[0] === "app") {
+  // A card names its own plugin. Every other button belongs to the open panel.
+  const named = ["shop-install", "shop-update"].includes(action)
+  if (open[0] === "app" && !named) {
     const slug = open[1]
     const account = panel.accounts[slug]?.[Number(value)]
     if (action === "shop-repair" && account) return panel.connect.connect(slug, { account: account.id })
@@ -674,9 +681,14 @@ export async function shopAction(action, value, s, tools) {
     return
   }
   // Plugins
-  const key = ["shop-install", "shop-update"].includes(action) ? value : panel.detail
+  const key = named ? value : panel.detail
   const [from, target] = parse(key)
   const { mine, listed } = plugin(panel, from, target)
+  // The panel was closed while Hermes still looks at this plugin: show it again.
+  if (named && working(panel, key)?.phase === "checking") {
+    show(panel, key)
+    return panel.paint("shop-close")
+  }
   if (waitingFor(panel, key)) return
   if (action === "shop-install" && listed && !mine)
     return listed.tier === "community" ? review(panel, key, listed.name, send)

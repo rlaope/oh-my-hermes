@@ -93,7 +93,7 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
       panel.jobs.delete(ref(slug))
       // A login that ended is why this is asked at all, so the question says so.
       const ended = answer.reason === "sign_in"
-      panel.ask = { slug, phase: "ask", ended, reason: ended ? "sign_in" : "" }
+      panel.ask = { slug, phase: "ask", ended, reason: ended ? "sign_in" : "", request: { account, another } }
       return paint("ask")
     }
     // Asking the same question again right after it was answered leads nowhere.
@@ -137,9 +137,9 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
         if (ask.blocked && now()) paint()
       } else if (["completed", "already_signed_in"].includes(answer.state)) {
         panel.ask = null
-        return connect(ask.slug, { signedIn: true })
+        return connect(ask.slug, { ...ask.request, signedIn: true })
       } else if (["failed", "timed_out", "cancelled"].includes(answer.state)) {
-        panel.ask = { slug: ask.slug, phase: "ask", ended: ask.ended, reason: answer.state === "timed_out" ? "expired" : "failed" }
+        panel.ask = { slug: ask.slug, phase: "ask", ended: ask.ended, request: ask.request, reason: answer.state === "timed_out" ? "expired" : "failed" }
         return paint()
       }
       await wait(signInFollow, ask)
@@ -147,13 +147,14 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
   }
 
   async function signIn() {
-    const { slug, ended } = panel.ask
-    const ask = panel.ask = { slug, ended, phase: "waiting" }
+    // What was asked for stays with the question: this app, one more account, or the one to repair.
+    const { slug, ended, request } = panel.ask
+    const ask = panel.ask = { slug, ended, request, phase: "waiting" }
     paint()
     try {
       ask.id = (await send("nous.start")).id
     } catch {
-      if (panel.ask === ask) panel.ask = { slug, ended, phase: "ask", reason: "failed" }
+      if (panel.ask === ask) panel.ask = { slug, ended, request, phase: "ask", reason: "failed" }
       return paint()
     }
     if (panel.ask !== ask) return void send("nous.cancel", { id: ask.id }).catch(() => {})
@@ -170,9 +171,9 @@ export function createConnect({ panel, alive, send, openPage, paint, connected, 
   return {
     connect, cancel, signIn, dismiss,
     guest() {
-      const { slug } = panel.ask
+      const { slug, request } = panel.ask
       panel.ask = null
-      return connect(slug, { guest: true })
+      return connect(slug, { ...request, guest: true })
     },
     // Back on this page: pick up what was left waiting.
     resume() {

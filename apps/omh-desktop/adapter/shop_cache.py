@@ -1,4 +1,5 @@
-"""Small public files the Apps & plugins screen can show before the network answers."""
+"""Small files the Apps & plugins screen keeps: public lists to show before the network answers, and
+the ids of added accounts nobody has signed in to yet."""
 
 from __future__ import annotations
 

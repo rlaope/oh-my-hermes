@@ -25,6 +25,7 @@ APP_ACTIONS = frozenset({
     "nous.start", "nous.status", "nous.cancel",
 })
 _CACHE = "apps.json"
+_UNFINISHED = "unfinished.json"
 _ACCOUNT = {"type": "account"}
 _ADDED = re.compile(r"account-\d+")
 _READ_SECONDS = 20
@@ -189,9 +190,14 @@ class Apps:
     def _apps_accounts(self, p):
         _only(p, "slug")
         slug = self._slug(p)
-        shown = []
+        shown, unfinished = [], self._unfinished()
         for row in self._rows(slug):
             identifier = row.get("connection_id")
+            if identifier in unfinished:
+                if row.get("status") != "active":
+                    # Its link ran out before anyone signed in. There is nothing to repair.
+                    continue
+                self._unfinished(drop=identifier)
             # A pending row is a sign-in nobody finished, not an account.
             if (row.get("disabled") is True or row.get("status") == "pending"
                     or not isinstance(identifier, str) or not 0 < len(identifier) <= 200):
@@ -248,19 +254,21 @@ class Apps:
         slug = self._slug(p)
         if p.get("guest") is not True and self._apps_state({})["identity"] == "none":
             return {"ok": False, "reason": "choose"}
-        params = {"owner": _ACCOUNT, "connectors": [slug]}
+        params, before = {"owner": _ACCOUNT, "connectors": [slug]}, None
         if p.get("account") is not None:
             params.update(reconnect=True, connection_id=self._account(slug, p["account"]))
         elif p.get("another") is True:
             # Hermes answers a plain connect of a connected app with the account it has.
             # A name that is not taken asks for a new one.
-            taken = {row.get("alias") for row in self._rows(slug)}
+            rows = self._rows(slug)
+            taken, before = {row.get("alias") for row in rows}, {row.get("connection_id") for row in rows}
             params["alias"] = next(name for name in (f"account-{n}" for n in range(2, 1000)) if name not in taken)
         answer = self.call("connectors.connect", params)
         shown = self._view(answer, slug)
         if not isinstance(shown["op"], str) or not 0 < len(shown["op"]) <= 200:
             return {"ok": False, "reason": "failed"}
-        job = {"slug": slug, "account": params.get("connection_id"), "alias": params.get("alias"), "deadline": None}
+        job = {"slug": slug, "account": params.get("connection_id"), "alias": params.get("alias"), "deadline": None,
+               "before": before, "listed": False}
         self._note(job, answer)
         with self._lock:
             self._operations[shown["op"]] = job
@@ -274,14 +282,37 @@ class Apps:
             raise ValueError("This connection is no longer open.")
         return job, {"owner": _ACCOUNT, "op_id": p["op"]}
 
+    def _unfinished(self, *, add=None, drop=None):
+        """Added accounts whose first sign-in has not worked yet, also after a restart."""
+        with self._lock:
+            kept = load(self.env, _UNFINISHED)
+            kept = kept if isinstance(kept, list) else []
+            now = [row for row in kept if row != drop] + ([add] if add and add not in kept else [])
+            if now != kept:
+                save(self.env, _UNFINISHED, now[-100:])
+            return now
+
     @staticmethod
-    def _note(job, answer):
+    def _added(job):
+        """Whether this operation made the account it is about, rather than found it."""
+        return bool(job["account"]) and job["before"] is not None and job["account"] not in job["before"]
+
+    def _connected(self, job):
+        if self._added(job):
+            self._unfinished(drop=job["account"])
+
+    def _note(self, job, answer):
         """Remember which account this operation makes or repairs. A repair may replace it with a new one."""
         target = next((row for row in rpc.rows(answer.get("targets")) if row.get("name") == job["slug"]), {})
         if isinstance(target.get("connection_id"), str):
             job["account"] = target["connection_id"]
         if isinstance(answer.get("deadline_at"), (int, float)):
             job["deadline"] = answer["deadline_at"]
+        if target.get("state") == "connected":
+            self._connected(job)
+        elif self._added(job) and not job["listed"]:
+            self._unfinished(add=job["account"])
+            job["listed"] = True
 
     def _apps_status(self, p):
         job, params = self._operation(p)
@@ -297,9 +328,10 @@ class Apps:
                     raise
             with self._lock:
                 ended = self._ended.get(p["op"])
-        if ended:
-            return self._view(ended, job["slug"])
-        return {"ok": True, "op": p["op"], "state": self._outcome(job)}
+        shown = self._view(ended, job["slug"]) if ended else {"ok": True, "op": p["op"], "state": self._outcome(job)}
+        if shown["state"] == "connected":
+            self._connected(job)
+        return shown
 
     def _outcome(self, job):
         """Hermes no longer knows the operation and its last word was missed: the accounts tell."""
@@ -332,10 +364,17 @@ class Apps:
             if exc.data.get("reason") != "UNKNOWN_OPERATION":
                 raise
             return self._apps_status(p)
-        if job["alias"] and job["account"]:
-            # As in Hermes' own window: the unfinished extra account goes with its sign-in.
-            # The sign-in is cancelled either way, and an unfinished account is never listed.
-            with contextlib.suppress(GatewayCallError, GatewayTimeout):
+        # Hermes takes a cancel until it has read the account itself, also when the
+        # sign-in has just worked. Only the account's own row says which it was.
+        # Without that answer nothing is removed.
+        with contextlib.suppress(GatewayCallError, GatewayTimeout):
+            row = next((row for row in self._rows(job["slug"])
+                        if job["account"] and row.get("connection_id") == job["account"]), {})
+            if row.get("status") == "active" and row.get("disabled") is not True:
+                self._connected(job)
+                return {"ok": True, "op": p["op"], "state": "connected"}
+            if row.get("status") == "pending" and self._added(job):
+                # As in Hermes' own window: the unfinished extra account goes with its sign-in.
                 self.call("connectors.accounts.remove", {"connection_id": job["account"]}, _READ_SECONDS)
         return {"ok": True}
 

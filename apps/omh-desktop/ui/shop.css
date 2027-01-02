@@ -355,6 +355,13 @@ button.shopAct:active {
   font-size: 13px;
   text-align: center;
 }
+.shopHint {
+  margin-bottom: 14px;
+  color: var(--dim);
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
 .shopEnd {
   padding-top: 18px;
   text-align: center;

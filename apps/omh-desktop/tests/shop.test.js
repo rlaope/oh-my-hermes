@@ -197,6 +197,78 @@ test("adding an account asks Hermes for a new one, and the guest choice says wha
   assert.ok(first.page().includes(tables.en.nousGuestNote))
 })
 
+test("install and update on a card work with any panel open", async () => {
+  const gmail = { ok: true, identity: "known", apps: { gmail: { connected: true, enabled: true, status: "active" } } }
+  const h = setup({ "apps.connect": { ok: true, op: "o", state: "connected" }, "plugins.install": { ok: true, missing_env: ["LANGFUSE_KEY"] },
+    "apps.state": [{ ok: true, identity: "known", apps: {} }, gmail], "plugins.list": installed({ update_available: true }) })
+  await h.press("shop")
+  await h.press("shop-connect:app.gmail")
+  assert.equal(h.s.shop.detail, "app.gmail")
+  await h.press("shop-tab:plugins")
+  await h.press("shop-install:plugin.langfuse")
+  assert.deepEqual(h.sent("plugins.install"), [["plugins.install", { name: "langfuse" }]])
+  assert.match(h.page(), /Add LANGFUSE_KEY/)
+  for (const panel of ["app.gmail", "plugin.langfuse", ""]) {
+    const before = h.sent("plugins.update").length
+    await h.press(panel ? "shop-open:" + panel : "shop-close")
+    await h.press("shop-update:plugin.obsidian")
+    assert.equal(h.sent("plugins.update").length, before + 1, panel)
+    await h.press("shop-install:plugin.made-1")
+    assert.equal(h.s.shop.detail, "plugin.made-1", panel)
+  }
+  // And an app's card with a plugin's panel open. A panel's own buttons do nothing without that panel.
+  const count = h.sent("apps.connect").length
+  await h.press("shop-connect:app.turso")
+  assert.equal(h.sent("apps.connect").length, count + 1)
+  await h.press("shop-close")
+  const calls = h.calls.length
+  for (const key of ["shop-toggle", "shop-remove", "shop-sure", "shop-approve", "shop-allow", "shop-another", "shop-repair:0", "shop-disconnect:0", "shop-try:0"])
+    await h.press(key)
+  assert.equal(h.calls.length, calls)
+})
+
+test("install pressed again while Hermes still looks shows that it is looking", async () => {
+  let answer
+  const h = setup({ "plugins.review": () => new Promise((done) => { answer = done }) })
+  await h.press("shop")
+  await h.press("shop-tab:plugins")
+  const going = h.press("shop-install:plugin.made-3")
+  await settle(() => answer)
+  await h.press("shop-close")
+  await h.press("shop-install:plugin.made-3")
+  assert.ok(h.page().includes(tables.en.checking))
+  answer({ ok: true, sha: "def", agent: true, capabilities: [] })
+  await going
+  assert.match(h.page(), /shop-approve/)
+  assert.equal(h.sent("plugins.review").length, 1)
+})
+
+test("the plugin list says what a plugin may do before one is installed from its card", async () => {
+  const h = setup()
+  await h.press("shop")
+  assert.ok(!h.page().includes(tables.en.pluginsRun))
+  await h.press("shop-tab:plugins")
+  assert.ok(h.page().includes(tables.en.pluginsRun))
+  assert.ok(h.page().indexOf(tables.en.pluginsRun) < h.page().indexOf("<article"))
+})
+
+test("after an ended login the sign-in goes on with what was asked for", async () => {
+  for (const [status, press, request] of [["active", "shop-another", { another: true }], ["active", "shop-repair:0", { account: "c1" }],
+    ["expired", "shop-connect:app.gmail", { account: "c1" }]]) {
+    const h = setup({ "apps.connect": [{ ok: false, reason: "sign_in" }, { ok: true, op: "o", state: "connected" }],
+      "apps.state": { ok: true, identity: "known", apps: { gmail: { connected: status === "active", status } } },
+      "apps.accounts": { ok: true, accounts: [{ id: "c1", label: "me", status: "expired" }] },
+      "nous.start": [new Error("lost"), { ok: true, id: 1 }], "nous.status": { ok: true, state: "completed" } })
+    await h.press("shop")
+    await settle(() => h.s.shop.links.apps.gmail)
+    await h.press("shop-open:app.gmail")
+    await h.press(press)
+    await h.press("shop-nous:continue")
+    await h.press("shop-nous:continue")
+    assert.deepEqual(h.sent("apps.connect").map(([, params]) => params), [{ slug: "gmail", ...request }, { slug: "gmail", ...request }])
+  }
+})
+
 test("an ended Nous login says so once and does not ask in a circle", async () => {
   const h = setup({ "apps.connect": { ok: false, reason: "sign_in" }, "nous.start": { ok: true, id: 1 }, "nous.status": { ok: true, state: "completed" } })
   await h.press("shop")

@@ -36,7 +36,7 @@ class Hermes:
 
     def __init__(self, *accounts):
         self.accounts = [dict(row) for row in accounts]
-        self.open, self.told, self.sent = {}, [], []
+        self.open, self.told, self.sent, self.lost = {}, [], [], False
 
     def call(self, method, params, timeout=None):
         with patch.object(protocol.DesktopClient, "_write"):
@@ -55,6 +55,8 @@ class Hermes:
             {"connector": "gmail", "enabled": True, "connected": bool(self.active()), "connection_status": None}]}
 
     def connectors_accounts(self, _):
+        if self.lost:
+            raise refused("ACCOUNTS_UNAVAILABLE", "connectors.accounts")
         return {"accounts": self.accounts}
 
     def connectors_accounts_remove(self, params):
@@ -102,8 +104,9 @@ class Hermes:
         return {"status": "ok"}
 
     def connection_respond(self, params):
-        self._known(params)
-        self.settle(params["op_id"], "skipped")
+        # A target Hermes already saw connect keeps that state, and the cancel still counts as an answer.
+        state = self._known(params)["targets"][0]["state"]
+        self.settle(params["op_id"], state if state == "connected" else "skipped")
         return {"status": "ok", "settled": True}
 
 
@@ -159,6 +162,79 @@ class TestHowAConnectionEnds(unittest.TestCase):
         self.assertEqual([row["id"] for row in apps.handle("apps.accounts", {"slug": "gmail"})["accounts"]], ["work"])
         self.assertEqual(apps.handle("apps.cancel", op), {"ok": True})
         self.assertEqual([row["connection_id"] for row in hermes.accounts], ["work", "old"])
+
+    def cancel(self, prepare, *accounts, **params):
+        """Cancel after `prepare` changed what Hermes or the account says. Returns the answer and what is left."""
+        hermes, apps, op = self.start(*accounts, **params)
+        prepare(hermes, hermes.open[op["op"]], hermes.accounts[-1])
+        with patch("app_connections.time.sleep"):
+            answer = apps.handle("apps.cancel", op)
+        hermes.lost = False
+        removed = [sent["connection_id"] for method, sent in hermes.sent if method == "connectors.accounts.remove"]
+        return answer.get("state"), removed
+
+    def test_a_cancel_never_removes_an_account_that_works_or_was_there_before(self):
+        def finished(_, op, row):  # in the browser. Hermes reads it at its next look, or after a rate limit.
+            row["status"] = "active"
+
+        def seen(hermes, op, row):  # and Hermes has read it, but has not closed the operation yet.
+            finished(hermes, op, row)
+            op["targets"][0]["state"] = "connected"
+
+        def lost(hermes, op, row):
+            hermes.lost = True
+
+        def lost_finished(hermes, op, row):
+            finished(hermes, op, row)
+            hermes.lost = True
+
+        def over(hermes, op, row):
+            row["status"] = "expired"
+
+        for prepare, state in ((finished, "connected"), (seen, "connected"), (lost, None), (lost_finished, None), (over, None)):
+            with self.subTest(prepare=prepare.__name__):
+                self.assertEqual(self.cancel(prepare, self.WORK, another=True), (state, []))
+        # Nobody signed in: only then the account this press made goes away.
+        state, removed = self.cancel(lambda *_: None, self.WORK, another=True)
+        self.assertEqual((state, len(removed)), (None, 1))
+        # Hermes can answer a new name with an account that was there.
+        waiting = {**self.WORK, "connection_id": "there", "status": "pending"}
+
+        def existing(hermes, op, row):
+            hermes.accounts.remove(row)
+            op["targets"][0]["connection_id"] = "there"
+
+        with patch.object(Hermes, "connectors_connect", autospec=True, side_effect=Hermes.connectors_connect) as connect:
+            real = connect.side_effect
+
+            def found(hermes, params):
+                answer = real(hermes, params)
+                existing(hermes, hermes.open[answer["op_id"]], hermes.accounts[-1])
+                return {**hermes.open[answer["op_id"]], "settled": False}
+
+            connect.side_effect = found
+            self.assertEqual(self.cancel(lambda *_: None, self.WORK, waiting, another=True), (None, []))
+        # The same holds for a first connection: cancelled a moment too late, it is connected.
+        self.assertEqual(self.cancel(finished), ("connected", []))
+
+    def test_an_added_account_nobody_signed_in_to_is_not_listed_as_broken(self):
+        hermes, apps, op = self.start(self.WORK, self.BROKEN, another=True)
+        hermes.settle(op["op"], "not_connected", "deadline")
+        added = hermes.accounts[-1]
+        added["status"] = "expired"
+
+        def listed(client):
+            return [row["id"] for row in client.handle("apps.accounts", {"slug": "gmail"})["accounts"]]
+
+        self.assertEqual(listed(apps), ["work", "old"])
+        again = Apps(hermes.call, apps.env)
+        again.handle("apps.catalog", {})
+        self.assertEqual(listed(again), ["work", "old"])
+        # Once it has worked it is an account like any other, and can be repaired when it ends.
+        added["status"] = "active"
+        self.assertEqual(listed(again), ["work", "old", added["connection_id"]])
+        added["status"] = "expired"
+        self.assertEqual(listed(again), ["work", "old", added["connection_id"]])
 
     def test_an_update_of_a_chat_or_an_open_operation_is_not_an_ending(self):
         hermes, apps, op = self.start()
@@ -260,7 +336,7 @@ class TestApps(unittest.TestCase):
             self.assertEqual("url" in answer, shown == "initiated")
         self.apps.handle("apps.wake", {"op": "op-1"})
         self.apps.handle("apps.cancel", {"op": "op-1"})
-        self.assertEqual(self.calls[-1][1]["result"], {"targets": [{"name": "gmail", "status": "skipped"}]})
+        self.assertEqual(dict(self.calls)["connection.respond"]["result"], {"targets": [{"name": "gmail", "status": "skipped"}]})
         for method in ("apps.status", "apps.cancel", "apps.wake"):
             with self.assertRaises(ValueError):
                 self.apps.handle(method, {"op": "another"})
