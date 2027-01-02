@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { t } from "../i18n";
-import { Board, SwarmPage } from "./SwarmPage";
+import { Flow } from "./Flow";
+import { SwarmPage } from "./SwarmPage";
 import * as controller from "./useSwarm";
 import { SwarmResult } from "./SwarmResult";
 import type { SwarmRun, SwarmTicket } from "./types";
@@ -11,18 +12,18 @@ const work: SwarmTicket = { id:"t1", title:"Check totals", role:"work", status:"
 const review: SwarmTicket = { ...work, id:"review", role:"review", bot:"check", status:"pending", depends:["t1"] };
 function render(tickets: SwarmTicket[], status: SwarmRun["status"], paused = false) {
   const run = { id:"r", goal:"Goal", updated:1, status, paused, tickets, messages:[], bots:["lead","check"] };
-  return renderToStaticMarkup(<Board run={run} bots={[]} pick={() => {}}/>);
+  return renderToStaticMarkup(<Flow run={run} bots={[]} pick={() => {}} show={() => {}} busy={false} mutate={async () => true}/>);
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("keeps all four lanes in the same order from planning through completion", () => {
+it("keeps the four stages in the same order from planning through completion", () => {
   vi.spyOn(Date, "now").mockReturnValue(112_000);
   const plan = render([{...work, role:"plan", id:"plan"}], "planning");
   const running = render([work, review], "working");
   const done = render([work, review].map(ticket => ({...ticket,status:"done"})), "done");
   for (const html of [plan, running, done]) {
-    expect([...html.matchAll(/data-column="([^"]+)"/g)].map(m => m[1])).toEqual(["pending","running","reviewing","done"]);
+    expect([...html.matchAll(/data-role="([^"]+)"/g)].map(m => m[1])).toEqual(["plan","work","review","synthesis"]);
   }
   expect(plan).not.toContain("aria-valuenow");
   expect(running).toContain('aria-valuenow="0" aria-valuemax="2"');
@@ -32,7 +33,7 @@ it("keeps all four lanes in the same order from planning through completion", ()
   expect(done).not.toContain("sw-live");
 });
 
-it("distinguishes paused, blocked and cancelled cards without adding a lane or ticking", () => {
+it("distinguishes paused, blocked and cancelled tickets in place without ticking", () => {
   for (const state of ["paused","blocked","cancelled"] as const) {
     const paused = state === "paused";
     const html = render([{...work, status: paused ? "running" : state}], paused ? "working" : state, paused);
@@ -43,28 +44,56 @@ it("distinguishes paused, blocked and cancelled cards without adding a lane or t
   }
 });
 
-it("switches the whole-team conversation to an answer-first result only on completion", () => {
+it("offers one retry for everything a stopped run waits on, and none while another ticket still works", () => {
+  const stuck = [{...work, status:"blocked" as const, error:"Wrong unit"}, {...work, id:"t2", status:"blocked" as const, error:"Wrong unit"}, review];
+  const html = render(stuck, "blocked");
+  expect(html).toContain(t("swarm.retryAll", {n: 2}));
+  expect(html.split("Wrong unit")).toHaveLength(2);
+  const mixed = render([stuck[0], {...work, id:"t2"}, review], "working");
+  expect(mixed).toContain("Wrong unit");
+  expect(mixed).not.toContain("swarm-retry-all");
+});
+
+it("names the work a ticket waits for instead of its ID", () => {
+  expect(render([work, review], "working")).toContain(t("swarm.after", {names: work.title}));
+  const many = ["a","b","c"].map(id => ({...work, id}));
+  expect(render([...many, {...review, depends:["a","b","c"]}], "working")).toContain(t("swarm.afterCount", {n: 3}));
+});
+
+it("leads with the answer on completion and keeps the conversation beside it", () => {
   const run: SwarmRun = { id:"r", goal:"Can we ship?", updated:1, status:"working", tickets:[work],
     messages:[{text:"Check inventory."}], bots:["lead", "check"] };
   const state = vi.spyOn(controller, "useSwarm");
-  const panel = () => {
+  const page = () => {
     state.mockReturnValue({run, history:[run], loading:false, busy:false, readError:"", actionError:"",
       mutate: vi.fn(), open: vi.fn()});
-    return renderToStaticMarkup(<SwarmPage/>).split('data-testid="swarm-panel"')[1];
+    return renderToStaticMarkup(<SwarmPage/>).split('data-testid="swarm-panel"');
   };
-  const running = panel();
-  expect(running).toContain(t("swarm.scope"));
-  expect(running).toContain("swarm-input");
+  const [, talking] = page();
+  expect(talking).toContain(t("swarm.scope"));
+  expect(talking).toContain("swarm-input");
   run.status = "done";
   run.tickets = [{...work, status:"done"}];
   run.result = "Short by 200 units.";
-  const done = panel();
-  expect(done).toContain(t("swarm.result"));
-  expect(done).not.toContain("swarm-input");
-  expect(done).toContain("Check inventory.");
-  expect(done).toContain(run.result);
-  expect(done).toContain(run.goal);
-  expect(done.indexOf(run.result)).toBeLessThan(done.indexOf(run.goal));
+  const [main, side] = page();
+  expect(main).toContain(run.result);
+  expect(main.indexOf(run.result)).toBeLessThan(main.indexOf(t("swarm.how")));
+  expect(main).not.toContain("swarm-stop");
+  expect(side).not.toContain("swarm-input");
+  expect(side).toContain("Check inventory.");
+});
+
+it("asks for the goal first and holds Start until the goal and team are ready", () => {
+  vi.spyOn(controller, "useSwarm").mockReturnValue({run:undefined, history:[], loading:false, busy:false, readError:"", actionError:"",
+    mutate: vi.fn(), open: vi.fn()});
+  const html = renderToStaticMarkup(<SwarmPage/>);
+  expect(html.indexOf("swarm-input")).toBeLessThan(html.indexOf("swarm-sources"));
+  expect(html.indexOf("swarm-sources")).toBeLessThan(html.indexOf("swarm-send"));
+  expect(html).toMatch(/form="swarm-brief"[^>]*disabled=""/);
+  expect(html).toContain(t("swarm.choose"));
+  // Enter in the source search must not submit the goal.
+  expect(html.indexOf("</form>")).toBeLessThan(html.indexOf("swarm-sources"));
+  expect(html).not.toContain(t("swarm.scope"));
 });
 
 it("puts the conclusion ahead of the supporting evidence in older reports", () => {

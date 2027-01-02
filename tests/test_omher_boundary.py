@@ -10739,9 +10739,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertIn(pin, sources)
         for forbidden in ("fetch(", "bridge.request", "openThread(", ".swarm(", "chat.send", "chat.steer"):
             self.assertNotIn(forbidden, sources)
-        page = (swarm / "SwarmPage.tsx").read_text(encoding="utf-8")
-        self.assertIn("!run && <SwarmSources onInsert={insert}", page)
-        self.assertIn("appendTextToDraft(scope, snippet, MAX_TEXT)", page)
+        self.assertIn("!run ? <NewSwarm", (swarm / "SwarmPage.tsx").read_text(encoding="utf-8"))
+        draft = (swarm / "NewSwarm.tsx").read_text(encoding="utf-8")
+        self.assertIn("<SwarmSources onInsert={insert}", draft)
+        self.assertIn("appendTextToDraft(scope, snippet, MAX_TEXT)", draft)
+        self.assertIn("const scope = swarmDraftKey();", draft)
 
     def test_rule_137_swarm_uses_existing_desktop_threads(self) -> None:
         self.assertIn("137. OMH Swarm", DOC.read_text(encoding="utf-8"))

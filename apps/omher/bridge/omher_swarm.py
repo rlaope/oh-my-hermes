@@ -591,15 +591,17 @@ class Swarm:
         if run["status"] != "blocked":
             raise ValueError("Only a blocked Swarm can be retried.")
         tid = p.get("ticket")
-        ticket = next((t for t in run["tickets"] if t["status"] == "blocked"
-                       and (tid is None or t["id"] == tid)), None)
-        if not ticket:
-            raise ValueError("Select a blocked ticket.")
+        # Without a ticket the person retries everything that stopped, as one review can reject several.
+        tickets = [t for t in run["tickets"] if t["status"] == "blocked" and (tid is None or t["id"] == tid)]
         bot = p.get("assignee")
-        if bot is not None and bot != ticket["bot"]:
-            if ticket["role"] != "work" or bot not in run["bots"][:-1]:
-                raise ValueError("Select another worker on this team.")
-        _reset(ticket)
+        if not tickets or (tid is None and bot is not None):
+            raise ValueError("Select a blocked ticket.")
+        ticket = tickets[0]
+        moved = bot is not None and bot != ticket["bot"]
+        if moved and (ticket["role"] != "work" or bot not in run["bots"][:-1]):
+            raise ValueError("Select another worker on this team.")
+        for item in tickets:
+            _reset(item)
         if bot is not None:
             ticket["bot"] = bot
             ticket["_pinned"] = True

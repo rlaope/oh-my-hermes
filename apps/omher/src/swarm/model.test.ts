@@ -2,7 +2,7 @@ import type { Bot } from "../lib/protocol";
 import { describe, expect, it } from "vitest";
 import { swarmDraftKey } from "../app/drafts";
 import { initialState, reduce } from "../state/store";
-import { boardColumns, columnOf, emptyTeam, goalTitle, members, missingMembers, nextRole, pinTeam, progress, rememberRun, setRole, shouldPoll, teamRole, validTeam } from "./model";
+import { attention, emptyTeam, goalTitle, members, missingMembers, nextRole, pinTeam, progress, rememberRun, setRole, shouldPoll, stages, teamRole, validTeam } from "./model";
 import type { SwarmRun, SwarmTicket } from "./types";
 
 describe("Swarm destinations", () => {
@@ -81,45 +81,56 @@ describe("Swarm board", () => {
   const run: SwarmRun = { id: "r1", status: "working", updated: 50, goal: "Goal", bots: ["lead", "peer:kami", "check"],
     tickets: [plan, worker, review], messages: [] };
 
-  function laneIds(tickets: SwarmTicket[]) {
-    const lanes = boardColumns(tickets);
-    expect(lanes.map(c => c.id)).toEqual(["pending", "running", "reviewing", "done"]);
-    return lanes.map(c => c.cards.map(ticket => ticket.id));
-  }
+  const shape = (tickets: SwarmTicket[], extra: Partial<SwarmRun> = {}) =>
+    stages({...run, tickets, ...extra}).map(stage => [stage.key, stage.state, stage.tickets.map(ticket => ticket.id)]);
 
-  it("shows all four lanes before and during planning without counting the planner as work", () => {
-    expect(laneIds([])).toEqual([[], [], [], []]);
-    expect(laneIds([{...plan, status: "pending"}])).toEqual([["plan"], [], [], []]);
+  it("shows the whole route while planning and names who each later stage waits for", () => {
     const planning: SwarmTicket[] = [{...plan, status: "running"}];
-    expect(laneIds(planning)).toEqual([[], ["plan"], [], []]);
+    expect(shape(planning)).toEqual([["plan", "running", ["plan"]], ["work-0", "pending", []], ["review", "pending", []], ["synthesis", "pending", []]]);
+    expect(stages({...run, tickets: planning}).map(stage => stage.bot)).toEqual([undefined, undefined, "check", "lead"]);
     expect(progress(planning)).toEqual({ done: 0, total: 0 });
   });
 
-  it("moves cards through the same lanes and keeps the completed plan out of Done", () => {
-    expect(laneIds(run.tickets)).toEqual([["review"], ["t1"], [], []]);
-    expect(progress(run.tickets)).toEqual({ done: 0, total: 2 });
-    const checked: SwarmTicket = {...worker, status: "done"};
-    expect(laneIds([plan, checked, {...review, status: "running"}])).toEqual([[], [], ["review"], ["t1"]]);
-    const finished = run.tickets.map(t => ({...t, status: "done" as const}));
-    const final: SwarmTicket = {...worker, id: "final", role: "synthesis"};
-    expect(laneIds([...finished, final])).toEqual([[], ["final"], [], ["t1", "review"]]);
-    expect(laneIds([...finished, {...final, status: "done"}])).toEqual([[], [], [], ["t1", "review", "final"]]);
-    expect(progress(finished)).toEqual({ done: 2, total: 2 });
+  it("keeps every ticket in its place from the plan to the report", () => {
+    const final: SwarmTicket = {...review, id: "final", role: "synthesis", depends: ["review"]};
+    const at = (work: SwarmTicket["status"], check: SwarmTicket["status"], end: SwarmTicket["status"]) =>
+      shape([plan, {...worker, status: work}, {...review, status: check}, {...final, status: end}]);
+    const first = at("running", "pending", "pending");
+    for (const later of [at("blocked", "pending", "pending"), at("done", "running", "pending"), at("done", "done", "done")]) {
+      expect(later.map(([key, , ids]) => [key, ids])).toEqual(first.map(([key, , ids]) => [key, ids]));
+    }
+    expect(at("done", "running", "pending").map(row => row[1])).toEqual(["done", "done", "running", "pending"]);
+    expect(progress([plan, {...worker, status: "done"}, review])).toEqual({ done: 1, total: 2 });
   });
 
-  it("puts blocked cards first in Pending without changing status or reordering them", () => {
-    const blocked: SwarmTicket = {...worker, status: "blocked"};
-    expect(laneIds([{...plan, status: "blocked"}])).toEqual([["plan"], [], [], []]);
-    expect(laneIds([review, blocked, {...blocked, id: "t2"}])).toEqual([["t1", "t2", "review"], [], [], []]);
-    expect(columnOf(blocked)).toBe("blocked");
+  it("puts a ticket below everything it depends on and independent tickets side by side", () => {
+    const work = (id: string, depends: string[] = []): SwarmTicket => ({...worker, id, depends});
+    const rows = stages({...run, tickets: [plan, work("a"), work("b"), work("c", ["a"]), work("d", ["c", "b"]), work("e", ["b"]), review]})
+      .filter(stage => stage.role === "work");
+    expect(rows.map(stage => stage.tickets.map(ticket => ticket.id))).toEqual([["a", "b"], ["c", "e"], ["d"]]);
+    expect(rows.map(stage => stage.step)).toEqual([{n: 1, total: 3}, {n: 2, total: 3}, {n: 3, total: 3}]);
+    expect(stages(run)[1].step).toBeUndefined();
   });
 
-  it("keeps cancelled cards in the last lane without giving completion credit", () => {
-    const cancelled: SwarmTicket = {...review, status: "cancelled"};
-    const tickets = [plan, {...worker, status: "done" as const}, cancelled];
-    expect(laneIds(tickets)).toEqual([[], [], [], ["t1", "review"]]);
-    expect(columnOf(cancelled)).toBe("cancelled");
-    expect(progress(tickets)).toEqual({ done: 1, total: 2 });
+  it("marks a stage by what needs the person first, and never counts a cancelled ticket as done", () => {
+    const pair = (a: SwarmTicket["status"], b: SwarmTicket["status"], extra = {}) =>
+      shape([plan, {...worker, status: a}, {...worker, id: "t2", status: b}, review], extra)[1][1];
+    expect(pair("running", "blocked")).toBe("blocked");
+    expect(pair("running", "done")).toBe("running");
+    expect(pair("running", "done", {paused: true})).toBe("paused");
+    expect(pair("done", "pending")).toBe("pending");
+    expect(pair("done", "cancelled")).toBe("cancelled");
+  });
+
+  it("reports one rejection once, and only credits the reviewer with its own verdict", () => {
+    const long = "Scope mismatch. " + "x".repeat(1200);
+    const prior = {...review, history: [{attempt: 1, bot: "check", error: long.slice(0, 1000)}]};
+    const tickets: SwarmTicket[] = [plan, {...worker, status: "blocked", error: long}, {...worker, id: "t2", status: "blocked", error: long}, prior];
+    const sent = attention({...run, tickets});
+    expect(sent).toMatchObject({reason: long, rejected: true});
+    expect(sent.tickets.map(ticket => ticket.id)).toEqual(["t1", "t2"]);
+    expect(attention({...run, tickets: [plan, {...worker, status: "blocked", error: "Connection lost"}, prior]}).rejected).toBe(false);
+    expect(attention(run).tickets).toEqual([]);
   });
 
   it("stops polling when inactive and never merges runs from different sessions", () => {

@@ -6,12 +6,12 @@ import { AttachCard } from "../peers/AttachCard";
 import { modelName } from "../runs/format";
 import { Avatar, ChevronDown, markFor, ModelIcon, PlusIcon, Popover } from "../ui";
 import { MAX_TEAM, members, nextRole, setRole, teamRole, type Team, type TeamRole } from "./model";
+import { machine } from "./people";
 import "./Roster.css";
 
 type Role = Exclude<TeamRole, "none">;
 const roles = ["lead", "reviewer", "worker"] as const;
 const roleName = (role: Role) => t(role === "lead" ? "lead.title" : role === "reviewer" ? "swarm.reviewer" : "swarm.worker");
-const machine = (bot: Bot) => bot.host ? bot.host.label || bot.host.peer : t("swarm.local");
 
 function Check() {
   return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -53,7 +53,10 @@ function RolePicker({ name, role, change }: { name: string; role: Role; change: 
   </>;
 }
 
-export function Roster({ bots, team, missing, change }: { bots: Bot[]; team: Team; missing: string[]; change: (next: Team) => void }) {
+export function Roster({ bots, listed = [], team, missing, change }: {
+  bots: Bot[]; /** The bots this person keeps in the sidebar. They come first. */ listed?: readonly string[];
+  team: Team; missing: string[]; change: (next: Team) => void;
+}) {
   const [ssh, setSsh] = useState(false);
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
@@ -72,10 +75,11 @@ export function Roster({ bots, team, missing, change }: { bots: Bot[]; team: Tea
       .some(s => s.toLowerCase().includes(filter))) matching.add(b);
   }
   const visible = bots.filter(b => matching.has(b) || teamRole(team, b.name) !== "none")
-    .sort((a, b) => Number(a.status === "offline") - Number(b.status === "offline"));
+    .sort((a, b) => Number(listed.includes(b.name)) - Number(listed.includes(a.name)) ||
+      Number(a.status === "offline") - Number(b.status === "offline"));
   return <div className="sw-roster">
     <div className="sw-row">
-      <h2>{t("swarm.team")}</h2>
+      <h2>{t("swarm.teamName")}</h2>
       <button type="button" className="sw-link" onClick={() => setSsh(true)}>{t("swarm.connect")}</button>
     </div>
     {bots.length < 2 ? <div className="sw-row sw-guide">
@@ -106,7 +110,7 @@ export function Roster({ bots, team, missing, change }: { bots: Bot[]; team: Tea
           title={[b.name, host, b.model].filter(Boolean).join(" · ")}
           aria-pressed={picked} disabled={stale || (!picked && full)}
           onClick={() => change(setRole(team, b.name, picked ? "none" : next))}>
-          <Avatar bot={b.name} size={36}/>
+          <Avatar bot={b.name} size={32}/>
           <span className="sw-person">
             <strong>{name}</strong>
             <small>
@@ -120,7 +124,7 @@ export function Roster({ bots, team, missing, change }: { bots: Bot[]; team: Tea
           </span>
         </button>
         {picked && !stale && <RolePicker name={b.name} role={role} change={choice => change(setRole(team, b.name, choice))}/>}
-        <span className="sw-pick-mark" aria-hidden="true">{picked ? <Check/> : <PlusIcon size={18}/>}</span>
+        <span className="sw-pick-mark" aria-hidden="true">{picked ? <Check/> : <><PlusIcon size={14}/>{roleName(next)}</>}</span>
       </div>;
     })}
   </div>;

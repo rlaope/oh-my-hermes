@@ -74,7 +74,7 @@ export function sessionSources(threads: ThreadRow[], away: Away[]): Source[] {
   return rows.sort((a, b) => b.time - a.time);
 }
 
-export function SwarmSources({ onInsert }: { onInsert: (text: string) => boolean }) {
+export function SwarmSources({ onInsert, text = "" }: { onInsert: (text: string) => boolean; text?: string }) {
   const on = useBoardOn();
   const read = useBoard();
   const { bots, selectedBot, threads, elsewhere, conn, ui } = useStore();
@@ -148,13 +148,17 @@ export function SwarmSources({ onInsert }: { onInsert: (text: string) => boolean
       data-testid="swarm-source-search" onChange={e => { setQuery(e.target.value); setLimit(12); }}/>}
     {full && <p role="alert">{t("swarm.sourceFull")}</p>}
     {!filtered.length && <p role="status">{empty}</p>}
-    {filtered.slice(0, limit).map(row => <button key={row.key} type="button" className="sw-source"
+    {filtered.slice(0, limit).map(row => {
+      const added = text.includes(row.draft);
+      return <button key={row.key} type="button" className="sw-source" data-added={added} aria-disabled={added || undefined}
       data-testid={sessions ? "swarm-source-session" : "swarm-source-ticket"}
-      title={t("swarm.useSource") + "\n" + row.draft} aria-label={t("swarm.useSource") + " · " + row.title + " · " + row.meta}
-      onClick={() => setFull(!onInsert(row.draft))}>
+      title={t("swarm.useSource") + "\n" + row.draft} aria-label={t(added ? "swarm.added" : "swarm.useSource") + " · " + row.title + " · " + row.meta}
+      onClick={() => { if (!added) setFull(!onInsert(row.draft)); }}>
       {sessions && (row.source === "thread" ? <ChatIcon/> : <SourceIcon source={row.source} size={15}/>)}
-      <span><strong>{row.title}</strong>{row.preview && <span>{row.preview}</span>}<small>{row.meta}</small></span><PlusIcon/>
-    </button>)}
+      <span><strong>{row.title}</strong>{row.preview && <span>{row.preview}</span>}<small>{row.meta}</small></span>
+      {added ? <em>{t("swarm.added")}</em> : <PlusIcon/>}
+    </button>;
+    })}
     {filtered.length > limit && <button type="button" className="sw-link" onClick={() => setLimit(v => v + 12)}>{t("tasks.me.more")}</button>}
   </section>;
 }

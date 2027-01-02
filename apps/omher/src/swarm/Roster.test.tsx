@@ -39,6 +39,12 @@ it("exposes role changes only for chosen members and preserves their position", 
   expect(stale).toContain(t("swarm.inactive"));
 });
 
+it("lists the bots kept in the sidebar first and says which seat the next click fills", () => {
+  const html = renderToStaticMarkup(<Roster bots={[local, peer]} listed={[peer.name]} team={{...emptyTeam, lead:local.name}} missing={[]} change={() => {}}/>);
+  expect(html.indexOf("swarm-pick-lab:alpha")).toBeLessThan(html.indexOf("swarm-pick-alpha"));
+  expect(html.split("swarm-pick-lab:alpha")[1].split("swarm-pick-alpha")[0]).toContain(t("swarm.reviewer"));
+});
+
 it("keeps two peers distinguishable even when their visible bot and machine names match", () => {
   const duplicate = {...peer, name:"more:alpha", host:{...peer.host!, peer:"more", host:"second"}};
   const text = render([peer, duplicate]).replace(/<[^>]*>/g, "");

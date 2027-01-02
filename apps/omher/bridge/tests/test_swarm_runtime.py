@@ -425,6 +425,22 @@ class SwarmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(retry[2]["guidance"], ["Repair the mismatch"])
         self.assertEqual(retry[2]["previous_attempt"], "Fixture A mismatch")
 
+    async def test_one_retry_reruns_every_ticket_a_review_rejected(self):
+        self.threads.reviews = [json.dumps(dict(verdict="fail", evidence="Both miss the unit", reject=["A", "B"]))]
+        await self.begin()
+        run = await self.settled()
+        self.assertEqual([t["id"] for t in run["tickets"] if t["status"] == "blocked"], ["A", "B"])
+        with self.assertRaises(ValueError):
+            await self.ask("retry", assignee="lead")
+        await self.ask("message", ticket="B", text="Use boxes")
+        await self.ask("retry")
+        self.assertEqual((await self.settled())["status"], "done")
+        for tid in ("A", "B"):
+            self.assertEqual(self.ids().count(tid), 2)
+            last = [c for c in self.threads.calls if c[0] == tid][-1]
+            self.assertEqual(last[2]["previous_attempt"], "Both miss the unit")
+            self.assertEqual(last[2]["guidance"], ["Use boxes"] if tid == "B" else [])
+
     async def test_unconfirmed_delivery_is_never_replayed_and_review_cannot_pass_without_evidence(self):
         self.threads.uncertain.add("B")
         self.threads.reviews = ['{"verdict":"pass","evidence":"all passed"}', "pass",

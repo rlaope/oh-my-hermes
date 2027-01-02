@@ -1,6 +1,8 @@
 import { Fragment } from "react";
 import { t } from "../i18n";
 import type { Bot } from "../lib/protocol";
+import { answerOf } from "./model";
+import { nameOf } from "./people";
 import { Avatar } from "../ui";
 import type { SwarmMessage, SwarmRun, SwarmTicket } from "./types";
 
@@ -34,11 +36,11 @@ export function SwarmChat({ run, ticket, bots, pick }: Props) {
   function answers(before?: SwarmMessage) {
     return work.map(item => {
       if ((before && !before.completed?.includes(item.id)) || !remaining.delete(item)) return null;
-      const name = bots.find(b => b.name === item.bot)?.display_name || item.bot;
+      const name = nameOf(bots, item.bot);
       return <button type="button" className="sw-reply" key={item.id} onClick={() => pick(item.id)}
         aria-label={name + " · " + item.title}>
         <Avatar bot={item.bot} size={23}/>
-        <span><strong>{name}</strong><span>{item.result!.split("\n\nEvidence:", 1)[0]}</span></span>
+        <span><strong>{name}<small>{item.title}</small></strong><span>{answerOf(item.result!)}</span></span>
       </button>;
     });
   }
@@ -62,7 +64,7 @@ export function SwarmChat({ run, ticket, bots, pick }: Props) {
     </button>}
     {!run.paused && active.length > 0 && <div className="sw-typing" role="status">
       <span aria-hidden="true" className="sw-spin"/>
-      {active.map(item => bots.find(b => b.name === item.bot)?.display_name || item.bot).join(", ")}
+      {active.map(item => nameOf(bots, item.bot)).join(", ")}
       {" · "}{t(run.status === "working" || run.status === "blocked" ? "swarm.working" : `swarm.${run.status}`)}
     </div>}
   </>;

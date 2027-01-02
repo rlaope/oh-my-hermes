@@ -1,76 +1,40 @@
-.sw-roster {
-  width: min(100%, 740px);
-  margin-inline: auto;
-  min-width: 0;
-  padding: clamp(16px, 4cqi, 48px) clamp(12px, 3cqi, 32px);
-  overflow: auto;
-  container: roster / inline-size;
-}
-.sw-roster > .sw-row { flex-wrap: wrap; }
-.sw-roster > .sw-row > h2 { font-size: clamp(var(--fs-xl), 4cqi, 26px); letter-spacing: -.035em; }
-.sw-roster > .sw-row > .sw-link { font-size: var(--fs-sm); }
-.sw-roster .sw-guide { margin: 8px 0 22px; color: var(--muted); text-wrap: pretty; }
-.sw-guide > div { flex: none; }
-.sw-roster input { width: 100%; margin-bottom: 12px; }
-.sw-member {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 4px 0;
-  padding: 12px 16px 12px 12px;
-  border-radius: var(--r-bubble);
-}
-.sw-member[data-offline=false] + .sw-member[data-offline=true] { margin-top: 20px; }
+.sw-roster { flex: 1; min-height: 0; min-width: 0; padding: 12px 10px; overflow-y: auto; scrollbar-width: thin; }
+.sw-roster > .sw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 8px; }
+.sw-roster h2 { font-size: var(--fs-lg); font-weight: 640; }
+.sw-roster .sw-guide { margin: 2px 8px 12px; color: var(--muted); font-size: var(--fs-sm); text-wrap: pretty; }
+.sw-roster .sw-guide p { margin-bottom: 10px; }
+.sw-roster input { width: calc(100% - 16px); margin: 0 8px 10px; }
+.sw-member { position: relative; display: flex; align-items: center; gap: 8px; margin-bottom: 2px; padding: 9px 8px; border-radius: var(--r-3); }
+.sw-member[data-offline=false] + .sw-member[data-offline=true] { margin-top: 14px; }
 .sw-member[data-active=false]:has(.sw-pick:enabled:hover) { background: var(--hover); }
 .sw-member[data-active=true] { background: var(--active-row); }
-.sw-pick {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex: 1;
-  text-align: left;
-  color: var(--ink);
-}
+.sw-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; text-align: start; color: var(--ink); }
+.sw-pick .ui-av { flex: none; }
 /* Enlarge the main button to the row. The role trigger is a separate control. */
-.sw-pick::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-bubble); }
-.sw-member .sw-pick:focus-visible { outline: none; }
-.sw-pick:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.sw-person { display: grid; min-width: 0; gap: 4px; }
-.sw-person strong { font-weight: 580; overflow-wrap: anywhere; font-size: var(--fs-lg); letter-spacing: -.022em; }
+.sw-pick::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-3); }
+.sw-page .sw-pick:focus-visible { outline: none; }
+.sw-pick:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.sw-person { display: grid; min-width: 0; gap: 2px; }
+.sw-person strong { font-size: var(--fs-md); font-weight: 570; letter-spacing: -.018em; overflow-wrap: anywhere; }
 .sw-member[data-offline=true][data-active=false] .sw-person strong { color: var(--muted); }
-.sw-person small { display: flex; align-items: center; flex-wrap: wrap; line-height: 1.4; font-size: var(--fs-sm); }
+.sw-person small { display: flex; flex-wrap: wrap; align-items: center; line-height: 1.4; }
 .sw-person small > span { overflow-wrap: anywhere; }
-.sw-person small > span + span::before { content: "·"; margin-inline: 7px; }
+/* Every part starts with a dot, and the first dot of each line is clipped, so a wrapped line never starts with one. */
+.sw-person small { margin-left: -14px; clip-path: inset(0 0 0 14px); }
+.sw-person small > span::before { content: "·"; display: inline-block; width: 14px; text-align: center; }
 .sw-model .model-ic { vertical-align: -2px; margin-right: 4px; }
-.sw-pick-mark { display: grid; place-items: center; width: 20px; color: var(--muted); pointer-events: none; flex: none; }
+/* Before a pick, the row says which seat the next click fills. */
+.sw-pick-mark { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; pointer-events: none; }
+.sw-member:has(.sw-pick:enabled:is(:hover, :focus-visible)) .sw-pick-mark { color: var(--ink); }
 .sw-member[data-active=true] .sw-pick-mark { color: var(--term-run); }
 .sw-pick:disabled ~ .sw-pick-mark { visibility: hidden; }
-.sw-role, .sw-roles button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: var(--r);
-  color: var(--body);
-  font-size: var(--fs-sm);
-  padding: 6px 8px;
-  font-weight: 500;
-}
-.sw-roles button { width: 100%; justify-content: space-between; }
-.sw-role:hover, .sw-role[aria-expanded=true], .sw-roles button:hover { background: var(--hover); color: var(--ink); }
+.sw-role, .sw-roles button { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 4px 8px; border-radius: var(--r);
+  color: var(--ink); font-size: var(--fs-xs); font-weight: 560; }
+.sw-role { background: var(--bg); border: 1px solid var(--line-strong); }
+.sw-roles button { width: 100%; justify-content: space-between; font-size: var(--fs-sm); }
+.sw-role:hover, .sw-role[aria-expanded=true] { border-color: var(--focus-ring); }
+.sw-roles button:hover { background: var(--hover); }
 .sw-roles button:focus-visible { outline: 2px solid var(--focus-ring); }
-@container roster (max-width: 400px) {
-  .sw-member { gap: 4px; padding: 10px 6px; }
-  .sw-pick { gap: 8px; }
-  .sw-person strong { font-size: var(--fs-md); }
-  .sw-person small { align-items: start; flex-direction: column; font-size: var(--fs-xs); }
-  .sw-person small > span + span::before { content: none; }
-  .sw-role { padding: 6px 3px; gap: 2px; font-size: var(--fs-xs); }
-}
 @media (prefers-reduced-motion: no-preference) {
   .sw-member { transition: background-color 140ms ease; }
-  .sw-member[data-active=true] .sw-pick-mark svg { animation: sw-picked 160ms ease-out; }
-  @keyframes sw-picked { from { transform: scale(.72); } }
 }

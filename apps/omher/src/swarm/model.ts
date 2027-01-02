@@ -72,24 +72,59 @@ export const initialRun = (runs: SwarmSummary[], draft: string) =>
 export const shouldPoll = (run: SwarmRun) => !isFinished(run) && !run.paused &&
   (run.status !== "blocked" || run.tickets.some(ticket => ticket.status === "running"));
 
-export const columns = ["pending", "running", "reviewing", "done"] as const;
-export function columnOf(ticket: SwarmTicket) {
-  return ticket.status === "running" && ticket.role === "review" ? "reviewing" : ticket.status;
+export type TicketState = SwarmTicket["status"] | "paused";
+export const stateOf = (run: SwarmRun, ticket: SwarmTicket): TicketState =>
+  run.paused && ticket.status === "running" ? "paused" : ticket.status;
+
+export interface Stage {
+  key: string;
+  role: SwarmTicket["role"];
+  state: TicketState;
+  tickets: SwarmTicket[];
+  /** Only when dependencies split the work into more than one step. */
+  step?: { n: number; total: number };
+  /** The member this stage waits for. The plan has not created its ticket yet. */
+  bot?: string;
 }
 
-export function boardColumns(tickets: SwarmTicket[]) {
-  // Status exceptions belong on cards. Keep all four lanes in place throughout a run.
-  const lanes: Record<typeof columns[number], SwarmTicket[]> = { pending: [], running: [], reviewing: [], done: [] };
-  const blocked: SwarmTicket[] = [];
-  for (const ticket of tickets) {
-    if (ticket.role === "plan" && ticket.status === "done") continue;
-    const status = columnOf(ticket);
-    if (status === "blocked") blocked.push(ticket);
-    else lanes[status === "cancelled" ? "done" : status].push(ticket);
-  }
-  lanes.pending.unshift(...blocked);
-  return columns.map(id => ({ id, cards: lanes[id] }));
+function stageState(run: SwarmRun, tickets: SwarmTicket[]): TicketState {
+  const states = tickets.map(ticket => stateOf(run, ticket));
+  for (const state of ["blocked", "running", "paused"] as const) if (states.includes(state)) return state;
+  if (!states.length || states.includes("pending")) return "pending";
+  return states.includes("cancelled") ? "cancelled" : "done";
 }
+
+// A run is always plan, work, review and report. A ticket keeps its place from the
+// moment it exists. Tickets in one step can run side by side, a later step waits.
+export function stages(run: SwarmRun): Stage[] {
+  const steps: SwarmTicket[][] = [];
+  const depth = new Map<string, number>();
+  for (const ticket of run.tickets) {
+    if (ticket.role !== "work") continue;
+    const step = Math.max(0, ...ticket.depends.map(id => (depth.get(id) ?? -1) + 1));
+    depth.set(ticket.id, step);
+    (steps[step] ??= []).push(ticket);
+  }
+  const single = (role: SwarmTicket["role"], bot: string): Stage => {
+    const tickets = run.tickets.filter(ticket => ticket.role === role);
+    return { key: role, role, tickets, state: stageState(run, tickets), ...(tickets.length ? {} : { bot }) };
+  };
+  const work = steps.length ? steps.map((tickets, i): Stage => ({
+    key: "work-" + i, role: "work", tickets, state: stageState(run, tickets),
+    ...(steps.length > 1 ? { step: { n: i + 1, total: steps.length } } : {}),
+  })) : [{ key: "work-0", role: "work" as const, tickets: [], state: "pending" as const }];
+  return [single("plan", run.bots[0]), ...work, single("review", run.bots[run.bots.length - 1]), single("synthesis", run.bots[0])];
+}
+
+// A failed review writes one verdict to every ticket it rejects. Report it once.
+export function attention(run: SwarmRun) {
+  const tickets = run.tickets.filter(ticket => ticket.status === "blocked");
+  const reason = tickets[0]?.error ?? "";
+  const verdict = run.tickets.find(ticket => ticket.role === "review")?.history?.at(-1)?.error;
+  return { tickets, reason, rejected: !!verdict && tickets.every(ticket => ticket.role === "work" && ticket.error?.startsWith(verdict)) };
+}
+
+export const answerOf = (result: string) => result.split("\n\nEvidence:", 1)[0];
 
 // Keep the project name readable without repeating multi-paragraph instructions from the side panel.
 export function goalTitle(text: string): string {
