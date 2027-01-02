@@ -601,9 +601,10 @@ export function transcript(c, catalog = builtins, compactUpdates = true) {
         "</section></details>"
       )
     if (r.role === "tool") {
-      if (c.messages[i - 1]?.role === "tool") return ""
+      const before = offset ? c.messages[i - 1] : null
+      if (before?.role === "tool" && !before.turnEnd) return ""
       let end = i + 1
-      while (c.messages[end]?.role === "tool") end++
+      while (c.messages[end]?.role === "tool" && !c.messages[end - 1].turnEnd) end++
       return toolFlow(c.messages, i, end, c.info?.cwd)
     }
     const shown = revealedText(r)
