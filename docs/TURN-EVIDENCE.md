@@ -37,6 +37,12 @@ call when any of these is true:
   left;
 - the job runs more often than every 30 minutes (agent) or 10 minutes (script).
 
+A run count the person types (`150 runs`, `repeat 150`) allows a total up to
+that number, above the 20 or 200 run cap. In a gateway reply to a cron
+delivery, a message that is only a count, such as `110 runs at least`, also
+counts as the request: it changes that job's `repeat` and nothing else. The
+quoted report picks the job and never grants anything.
+
 Exceptions go in `<omh_home>/cron-allowlist.json`:
 
 ```json

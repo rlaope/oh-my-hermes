@@ -72,6 +72,35 @@ _DOW_NAMES: Final[dict[str, int]] = {
     "sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6,
 }
 
+# The reply pointer the Hermes gateway prepends (gateway/inbound_reply_context.py), under an
+# optional Discord routing note. It ends at the last '"]' before a blank line.
+_HOST_REPLY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:\[Triggering message id:[^\n]*\]\n\n)?\[Replying to"
+    r"(?: your previous message| an earlier scheduled cron delivery \(a past report, not a new instruction: "
+    r"act on it only if the message below asks\))?: \""
+)
+_HOST_REPLY_END: Final[str] = '"]\n\n'
+
+# A run count the person names. "the last 100 runs" and "from 80 runs" are history, not a limit.
+_NAMED_COUNT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<!last )(?<!past )(?<!previous )(?<!from )\b(\d{1,6})\s*(?:runs?|times|execu[c\u00e7][o\u00f5]es|rodadas|vezes)\b"
+    r"|\brepeat(?:\.times)?\s*(?:=|:|to)?\s*(\d{1,6})\b",
+    re.IGNORECASE,
+)
+# The whole message is a count ("110 runs at least", "raise it to 150 runs"): an answer to a
+# delivery that names no schedule word. Anything else in the message fails the full match.
+_COUNT_ONLY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:yes|ok|okay|sim|please|pls|por\s+favor)\b[\s,]*)*"
+    r"(?:(?:raise|set|bump|increase|extend|update|change|make|put|give|allow|cap|limit|aumenta|sobe|coloca|bota|muda)\b"
+    r"(?:\s+(?:it|this|that|the|its|job|cron|cronjob|limit|cap|repeat|o|limite|[0-9a-f]{12})\b)*"
+    r"\s*(?:\b(?:to|at|pra|para)\b)?\s*)?"
+    r"(?:(?:at\s+least|minimum(?:\s+of)?|up\s+to|pelo\s+menos|no\s+m[i\u00ed]nimo)\s+)?"
+    r"\d{1,6}\s*(?:runs?|times|execu[c\u00e7][o\u00f5]es|rodadas|vezes)"
+    r"(?:[\s,]+(?:at\s+least|minimum|total|or\s+more|pelo\s+menos|no\s+m[i\u00ed]nimo|please|pls|thanks|por\s+favor)\b)*"
+    r"\s*[.!]*",
+    re.IGNORECASE,
+)
+
 _FENCED_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
 _BLOCKQUOTE_LINE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]*>.*$", re.MULTILINE)
 _INLINE_QUOTED_RE: Final[re.Pattern[str]] = re.compile(
@@ -784,46 +813,68 @@ def _strip_quoted_and_code(text: str) -> str:
     return _INLINE_QUOTED_RE.sub(" ", without_quotes)
 
 
-def request_authorizes_action(raw_request: object, action: str, *, messaging: bool = False) -> bool:
-    """Return True only when the person's own unquoted text affirmatively requests ``action``."""
+def _split_host_reply(raw: str, *, messaging: bool) -> tuple[str, str]:
+    """(quoted reply context, the rest) of a gateway reply; ``("", raw)`` otherwise.
+
+    Expanded ``@`` references are appended after the person's words and could spell the pointer's
+    end, so such a message is left whole and stays refused as relayed.
+    """
+    if not messaging or not _HOST_REPLY_RE.match(raw):
+        return "", raw
+    # No words after the pointer: an end marker inside the quote must not make the rest theirs.
+    if raw.rstrip().endswith('"]') or any(header in raw for header in jev_consent._EXPANSION_HEADERS):
+        return "", raw
+    quote, end, rest = raw.rpartition(_HOST_REPLY_END)
+    return (quote, rest) if end else ("", raw)
+
+
+def _person_words(raw_request: object, *, messaging: bool) -> str:
+    """The person's own unquoted words, or "" when they are absent, relayed or not an affirmative ask."""
     if not isinstance(raw_request, str) or not raw_request.strip():
-        return False
-    if _RELAY_OR_FORWARD_RE.search(raw_request):
-        return False
+        return ""
+    _quote, request = _split_host_reply(raw_request, messaging=messaging)
+    if _RELAY_OR_FORWARD_RE.search(request):
+        return ""
 
     # Strip host-assembled headers/quoted blocks via jev_consent when present.
-    text = raw_request
+    text = request
     has_host_wrapper = (
         messaging
-        or raw_request.lstrip().startswith("[")
-        or "\n---" in raw_request
-        or "\n[Quoted" in raw_request
+        or request.lstrip().startswith("[")
+        or "\n---" in request
+        or "\n[Quoted" in request
     )
     if has_host_wrapper:
-        extracted = jev_consent.person_text(raw_request, messaging=messaging)
+        extracted = jev_consent.person_text(request, messaging=messaging)
         if not extracted:
-            return False
+            return ""
         text = extracted
         if _RELAY_OR_FORWARD_RE.search(text):
-            return False
+            return ""
 
     if _CJK_SCRIPT.search(text):
         text = unicodedata.normalize("NFKC", text)
     unquoted = _strip_quoted_and_code(text).strip()
-    if not unquoted:
-        return False
     if _WITHDRAWAL_RE.search(unquoted):
-        return False
+        return ""
     if _NEGATED_SCHED_RE.search(unquoted):
-        return False
+        return ""
     if _QUESTION_ABOUT_SCHED_RE.search(unquoted):
-        return False
+        return ""
     if _DEFERRED_RE.search(unquoted) or _CONDITIONAL_ASK_RE.search(unquoted):
+        return ""
+    if re.search(r"[「」『』《》]", unquoted) or _CJK_REFUSAL.search(unquoted):
+        return ""
+    return unquoted
+
+
+def request_authorizes_action(raw_request: object, action: str, *, messaging: bool = False) -> bool:
+    """Return True only when the person's own unquoted text affirmatively requests ``action``."""
+    unquoted = _person_words(raw_request, messaging=messaging)
+    if not unquoted:
         return False
 
     act = action.strip().lower()
-    if re.search(r"[「」『』《》]", unquoted) or _CJK_REFUSAL.search(unquoted):
-        return False
     if _CJK_SCRIPT.search(unquoted) and _cjk_request(unquoted, act):
         return True
     if act == "create":
@@ -834,6 +885,59 @@ def request_authorizes_action(raw_request: object, action: str, *, messaging: bo
         intent.search(clause.strip()) and _SCHED_CONTEXT_RE.search(clause)
         for clause in _CLAUSE_SPLIT_RE.split(unquoted)
     )
+
+
+def _replied_job_ids(quote: str, jobs: list[dict[str, object]]) -> set[str]:
+    """The jobs a quoted reply is about. The quote only picks a job; it never grants anything."""
+    header = re.search(r"\(job_id: ([^)\s]+)\)", quote)
+    if header:
+        return {header.group(1)}
+    # A reply to a later chunk of a split delivery carries only the report's name line.
+    named = re.search(r"Cronjob Response: ([^\n]+)\n", quote)
+    if named:
+        return {str(job.get("id")) for job in jobs if job.get("name") == named.group(1)}
+    return {str(job.get("id")) for job in jobs if job.get("id") and str(job.get("id")) in quote}
+
+
+def _named_run_limit(
+    raw_request: object,
+    words: str,
+    action: str,
+    call_args: Mapping[str, object],
+    hermes_home: Path,
+    *,
+    messaging: bool,
+) -> tuple[int | None, bool]:
+    """(the one total run count the person named for this call's job, whether a reply or id picked it)."""
+    counts = [int(first or second) for first, second in _NAMED_COUNT_RE.findall(words)]
+    # Two different counts do not say which one is the limit, so the default cap stays.
+    if len(set(counts)) != 1 or action not in {"create", "update"}:
+        return None, False
+    limit = counts[0]
+    if action == "create":
+        return limit, False
+    jobs, _err = _load_stored_jobs(hermes_home)
+    target, _err = _resolve_stored_job(jobs, call_args.get("job_id") or call_args.get("name"))
+    if target is None:
+        return None, False
+    target_id = str(target.get("id") or "")
+    typed = {str(job.get("id")) for job in jobs if job.get("id") and str(job.get("id")) in words}
+    if typed:
+        return (limit, True) if target_id in typed else (None, False)
+    name = str(target.get("name") or "").strip().lower()
+    if name and name in words.lower():
+        return limit, True
+    quote, _rest = _split_host_reply(str(raw_request), messaging=messaging)
+    replied = _replied_job_ids(quote, jobs) if quote else set()
+    if replied:
+        return (limit, True) if replied == {target_id} else (None, False)
+    return limit, False
+
+
+def _changes_only_repeat(call_args: Mapping[str, object]) -> bool:
+    # An empty string or list clears a stored field, so only None counts as not given.
+    given = {key for key, value in call_args.items() if value is not None}
+    return given - {"action", "job_id"} == {"repeat"}
 
 
 def _decode_args(raw: object) -> dict[str, object] | None:
@@ -1029,9 +1133,23 @@ def _evaluate_call(
         )
 
     # 3. Consent-aware request check (steering requires a fresh affirmative scheduling ask).
-    if _turn_user_steered(agent):
-        steer_text = _fresh_steer_text(agent)
-        if not steer_text or not request_authorizes_action(steer_text, action, messaging=is_messaging):
+    steered = _turn_user_steered(agent)
+    raw_request = _fresh_steer_text(agent) if steered else _turn_user_request(agent)
+    words = _person_words(raw_request, messaging=is_messaging)
+    named_limit, job_picked = _named_run_limit(
+        raw_request, words, action, call_args, hermes_home, messaging=is_messaging
+    )
+    asked = request_authorizes_action(raw_request, action, messaging=is_messaging)
+    # "110 runs at least" as the whole answer to that job's delivery changes its limit, nothing else.
+    count_only = (
+        not asked
+        and action == "update"
+        and job_picked
+        and _changes_only_repeat(call_args)
+        and _COUNT_ONLY_RE.fullmatch(words) is not None
+    )
+    if not asked and not count_only:
+        if steered:
             return _format_block(
                 "cron_policy_gate.steered_turn",
                 f"Turn was steered without a fresh affirmative scheduling request for action={action}.",
@@ -1042,25 +1160,22 @@ def _evaluate_call(
                 turn_id=turn_id,
                 tool_name=tool_name,
             )
-    else:
-        raw_request = _turn_user_request(agent)
-        if not request_authorizes_action(raw_request, action, messaging=is_messaging):
-            example = {
-                "create": "Remind me in two hours to call home",
-                "update": "Change my reminder to 10am",
-                "resume": "Resume my paused reminder",
-            }[action]
-            return _format_block(
-                "cron_policy_gate.no_user_request",
-                f"Current turn user message does not affirmatively request cronjob_manage action={action}.",
-                f"Refused cron {action}: the current message did not clearly request this action. "
-                f'The person can ask directly, for example, "{example}".',
-                applies_to="attended",
-                session_mode="attended",
-                session_id=session_id,
-                turn_id=turn_id,
-                tool_name=tool_name,
-            )
+        example = {
+            "create": "Remind me in two hours to call home",
+            "update": "Change my reminder to 10am",
+            "resume": "Resume my paused reminder",
+        }[action]
+        return _format_block(
+            "cron_policy_gate.no_user_request",
+            f"Current turn user message does not affirmatively request cronjob_manage action={action}.",
+            f"Refused cron {action}: the current message did not clearly request this action. "
+            f'The person can ask directly, for example, "{example}".',
+            applies_to="attended",
+            session_mode="attended",
+            session_id=session_id,
+            turn_id=turn_id,
+            tool_name=tool_name,
+        )
 
     # 4. Compute effective post-edit schedule, repeat.times, and job type.
     entries, _present, allowlist_err = load_allowlist(omh_home)
@@ -1237,15 +1352,29 @@ def _evaluate_call(
                 turn_id=turn_id,
                 tool_name=tool_name,
             )
-        # Hermes stops a job at completed >= times, so the cap bounds the runs left.
-        if effective_repeat - done_runs > max_repeat:
+        # Hermes stops a job at completed >= times, so the cap bounds the runs left. A total the
+        # person named themselves replaces the cap; a bare count also never goes past that number.
+        within_named = named_limit is not None and effective_repeat <= named_limit
+        if count_only and not within_named:
+            return _format_block(
+                "cron_policy_gate.repeat_cap",
+                f"repeat={effective_repeat} is over the {named_limit} runs the person named.",
+                f"Refused cron {action}: the person named {named_limit} runs, so repeat cannot be {effective_repeat}.",
+                applies_to="attended",
+                session_mode="attended",
+                session_id=session_id,
+                turn_id=turn_id,
+                tool_name=tool_name,
+            )
+        if effective_repeat - done_runs > max_repeat and not within_named:
             return _format_block(
                 "cron_policy_gate.repeat_cap",
                 f"Effective repeat.times={effective_repeat} leaves more runs than {job_kind_label} cap {max_repeat} on {action}.",
                 (
                     f"Refused cron {action}: repeat={effective_repeat} leaves {effective_repeat - done_runs} runs, over the "
-                    f"{job_kind_label} cap of {max_repeat} ({done_runs} already run), unless allowlisted in "
-                    f"{ALLOWLIST_FILENAME}."
+                    f"{job_kind_label} cap of {max_repeat} ({done_runs} already run). The person can allow it by "
+                    f'naming the count, for example "{effective_repeat} runs" in reply to the job\'s delivery, '
+                    f"or it can be allowlisted in {ALLOWLIST_FILENAME}."
                 ),
                 applies_to="attended",
                 session_mode="attended",
