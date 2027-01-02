@@ -374,9 +374,9 @@ export function body(s, includeSidebar = true) {
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : chatSearchBar(s.chatSearch) +
-            '<div class="content scroll"><div class="threadCanvas">' +
+            questionRail(c) + '<div class="content scroll"><div class="threadCanvas">' +
             transcript(c, catalogFor(s), s.compactUpdates) +
-            "</div></div>" + questionRail(c) +
+            "</div></div>" +
             taskView(c, s.snow !== false && !s.restoring && !s.offline) +
             composer(s, false)
   return (

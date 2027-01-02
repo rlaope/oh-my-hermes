@@ -191,3 +191,11 @@ test("steps before a long note get no tick until the turn ends", () => {
   const rows = [ask, read("/a.py"), run("ls"), say("Long note. ".repeat(40)), { role: "tool", name: "terminal", args: "{}", text: "" }]
   assert.match(show(rows, { running: true, turnStart: 1 }), /data-mood="unsure"/)
 })
+
+test("a stopped round and the automatic round after it keep their own lines", () => {
+  const c = conversation({}); c.messages = [ask, read("/a.py"), run("ls"), run("pwd")]; c.running = true; c.turnStart = 1; c.streamId = "t1"
+  observe(c, "message.complete", { turn_id: "t1", status: "interrupted" })
+  observe(c, "message.start", { turn_id: "t2" })
+  c.messages.push(read("/b.py"), run("ls -l"))
+  assert.deepEqual([...transcript(c).matchAll(/workMark" data-mood="(\w+)"/g)].map(m => m[1]), ["stopped", "think"])
+})

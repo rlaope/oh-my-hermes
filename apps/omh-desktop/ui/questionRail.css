@@ -52,5 +52,6 @@
 .questionCard strong { -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 600; }
 .questionCard p { -webkit-line-clamp: 3; margin: 5px 0 0; color: var(--body); }
 .questionCard footer { display: flex; justify-content: space-between; margin-top: 8px; color: var(--dim); font-variant-numeric: tabular-nums; }
-@media (max-width: 720px) { .questionRail { display: none; } }
+/* Narrow windows cut the chat padding, so the dots keep a strip of their own. */
+.questionRail:not(:empty) + .content .threadCanvas { padding-left: 36px; }
 @media (prefers-reduced-motion: reduce) { .questionRail button::before { transition: none; } }

@@ -18,7 +18,7 @@ test("the rail has one dot per question the owner asked, tied to its row in the 
   assert.equal(html.match(/<button/g).length, 2)
   assert.match(html, /aria-label="Question 2 of 2: &lt;b&gt;Next&lt;\/b&gt;"/)
   for (const { index } of questions(c)) assert.match(transcript(c), new RegExp('data-question="' + index + '"'))
-  assert.equal(questionRail(chat(rows.slice(0, 4))), "")
+  assert.match(questionRail(chat(rows.slice(0, 4))), /^<div [^>]*><\/div>$/)
 })
 
 test("a card shows the question, the last answer as plain text, the place and the date", () => {
@@ -35,4 +35,11 @@ test("a very long chat keeps the newest hundred dots and their real numbers", ()
   const html = questionRail(chat(Array.from({ length: 130 }, (_, i) => ask("Q" + i))))
   assert.equal(html.match(/<button/g).length, 100)
   assert.match(html, /Question 31 of 130: Q30/)
+})
+
+test("pasted logs do not slow the rail down", () => {
+  const c = chat(Array.from({ length: 100 }, () => ask("[32m ok [0m line\n".repeat(1500))))
+  const began = performance.now()
+  questionRail(c)
+  assert.ok(performance.now() - began < 100)
 })

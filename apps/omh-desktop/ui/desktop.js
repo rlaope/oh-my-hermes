@@ -203,7 +203,7 @@ function resized() {
   if (s.connected && !popoutPanel && overviewRoom() >= ROOM !== roomy) renderSoft()
 }
 
-const rail = attachQuestionRail(app, { chat: () => s.c, still: () => reduceTextMotion.matches || s.c.running,
+const rail = attachQuestionRail(app, { chat: () => s.c, still: () => reduceTextMotion.matches || s.c.running || textReveal.busy(),
   show() { s.c.showEarlier = s.c.showAllMessages = true; render() } })
 function renderSoft() {
   if (hasActiveSelection()) {

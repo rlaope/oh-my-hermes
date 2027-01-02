@@ -90,5 +90,5 @@ export function createTextReveal({ frame, cancel, now, enabled, paused, paint, s
     state.rate = Math.max(80, waiting / Math.min(2.6, .9 + waiting / 900))
     wake()
   }
-  return { context, observe, wake, clear }
+  return { context, observe, wake, clear, busy: () => pending.size > 0 }
 }

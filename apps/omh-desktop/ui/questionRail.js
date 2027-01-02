@@ -3,7 +3,8 @@ import { esc } from "./art.js"
 import { historyWorkflow } from "./render.js"
 
 const MOST = 100
-const plain = text => String(text || "").replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+// A pasted log can be huge, and only its start is ever shown.
+const plain = text => String(text || "").slice(0, 1200).replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
   .replace(/^[\s>#*+-]+/gm, "").replace(/[*`|]+/g, "").replace(/\s+/g, " ").trim()
 
 export function questions(c) {
@@ -18,8 +19,8 @@ export function questions(c) {
 }
 
 export function questionRail(c) {
-  const all = questions(c)
-  if (all.length < 2) return ""
+  // Always drawn, so the chat and the composer keep their nodes when the first dots appear.
+  const found = questions(c), all = found.length > 1 ? found : []
   const from = Math.max(0, all.length - MOST)
   return '<div class="questionRail" role="navigation" aria-label="Questions in this chat">' + all.slice(from).map(({ index, text }, i) =>
     '<button type="button" tabindex="-1" data-patch-key="question-' + index + '" data-question-jump="' + index +
@@ -35,14 +36,14 @@ export function questionCard(c, index) {
   const stamp = c.messages[index].timestamp
   const date = new Date(stamp < 1e11 ? stamp * 1000 : stamp)
   return "<strong>" + esc(plain(all[at].text).slice(0, 160)) + "</strong>" +
-    (answer ? "<p>" + esc(plain(answer.text.slice(0, 1200)).slice(0, 260)) + "</p>" : "") +
+    (answer ? "<p>" + esc(plain(answer.text).slice(0, 260)) + "</p>" : "") +
     "<footer><span>" + (at + 1) + "/" + all.length + "</span>" + (stamp > 0 && !isNaN(date) ? "<time>" +
       esc(date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })) + "</time>" : "") + "</footer>"
 }
 
 export function attachQuestionRail(app, { chat, show, still }) {
   const card = document.getElementById?.("questionCard")
-  let frame = 0, timer = 0
+  let frame = 0, timer = 0, owner = null
   const dots = () => [...app.querySelectorAll("[data-question-jump]")]
   const row = index => app.querySelector('.threadCanvas [data-question="' + index + '"]')
   const hide = () => { clearTimeout(timer); if (card) card.hidden = true }
@@ -55,8 +56,9 @@ export function attachQuestionRail(app, { chat, show, still }) {
     let current = all.at(-1)
     // A question folded away above the page has no row, so the first drawn one below the line decides.
     if (!end) {
-      const drawn = all.filter(dot => row(dot.dataset.questionJump))
-      current = drawn.findLast(dot => row(dot.dataset.questionJump).getBoundingClientRect().top <= line) || drawn[0] || current
+      const rows = new Map([...scroller.querySelectorAll("[data-question]")].map(el => [el.dataset.question, el]))
+      const drawn = all.filter(dot => rows.has(dot.dataset.questionJump))
+      current = drawn.findLast(dot => rows.get(dot.dataset.questionJump).getBoundingClientRect().top <= line) || drawn[0] || current
     }
     for (const dot of all) {
       dot.tabIndex = dot === current ? 0 : -1
@@ -64,7 +66,12 @@ export function attachQuestionRail(app, { chat, show, still }) {
       else dot.removeAttribute("aria-current")
     }
   }
-  const later = () => { if (app.querySelector?.(".questionRail")) frame ||= requestAnimationFrame(sync); else hide() }
+  const later = () => {
+    // The card belongs to the chat it was opened in.
+    if (owner !== chat()) { owner = chat(); hide() }
+    if (app.querySelector?.("[data-question-jump]")) frame ||= requestAnimationFrame(sync)
+    else hide()
+  }
   function preview(dot) {
     clearTimeout(timer)
     const html = card && questionCard(chat(), +dot.dataset.questionJump)
