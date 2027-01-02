@@ -140,7 +140,12 @@ class OutputCompactorTests(unittest.TestCase):
 
     def test_compiler_diagnostics_survive_a_warning_flood(self) -> None:
         for count in (40, 150):
-            with self.subTest(warnings=count), tempfile.TemporaryDirectory() as tmp:
+            # Spill storage is covered separately. Keep the compaction budget
+            # independent of the test runner's absolute temp directory.
+            with (
+                self.subTest(warnings=count),
+                mock.patch.object(output_compactor, "_write_spill_file", return_value=("/tmp/build.log", False)),
+            ):
                 lines = ["    Compiling example v1.0.0"]
                 lines.extend(f"warning: unused variable in module {i} " + "x" * 50 for i in range(count))
                 errors = ["error[E0425]: missing value", "  --> src/main.rs:20:4",
@@ -150,7 +155,7 @@ class OutputCompactorTests(unittest.TestCase):
                 lines.append("error: could not compile example")
                 raw = json.dumps({"output": "\n".join(lines), "exit_code": 1})
                 result = output_compactor.compact_large_tool_output(
-                    tool_name="terminal", result=raw, omh_home=tmp, session_id="build", tool_call_id="cargo",
+                    tool_name="terminal", result=raw, session_id="build", tool_call_id="cargo",
                 )
                 self.assertIsNotNone(result)
                 compact = json.loads(result)

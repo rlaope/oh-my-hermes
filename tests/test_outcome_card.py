@@ -27,6 +27,8 @@ from test_kanban_lifecycle_e2e import _commit_file, _git, _init_repo
 from test_open_goals import DAY, HOUR, GoalCase
 import test_main_session as chats
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 try:
     from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_dispatch
     from hermes_state import SessionDB

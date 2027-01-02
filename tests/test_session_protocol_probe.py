@@ -33,6 +33,8 @@ from omh.coding.fanout_executor_sessions import (
 )
 from omh.coding._hermes_child_process import MAX_CAPTURE_BYTES
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 class HelpProbeBudgetTests(unittest.TestCase):
     def test_the_help_budget_clears_a_help_page_that_outgrew_the_shared_cap(self) -> None:

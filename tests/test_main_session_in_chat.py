@@ -22,6 +22,8 @@ from _module_patch import patch_modules
 from omh.plugin_bundle.omh import in_chat_run, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, tool_hooks
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 SESSION = "20261228_230000_inchat"
 ALL_TOOLS = (

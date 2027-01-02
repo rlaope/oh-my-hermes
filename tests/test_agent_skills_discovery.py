@@ -62,6 +62,8 @@ from omh.quality.agent_skills_discovery import (
 )
 from omh.skills.host_adapters import HOST_ADAPTERS, host_adapter, host_pack_files, source_digest
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 ROOT = Path(__file__).resolve().parents[1]
 T0 = datetime(2026, 10, 14, 3, 0, 0, tzinfo=timezone.utc)
 VERSIONS = {"claude": ("observed", "9.8.7"), "codex": ("executable_missing", None)}

@@ -42,6 +42,8 @@ from test_tui_kanban_actions import (
     type_text,
 )
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 def _open_client_board(app, client, *, size=(80, 24), needs=False):
     app.size = size

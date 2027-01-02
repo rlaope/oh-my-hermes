@@ -51,6 +51,8 @@ from omh.tui.theme import (
 from omh.tui.width import cell_width, line_width
 from omh.tui.git_status import GitState
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 # A local session's stored id, as `session.create` names it, and the key Hermes records on a process its turn
 # starts: the route `local_source` (gateway/session_local_recovery.py:41-45) and `build_session_key`
 # (gateway/session.py:670-678, 691-729) make, at Hermes origin/main 0431192d69. The live checkpoint of

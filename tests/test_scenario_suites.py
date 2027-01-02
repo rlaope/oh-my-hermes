@@ -27,6 +27,8 @@ from omh.quality import scenario_suite as shared  # noqa: E402
 from omh.commands.hermes_child_observations import result_payload  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = (
     (automation, ROOT / "benchmarks" / "automation-intent" / "v1", automation.grade_automation_intent),

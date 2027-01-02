@@ -24,6 +24,8 @@ from omh.maintenance import hermes_gateway
 from omh.tui.gateway import Response
 from omh.tui.transcript import NOTICE_WARN, NoticeBlock
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 STORE = "cannot write a session store it holds"
 STALE = "started before OMH was updated"
 HISTORY = [{"role": "user", "text": "the question before"}, {"role": "assistant", "text": "the answer before"}]

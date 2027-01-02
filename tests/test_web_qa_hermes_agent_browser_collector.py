@@ -17,6 +17,8 @@ from omh.workflows.web_qa_observation import build_web_qa_observation
 from omh.workflows.web_qa_observation_plan import build_web_qa_observation_plan
 from test_web_qa_observation import object_list, object_value
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 if TYPE_CHECKING:
     import web_qa_hermes_agent_browser_collector as collector
 else:

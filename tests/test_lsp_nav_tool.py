@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.dirname(__file__))
 

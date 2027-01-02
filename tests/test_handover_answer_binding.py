@@ -9,12 +9,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 def setUpModule():
     global base, main_session
     root = unittest.enterModuleContext(tempfile.TemporaryDirectory())
     unittest.enterModuleContext(patch.dict(os.environ, dict(HOME=root, TMPDIR=root, HERMES_HOME=root,
-        HERMES_KANBAN_HOME=root, OMH_HOME=str(Path(root) / 'omh'), PATH=os.defpath), clear=True))
+        HERMES_KANBAN_HOME=root, OMH_HOME=str(Path(root) / 'omh'), HERMES_DISABLE_LAZY_INSTALLS='1',
+        PATH=os.defpath), clear=True))
     unittest.enterModuleContext(patch.object(tempfile, 'tempdir', root))
     unittest.enterModuleContext(patch.object(sys, 'path', [str(Path(__file__).parent), *sys.path]))
     import test_main_session as base

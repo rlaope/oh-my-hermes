@@ -13,6 +13,8 @@ from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, main_session,
 import test_cron_repair as cron
 import test_open_goals as goals
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 try:
     from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as notify
 except ImportError:

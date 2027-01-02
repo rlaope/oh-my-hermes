@@ -37,9 +37,21 @@ def exercise_dispatch(*, stdout: bytes = b'', stderr: bytes = b'', exit_code: in
     """
     commands: list[list[str]] = []
     observations: dict[str, JsonValue] = {}
+    files: dict[str, str] = {}
+    if verification:
+        # Commit a fixture script so the check can use a relative path from
+        # its unit worktree. Neither checkout nor run temp depth spends the cap.
+        reconfigure = (f'sys.stderr.reconfigure(newline={verification_newline!r})\n'
+                       if verification_newline else '')
+        files['fail.py'] = (
+            'import sys\n'
+            + reconfigure
+            + 'sys.stderr.buffer.write(b"compiler failed\\n")\n'
+              'sys.exit(7)\n'
+        )
     with TemporaryDirectory(prefix='five-issue-dispatch-') as directory:
         root = Path(directory)
-        repo, base, _ = seed_repository(root, commands)
+        repo, base, _ = seed_repository(root, commands, files=files)
         paths = OmhPaths(omh_home=root / 'omh', hermes_home=root / 'hermes')
         goal = 'bounded diagnostic fixture'
         unit: dict[str, object] = {'unit_id': 'core', 'title': 'Core', 'owner': 'codex',
@@ -50,22 +62,7 @@ def exercise_dispatch(*, stdout: bytes = b'', stderr: bytes = b'', exit_code: in
         _ = err.write_bytes(stderr)
         if verification:
             import shlex
-            # The script is a file in the temp root, not an inline `-c` payload:
-            # both halves of the command then stay clear of the contract's
-            # per-command character cap however deep the checkout sits (#1474).
-            reconfigure = (f'sys.stderr.reconfigure(newline={verification_newline!r})\n'
-                           if verification_newline else '')
-            failing_script = root / 'fail.py'
-            _ = failing_script.write_text(
-                'import sys\n'
-                + reconfigure
-                + 'sys.stderr.buffer.write(b"compiler failed\\n")\n'
-                  'sys.exit(7)\n',
-                encoding='utf-8',
-            )
-            unit['verification_commands'] = [
-                shlex.join([verification_python_path(), str(failing_script)])
-            ]
+            unit['verification_commands'] = [shlex.join([verification_python_path(), 'fail.py'])]
         contract = write_fanout_contract(paths, build_fanout_contract(goal, [unit]))
         fanout_id = str(contract['fanout_id'])
         run_ref = fanout_id + '-core'

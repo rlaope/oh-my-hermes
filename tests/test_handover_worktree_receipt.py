@@ -16,6 +16,8 @@ from test_kanban_lifecycle_e2e import _commit_file, _git, _init_repo
 
 from omh.plugin_bundle.omh import kanban_lifecycle as lifecycle, main_session
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 class HandoverWorktreeTests(CardBoard):
     def setUp(self) -> None:

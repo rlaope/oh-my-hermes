@@ -7,6 +7,8 @@ import unittest
 from omh.plugin_bundle.omh import main_session
 from test_main_session import HostCase, chat_tools
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 ALWAYS = ["tool_search", "tool_describe", "tool_call", "hindsight_recall", "hindsight_reflect", "hindsight_search_pages",
           "hindsight_read_page", "hindsight_list_pages", "skills_list", "skill_view"]
 PERENNIAL = ["terminal", *ALWAYS, "hindsight_retain"]

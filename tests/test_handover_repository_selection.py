@@ -13,6 +13,8 @@ from test_card_contract import ON
 from test_kanban_lifecycle_e2e import _commit_file, _git, _init_repo
 from omh.plugin_bundle.omh import main_session as chat
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 
 CARD = """Goal: Apply the correct tax rate to invoices
 Constraints: Leave the display alone

@@ -22,6 +22,8 @@ from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
 from omh.runtime.artifacts import update_state
 
+import _run_temp  # noqa: F401  (private temp directory for this run)
+
 try:
     from hermes_cli.config import load_config
     from tools import toolsets as hermes

@@ -1,4 +1,4 @@
-"""Shared, sweepable parent for test-only temporary directories (issue #1731).
+"""Shared fixture parent inside the run-owned temporary directory (issue #1731).
 
 A killed interpreter -- a cancelled suite, a SIGKILL, a CI timeout -- never
 runs a `TemporaryDirectory` finalizer or an `addCleanup` callback, so temp
@@ -9,27 +9,9 @@ and 494 `omh-test-home-*` dirs from `tests/_local_package.py`, both created
 with a bare `TemporaryDirectory(prefix=...)` in the system temp directory
 with no shared, discoverable parent.
 
-Giving every test-owned temp dir ONE fixed, recognisable parent
-(`<system temp dir>/omh-test-tmp`) makes stale ones findable in one `ls`, and
-lets a best-effort sweep -- run once per process, the first time this module
-is used -- remove entries older than `_STALE_AFTER_SECONDS`. The sweep is
-deliberately conservative:
-
-* it never follows a symlink out of the parent (a symlink entry is skipped,
-  never resolved and rmtree'd through);
-* it ignores every error, so two test processes sweeping at the same moment
-  never raise into each other (a directory disappearing mid-scan, one still
-  open on Windows -- see the CLAUDE.md note on why Windows will not unlink a
-  file another process still holds open, and its own `ignore_errors=True`
-  deferral to the next sweep rather than raising);
-* it stays off anything younger than the bound, so a parallel suite's own
-  live directories are never touched;
-* it only ever removes files and directories. It does not inspect or signal
-  processes -- this repository already has a rule against pattern-matched
-  process killing (`pkill -f "unittest discover"` once took out a sibling
-  worktree's suite), and a directory sweep does not need one: an orphaned
-  process that still has a stale directory open loses its own files when the
-  directory is removed, which is enough.
+The run-owned parent comes from `_run_temp`; `omh-test-tmp` groups fixtures
+inside it. Normal test runs no longer scan or sweep any shared directory.
+The explicit legacy sweep below remains covered by its existing tests.
 """
 
 from __future__ import annotations
@@ -41,7 +23,6 @@ from pathlib import Path
 import shutil
 import tempfile
 from tempfile import TemporaryDirectory
-from threading import Lock
 import time
 from typing import TypeVar
 
@@ -50,20 +31,15 @@ _Project = TypeVar("_Project")
 _PARENT_NAME = "omh-test-tmp"
 _STALE_AFTER_SECONDS = 24 * 60 * 60
 
-_swept = False
-_sweep_lock = Lock()
-
-
 def test_temp_root() -> Path:
-    """The shared parent for test temp dirs; sweeps stale entries once per process."""
+    """Group test fixtures inside the run-owned temp directory."""
     root = Path(tempfile.gettempdir()) / _PARENT_NAME
     root.mkdir(parents=True, exist_ok=True)
-    _sweep_once(root)
     return root
 
 
 def make_test_tempdir(prefix: str) -> "TemporaryDirectory[str]":
-    """A `TemporaryDirectory` nested under the shared, sweepable parent."""
+    """A `TemporaryDirectory` under the run-local fixture parent."""
     return TemporaryDirectory(prefix=prefix, dir=str(test_temp_root()))
 
 
@@ -132,15 +108,6 @@ def temporary_omh_paths(resolve: Callable[[Path, Path], _Project]) -> Iterator[_
         yield resolve(root / ".omh", root / ".hermes")
 
 
-def _sweep_once(root: Path) -> None:
-    global _swept
-    with _sweep_lock:
-        if _swept:
-            return
-        _swept = True
-    _sweep(root)
-
-
 def _sweep(root: Path, *, stale_after_seconds: float = _STALE_AFTER_SECONDS) -> None:
     """Best-effort removal of entries under `root` older than the bound.
 
@@ -165,3 +132,9 @@ def _sweep(root: Path, *, stale_after_seconds: float = _STALE_AFTER_SECONDS) -> 
         if age < stale_after_seconds:
             continue  # stay off anything younger than the bound
         shutil.rmtree(entry.path, ignore_errors=True)
+
+
+try:
+    import _run_temp  # noqa: F401  (private temp directory for this run)
+except ImportError:
+    from . import _run_temp  # noqa: F401  (private temp directory for this run)
